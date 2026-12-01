@@ -1,0 +1,22 @@
+[package]
+name = "frammy"
+version = "0.1.0"
+edition = "2024"
+
+[profile.dev]
+debug = 0
+
+[profile.release]
+lto = true
+codegen-units = 1
+panic = "abort"
+
+[lints.rust]
+unsafe_code = "forbid"
+# while developing, allow dead code and unused imports/variables
+dead_code = { level = "allow", priority = -1 }
+unused = { level = "allow", priority = -1 }
+
+[dependencies]
+thiserror = "2.0.21"
+chrono = "0.4.45"

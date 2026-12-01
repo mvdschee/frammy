@@ -1,0 +1,7 @@
+{
+    "$schema": "./node_modules/oxfmt/configuration_schema.json",
+    "tabWidth": 4,
+    "printWidth": 120,
+    "singleQuote": false,
+    "ignorePatterns": ["dist", "pnpm-lock.yaml", "pnpm-workspace.yaml"]
+}
