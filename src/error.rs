@@ -10,6 +10,9 @@ pub enum Error {
 	#[error("main loop closed")]
 	MainLoopClosed,
 
+	#[error("file system error: {0}")]
+	FileSystem(String),
+
 	#[error("IO error: {0}")]
 	Io(#[from] std::io::Error),
 
