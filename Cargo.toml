@@ -24,3 +24,12 @@ chrono = "0.4.45"
 # tracing / logging
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
+
+# demo demos (prototypes/)
+openrouter-rs = { version = "0.26.1", features = ["reqwest"] }
+serde_json = "1"
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+
+[[bin]]
+name = "openrouter_demo"
+path = "prototypes/openrouter_demo.rs"
