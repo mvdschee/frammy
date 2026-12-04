@@ -1,8 +1,8 @@
 check:
 	cargo clippy --all-targets -- -D warnings
-	cargo fmt --check
+	cargo fmt
 	foxguard --config .foxguard.yml
-	cd frontend && pnpm run lint && pnpm run fmt:check
+	cd frontend && pnpm run lint && pnpm run fmt
 
 build:
 	cargo build

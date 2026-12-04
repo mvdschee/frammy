@@ -1,7 +1,10 @@
 use crate::{
 	Error, Result,
 	config::DIR_PERMISSION,
-	core::models::config::{Config, LogLevel, WorkspaceDir},
+	core::{
+		handlers::filesystem::{check_path_exists, create_dir, write_file},
+		models::config::{Config, DataDir, LogLevel, StorePath},
+	},
 };
 use std::{fs::DirBuilder, os::unix::fs::DirBuilderExt, path::Path};
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
@@ -26,29 +29,33 @@ impl HandleLogging {
 }
 
 pub struct HandleFileSystem {
-	workspace_dir: WorkspaceDir,
+	data_dir: DataDir,
+	store_path: StorePath,
 }
 
 impl HandleFileSystem {
-	pub fn new(workspace_dir: WorkspaceDir) -> Self {
+	pub fn new(data_dir: DataDir, store_path: StorePath) -> Self {
 		Self {
-			workspace_dir,
+			data_dir,
+			store_path,
 		}
 	}
 
 	pub fn run(&self) -> Result<()> {
 		tracing::info!("setup filesystem...");
 
-		// foxguard: ignore[rs/no-path-traversal]
-		// no user input is used here, so we can safely use Path::new directly
-		if !Path::new(self.workspace_dir.as_str()).exists() {
-			tracing::info!("creating cert directory at {}", &self.workspace_dir);
-			DirBuilder::new()
-				.recursive(true)
-				.mode(DIR_PERMISSION)
-				.create(self.workspace_dir.as_str())?;
+		if !check_path_exists(&self.data_dir) {
+			tracing::info!("creating data directory at {}", &self.data_dir);
+			create_dir(&self.data_dir)?
 		} else {
-			tracing::info!("cert directory already exists at {}", &self.workspace_dir);
+			tracing::info!("data directory already exists at {}", &self.data_dir);
+		}
+
+		if !check_path_exists(&self.store_path) {
+			tracing::info!("creating store at {}", &self.store_path);
+			write_file(&self.store_path, "{}".as_bytes())?;
+		} else {
+			tracing::info!("store already exists at {}", &self.store_path);
 		}
 
 		Ok(())

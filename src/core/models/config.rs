@@ -4,7 +4,8 @@ use std::convert::AsRef;
 #[derive(Debug, Clone)]
 pub struct Config {
 	pub log_level: LogLevel,
-	pub workspace_dir: WorkspaceDir,
+	pub data_dir: DataDir,
+	pub store_path: StorePath,
 }
 
 newtype!(
@@ -31,16 +32,5 @@ impl AsRef<str> for LogLevel {
 	}
 }
 
-pub type WorkspaceDir = SafePath;
-
-// newtype!(
-//    /// Which loging should be collected / displayed
-//    /// default: frammy=debug,tower_http=debug
-//    WorkspaceDir(String)
-// );
-//
-// impl From<String> for WorkspaceDir {
-// 	fn from(s: String) -> Self {
-// 		WorkspaceDir(s)
-// 	}
-// }
+pub type DataDir = SafePath;
+pub type StorePath = SafePath;

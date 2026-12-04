@@ -4,4 +4,4 @@ dist/
 .env
 .local/
 .DS_Store
-.workspace/
+.data/

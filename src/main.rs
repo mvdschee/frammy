@@ -10,7 +10,8 @@ pub mod error;
 mod services;
 mod utils;
 
-fn main() -> Result<()> {
+#[tokio::main]
+async fn main() -> Result<()> {
 	// errors out if any critical environment variables are absent
 	let config = Config::init()?;
 
@@ -19,7 +20,7 @@ fn main() -> Result<()> {
 
 	tracing::info!("MAIN: System Initializing...");
 
-	let fs_handler = HandleFileSystem::new(config.workspace_dir.clone());
+	let fs_handler = HandleFileSystem::new(config.data_dir.clone(), config.store_path.clone());
 	fs_handler.run()?;
 
 	Err(Error::MainLoopClosed)

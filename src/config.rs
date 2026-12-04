@@ -2,7 +2,7 @@ use crate::{
 	Error, Result,
 	core::{
 		handlers::filesystem::safe_path,
-		models::config::{Config, LogLevel, WorkspaceDir},
+		models::config::{Config, DataDir, LogLevel},
 	},
 };
 use std::{env, fs};
@@ -10,8 +10,9 @@ use std::{env, fs};
 // FILESYSTEM
 pub const FILE_PERMISSION: u32 = 0o600;
 pub const DIR_PERMISSION: u32 = 0o700;
-const WORKSPACE_DIR_ENV: &str = "WORKSPACE_DIR";
-const WORKSPACE_DIR_DEFAULT: &str = ".workspace/";
+const DATA_DIR_ENV: &str = "DATA_DIR";
+const DATA_DIR_DEFAULT: &str = ".data/";
+const STORE_FILE: &str = "store.json";
 
 // LOGGING
 const RUST_LOG: &str = "RUST_LOG";
@@ -20,14 +21,15 @@ const RUST_LOG_DEFAULT: &str = "frammy=debug,tower_http=debug";
 impl Config {
 	pub fn init() -> Result<Self> {
 		let rust_log = load_env(RUST_LOG).unwrap_or_else(|_| RUST_LOG_DEFAULT.to_string());
-		let workspace_dir =
-			load_env(WORKSPACE_DIR_ENV).unwrap_or_else(|_| WORKSPACE_DIR_DEFAULT.to_string());
+		let data_dir = load_env(DATA_DIR_ENV).unwrap_or_else(|_| DATA_DIR_DEFAULT.to_string());
 
-		let safe_workspace_dir = safe_path("./", workspace_dir.as_str())?;
+		let safe_data_dir = safe_path("./", data_dir.as_str())?;
+		let safe_store_path = safe_path(safe_data_dir.as_str(), STORE_FILE)?;
 
 		Ok(Config {
 			log_level: LogLevel::from(rust_log),
-			workspace_dir: safe_workspace_dir,
+			data_dir: safe_data_dir,
+			store_path: safe_store_path,
 		})
 	}
 }

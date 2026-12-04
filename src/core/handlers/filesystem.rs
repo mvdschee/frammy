@@ -1,12 +1,24 @@
-use crate::{Error, Result, config::FILE_PERMISSION, core::models::filesystem::SafePath};
+use crate::{
+	Error, Result,
+	config::{DIR_PERMISSION, FILE_PERMISSION},
+	core::models::filesystem::SafePath,
+};
 use std::{
-	fs,
+	fs::{self, DirBuilder},
 	io::Write,
-	os::unix::fs::{OpenOptionsExt, PermissionsExt},
+	os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt},
 	path::{Component, Path, PathBuf},
 };
 
-pub fn write_file(file_path: SafePath, content: &[u8]) -> Result<()> {
+pub fn create_dir(dir_path: &SafePath) -> Result<()> {
+	// foxguard: ignore[rs/no-path-traversal]
+	// validated with SafePath
+	DirBuilder::new().recursive(true).mode(DIR_PERMISSION).create(dir_path.as_str())?;
+
+	Ok(())
+}
+
+pub fn write_file(file_path: &SafePath, content: &[u8]) -> Result<()> {
 	// foxguard: ignore[rs/no-path-traversal]
 	// validated with SafePath
 	let path = Path::new(file_path.as_str());
@@ -42,10 +54,10 @@ pub fn read_file(file_path: &SafePath) -> Result<Vec<u8>> {
 	Ok(file)
 }
 
-pub fn check_file_exists(file_path: &SafePath) -> bool {
+pub fn check_path_exists(path: &SafePath) -> bool {
 	// foxguard: ignore[rs/no-path-traversal]
 	// validated with SafePath
-	Path::new(file_path.as_str()).exists()
+	Path::new(path.as_str()).exists()
 }
 
 /// Constructs a safe path by joining `base` and `file_path` and normalizing it.
