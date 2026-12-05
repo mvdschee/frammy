@@ -105,12 +105,23 @@ impl HandleServer {
 	}
 
 	pub async fn run(self) -> Result<()> {
+		// Secure cookies when every allowed origin is https (TLS in front of
+		// the SPA); mixed origins are treated as insecure and warned about.
+		let origins = &self.config.allowed_origins.0;
+		let all_https = origins.iter().all(|o| o.starts_with("https://"));
+		let any_https = origins.iter().any(|o| o.starts_with("https://"));
+		if any_https && !all_https {
+			tracing::warn!("ALLOWED_ORIGINS mixes http and https; auth cookies will not be Secure");
+		}
+
 		let server_state = HttpServerState {
 			db: Arc::new(self.db),
 			cache: Arc::new(self.cache),
 			jwt_secret: self.config.jwt_secret.clone(),
-			cors_origins: Arc::new(self.config.allowed_origins.0.clone()),
+			cors_origins: Arc::new(origins.clone()),
+			cookie_secure: all_https,
 		};
+
 		let server = HttpServer::new(
 			HttpServerConfig {
 				host: self.config.host.clone(),
@@ -119,7 +130,9 @@ impl HandleServer {
 			server_state,
 		)
 		.await?;
+
 		tracing::info!("listening on {}:{}", self.config.host, self.config.port);
+
 		server.run().await?;
 
 		Ok(())

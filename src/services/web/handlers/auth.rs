@@ -57,19 +57,20 @@ const REFRESH_COOKIE: &str = "refresh_token";
 const REFRESH_COOKIE_PATH: &str = "/api/v1/auth";
 
 /// Sets both auth cookies. `http_only` (no JS access) + `SameSite=Strict`.
-/// SECURITY TODO: add `Secure` once the server always sits behind TLS; plain
-/// HTTP for local dev would drop Secure cookies.
-fn auth_cookies(jar: CookieJar, res: &SuccessAuthResponse) -> CookieJar {
+/// `Secure` comes from `HttpServerState::cookie_secure` (all-https origins).
+fn auth_cookies(jar: CookieJar, res: &SuccessAuthResponse, secure: bool) -> CookieJar {
 	let access = Cookie::build((JWT_COOKIE, res.access_token.to_string()))
 		.path("/")
 		.http_only(true)
 		.same_site(SameSite::Strict)
+		.secure(secure)
 		.max_age(Duration::seconds(15 * 60));
 
 	let refresh = Cookie::build((REFRESH_COOKIE, res.refresh_token.to_string()))
 		.path(REFRESH_COOKIE_PATH)
 		.http_only(true)
 		.same_site(SameSite::Strict)
+		.secure(secure)
 		.max_age(Duration::seconds(7 * 24 * 60 * 60));
 
 	jar.add(access).add(refresh)
@@ -102,7 +103,7 @@ pub async fn register_handler(
 	)
 	.await
 	{
-		Ok(res) => (StatusCode::OK, auth_cookies(jar, &res)).into_response(),
+		Ok(res) => (StatusCode::OK, auth_cookies(jar, &res, state.cookie_secure)).into_response(),
 		Err(e) => map_error(e),
 	}
 }
@@ -126,7 +127,7 @@ pub async fn login_handler(
 	)
 	.await
 	{
-		Ok(res) => (StatusCode::OK, auth_cookies(jar, &res)).into_response(),
+		Ok(res) => (StatusCode::OK, auth_cookies(jar, &res, state.cookie_secure)).into_response(),
 		Err(e) => map_error(e),
 	}
 }
@@ -152,7 +153,7 @@ pub async fn refresh_handler(
 	)
 	.await
 	{
-		Ok(res) => (StatusCode::OK, auth_cookies(jar, &res)).into_response(),
+		Ok(res) => (StatusCode::OK, auth_cookies(jar, &res, state.cookie_secure)).into_response(),
 		Err(e) => map_error(e),
 	}
 }

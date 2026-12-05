@@ -25,6 +25,9 @@ pub struct HttpServerState {
 	pub jwt_secret: JwtSecret,
 	/// CORS origins allowed to call the API, from `Config::allowed_origins`.
 	pub cors_origins: Arc<Vec<String>>,
+	/// Auth cookies get `Secure` when every allowed origin is https (setup.rs
+	/// computes it; behind a reverse proxy we can't see TLS from the request).
+	pub cookie_secure: bool,
 }
 
 /// Where the server binds.
