@@ -1,0 +1,91 @@
+use crate::{
+	Error, Result,
+	core::models::auth::{row_datetime, row_uuid},
+	newtype, safe_newtype,
+};
+use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
+
+/// Stored provider API key. Never logged, never returned by the API.
+safe_newtype! {
+	/// OpenRouter (or other provider) API key. Never logged or displayed.
+	ProviderApiKey
+}
+
+/// The providers a user has configured, as `"openrouter"`-style ids.
+pub type ConfiguredProviders = Vec<ConfiguredProvider>;
+
+/// A configured provider id as stored in the keys table.
+#[derive(Debug, Clone)]
+pub struct ConfiguredProvider(pub ProviderId);
+
+impl TryFrom<&rusqlite::Row<'_>> for ConfiguredProvider {
+	type Error = Error;
+
+	fn try_from(row: &rusqlite::Row<'_>) -> Result<Self> {
+		Ok(Self(ProviderId::try_new(&row.get::<_, String>(0)?)?))
+	}
+}
+
+/// Presence report returned by the API instead of the key itself.
+#[derive(Debug, Clone, Serialize)]
+pub struct ProviderKeyStatus {
+	pub provider: ProviderId,
+	pub set: bool,
+}
+
+/// One stored key row (internal; never serialized to the wire).
+pub struct ProviderKeyRecord {
+	pub user_id: uuid::Uuid,
+	pub provider: ProviderId,
+	pub api_key: ProviderApiKey,
+	pub updated_at: DateTime<Utc>,
+}
+
+impl TryFrom<&rusqlite::Row<'_>> for ProviderKeyRecord {
+	type Error = Error;
+
+	fn try_from(row: &rusqlite::Row<'_>) -> Result<Self> {
+		Ok(ProviderKeyRecord {
+			user_id: row_uuid(row, "user_id")?,
+			provider: ProviderId::try_new(&row.get::<_, String>("provider")?)?,
+			api_key: ProviderApiKey::new(row.get("api_key")?),
+			updated_at: row_datetime(row, "updated_at")?,
+		})
+	}
+}
+
+/// Normalised provider id (`"openrouter"`-style): trimmed, lowercased,
+/// non-empty. Construction is the validation.
+newtype!(
+	/// Normalized provider id, e.g. `"openrouter"`.
+	ProviderId(String),
+	derive(Eq, Serialize)
+);
+
+impl ProviderId {
+	pub fn try_new(s: &str) -> Result<Self> {
+		let id = s.trim().to_lowercase();
+		if id.is_empty() {
+			return Err(Error::Chat("provider id must not be empty".to_string()));
+		}
+		Ok(Self(id))
+	}
+}
+
+impl std::str::FromStr for ProviderId {
+	type Err = Error;
+
+	fn from_str(s: &str) -> Result<Self> {
+		Self::try_new(s)
+	}
+}
+
+impl<'de> Deserialize<'de> for ProviderId {
+	fn deserialize<D: serde::Deserializer<'de>>(
+		deserializer: D,
+	) -> std::result::Result<Self, D::Error> {
+		let s = String::deserialize(deserializer)?;
+		ProviderId::try_new(&s).map_err(serde::de::Error::custom)
+	}
+}

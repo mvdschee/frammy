@@ -60,6 +60,22 @@ pub enum Error {
 	#[error("jwt error: {0}")]
 	Jwt(#[from] jsonwebtoken::errors::Error),
 
+	/// Chat domain failure with a client-safe reason (invalid role pairing,
+	/// empty model/provider). Client: 4xx with the `Display` string.
+	#[error("chat error: {0}")]
+	Chat(String),
+
+	/// Requested resource does not exist or belongs to another user. Client:
+	/// generic 404 with the `Display` string.
+	#[error("not found: {0}")]
+	NotFound(String),
+
+	/// Model provider failure (client build, request build, transport). The
+	/// message names the provider; the upstream cause is traced, never shown.
+	/// Client: generic 502.
+	#[error("provider error: {0}")]
+	Provider(String),
+
 	/// Internal mutex poisoned after a panic elsewhere. Client: generic 500.
 	#[error("internal lock poisoned")]
 	LockPoisoned,

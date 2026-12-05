@@ -45,6 +45,11 @@ rusqlite = { version = "0.43.0", features = [
 ] }
 getrandom = { version = "0.4.3", features = ["sys_rng"] }
 
+# Stream combinators (providers/, SSE)
+futures-util = "0.3.34"
+# mpsc channel -> Stream wrapper (chat SSE bridge)
+tokio-stream = "0.1.19"
+
 # Others
 thiserror = "2.0.21"
 chrono = { version = "0.4.45", features = ["serde"] }

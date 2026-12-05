@@ -1,1 +1,153 @@
+use crate::core::models::providers::{ProviderApiKey, ProviderId};
+use crate::{Error, Result};
+use futures_util::stream::BoxStream;
+pub use openrouter::OpenRouterProvider;
+use serde_json::Value;
+use std::future::Future;
 
+// --- Registration ---
+//
+// One enum variant + one match arm per provider: adding a provider is a new
+// `Provider` impl and a variant here, no call-site changes.
+
+pub enum RegisteredProvider {
+	OpenRouter(OpenRouterProvider),
+}
+
+impl RegisteredProvider {
+	/// Builds the provider registered under `id`, using the user's stored key.
+	pub fn for_id(id: &ProviderId, api_key: &ProviderApiKey) -> Result<Self> {
+		match id.as_str() {
+			"openrouter" => Ok(Self::OpenRouter(OpenRouterProvider::new(api_key)?)),
+			other => Err(Error::NotFound(format!("unknown or unconfigured provider `{other}`"))),
+		}
+	}
+}
+
+pub mod openrouter;
+
+// --- Request/response types ---
+
+/// Who sent a [`ChatMessage`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChatRole {
+	System,
+	User,
+	Assistant,
+	/// Result of a tool call from the previous assistant turn.
+	Tool,
+}
+
+/// One message in the conversation, already flattened from storage.
+#[derive(Debug, Clone)]
+pub struct ChatMessage {
+	pub role: ChatRole,
+	/// Text content; empty string when the message is only tool calls.
+	pub content: String,
+	/// For `Tool` messages: the id of the tool call this answers.
+	pub tool_call_id: Option<String>,
+	/// For `Assistant` messages: the tool calls the model requested.
+	pub tool_calls: Vec<ToolCall>,
+}
+
+impl ChatMessage {
+	pub fn system(content: impl Into<String>) -> Self {
+		Self {
+			role: ChatRole::System,
+			content: content.into(),
+			tool_call_id: None,
+			tool_calls: Vec::new(),
+		}
+	}
+
+	pub fn user(content: impl Into<String>) -> Self {
+		Self {
+			role: ChatRole::User,
+			content: content.into(),
+			tool_call_id: None,
+			tool_calls: Vec::new(),
+		}
+	}
+}
+
+/// A tool the model may call. `parameters` is a JSON Schema object.
+#[derive(Debug, Clone)]
+pub struct ToolDef {
+	pub name: String,
+	pub description: String,
+	pub parameters: Value,
+}
+
+/// One tool call as requested by the model (or replayed from history).
+/// Arguments stay the raw JSON string the model produced.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct ToolCall {
+	pub id: String,
+	pub name: String,
+	pub arguments_json: String,
+}
+
+/// One `stream_chat` round: model, messages and the tools it may call.
+#[derive(Debug, Clone)]
+pub struct ChatRequest {
+	pub model: String,
+	pub messages: Vec<ChatMessage>,
+	pub tools: Vec<ToolDef>,
+}
+
+// --- Event stream ---
+
+/// Provider events, in order. `Delta`s come first, then exactly one terminal
+/// event (`Done` or `Error`). Terminal `Done` carries the assembled tool calls.
+#[derive(Debug, Clone)]
+pub enum ProviderEvent {
+	/// Text delta from the model.
+	Delta(String),
+	/// Thinking/reasoning delta from a reasoning model (e.g. Claude, GPT-5,
+	/// DeepSeek-R1). The chat UI can render it separately from `Delta`; the
+	/// tool loop ignores it. Not persisted in v1.
+	ReasoningDelta(String),
+	/// Tool-related delta, shape depends on the provider/source API. For chat
+	/// streams these are partial tool-call fragments; the assembled calls are
+	/// guaranteed in the terminal `Done`. The chat UI uses this to show
+	/// "calling <tool>…" while arguments still stream in; the tool loop itself
+	/// only consumes `Done`.
+	ToolDelta(Value),
+	/// Terminal: round finished; tool calls are empty for a plain reply.
+	Done {
+		tool_calls: Vec<ToolCall>,
+		finish_reason: Option<String>,
+	},
+	/// Terminal: transport or parsing failure.
+	Error(String),
+}
+
+pub type ProviderStream = BoxStream<'static, ProviderEvent>;
+
+// --- Trait ---
+
+pub trait Provider: Send + Sync {
+	/// Stable provider id, e.g. "openrouter" (stored per conversation).
+	fn id(&self) -> &'static str;
+
+	/// Stream one round of the conversation. Yields deltas, then one terminal
+	/// event. The caller owns tool execution and calls again with the results.
+	fn stream_chat(
+		&self,
+		request: ChatRequest,
+	) -> impl Future<Output = Result<ProviderStream>> + Send;
+}
+
+impl Provider for RegisteredProvider {
+	fn id(&self) -> &'static str {
+		match self {
+			Self::OpenRouter(p) => p.id(),
+		}
+	}
+
+	async fn stream_chat(&self, request: ChatRequest) -> Result<ProviderStream> {
+		match self {
+			Self::OpenRouter(p) => p.stream_chat(request).await,
+		}
+	}
+}

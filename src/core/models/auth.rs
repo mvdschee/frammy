@@ -233,13 +233,13 @@ pub struct RefreshTokenRecord {
 // Every cell goes through the domain type: Email/Name re-validate, Role parses
 // through FromStr, timestamps are RFC-3339 TEXT.
 
-fn row_datetime(row: &rusqlite::Row<'_>, col: &str) -> Result<DateTime<Utc>> {
+pub(crate) fn row_datetime(row: &rusqlite::Row<'_>, col: &str) -> Result<DateTime<Utc>> {
 	DateTime::parse_from_rfc3339(row.get::<_, String>(col)?.as_str())
 		.map(|dt| dt.with_timezone(&Utc))
 		.map_err(|e| Error::Database(format!("invalid timestamp in column `{col}`: {e}")))
 }
 
-fn row_uuid(row: &rusqlite::Row<'_>, col: &str) -> Result<Uuid> {
+pub(crate) fn row_uuid(row: &rusqlite::Row<'_>, col: &str) -> Result<Uuid> {
 	Uuid::parse_str(row.get::<_, String>(col)?.as_str())
 		.map_err(|e| Error::Database(format!("invalid uuid in column `{col}`: {e}")))
 }
