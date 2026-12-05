@@ -117,6 +117,7 @@ impl HandleServer {
 		let server_state = HttpServerState {
 			db: Arc::new(self.db),
 			cache: Arc::new(self.cache),
+			data_dir: Arc::new(self.config.data_dir.clone()),
 			jwt_secret: self.config.jwt_secret.clone(),
 			cors_origins: Arc::new(origins.clone()),
 			cookie_secure: all_https,

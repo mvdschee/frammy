@@ -40,3 +40,12 @@ pub const CONVERSATIONS_DELETE: &str = "DELETE FROM conversations WHERE id = ?1"
 pub const MESSAGES_INSERT: &str = "INSERT INTO messages (id, conversation_id, role, content, tool_call_id, tool_calls_json, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)";
 pub const MESSAGES_LIST_BY_CONVERSATION: &str = "SELECT id, conversation_id, role, content, tool_call_id, tool_calls_json, created_at FROM messages WHERE conversation_id = ?1 ORDER BY created_at, rowid";
 pub const MESSAGES_DELETE_BY_CONVERSATION: &str = "DELETE FROM messages WHERE conversation_id = ?1";
+
+// --- PROVIDER KEYS ---
+// The api_key column is never selected by an API path.
+pub const PROVIDER_KEYS_UPSERT: &str = "INSERT INTO provider_keys (user_id, provider, api_key, updated_at) VALUES (?1, ?2, ?3, ?4) ON CONFLICT (user_id, provider) DO UPDATE SET api_key = excluded.api_key, updated_at = excluded.updated_at";
+pub const PROVIDER_KEYS_FIND: &str = "SELECT user_id, provider, api_key, updated_at FROM provider_keys WHERE user_id = ?1 AND provider = ?2";
+pub const PROVIDER_KEYS_DELETE: &str =
+	"DELETE FROM provider_keys WHERE user_id = ?1 AND provider = ?2";
+pub const PROVIDER_KEYS_LIST_PROVIDERS: &str =
+	"SELECT provider FROM provider_keys WHERE user_id = ?1";

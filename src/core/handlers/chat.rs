@@ -1,0 +1,443 @@
+use crate::{
+	Error, Result,
+	core::{
+		handlers::{auth::rate_limit, chat_tools, filesystem, providers as provider_keys},
+		models::chat::{ChatRole, Conversation, ConversationId, Message},
+		models::config::DataDir,
+		models::filesystem::ConversationPath,
+		models::providers::ProviderId,
+	},
+	repository::{CacheRepository, Database, DbValue, schemas},
+	services::providers::{
+		self, ChatMessage, ChatRequest, Provider, ProviderEvent, ToolCall, ToolDef,
+	},
+};
+use chrono::Utc;
+use futures_util::StreamExt;
+use std::time::Duration;
+use tokio::sync::mpsc;
+use uuid::Uuid;
+
+const SEND_LIMIT: u32 = 20;
+const SEND_WINDOW: Duration = Duration::from_secs(60);
+
+/// Max tool-call rounds per user message, so a looping model cannot spin.
+const MAX_TOOL_ROUNDS: usize = 4;
+
+// --- Request payloads ---
+
+#[derive(Debug, Clone, serde::Deserialize)]
+pub struct CreateConversationPayload {
+	pub title: Option<String>,
+	pub provider: String,
+	pub model: String,
+}
+
+#[derive(Debug, Clone, serde::Deserialize)]
+pub struct UpdateConversationPayload {
+	pub title: Option<String>,
+	pub provider: Option<String>,
+	pub model: Option<String>,
+}
+
+#[derive(Debug, Clone, serde::Deserialize)]
+pub struct SendMessagePayload {
+	pub content: String,
+}
+
+// --- Conversation CRUD ---
+
+pub fn create_conversation(
+	db: &Database,
+	user_id: Uuid,
+	payload: CreateConversationPayload,
+) -> Result<Conversation> {
+	let conversation =
+		Conversation::try_new(user_id, payload.title, payload.provider, payload.model)?;
+
+	db.execute(
+		schemas::CONVERSATIONS_INSERT,
+		vec![
+			DbValue::Text(conversation.id.to_string()),
+			DbValue::Text(conversation.user_id.to_string()),
+			DbValue::Text(conversation.title.clone().unwrap_or_default()),
+			DbValue::Text(conversation.provider.clone()),
+			DbValue::Text(conversation.model.clone()),
+			DbValue::Text(conversation.created_at.to_rfc3339()),
+			DbValue::Text(conversation.updated_at.to_rfc3339()),
+		],
+	)?;
+	Ok(conversation)
+}
+
+pub fn list_conversations(db: &Database, user_id: Uuid) -> Result<Vec<Conversation>> {
+	db.get_records(schemas::CONVERSATIONS_LIST_BY_USER, vec![DbValue::Text(user_id.to_string())])
+}
+
+/// Loads a conversation with the ownership check: another user's conversation
+/// reads as not found (no existence leak).
+fn load_owned_conversation(
+	db: &Database,
+	user_id: Uuid,
+	conversation_id: ConversationId,
+) -> Result<Conversation> {
+	let conversation: Option<Conversation> = db.get_record(
+		schemas::CONVERSATIONS_FIND_BY_ID,
+		vec![DbValue::Text(conversation_id.to_string())],
+	)?;
+
+	match conversation {
+		Some(c) if c.user_id == user_id => Ok(c),
+		_ => Err(Error::NotFound("conversation not found".to_string())),
+	}
+}
+
+pub fn get_messages(
+	db: &Database,
+	user_id: Uuid,
+	conversation_id: ConversationId,
+) -> Result<Vec<Message>> {
+	load_owned_conversation(db, user_id, conversation_id)?;
+
+	db.get_records(
+		schemas::MESSAGES_LIST_BY_CONVERSATION,
+		vec![DbValue::Text(conversation_id.to_string())],
+	)
+}
+
+pub fn update_conversation(
+	db: &Database,
+	user_id: Uuid,
+	conversation_id: ConversationId,
+	payload: UpdateConversationPayload,
+) -> Result<Conversation> {
+	let mut conversation = load_owned_conversation(db, user_id, conversation_id)?;
+
+	if let Some(title) = payload.title {
+		conversation.title = if title.trim().is_empty() {
+			None
+		} else {
+			Some(title)
+		};
+	}
+	if let Some(provider) = payload.provider {
+		conversation.provider = provider;
+	}
+	if let Some(model) = payload.model {
+		conversation.model = model;
+	}
+	// re-run construction validation on the new combination
+	Conversation::try_new(
+		conversation.user_id,
+		conversation.title.clone(),
+		conversation.provider.clone(),
+		conversation.model.clone(),
+	)?;
+	conversation.updated_at = Utc::now();
+
+	db.execute(
+		schemas::CONVERSATIONS_UPDATE_SETTINGS,
+		vec![
+			DbValue::Text(conversation.id.to_string()),
+			DbValue::Text(conversation.title.clone().unwrap_or_default()),
+			DbValue::Text(conversation.provider.clone()),
+			DbValue::Text(conversation.model.clone()),
+			DbValue::Text(conversation.updated_at.to_rfc3339()),
+		],
+	)?;
+	Ok(conversation)
+}
+
+pub fn delete_conversation(
+	db: &Database,
+	user_id: Uuid,
+	conversation_id: ConversationId,
+) -> Result<()> {
+	load_owned_conversation(db, user_id, conversation_id)?;
+
+	db.execute(
+		schemas::MESSAGES_DELETE_BY_CONVERSATION,
+		vec![DbValue::Text(conversation_id.to_string())],
+	)?;
+	db.execute(schemas::CONVERSATIONS_DELETE, vec![DbValue::Text(conversation_id.to_string())])?;
+	Ok(())
+}
+
+// --- Message storage helpers ---
+
+fn insert_message(db: &Database, message: &Message) -> Result<()> {
+	db.execute(
+		schemas::MESSAGES_INSERT,
+		vec![
+			DbValue::Text(message.id.to_string()),
+			DbValue::Text(message.conversation_id.to_string()),
+			DbValue::Text(message.role.as_str().to_string()),
+			DbValue::Text(message.content.clone()),
+			DbValue::Text(message.tool_call_id.clone().unwrap_or_default()),
+			DbValue::Text(message.tool_calls_json.clone().unwrap_or_default()),
+			DbValue::Text(message.created_at.to_rfc3339()),
+		],
+	)?;
+	db.execute(
+		schemas::CONVERSATIONS_TOUCH,
+		vec![
+			DbValue::Text(message.conversation_id.to_string()),
+			DbValue::Text(Utc::now().to_rfc3339()),
+		],
+	)?;
+	Ok(())
+}
+
+/// Storage row → provider-facing message. Tool calls stay the raw JSON string
+/// the model produced.
+pub fn to_chat_message(m: &Message) -> Result<ChatMessage> {
+	let tool_calls = match &m.tool_calls_json {
+		None => Vec::new(),
+		Some(json) => serde_json::from_str::<Vec<ToolCall>>(json).map_err(|e| {
+			Error::Database(format!("corrupt tool_calls_json in message {}: {e}", m.id))
+		})?,
+	};
+
+	Ok(ChatMessage {
+		role: match m.role {
+			ChatRole::System => providers::ChatRole::System,
+			ChatRole::User => providers::ChatRole::User,
+			ChatRole::Assistant => providers::ChatRole::Assistant,
+			ChatRole::Tool => providers::ChatRole::Tool,
+		},
+		content: m.content.clone(),
+		tool_call_id: m.tool_call_id.clone(),
+		tool_calls,
+	})
+}
+
+// --- Message send + tool-call loop ---
+
+/// Sends a user message and returns the reply stream.
+///
+/// The stream emits, in order: deltas (possibly across several rounds),
+/// tool-call activity, and exactly one terminal `Done`/`Error`. Persistence
+/// happens inside the stream: the user message is stored before streaming
+/// starts, the assistant reply and each tool result as the loop completes
+/// them, so history survives disconnects up to the last completed round.
+pub async fn send_message(
+	db: std::sync::Arc<Database>,
+	cache: std::sync::Arc<CacheRepository>,
+	data_dir: DataDir,
+	user_id: Uuid,
+	conversation_id: ConversationId,
+	payload: SendMessagePayload,
+) -> Result<providers::ProviderStream> {
+	rate_limit(&cache, &format!("chat-send:{user_id}"), SEND_LIMIT, SEND_WINDOW)?;
+
+	if payload.content.trim().is_empty() {
+		return Err(Error::Chat("message must not be empty".to_string()));
+	}
+
+	let conversation = load_owned_conversation(&db, user_id, conversation_id)?;
+	let api_key =
+		provider_keys::load_key(&db, user_id, &ProviderId::try_new(&conversation.provider)?)?;
+	let provider = providers::RegisteredProvider::for_id(
+		&ProviderId::try_new(&conversation.provider)?,
+		&api_key,
+	)?;
+
+	// store the user message before anything streams
+	let user_message = Message::try_new_text(conversation.id, ChatRole::User, payload.content)?;
+	insert_message(&db, &user_message)?;
+
+	let history: Vec<Message> = db.get_records(
+		schemas::MESSAGES_LIST_BY_CONVERSATION,
+		vec![DbValue::Text(conversation.id.to_string())],
+	)?;
+	let mut messages: Vec<ChatMessage> =
+		history.iter().map(to_chat_message).collect::<Result<Vec<_>>>()?;
+
+	let (tx, rx) = mpsc::channel::<ProviderEvent>(32);
+
+	spawn_reply_loop(
+		db,
+		data_dir,
+		user_id,
+		conversation.id,
+		conversation.model.clone(),
+		provider,
+		messages,
+		tx,
+	);
+
+	Ok(Box::pin(tokio_stream::wrappers::ReceiverStream::new(rx)))
+}
+
+/// Runs the reply loop off the request stack: `send_message` returns the
+/// receiver as the SSE body immediately, while this task produces the events.
+///
+/// Bounded tool-call loop. Every tool is scoped to the conversation's
+/// workspace: `{data_dir}/{user}/workspaces/{conversation}/`.
+#[allow(clippy::too_many_arguments)]
+fn spawn_reply_loop(
+	db: std::sync::Arc<Database>,
+	data_dir: DataDir,
+	user_id: Uuid,
+	conversation_id: ConversationId,
+	model: String,
+	provider: providers::RegisteredProvider,
+	mut messages: Vec<ChatMessage>,
+	tx: mpsc::Sender<ProviderEvent>,
+) {
+	tokio::spawn(async move {
+		let workspace = match workspace_dir(&data_dir, user_id, conversation_id) {
+			Ok(w) => w,
+			Err(e) => {
+				tracing::error!("workspace path for conversation {conversation_id}: {e}");
+				let _ = tx
+					.send(ProviderEvent::Error("workspace could not be prepared".to_string()))
+					.await;
+				return;
+			},
+		};
+		if let Err(e) = ensure_workspace(&workspace) {
+			tracing::error!("workspace setup for conversation {conversation_id}: {e}");
+			let _ =
+				tx.send(ProviderEvent::Error("workspace could not be prepared".to_string())).await;
+			return;
+		}
+		let tools = chat_tools::registered_tools(&workspace);
+		let mut accumulated = String::new();
+
+		for round in 0..MAX_TOOL_ROUNDS {
+			let request = ChatRequest {
+				model: model.clone(),
+				messages: messages.clone(),
+				tools: tools.clone(),
+			};
+
+			let mut stream = match provider.stream_chat(request).await {
+				Ok(s) => s,
+				Err(e) => {
+					tracing::error!("provider stream start (conversation {conversation_id}): {e}");
+					let _ = tx
+						.send(ProviderEvent::Error("the model provider is unavailable".to_string()))
+						.await;
+					return;
+				},
+			};
+
+			let mut round_tool_calls: Vec<ToolCall> = Vec::new();
+			while let Some(event) = stream.next().await {
+				match event {
+					ProviderEvent::Delta(delta) => accumulated.push_str(&delta),
+					ProviderEvent::ToolDelta(value) => {
+						let _ = tx.send(ProviderEvent::ToolDelta(value)).await;
+					},
+					ProviderEvent::ReasoningDelta(text) => {
+						let _ = tx.send(ProviderEvent::ReasoningDelta(text)).await;
+					},
+					ProviderEvent::Done {
+						tool_calls,
+						..
+					} => round_tool_calls = tool_calls,
+					ProviderEvent::Error(message) => {
+						tracing::error!(
+							"provider stream error (conversation {conversation_id}): {message}"
+						);
+						persist_assistant_reply(&db, conversation_id, round, &accumulated, None);
+						let _ = tx.send(ProviderEvent::Error(message)).await;
+						return;
+					},
+				}
+			}
+
+			if round_tool_calls.is_empty() {
+				persist_assistant_reply(&db, conversation_id, round, &accumulated, None);
+				let _ = tx
+					.send(ProviderEvent::Done {
+						tool_calls: Vec::new(),
+						finish_reason: Some("stop".to_string()),
+					})
+					.await;
+				return;
+			}
+
+			// Assistant turn with tool calls must be persisted and replayed,
+			// then each result appended before the next round.
+			let calls_json =
+				serde_json::to_string(&round_tool_calls).unwrap_or_else(|_| "[]".to_string());
+			persist_assistant_reply(&db, conversation_id, round, &accumulated, Some(&calls_json));
+			messages.push(ChatMessage {
+				role: providers::ChatRole::Assistant,
+				content: std::mem::take(&mut accumulated),
+				tool_call_id: None,
+				tool_calls: round_tool_calls.clone(),
+			});
+
+			for call in &round_tool_calls {
+				let result = chat_tools::execute_tool(call, &workspace);
+				let content = match result {
+					Ok(output) => output,
+					Err(e) => {
+						// errors go back to the model, not to the client
+						format!("tool error: {e}")
+					},
+				};
+				tracing::debug!(
+					"tool {} on conversation {conversation_id}: {}",
+					call.name,
+					content
+				);
+				messages.push(ChatMessage {
+					role: providers::ChatRole::Tool,
+					content,
+					tool_call_id: Some(call.id.clone()),
+					tool_calls: Vec::new(),
+				});
+			}
+		}
+
+		tracing::warn!("tool loop hit {MAX_TOOL_ROUNDS} rounds (conversation {conversation_id})");
+		let _ = tx
+			.send(ProviderEvent::Error(
+				"the model kept requesting tools and the round limit was reached".to_string(),
+			))
+			.await;
+	});
+}
+
+/// Per-conversation tool workspace: `{data_dir}/{user}/workspaces/{conversation}`.
+/// Every tool is scoped to it.
+fn workspace_dir(
+	data_dir: &DataDir,
+	user_id: Uuid,
+	conversation_id: ConversationId,
+) -> Result<ConversationPath> {
+	filesystem::safe_path(data_dir.as_str(), &format!("{user_id}/workspaces/{conversation_id}"))
+		.map(ConversationPath::from)
+}
+
+fn ensure_workspace(path: &ConversationPath) -> Result<()> {
+	filesystem::create_dir(path.as_ref())
+}
+
+fn persist_assistant_reply(
+	db: &Database,
+	conversation_id: ConversationId,
+	round: usize,
+	accumulated: &str,
+	tool_calls_json: Option<&str>,
+) {
+	if accumulated.trim().is_empty() && tool_calls_json.is_none() {
+		return;
+	}
+	match Message::try_new_assistant_tool_calls(
+		conversation_id,
+		accumulated.to_string(),
+		tool_calls_json.unwrap_or("[]").to_string(),
+	) {
+		Ok(message) => {
+			if let Err(e) = insert_message(db, &message) {
+				tracing::error!("persist assistant reply (round {round}): {e}");
+			}
+		},
+		Err(e) => tracing::error!("build assistant reply (round {round}): {e}"),
+	}
+}

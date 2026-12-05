@@ -42,6 +42,9 @@ pub fn map_error(error: Error) -> Response {
 			(StatusCode::UNAUTHORIZED, "invalid or expired token")
 		},
 		Error::Auth(_) => (StatusCode::BAD_REQUEST, ""),
+		Error::Chat(_) => (StatusCode::BAD_REQUEST, ""),
+		Error::NotFound(_) => (StatusCode::NOT_FOUND, ""),
+		Error::Provider(_) => (StatusCode::BAD_GATEWAY, "the model provider is unavailable"),
 		Error::EmailExists => (StatusCode::CONFLICT, "email already exists"),
 		Error::RateLimited => (StatusCode::TOO_MANY_REQUESTS, "too many requests, try again later"),
 		other => return internal_error("unmapped error", other),

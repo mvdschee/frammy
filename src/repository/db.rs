@@ -16,6 +16,7 @@ use std::sync::Mutex;
 const MIGRATIONS: &[&str] = &[
 	include_str!("../../migrations/0001_create_auth.sql"),
 	include_str!("../../migrations/0002_create_chat.sql"),
+	include_str!("../../migrations/0003_create_provider_keys.sql"),
 ];
 
 pub enum DbValue {

@@ -53,11 +53,57 @@ impl AsRef<str> for LogLevel {
 	}
 }
 
-pub type DataDir = SafePath;
-/// the encrypted SQLite store file inside the data dir
-pub type StoreDbPath = SafePath;
-/// the keyfile that opens the store, inside the data dir
-pub type StoreKeyPath = SafePath;
+newtype!(
+	/// Root data directory (validated in `config.rs` via `safe_path`).
+	DataDir(SafePath)
+);
+
+newtype!(
+	/// The encrypted SQLite store file inside the data dir.
+	StoreDbPath(SafePath)
+);
+
+newtype!(
+	/// The keyfile that opens the store, inside the data dir.
+	StoreKeyPath(SafePath)
+);
+
+/// Unwraps back to the `SafePath` for filesystem handlers.
+impl AsRef<SafePath> for DataDir {
+	fn as_ref(&self) -> &SafePath {
+		&self.0
+	}
+}
+
+impl From<SafePath> for DataDir {
+	fn from(path: SafePath) -> Self {
+		DataDir(path)
+	}
+}
+
+impl AsRef<SafePath> for StoreDbPath {
+	fn as_ref(&self) -> &SafePath {
+		&self.0
+	}
+}
+
+impl From<SafePath> for StoreDbPath {
+	fn from(path: SafePath) -> Self {
+		StoreDbPath(path)
+	}
+}
+
+impl AsRef<SafePath> for StoreKeyPath {
+	fn as_ref(&self) -> &SafePath {
+		&self.0
+	}
+}
+
+impl From<SafePath> for StoreKeyPath {
+	fn from(path: SafePath) -> Self {
+		StoreKeyPath(path)
+	}
+}
 
 newtype!(
 	/// Bind address of the HTTP server, default `127.0.0.1`

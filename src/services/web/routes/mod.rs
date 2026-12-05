@@ -1,12 +1,31 @@
 use crate::services::web::{
 	HttpServerState,
-	handlers::{auth, system},
-	middleware::admin_only,
+	handlers::{auth, chat, providers, system},
+	middleware::{admin_only, protected},
 };
 use axum::{
 	Router,
-	routing::{delete, get, post},
+	routing::{delete, get, patch, post, put},
 };
+
+/// Protected provider routes: per-user API key management (presence only).
+pub fn provider_routes() -> Router<HttpServerState> {
+	Router::new()
+		.route("/providers/keys", get(providers::key_status_handler))
+		.route("/providers/{provider}/key", put(providers::set_key_handler))
+		.route("/providers/{provider}/key", delete(providers::delete_key_handler))
+}
+
+/// Protected chat routes: conversations and their streamed messages.
+pub fn chat_routes() -> Router<HttpServerState> {
+	Router::new()
+		.route("/conversations", post(chat::create_conversation_handler))
+		.route("/conversations", get(chat::list_conversations_handler))
+		.route("/conversations/{id}", patch(chat::update_conversation_handler))
+		.route("/conversations/{id}", delete(chat::delete_conversation_handler))
+		.route("/conversations/{id}/messages", get(chat::get_messages_handler))
+		.route("/conversations/{id}/messages", post(chat::send_message_handler))
+}
 
 /// Public auth routes: register is the only non-admin route that creates an
 /// account; rate limits live inside the core handlers.
@@ -33,5 +52,7 @@ pub fn router(state: &HttpServerState) -> Router<HttpServerState> {
 	Router::new()
 		.route("/healthcheck", get(system::healthcheck_handler))
 		.nest("/api/v1", auth_routes())
+		.nest("/api/v1", protected(provider_routes(), state))
+		.nest("/api/v1", protected(chat_routes(), state))
 		.nest("/api/v1", admin_only(admin_routes(), state))
 }

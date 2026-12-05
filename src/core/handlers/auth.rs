@@ -37,7 +37,12 @@ const REFRESH_WINDOW: Duration = Duration::from_secs(60);
 
 /// Fixed-window rate limit: increments the counter for `key` and errors out
 /// with [`Error::RateLimited`] once `limit` is exceeded within `window`.
-fn rate_limit(cache: &CacheRepository, key: &str, limit: u32, window: Duration) -> Result<()> {
+pub(crate) fn rate_limit(
+	cache: &CacheRepository,
+	key: &str,
+	limit: u32,
+	window: Duration,
+) -> Result<()> {
 	if cache.increment(key, window.as_secs())? > u64::from(limit) {
 		return Err(Error::RateLimited);
 	}

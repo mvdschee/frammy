@@ -14,3 +14,29 @@ impl From<String> for SafePath {
 		SafePath(s)
 	}
 }
+
+// --- CONVERSATION PATH ---
+newtype!(
+/// Absolute path of one conversation's tool workspace. Constructed through
+/// `safe_path` (validated), so it is safe to hand to tools without further
+/// checks.
+   ConversationPath(SafePath));
+
+impl From<SafePath> for ConversationPath {
+	fn from(path: SafePath) -> Self {
+		ConversationPath(path)
+	}
+}
+
+/// Unwraps back to the `SafePath` for filesystem handlers.
+impl AsRef<SafePath> for ConversationPath {
+	fn as_ref(&self) -> &SafePath {
+		&self.0
+	}
+}
+
+impl From<ConversationPath> for SafePath {
+	fn from(path: ConversationPath) -> Self {
+		path.0
+	}
+}

@@ -2,7 +2,7 @@ use crate::{
 	Result,
 	core::models::{
 		auth::JwtSecret,
-		config::{Host, Port},
+		config::{DataDir, Host, Port},
 	},
 	repository::{CacheRepository, Database},
 };
@@ -22,6 +22,8 @@ pub struct HttpServerState {
 	// state, the Arc lets the state itself be cloned per connection.
 	pub db: Arc<Database>,
 	pub cache: Arc<CacheRepository>,
+	/// Root data directory (config); per-user workspaces live under it.
+	pub data_dir: Arc<DataDir>,
 	pub jwt_secret: JwtSecret,
 	/// CORS origins allowed to call the API, from `Config::allowed_origins`.
 	pub cors_origins: Arc<Vec<String>>,

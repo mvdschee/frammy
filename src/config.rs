@@ -5,7 +5,9 @@ use crate::{
 		handlers::filesystem::safe_path,
 		models::{
 			auth::JwtSecret,
-			config::{AllowedOrigins, Config, DataDir, Host, LogLevel, Port},
+			config::{
+				AllowedOrigins, Config, DataDir, Host, LogLevel, Port, StoreDbPath, StoreKeyPath,
+			},
 		},
 	},
 };
@@ -50,9 +52,11 @@ impl Config {
 		let rust_log = load_env(RUST_LOG).unwrap_or_else(|_| RUST_LOG_DEFAULT.to_string());
 		let data_dir = load_env(DATA_DIR_ENV).unwrap_or_else(|_| DATA_DIR_DEFAULT.to_string());
 
-		let safe_data_dir = safe_path("./", data_dir.as_str())?;
-		let safe_db_path = safe_path(safe_data_dir.as_str(), STORE_DB_FILE)?;
-		let safe_keyfile_path = safe_path(safe_data_dir.as_str(), STORE_KEY_FILE)?;
+		let safe_data_dir = DataDir::from(safe_path("./", data_dir.as_str())?);
+		let safe_db_path =
+			StoreDbPath::from(safe_path(safe_data_dir.as_ref().as_str(), STORE_DB_FILE)?);
+		let safe_keyfile_path =
+			StoreKeyPath::from(safe_path(safe_data_dir.as_ref().as_str(), STORE_KEY_FILE)?);
 
 		let host = Host::try_new(
 			load_env(HOST_ENV).unwrap_or_else(|_| HOST_DEFAULT.to_string()).as_str(),
