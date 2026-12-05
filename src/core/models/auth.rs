@@ -13,7 +13,6 @@ use uuid::Uuid;
 
 pub type UserId = Uuid;
 pub type RefreshTokenId = Uuid;
-pub type PasswordResetTokenId = Uuid;
 
 // --- Secret types ---
 //
@@ -220,15 +219,6 @@ pub struct Claims {
 #[derive(Clone, Serialize, Deserialize)]
 pub struct RefreshTokenRecord {
 	pub id: RefreshTokenId,
-	pub user_id: UserId,
-	pub token_hash: TokenHash,
-	pub expires_at: DateTime<Utc>,
-	pub created_at: DateTime<Utc>,
-}
-
-#[derive(Clone, Serialize, Deserialize)]
-pub struct PasswordResetToken {
-	pub id: PasswordResetTokenId,
 	pub user_id: UserId,
 	pub token_hash: TokenHash,
 	pub expires_at: DateTime<Utc>,

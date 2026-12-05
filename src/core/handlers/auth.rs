@@ -1,28 +1,23 @@
 use crate::{
 	Error, Result,
 	core::models::auth::{
-		AccessToken, Claims, Email, JwtSecret, Name, Password, PasswordHash, PasswordResetToken,
-		RefreshToken, RefreshTokenRecord, ResetToken, Role, SuccessAuthResponse, TokenHash, User,
-		UserPayload, Whitelist,
+		AccessToken, Claims, Email, JwtSecret, Name, Password, PasswordHash, RefreshToken,
+		RefreshTokenRecord, ResetToken, Role, SuccessAuthResponse, TokenHash, User, UserPayload,
+		Whitelist,
 	},
-	repository::{Database, DbValue, schemas},
+	repository::{CacheRepository, Database, DbValue, schemas},
 };
 use argon2::{Argon2, PasswordHasher, PasswordVerifier};
 use chrono::{Duration as ChronoDuration, Utc};
 use jsonwebtoken::{Algorithm, DecodingKey, EncodingKey, Header, Validation, decode, encode};
-use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::{
-	collections::HashMap,
-	sync::{Mutex, OnceLock},
-	time::{Duration, Instant},
-};
+use std::{sync::OnceLock, time::Duration};
 use uuid::Uuid;
 
 // --- Constants ---
 const ACCESS_TOKEN_TTL_SECS: usize = 15 * 60;
 const REFRESH_TOKEN_TTL_DAYS: i64 = 7;
-const RESET_TOKEN_TTL_MINS: i64 = 60;
+const RESET_TOKEN_TTL_SECS: u64 = 60 * 60;
 
 const LOGIN_LIMIT: u32 = 5;
 const LOGIN_WINDOW: Duration = Duration::from_secs(60);
@@ -35,59 +30,44 @@ const REFRESH_WINDOW: Duration = Duration::from_secs(60);
 
 // --- In-memory state ---
 //
-// Single-binary deployment: rate limiting and short-lived reset tokens live in
-// process memory (no Redis).
+// Single-binary deployment: rate-limit counters and short-lived reset tokens
+// live in the CacheRepository (process memory, no Redis). See
+// repository/cache.rs: `increment` is the fixed-window limiter, `set`/`get` +
+// `delete` the one-time-use token store.
 
-/// Server-wide fixed-window rate limiter, keyed per endpoint.
-#[derive(Default)]
-pub struct RateLimiter {
-	buckets: Mutex<HashMap<String, (u32, Instant)>>,
-}
-
-impl RateLimiter {
-	/// Returns `false` when `limit` is exceeded within `window`.
-	pub fn check(&self, key: &str, limit: u32, window: Duration) -> Result<bool> {
-		let now = Instant::now();
-		let mut buckets = self.buckets.lock().map_err(|_| Error::LockPoisoned)?;
-		let entry = buckets.entry(key.to_string()).or_insert((0, now + window));
-
-		if now >= entry.1 {
-			*entry = (0, now + window);
-		}
-
-		entry.0 += 1;
-
-		Ok(entry.0 <= limit)
+/// Fixed-window rate limit: increments the counter for `key` and errors out
+/// with [`Error::RateLimited`] once `limit` is exceeded within `window`.
+fn rate_limit(cache: &CacheRepository, key: &str, limit: u32, window: Duration) -> Result<()> {
+	if cache.increment(key, window.as_secs())? > u64::from(limit) {
+		return Err(Error::RateLimited);
 	}
+	Ok(())
 }
 
-/// In-memory cache for password-reset tokens (1 hour, one-time-use).
-#[derive(Default)]
-pub struct AuthCache {
-	reset_tokens: Mutex<HashMap<String, PasswordResetToken>>,
+// --- Reset tokens in the cache ---
+//
+// Key: `reset:<sha256(token)>`, value: the user id, TTL = token lifetime.
+// The stored user id is the only field read downstream; the token itself is
+// never stored, only its hash.
+
+fn insert_reset_token(cache: &CacheRepository, user_id: Uuid) -> Result<String> {
+	let token = Uuid::new_v4().to_string();
+	cache.set(
+		&format!("reset:{}", token_hash(&token)),
+		&user_id.to_string(),
+		RESET_TOKEN_TTL_SECS,
+	)?;
+	Ok(token)
 }
 
-impl AuthCache {
-	fn insert_reset_token(&self, user_id: Uuid) -> Result<String> {
-		let token = Uuid::new_v4().to_string();
-		let reset = PasswordResetToken {
-			id: Uuid::new_v4(),
-			user_id,
-			token_hash: TokenHash::new(token_hash(&token)),
-			expires_at: Utc::now() + ChronoDuration::minutes(RESET_TOKEN_TTL_MINS),
-			created_at: Utc::now(),
-		};
-		self.reset_tokens
-			.lock()
-			.map_err(|_| Error::LockPoisoned)?
-			.insert(token_hash(&token), reset);
-		Ok(token)
-	}
-
-	/// One-time use: the token is consumed whether or not it is still valid.
-	fn take_reset_token(&self, token: &str) -> Result<Option<PasswordResetToken>> {
-		let mut tokens = self.reset_tokens.lock().map_err(|_| Error::LockPoisoned)?;
-		Ok(tokens.remove(&token_hash(token)).filter(|t| t.expires_at > Utc::now()))
+/// One-time use: the token is consumed whether or not it is still valid.
+fn take_reset_token(cache: &CacheRepository, token: &str) -> Result<Option<Uuid>> {
+	let key = format!("reset:{}", token_hash(token));
+	let user_id = cache.get(&key)?;
+	cache.delete(&key)?;
+	match user_id {
+		Some(id) => Ok(Uuid::parse_str(&id).ok()),
+		None => Ok(None),
 	}
 }
 
@@ -255,16 +235,18 @@ fn register_account(
 /// Audit-logged with the client IP.
 pub async fn login(
 	db: &Database,
-	limiter: &RateLimiter,
+	cache: &CacheRepository,
 	jwt_secret: &JwtSecret,
 	client_ip: &str,
 	email: &Email,
 	password: &Password,
 ) -> Result<SuccessAuthResponse> {
-	let key = format!("login:{client_ip}:{}", email_hash(email));
-	if !limiter.check(&key, LOGIN_LIMIT, LOGIN_WINDOW)? {
-		return Err(Error::RateLimited);
-	}
+	rate_limit(
+		cache,
+		&format!("login:{client_ip}:{}", email_hash(email)),
+		LOGIN_LIMIT,
+		LOGIN_WINDOW,
+	)?;
 
 	// Always run Argon2, also for unknown emails, to normalise response
 	// latency and prevent user enumeration.
@@ -297,15 +279,17 @@ pub async fn login(
 /// whitelist entry and log the user in.
 pub async fn register(
 	db: &Database,
-	limiter: &RateLimiter,
+	cache: &CacheRepository,
 	jwt_secret: &JwtSecret,
 	client_ip: &str,
 	payload: UserPayload,
 ) -> Result<SuccessAuthResponse> {
-	let key = format!("register:{client_ip}:{}", email_hash(&payload.email));
-	if !limiter.check(&key, REGISTER_LIMIT, REGISTER_WINDOW)? {
-		return Err(Error::RateLimited);
-	}
+	rate_limit(
+		cache,
+		&format!("register:{client_ip}:{}", email_hash(&payload.email)),
+		REGISTER_LIMIT,
+		REGISTER_WINDOW,
+	)?;
 
 	// Generic refusal for non-whitelisted emails.
 	if db.count(schemas::WHITELIST_CONTAINS, vec![email_param(&payload.email)])? == 0 {
@@ -332,14 +316,12 @@ pub async fn logout(db: &Database, refresh_token: &RefreshToken) -> Result<()> {
 /// is consumed on use, whether or not it is still valid.
 pub async fn refresh(
 	db: &Database,
-	limiter: &RateLimiter,
+	cache: &CacheRepository,
 	jwt_secret: &JwtSecret,
 	client_ip: &str,
 	refresh_token: &RefreshToken,
 ) -> Result<SuccessAuthResponse> {
-	if !limiter.check(&format!("refresh:{client_ip}"), REFRESH_LIMIT, REFRESH_WINDOW)? {
-		return Err(Error::RateLimited);
-	}
+	rate_limit(cache, &format!("refresh:{client_ip}"), REFRESH_LIMIT, REFRESH_WINDOW)?;
 
 	let old = db
 		.get_record::<RefreshTokenRecord>(
@@ -364,20 +346,21 @@ pub async fn refresh(
 /// in the in-memory cache only. TODO: send the token by email.
 pub async fn forgot_password(
 	db: &Database,
-	cache: &AuthCache,
-	limiter: &RateLimiter,
+	cache: &CacheRepository,
 	client_ip: &str,
 	email: &Email,
 ) -> Result<()> {
-	let key = format!("forgot:{client_ip}:{}", email_hash(email));
-	if !limiter.check(&key, FORGOT_LIMIT, FORGOT_WINDOW)? {
-		return Err(Error::RateLimited);
-	}
+	rate_limit(
+		cache,
+		&format!("forgot:{client_ip}:{}", email_hash(email)),
+		FORGOT_LIMIT,
+		FORGOT_WINDOW,
+	)?;
 
 	if let Some(user) =
 		db.get_record::<User>(schemas::USERS_FIND_BY_EMAIL, vec![email_param(email)])?
 	{
-		let token = cache.insert_reset_token(user.id)?;
+		let token = insert_reset_token(cache, user.id)?;
 		// No email delivery in v1 — logged locally so a self-hosted admin can
 		// hand the token to the user. Logs live on the host machine only.
 		tracing::info!(
@@ -392,18 +375,15 @@ pub async fn forgot_password(
 /// Reset password: validate token, apply mutation, revoke all sessions.
 pub async fn reset_password(
 	db: &Database,
-	cache: &AuthCache,
+	cache: &CacheRepository,
 	token: &ResetToken,
 	new_password: &Password,
 ) -> Result<()> {
 	// One-time use: consumed whether or not the reset succeeds.
-	let reset = cache.take_reset_token(token)?.ok_or(Error::InvalidToken)?;
+	let user_id = take_reset_token(cache, token)?.ok_or(Error::InvalidToken)?;
 
 	let user = db
-		.get_record::<User>(
-			schemas::USERS_FIND_BY_ID,
-			vec![DbValue::Text(reset.user_id.to_string())],
-		)?
+		.get_record::<User>(schemas::USERS_FIND_BY_ID, vec![DbValue::Text(user_id.to_string())])?
 		.ok_or(Error::InvalidToken)?;
 
 	db.execute(
