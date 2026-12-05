@@ -13,7 +13,10 @@ use rusqlite::{
 use std::sync::Mutex;
 
 /// applied in order; the index + 1 is stored in `PRAGMA user_version`
-const MIGRATIONS: &[&str] = &[include_str!("../../migrations/0001_create_auth.sql")];
+const MIGRATIONS: &[&str] = &[
+	include_str!("../../migrations/0001_create_auth.sql"),
+	include_str!("../../migrations/0002_create_chat.sql"),
+];
 
 pub enum DbValue {
 	Text(String),

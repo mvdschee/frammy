@@ -26,3 +26,17 @@ pub const REFRESH_TOKENS_FIND_BY_HASH: &str = "SELECT id, user_id, token_hash, e
 pub const REFRESH_TOKENS_TAKE_BY_HASH: &str = "DELETE FROM refresh_tokens WHERE token_hash = ?1 RETURNING id, user_id, token_hash, expires_at, created_at";
 pub const REFRESH_TOKENS_DELETE: &str = "DELETE FROM refresh_tokens WHERE token_hash = ?1";
 pub const REFRESH_TOKENS_DELETE_BY_USER: &str = "DELETE FROM refresh_tokens WHERE user_id = ?1";
+
+// --- CONVERSATIONS ---
+pub const CONVERSATIONS_INSERT: &str = "INSERT INTO conversations (id, user_id, title, provider, model, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)";
+pub const CONVERSATIONS_FIND_BY_ID: &str = "SELECT id, user_id, title, provider, model, created_at, updated_at FROM conversations WHERE id = ?1";
+pub const CONVERSATIONS_LIST_BY_USER: &str = "SELECT id, user_id, title, provider, model, created_at, updated_at FROM conversations WHERE user_id = ?1 ORDER BY updated_at DESC";
+pub const CONVERSATIONS_UPDATE_SETTINGS: &str =
+	"UPDATE conversations SET title = ?2, provider = ?3, model = ?4, updated_at = ?5 WHERE id = ?1";
+pub const CONVERSATIONS_TOUCH: &str = "UPDATE conversations SET updated_at = ?2 WHERE id = ?1";
+pub const CONVERSATIONS_DELETE: &str = "DELETE FROM conversations WHERE id = ?1";
+
+// --- MESSAGES ---
+pub const MESSAGES_INSERT: &str = "INSERT INTO messages (id, conversation_id, role, content, tool_call_id, tool_calls_json, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)";
+pub const MESSAGES_LIST_BY_CONVERSATION: &str = "SELECT id, conversation_id, role, content, tool_call_id, tool_calls_json, created_at FROM messages WHERE conversation_id = ?1 ORDER BY created_at, rowid";
+pub const MESSAGES_DELETE_BY_CONVERSATION: &str = "DELETE FROM messages WHERE conversation_id = ?1";
