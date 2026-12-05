@@ -7,6 +7,9 @@ use crate::{
 };
 use std::{env, fs};
 
+pub const JWT_SECRET_MIN_LEN: usize = 32;
+pub const PASSWORD_MIN_LEN: usize = 8;
+
 // FILESYSTEM
 pub const FILE_PERMISSION: u32 = 0o600;
 pub const DIR_PERMISSION: u32 = 0o700;

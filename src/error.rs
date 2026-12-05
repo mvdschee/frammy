@@ -2,6 +2,9 @@ use thiserror::Error as DisplayError;
 
 pub type Result<T> = core::result::Result<T, Error>;
 
+/// Domain errors. The `Display` string of every variant is safe to show to a
+/// client; the underlying cause (if any) is only for tracing at the API layer.
+/// The API layer maps these to generic responses and logs the full error.
 #[derive(DisplayError, Debug)]
 pub enum Error {
 	#[error("environment: `{0}` is not set")]
@@ -21,4 +24,37 @@ pub enum Error {
 
 	#[error("unknown error")]
 	Unknown,
+
+	/// Wrong email/password combination. Also returned for malformed login
+	/// input on purpose (no user enumeration). Client: generic 401.
+	#[error("invalid credentials")]
+	InvalidCredentials,
+
+	/// Access/refresh/reset token invalid, expired or consumed. The JWT crate
+	/// cause is preserved in [`Error::Jwt`] and traced, never shown.
+	/// Client: generic 401.
+	#[error("invalid or expired token")]
+	InvalidToken,
+
+	#[error("email already exists")]
+	EmailExists,
+
+	#[error("too many requests, try again later")]
+	RateLimited,
+
+	/// Domain-level auth failure with a human-readable, client-safe reason
+	/// (e.g. password too short, email malformed). Client: 4xx with the
+	/// `Display` string.
+	#[error("auth error: {0}")]
+	Auth(String),
+
+	/// Low-level JWT failure (encoding/decoding keys, malformed token,
+	/// signature, expiry). Cause preserved for tracing; the API layer maps it
+	/// to the same generic 401 as [`Error::InvalidToken`].
+	#[error("jwt error: {0}")]
+	Jwt(#[from] jsonwebtoken::errors::Error),
+
+	/// Internal mutex poisoned after a panic elsewhere. Client: generic 500.
+	#[error("internal lock poisoned")]
+	LockPoisoned,
 }

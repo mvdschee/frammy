@@ -1,3 +1,8 @@
+use crate::{
+	Error, Result,
+	config::{JWT_SECRET_MIN_LEN, PASSWORD_MIN_LEN},
+	newtype, safe_newtype,
+};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -10,43 +15,157 @@ pub type UserId = Uuid;
 pub type RefreshTokenId = Uuid;
 pub type PasswordResetTokenId = Uuid;
 
-// --- Secret types (hand-written, no Debug/Display) ---
+// --- Secret types ---
+//
+// Newtypes over opaque strings via [`safe_newtype`]: no Debug/Display, so
+// secrets can never leak through formatting.
 
-/// Argon2 password hash. Never logged or displayed.
+safe_newtype! {
+	/// Argon2 password hash. Never logged or displayed.
+	PasswordHash
+}
+
+safe_newtype! {
+	/// SHA-256 hash of a refresh token or password reset token. Never logged or displayed.
+	TokenHash
+}
+
+safe_newtype! {
+	/// Opaque access token (a JWT). Never logged or displayed.
+	AccessToken
+}
+
+safe_newtype! {
+	/// Opaque refresh token issued to the client. Never logged or displayed.
+	RefreshToken
+}
+
+safe_newtype! {
+	/// Opaque password reset token as presented by the client. Never logged
+	/// or displayed.
+	ResetToken
+}
+
+/// HS256 signing secret for JWTs. Construction enforces the 32-byte minimum,
+/// so a value of this type always satisfies the length rule.
 #[derive(Clone)]
-pub struct PasswordHash(String);
+pub struct JwtSecret(String);
 
-impl PasswordHash {
-	pub fn new(hash: String) -> Self {
-		Self(hash)
+impl JwtSecret {
+	pub fn try_new(secret: String) -> Result<Self> {
+		if secret.len() < JWT_SECRET_MIN_LEN {
+			return Err(Error::Config(format!(
+				"jwt secret must be at least {JWT_SECRET_MIN_LEN} bytes"
+			)));
+		}
+		Ok(Self(secret))
+	}
+
+	pub fn as_bytes(&self) -> &[u8] {
+		self.0.as_bytes()
 	}
 }
 
-impl std::ops::Deref for PasswordHash {
+/// Validated plaintext password. Construction is the validation: `try_new`
+/// enforces the length rule, and the custom Deserialize below runs that
+/// check, so a `Password` in memory always satisfies it. Like [`JwtSecret`],
+/// deliberately without Debug/Display/Serialize — the plaintext can never
+/// leak through formatting or serialization.
+#[derive(Clone)]
+pub struct Password(String);
+
+impl Password {
+	pub fn try_new(s: &str) -> Result<Self> {
+		if s.len() < PASSWORD_MIN_LEN {
+			return Err(Error::Auth(format!(
+				"password must be at least {PASSWORD_MIN_LEN} characters"
+			)));
+		}
+		Ok(Self(s.to_string()))
+	}
+}
+
+impl std::ops::Deref for Password {
 	type Target = str;
 	fn deref(&self) -> &str {
 		&self.0
 	}
 }
 
-/// SHA-256 hash of a refresh token or password reset token. Never logged or displayed.
-#[derive(Clone)]
-pub struct TokenHash(String);
-
-impl TokenHash {
-	pub fn new(hash: String) -> Self {
-		Self(hash)
+impl<'de> Deserialize<'de> for Password {
+	fn deserialize<D: serde::Deserializer<'de>>(
+		deserializer: D,
+	) -> std::result::Result<Self, D::Error> {
+		let s = String::deserialize(deserializer)?;
+		Password::try_new(&s).map_err(serde::de::Error::custom)
 	}
 }
 
-impl std::ops::Deref for TokenHash {
-	type Target = str;
-	fn deref(&self) -> &str {
-		&self.0
+newtype!(
+	/// Human display name. Construction is the validation: `try_new` rejects
+	/// empty or whitespace-only names, and the custom Deserialize below runs
+	/// that check, so a `Name` in memory is always non-empty.
+	Name(String),
+	derive(Eq, Serialize)
+);
+
+impl Name {
+	pub fn try_new(name: &str) -> Result<Self> {
+		if name.trim().is_empty() {
+			return Err(Error::Auth("name must not be empty".to_string()));
+		}
+		Ok(Self(name.to_string()))
+	}
+}
+
+impl<'de> Deserialize<'de> for Name {
+	fn deserialize<D: serde::Deserializer<'de>>(
+		deserializer: D,
+	) -> std::result::Result<Self, D::Error> {
+		let s = String::deserialize(deserializer)?;
+		Name::try_new(&s).map_err(serde::de::Error::custom)
 	}
 }
 
 // --- Domain structs ---
+
+newtype!(
+	/// Validated email address. Construction is the validation: `FromStr`
+	/// rejects malformed addresses, and the custom Deserialize below runs that
+	/// check, so an `Email` in memory is always well-formed.
+	Email(String),
+	derive(Eq, Serialize)
+);
+
+impl Email {
+	/// Case-insensitive comparison with another email.
+	pub fn eq_ignore_ascii_case(&self, other: &Email) -> bool {
+		self.0.eq_ignore_ascii_case(&other.0)
+	}
+}
+
+impl std::str::FromStr for Email {
+	type Err = Error;
+
+	fn from_str(s: &str) -> Result<Self> {
+		let Some((local, domain)) = s.split_once('@') else {
+			return Err(Error::Auth("invalid email".to_string()));
+		};
+		if local.is_empty() || !domain.contains('.') || s.contains(' ') {
+			return Err(Error::Auth("invalid email".to_string()));
+		}
+		Ok(Self(s.to_string()))
+	}
+}
+
+impl<'de> Deserialize<'de> for Email {
+	fn deserialize<D: serde::Deserializer<'de>>(
+		deserializer: D,
+	) -> std::result::Result<Self, D::Error> {
+		let s = String::deserialize(deserializer)?;
+		s.parse().map_err(serde::de::Error::custom)
+	}
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Role {
@@ -66,7 +185,7 @@ impl std::fmt::Display for Role {
 impl std::str::FromStr for Role {
 	type Err = String;
 
-	fn from_str(s: &str) -> Result<Self, Self::Err> {
+	fn from_str(s: &str) -> std::result::Result<Self, Self::Err> {
 		match s {
 			"admin" => Ok(Self::Admin),
 			"user" => Ok(Self::User),
@@ -75,18 +194,27 @@ impl std::str::FromStr for Role {
 	}
 }
 
-#[derive(Clone)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct User {
 	pub id: UserId,
-	pub email: String,
-	pub name: Option<String>,
+	pub email: Email,
+	pub name: Option<Name>,
 	pub password_hash: PasswordHash,
 	pub role: Role,
 	pub created_at: DateTime<Utc>,
 }
 
-#[derive(Clone)]
-pub struct RefreshToken {
+#[derive(Serialize, Deserialize)]
+pub struct Claims {
+	pub sub: Uuid,
+	pub email: Email,
+	pub name: Option<Name>,
+	pub exp: usize,
+	pub iat: usize,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub struct RefreshTokenRecord {
 	pub id: RefreshTokenId,
 	pub user_id: UserId,
 	pub token_hash: TokenHash,
@@ -94,11 +222,29 @@ pub struct RefreshToken {
 	pub created_at: DateTime<Utc>,
 }
 
-#[derive(Clone)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct PasswordResetToken {
 	pub id: PasswordResetTokenId,
 	pub user_id: UserId,
 	pub token_hash: TokenHash,
 	pub expires_at: DateTime<Utc>,
 	pub created_at: DateTime<Utc>,
+}
+
+// --- Request/response shapes ---
+
+/// Raw request shape for register. No Debug: the payload contains the
+/// plaintext password.
+#[derive(Clone, Deserialize)]
+pub struct UserPayload {
+	pub email: Email,
+	pub password: Password,
+	pub name: Option<Name>,
+}
+
+/// What login/register/refresh return: the tokens to set as cookies.
+#[derive(Clone)]
+pub struct SuccessAuthResponse {
+	pub access_token: AccessToken,
+	pub refresh_token: RefreshToken,
 }
