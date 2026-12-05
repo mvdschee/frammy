@@ -60,6 +60,17 @@ pub fn check_path_exists(path: &SafePath) -> bool {
 	Path::new(path.as_str()).exists()
 }
 
+/// The parent directory of `path`, exactly one level up. `None` for a root
+/// path. The caller is responsible for the result still being confined to
+/// its base directory (inputs normally come from `safe_path`).
+pub fn parent_dir(path: &SafePath) -> Option<SafePath> {
+	// foxguard: ignore[rs/no-path-traversal]
+	// validated with SafePath; takes one component off, never traverses
+	std::path::Path::new(path.as_str())
+		.parent()
+		.map(|p| SafePath::from(p.to_string_lossy().to_string()))
+}
+
 /// Constructs a safe path by joining `base` and `file_path` and normalizing it.
 /// It prevents directory traversal attacks by ensuring `file_path` does not escape `base` logically.
 /// Does not require the file to exist.
