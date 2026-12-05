@@ -1,12 +1,13 @@
 use crate::core::{
 	models::config::Config,
-	setup::{HandleFileSystem, HandleLogging},
+	setup::{HandleCache, HandleFileSystem, HandleLogging, HandleStore},
 };
 pub use error::{Error, Result};
 
 mod config;
 mod core;
 pub mod error;
+mod repository;
 mod services;
 mod utils;
 
@@ -20,8 +21,14 @@ async fn main() -> Result<()> {
 
 	tracing::info!("MAIN: System Initializing...");
 
-	let fs_handler = HandleFileSystem::new(config.data_dir.clone(), config.store_path.clone());
+	let fs_handler = HandleFileSystem::new(config.data_dir.clone());
 	fs_handler.run()?;
+
+	let store_handler = HandleStore::new(config.db_path.clone(), config.keyfile_path.clone());
+	let store = store_handler.run()?;
+
+	let cache_handler = HandleCache::new();
+	let cache = cache_handler.run()?;
 
 	Err(Error::MainLoopClosed)
 }

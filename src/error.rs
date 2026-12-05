@@ -22,6 +22,12 @@ pub enum Error {
 	#[error("config error: {0}")]
 	Config(String),
 
+	#[error("database error: {0}")]
+	Database(String),
+
+	#[error("cache error: {0}")]
+	Cache(String),
+
 	#[error("unknown error")]
 	Unknown,
 
@@ -57,4 +63,12 @@ pub enum Error {
 	/// Internal mutex poisoned after a panic elsewhere. Client: generic 500.
 	#[error("internal lock poisoned")]
 	LockPoisoned,
+}
+
+// rusqlite errors map onto Database with `?`; call sites with context use
+// Database(format!(...)) directly instead
+impl From<rusqlite::Error> for Error {
+	fn from(e: rusqlite::Error) -> Self {
+		Error::Database(e.to_string())
+	}
 }

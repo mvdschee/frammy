@@ -1,12 +1,13 @@
 use crate::{
-	Error, Result,
+	Result,
 	config::DIR_PERMISSION,
 	core::{
-		handlers::filesystem::{check_path_exists, create_dir, write_file},
-		models::config::{Config, DataDir, LogLevel, StorePath},
+		handlers::filesystem::{check_path_exists, create_dir},
+		models::config::{Config, DataDir, LogLevel, StoreDbPath, StoreKeyPath},
 	},
+	repository::{CacheRepository, Database},
 };
-use std::{fs::DirBuilder, os::unix::fs::DirBuilderExt, path::Path};
+use std::{fs::DirBuilder, os::unix::fs::DirBuilderExt};
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
 
 pub struct HandleLogging {
@@ -30,14 +31,12 @@ impl HandleLogging {
 
 pub struct HandleFileSystem {
 	data_dir: DataDir,
-	store_path: StorePath,
 }
 
 impl HandleFileSystem {
-	pub fn new(data_dir: DataDir, store_path: StorePath) -> Self {
+	pub fn new(data_dir: DataDir) -> Self {
 		Self {
 			data_dir,
-			store_path,
 		}
 	}
 
@@ -51,13 +50,40 @@ impl HandleFileSystem {
 			tracing::info!("data directory already exists at {}", &self.data_dir);
 		}
 
-		if !check_path_exists(&self.store_path) {
-			tracing::info!("creating store at {}", &self.store_path);
-			write_file(&self.store_path, "{}".as_bytes())?;
-		} else {
-			tracing::info!("store already exists at {}", &self.store_path);
-		}
-
 		Ok(())
+	}
+}
+
+pub struct HandleStore {
+	db_path: StoreDbPath,
+	keyfile_path: StoreKeyPath,
+}
+
+impl HandleStore {
+	pub fn new(db_path: StoreDbPath, keyfile_path: StoreKeyPath) -> Self {
+		Self {
+			db_path,
+			keyfile_path,
+		}
+	}
+
+	/// Opens the encrypted store: keyfile is created on first run, migrations
+	/// run, and the handle is returned for the rest of the program.
+	pub fn run(&self) -> Result<Database> {
+		tracing::info!("opening store at {}", &self.db_path);
+		Database::open(&self.db_path, &self.keyfile_path)
+	}
+}
+
+pub struct HandleCache;
+
+impl HandleCache {
+	pub fn new() -> Self {
+		Self
+	}
+
+	pub fn run(&self) -> Result<CacheRepository> {
+		tracing::info!("starting cache...");
+		Ok(CacheRepository::new())
 	}
 }

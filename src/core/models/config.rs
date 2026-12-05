@@ -5,7 +5,8 @@ use std::convert::AsRef;
 pub struct Config {
 	pub log_level: LogLevel,
 	pub data_dir: DataDir,
-	pub store_path: StorePath,
+	pub db_path: StoreDbPath,
+	pub keyfile_path: StoreKeyPath,
 }
 
 newtype!(
@@ -33,4 +34,7 @@ impl AsRef<str> for LogLevel {
 }
 
 pub type DataDir = SafePath;
-pub type StorePath = SafePath;
+/// the encrypted SQLite store file inside the data dir
+pub type StoreDbPath = SafePath;
+/// the keyfile that opens the store, inside the data dir
+pub type StoreKeyPath = SafePath;
