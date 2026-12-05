@@ -1,13 +1,11 @@
 use crate::{
 	Error, Result,
-	core::models::{
-		auth::{
-			AccessToken, Claims, Email, JwtSecret, Name, Password, PasswordHash,
-			PasswordResetToken, RefreshToken, RefreshTokenRecord, ResetToken, Role,
-			SuccessAuthResponse, TokenHash, User, UserPayload,
-		},
-		store::{Store, Whitelist},
+	core::models::auth::{
+		AccessToken, Claims, Email, JwtSecret, Name, Password, PasswordHash, PasswordResetToken,
+		RefreshToken, RefreshTokenRecord, ResetToken, Role, SuccessAuthResponse, TokenHash, User,
+		UserPayload, Whitelist,
 	},
+	repository::{Database, DbValue, schemas},
 };
 use argon2::{Argon2, PasswordHasher, PasswordVerifier};
 use chrono::{Duration as ChronoDuration, Utc};
@@ -133,6 +131,21 @@ fn email_hash(email: &Email) -> String {
 	token_hash(email.as_str())[..16].to_string()
 }
 
+// --- Store parameters ---
+//
+// Email/Name wrap validated values; their Display strings are the stored TEXT.
+
+fn name_param(name: Option<&Name>) -> DbValue {
+	match name {
+		Some(n) => DbValue::Text(n.to_string()),
+		None => DbValue::Null,
+	}
+}
+
+fn email_param(email: &Email) -> DbValue {
+	DbValue::Text(email.to_string())
+}
+
 // --- Access tokens (JWT, HS256, 15 min) ---
 fn create_access_token(user: &User, jwt_secret: &JwtSecret) -> Result<AccessToken> {
 	let now = Utc::now().timestamp() as usize;
@@ -162,33 +175,38 @@ pub fn verify_access_token(token: &AccessToken, jwt_secret: &JwtSecret) -> Resul
 
 // --- Refresh tokens (opaque UUID, SHA-256 hashed in the store, one-time-use) ---
 
-fn create_refresh_token(store: &mut Store, user_id: Uuid) -> Result<RefreshToken> {
+fn create_refresh_token(db: &Database, user_id: Uuid) -> Result<RefreshToken> {
 	let token = Uuid::new_v4().to_string();
-
-	store.refresh_tokens.push(RefreshTokenRecord {
+	let record = RefreshTokenRecord {
 		id: Uuid::new_v4(),
 		user_id,
 		token_hash: TokenHash::new(token_hash(&token)),
 		expires_at: Utc::now() + ChronoDuration::days(REFRESH_TOKEN_TTL_DAYS),
 		created_at: Utc::now(),
-	});
+	};
+
+	db.execute(
+		schemas::REFRESH_TOKENS_INSERT,
+		vec![
+			DbValue::Text(record.id.to_string()),
+			DbValue::Text(record.user_id.to_string()),
+			DbValue::Text(record.token_hash.to_string()),
+			DbValue::Text(record.expires_at.to_rfc3339()),
+			DbValue::Text(record.created_at.to_rfc3339()),
+		],
+	)?;
 
 	Ok(RefreshToken::new(token))
 }
 
-fn revoke_user_sessions(store: &mut Store, user_id: Uuid) {
-	store.refresh_tokens.retain(|t| t.user_id != user_id);
+fn revoke_user_sessions(db: &Database, user_id: Uuid) -> Result<()> {
+	db.execute(schemas::REFRESH_TOKENS_DELETE_BY_USER, vec![DbValue::Text(user_id.to_string())])?;
+	Ok(())
 }
 
-fn issue_tokens(
-	store: &mut Store,
-	user: &User,
-	jwt_secret: &JwtSecret,
-) -> Result<SuccessAuthResponse> {
+fn issue_tokens(db: &Database, user: &User, jwt_secret: &JwtSecret) -> Result<SuccessAuthResponse> {
 	let access_token = create_access_token(user, jwt_secret)?;
-	let refresh_token = create_refresh_token(store, user.id)?;
-
-	store.save()?;
+	let refresh_token = create_refresh_token(db, user.id)?;
 
 	Ok(SuccessAuthResponse {
 		access_token,
@@ -197,13 +215,13 @@ fn issue_tokens(
 }
 
 fn register_account(
-	store: &mut Store,
+	db: &Database,
 	email: &Email,
 	password: &Password,
 	name: Option<Name>,
 	role: Role,
 ) -> Result<User> {
-	if store.users.iter().any(|u| u.email.eq_ignore_ascii_case(email)) {
+	if db.get_record::<User>(schemas::USERS_FIND_BY_EMAIL, vec![email_param(email)])?.is_some() {
 		return Err(Error::EmailExists);
 	}
 
@@ -216,7 +234,17 @@ fn register_account(
 		created_at: Utc::now(),
 	};
 
-	store.users.push(user.clone());
+	db.execute(
+		schemas::USERS_INSERT,
+		vec![
+			DbValue::Text(user.id.to_string()),
+			email_param(&user.email),
+			name_param(user.name.as_ref()),
+			DbValue::Text(user.password_hash.to_string()),
+			DbValue::Text(user.role.to_string()),
+			DbValue::Text(user.created_at.to_rfc3339()),
+		],
+	)?;
 
 	Ok(user)
 }
@@ -226,7 +254,7 @@ fn register_account(
 /// Login: verify credentials, create a session, return the user + tokens.
 /// Audit-logged with the client IP.
 pub async fn login(
-	store: &mut Store,
+	db: &Database,
 	limiter: &RateLimiter,
 	jwt_secret: &JwtSecret,
 	client_ip: &str,
@@ -240,38 +268,35 @@ pub async fn login(
 
 	// Always run Argon2, also for unknown emails, to normalise response
 	// latency and prevent user enumeration.
-	let stored_hash = store
-		.users
-		.iter()
-		.find(|u| u.email.eq_ignore_ascii_case(email))
-		.map(|u| u.password_hash.to_string());
-	let password_matches =
-		verify_password(password, stored_hash.as_deref().unwrap_or(&get_dummy_hash()?));
+	let stored_user =
+		db.get_record::<User>(schemas::USERS_FIND_BY_EMAIL, vec![email_param(email)])?;
+	let password_matches = verify_password(
+		password,
+		stored_user
+			.as_ref()
+			.map(|u| u.password_hash.to_string())
+			.as_deref()
+			.unwrap_or(&get_dummy_hash()?),
+	);
 
 	// First run: no account exists — the first login creates the admin
 	// account.
-	if store.users.is_empty() {
+	if db.count(schemas::USERS_COUNT, vec![])? == 0 {
 		tracing::info!(client_ip = client_ip, "first login: creating admin account");
-		let user = register_account(store, email, password, None, Role::Admin)?;
-		return issue_tokens(store, &user, jwt_secret);
+		let user = register_account(db, email, password, None, Role::Admin)?;
+		return issue_tokens(db, &user, jwt_secret);
 	}
 
-	let user = store
-		.users
-		.iter()
-		.find(|u| u.email.eq_ignore_ascii_case(email))
-		.filter(|_| password_matches)
-		.cloned()
-		.ok_or(Error::InvalidCredentials)?;
+	let user = stored_user.filter(|_| password_matches).ok_or(Error::InvalidCredentials)?;
 
 	tracing::info!(user_id = %user.id, client_ip = client_ip, "login");
-	issue_tokens(store, &user, jwt_secret)
+	issue_tokens(db, &user, jwt_secret)
 }
 
 /// Register: create an account for a whitelisted email, consume the
 /// whitelist entry and log the user in.
 pub async fn register(
-	store: &mut Store,
+	db: &Database,
 	limiter: &RateLimiter,
 	jwt_secret: &JwtSecret,
 	client_ip: &str,
@@ -283,35 +308,30 @@ pub async fn register(
 	}
 
 	// Generic refusal for non-whitelisted emails.
-	if !store.whitelist.iter().any(|e| e.eq_ignore_ascii_case(&payload.email)) {
+	if db.count(schemas::WHITELIST_CONTAINS, vec![email_param(&payload.email)])? == 0 {
 		return Err(Error::InvalidCredentials);
 	}
 
-	let user =
-		register_account(store, &payload.email, &payload.password, payload.name, Role::User)?;
+	let user = register_account(db, &payload.email, &payload.password, payload.name, Role::User)?;
 
 	// Consume the whitelist entry: the invite is used, the account exists.
-	store.whitelist.retain(|e| !e.eq_ignore_ascii_case(&payload.email));
-	store.save()?;
+	db.execute(schemas::WHITELIST_REMOVE, vec![email_param(&payload.email)])?;
 
 	tracing::info!(user_id = %user.id, client_ip = client_ip, "registered");
-	issue_tokens(store, &user, jwt_secret)
+	issue_tokens(db, &user, jwt_secret)
 }
 
 /// Logout: revoke the session server-side (refresh token deleted).
 /// Idempotent: an unknown token still returns Ok.
-pub async fn logout(store: &mut Store, refresh_token: &RefreshToken) -> Result<()> {
-	let hash = token_hash(refresh_token);
-	if store.refresh_tokens.iter().any(|t| *t.token_hash == hash) {
-		store.refresh_tokens.retain(|t| *t.token_hash != hash);
-		store.save()?;
-	}
+pub async fn logout(db: &Database, refresh_token: &RefreshToken) -> Result<()> {
+	db.execute(schemas::REFRESH_TOKENS_DELETE, vec![DbValue::Text(token_hash(refresh_token))])?;
 	Ok(())
 }
 
-/// Refresh: rotate the refresh token on every use (one-time-use).
+/// Refresh: rotate the refresh token on every use (one-time-use). The token
+/// is consumed on use, whether or not it is still valid.
 pub async fn refresh(
-	store: &mut Store,
+	db: &Database,
 	limiter: &RateLimiter,
 	jwt_secret: &JwtSecret,
 	client_ip: &str,
@@ -321,28 +341,29 @@ pub async fn refresh(
 		return Err(Error::RateLimited);
 	}
 
-	let hash = token_hash(refresh_token);
-	let old = store
-		.refresh_tokens
-		.iter()
-		.find(|t| *t.token_hash == hash && t.expires_at > Utc::now())
-		.cloned()
+	let old = db
+		.get_record::<RefreshTokenRecord>(
+			schemas::REFRESH_TOKENS_TAKE_BY_HASH,
+			vec![DbValue::Text(token_hash(refresh_token))],
+		)?
+		.filter(|t| t.expires_at > Utc::now())
 		.ok_or(Error::InvalidToken)?;
 
-	// One-time use: consume the old token before issuing the new pair.
-	store.refresh_tokens.retain(|t| t.id != old.id);
+	let user = db
+		.get_record::<User>(
+			schemas::USERS_FIND_BY_ID,
+			vec![DbValue::Text(old.user_id.to_string())],
+		)?
+		.ok_or(Error::InvalidToken)?;
 
-	let user =
-		store.users.iter().find(|u| u.id == old.user_id).cloned().ok_or(Error::InvalidToken)?;
-
-	issue_tokens(store, &user, jwt_secret)
+	issue_tokens(db, &user, jwt_secret)
 }
 
 /// Forgot password: always returns Ok, never reveals whether the email exists.
 /// v1 has no email delivery (spec open question): the reset token is created
 /// in the in-memory cache only. TODO: send the token by email.
 pub async fn forgot_password(
-	store: &Store,
+	db: &Database,
 	cache: &AuthCache,
 	limiter: &RateLimiter,
 	client_ip: &str,
@@ -353,7 +374,9 @@ pub async fn forgot_password(
 		return Err(Error::RateLimited);
 	}
 
-	if let Some(user) = store.users.iter().find(|u| u.email.eq_ignore_ascii_case(email)) {
+	if let Some(user) =
+		db.get_record::<User>(schemas::USERS_FIND_BY_EMAIL, vec![email_param(email)])?
+	{
 		let token = cache.insert_reset_token(user.id)?;
 		// No email delivery in v1 — logged locally so a self-hosted admin can
 		// hand the token to the user. Logs live on the host machine only.
@@ -368,7 +391,7 @@ pub async fn forgot_password(
 
 /// Reset password: validate token, apply mutation, revoke all sessions.
 pub async fn reset_password(
-	store: &mut Store,
+	db: &Database,
 	cache: &AuthCache,
 	token: &ResetToken,
 	new_password: &Password,
@@ -376,39 +399,46 @@ pub async fn reset_password(
 	// One-time use: consumed whether or not the reset succeeds.
 	let reset = cache.take_reset_token(token)?.ok_or(Error::InvalidToken)?;
 
-	let user = store.users.iter_mut().find(|u| u.id == reset.user_id).ok_or(Error::InvalidToken)?;
-	user.password_hash = hash_password(new_password)?;
-	let user_id = user.id;
+	let user = db
+		.get_record::<User>(
+			schemas::USERS_FIND_BY_ID,
+			vec![DbValue::Text(reset.user_id.to_string())],
+		)?
+		.ok_or(Error::InvalidToken)?;
 
-	revoke_user_sessions(store, user_id);
-	store.save()?;
+	db.execute(
+		schemas::USERS_UPDATE_PASSWORD,
+		vec![
+			DbValue::Text(hash_password(new_password)?.to_string()),
+			DbValue::Text(user.id.to_string()),
+		],
+	)?;
+	revoke_user_sessions(db, user.id)?;
 
-	tracing::info!(user_id = %user_id, "password reset");
+	tracing::info!(user_id = %user.id, "password reset");
 	Ok(())
 }
 
 // --- Admin: whitelist management ---
 
 /// Admin: invite a user to the whitelist.
-pub async fn whitelist_invite(store: &mut Store, email: &Email) -> Result<()> {
-	if store.whitelist.iter().any(|e| e.eq_ignore_ascii_case(email)) {
+pub async fn whitelist_invite(db: &Database, email: &Email) -> Result<()> {
+	if db.count(schemas::WHITELIST_CONTAINS, vec![email_param(email)])? > 0 {
 		return Err(Error::Auth("email already whitelisted".to_string()));
 	}
 
-	store.whitelist.push(email.clone());
-	store.save()?;
+	db.execute(schemas::WHITELIST_ADD, vec![email_param(email)])?;
 
 	Ok(())
 }
 
 /// Admin: list whitelisted emails.
-pub async fn whitelist_list(store: &Store) -> Result<Whitelist> {
-	Ok(store.whitelist.clone())
+pub async fn whitelist_list(db: &Database) -> Result<Whitelist> {
+	db.get_records::<Email>(schemas::WHITELIST_LIST, vec![])
 }
 
 /// Admin: remove a whitelisted email.
-pub async fn whitelist_remove(store: &mut Store, email: &Email) -> Result<()> {
-	store.whitelist.retain(|e| !e.eq_ignore_ascii_case(email));
-	store.save()?;
+pub async fn whitelist_remove(db: &Database, email: &Email) -> Result<()> {
+	db.execute(schemas::WHITELIST_REMOVE, vec![email_param(email)])?;
 	Ok(())
 }

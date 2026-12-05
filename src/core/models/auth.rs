@@ -129,6 +129,10 @@ impl<'de> Deserialize<'de> for Name {
 
 // --- Domain structs ---
 
+/// Whitelist: invited emails. An entry is "consumed" by deleting it once the
+/// account is created.
+pub type Whitelist = Vec<Email>;
+
 newtype!(
 	/// Validated email address. Construction is the validation: `FromStr`
 	/// rejects malformed addresses, and the custom Deserialize below runs that
@@ -229,6 +233,65 @@ pub struct PasswordResetToken {
 	pub token_hash: TokenHash,
 	pub expires_at: DateTime<Utc>,
 	pub created_at: DateTime<Utc>,
+}
+
+// --- Row decoding ---
+//
+// SQL lives in repository/schemas.rs; these impls decode its SELECT rows.
+// Every cell goes through the domain type: Email/Name re-validate, Role parses
+// through FromStr, timestamps are RFC-3339 TEXT.
+
+fn row_datetime(row: &rusqlite::Row<'_>, col: &str) -> Result<DateTime<Utc>> {
+	DateTime::parse_from_rfc3339(row.get::<_, String>(col)?.as_str())
+		.map(|dt| dt.with_timezone(&Utc))
+		.map_err(|e| Error::Database(format!("invalid timestamp in column `{col}`: {e}")))
+}
+
+fn row_uuid(row: &rusqlite::Row<'_>, col: &str) -> Result<Uuid> {
+	Uuid::parse_str(row.get::<_, String>(col)?.as_str())
+		.map_err(|e| Error::Database(format!("invalid uuid in column `{col}`: {e}")))
+}
+
+impl TryFrom<&rusqlite::Row<'_>> for User {
+	type Error = Error;
+
+	fn try_from(row: &rusqlite::Row<'_>) -> Result<Self> {
+		let name: Option<String> = row.get("name")?;
+
+		Ok(User {
+			id: row_uuid(row, "id")?,
+			email: row.get::<_, String>("email")?.parse()?,
+			name: match name {
+				Some(n) => Some(Name::try_new(&n)?),
+				None => None,
+			},
+			password_hash: PasswordHash::new(row.get("password_hash")?),
+			role: row.get::<_, String>("role")?.parse().map_err(Error::Auth)?,
+			created_at: row_datetime(row, "created_at")?,
+		})
+	}
+}
+
+impl TryFrom<&rusqlite::Row<'_>> for RefreshTokenRecord {
+	type Error = Error;
+
+	fn try_from(row: &rusqlite::Row<'_>) -> Result<Self> {
+		Ok(RefreshTokenRecord {
+			id: row_uuid(row, "id")?,
+			user_id: row_uuid(row, "user_id")?,
+			token_hash: TokenHash::new(row.get("token_hash")?),
+			expires_at: row_datetime(row, "expires_at")?,
+			created_at: row_datetime(row, "created_at")?,
+		})
+	}
+}
+
+impl TryFrom<&rusqlite::Row<'_>> for Email {
+	type Error = Error;
+
+	fn try_from(row: &rusqlite::Row<'_>) -> Result<Self> {
+		row.get::<_, String>(0)?.parse()
+	}
 }
 
 // --- Request/response shapes ---
