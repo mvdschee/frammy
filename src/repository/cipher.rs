@@ -3,7 +3,7 @@
 // regenerated; losing it means losing the data.
 use crate::{
 	Error, Result,
-	config::{FILE_PERMISSION, KEY_BYTES},
+	config::{FILE_PERMISSION, JWT_KEY_FILE, KEY_BYTES},
 	core::models::filesystem::SafePath,
 };
 use rusqlite::Connection;
@@ -32,6 +32,32 @@ pub fn ensure_keyfile(path: &SafePath) -> Result<String> {
 	Ok(key)
 }
 
+/// The JWT signing secret, read back or generated on first run, from
+/// `jwt.key` next to the store keyfile. Same rules as the store keyfile:
+/// 64 hex characters, 0600, never regenerated. `JWT_SECRET` (see config.rs)
+/// overrides the file, so multiple instances can share one secret.
+pub fn ensure_jwt_keyfile(data_dir: &SafePath) -> Result<String> {
+	let path = crate::core::handlers::filesystem::safe_path(data_dir.as_str(), JWT_KEY_FILE)?;
+
+	if let Some(key) = read_hex_key(&path, "jwt keyfile")? {
+		return Ok(key);
+	}
+
+	let key = generate_key()?;
+	tracing::info!("no jwt keyfile found; generated a new one at {}", path);
+	// 0600 (FILE_PERMISSION): the keyfile signs every access token
+	let mut file = fs::OpenOptions::new()
+		.write(true)
+		.create_new(true)
+		.mode(FILE_PERMISSION)
+		.open(path.as_str())
+		.map_err(|e| Error::Config(format!("Failed to create jwt keyfile {}: {}", path, e)))?;
+	file.write_all(key.as_bytes())
+		.map_err(|e| Error::Config(format!("Failed to write jwt keyfile {}: {}", path, e)))?;
+
+	Ok(key)
+}
+
 /// Must run before anything else on the connection. A wrong key only shows on
 /// the first read, so this reads straight away and says so plainly.
 pub fn unlock(conn: &Connection, key: &str) -> Result<()> {
@@ -43,6 +69,12 @@ pub fn unlock(conn: &Connection, key: &str) -> Result<()> {
 }
 
 fn read_keyfile(path: &SafePath) -> Result<Option<String>> {
+	read_hex_key(path, "Keyfile")
+}
+
+/// Shared read-back for both keyfiles: hex, lowercase, `KEY_BYTES` long.
+/// `label` appears in error messages ("Keyfile", "jwt keyfile").
+fn read_hex_key(path: &SafePath, label: &str) -> Result<Option<String>> {
 	let content = match fs::read(path.as_str()) {
 		Ok(content) => content,
 		Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
@@ -50,13 +82,13 @@ fn read_keyfile(path: &SafePath) -> Result<Option<String>> {
 	};
 
 	let key = String::from_utf8(content)
-		.map_err(|_| Error::Database(format!("Keyfile {} is not valid UTF-8", path)))?
+		.map_err(|_| Error::Database(format!("{label} {} is not valid UTF-8", path)))?
 		.trim()
 		.to_string();
 
 	if !is_valid_key(&key) {
 		return Err(Error::Database(format!(
-			"Keyfile {} is not {} hex characters",
+			"{label} {} is not {} hex characters",
 			path,
 			KEY_BYTES * 2
 		)));

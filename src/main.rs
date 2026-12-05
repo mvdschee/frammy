@@ -1,6 +1,6 @@
 use crate::core::{
 	models::config::Config,
-	setup::{HandleCache, HandleFileSystem, HandleLogging, HandleStore},
+	setup::{HandleCache, HandleFileSystem, HandleLogging, HandleServer, HandleStore},
 };
 pub use error::{Error, Result};
 
@@ -29,6 +29,9 @@ async fn main() -> Result<()> {
 
 	let cache_handler = HandleCache::new();
 	let cache = cache_handler.run()?;
+
+	let server_handler = HandleServer::new(config, store, cache);
+	server_handler.run().await?;
 
 	Err(Error::MainLoopClosed)
 }

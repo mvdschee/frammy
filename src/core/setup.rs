@@ -6,8 +6,9 @@ use crate::{
 		models::config::{Config, DataDir, LogLevel, StoreDbPath, StoreKeyPath},
 	},
 	repository::{CacheRepository, Database},
+	services::web::{self, HttpServer, HttpServerConfig, HttpServerState},
 };
-use std::{fs::DirBuilder, os::unix::fs::DirBuilderExt};
+use std::{fs::DirBuilder, os::unix::fs::DirBuilderExt, sync::Arc};
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
 
 pub struct HandleLogging {
@@ -85,5 +86,42 @@ impl HandleCache {
 	pub fn run(&self) -> Result<CacheRepository> {
 		tracing::info!("starting cache...");
 		Ok(CacheRepository::new())
+	}
+}
+
+pub struct HandleServer {
+	config: Config,
+	db: Database,
+	cache: CacheRepository,
+}
+
+impl HandleServer {
+	pub fn new(config: Config, db: Database, cache: CacheRepository) -> Self {
+		Self {
+			config,
+			db,
+			cache,
+		}
+	}
+
+	pub async fn run(self) -> Result<()> {
+		let server_state = HttpServerState {
+			db: Arc::new(self.db),
+			cache: Arc::new(self.cache),
+			jwt_secret: self.config.jwt_secret.clone(),
+			cors_origins: Arc::new(self.config.allowed_origins.0.clone()),
+		};
+		let server = HttpServer::new(
+			HttpServerConfig {
+				host: self.config.host.clone(),
+				port: self.config.port.clone(),
+			},
+			server_state,
+		)
+		.await?;
+		tracing::info!("listening on {}:{}", self.config.host, self.config.port);
+		server.run().await?;
+
+		Ok(())
 	}
 }

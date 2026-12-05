@@ -31,6 +31,14 @@ serde_json = "1.0.154"
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 
+# HTTP server (services/web)
+axum = { version = "0.8.9", features = ["macros"] }
+axum-extra = { version = "0.12.6", features = ["cookie"] }
+tower = { version = "0.5.3", features = ["util"] }
+tower-http = { version = "0.7.1", features = ["cors", "set-header"] }
+# cookie max_age via axum-extra's cookie::Duration
+time = "0.3.55"
+
 # Database
 rusqlite = { version = "0.43.0", features = [
    "bundled-sqlcipher-vendored-openssl",
@@ -46,7 +54,7 @@ uuid = { version = "1.29.3", features = ["v4", "serde"] }
 argon2 = "0.6.0"
 sha2 = "0.11.3"
 hex = "0.4.3"
-jsonwebtoken = "12.0.0"
+jsonwebtoken = { version = "12.0.0", features = ["rust_crypto"] }
 
 # Prototypes (prototypes/)
 openrouter-rs = { version = "0.26.1", features = ["reqwest"] }

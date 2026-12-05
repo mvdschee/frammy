@@ -1,0 +1,71 @@
+use crate::{
+	Result,
+	core::models::{
+		auth::JwtSecret,
+		config::{Host, Port},
+	},
+	repository::{CacheRepository, Database},
+};
+use axum::{Router, middleware as axum_middleware};
+use std::net::SocketAddr;
+use std::sync::Arc;
+use tokio::net::TcpListener;
+
+pub mod handlers;
+pub mod middleware;
+pub mod routes;
+
+/// Concrete dependencies of every route handler. Cloned into the router.
+#[derive(Clone)]
+pub struct HttpServerState {
+	// Arc: both repos are Mutex-wrapped and !Clone; the mutex is the shared
+	// state, the Arc lets the state itself be cloned per connection.
+	pub db: Arc<Database>,
+	pub cache: Arc<CacheRepository>,
+	pub jwt_secret: JwtSecret,
+	/// CORS origins allowed to call the API, from `Config::allowed_origins`.
+	pub cors_origins: Arc<Vec<String>>,
+}
+
+/// Where the server binds.
+#[derive(Debug, Clone)]
+pub struct HttpServerConfig {
+	pub host: Host,
+	pub port: Port,
+}
+
+/// Axum server: owns the built router and the bound listener.
+pub struct HttpServer {
+	router: Router,
+	listener: TcpListener,
+}
+
+impl HttpServer {
+	pub async fn new(config: HttpServerConfig, state: HttpServerState) -> Result<Self> {
+		let cors_origins = state.cors_origins.clone();
+
+		let router = routes::router(&state)
+			.layer(axum_middleware::from_fn(middleware::security_headers))
+			.layer(middleware::cors_layer(cors_origins))
+			.with_state(state);
+
+		let addr: SocketAddr = format!("{}:{}", config.host, config.port)
+			.parse()
+			.map_err(|e| crate::Error::Config(format!("invalid bind address: {e}")))?;
+		let listener = TcpListener::bind(addr).await?;
+
+		Ok(Self {
+			router,
+			listener,
+		})
+	}
+
+	/// Serves forever; returns only when the listener stops.
+	pub async fn run(self) -> Result<()> {
+		axum::serve(self.listener, self.router.into_make_service_with_connect_info::<SocketAddr>())
+			.await
+			.map_err(|e| crate::Error::Io(std::io::Error::other(e.to_string())))?;
+
+		Ok(())
+	}
+}

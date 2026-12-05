@@ -1,12 +1,32 @@
-use crate::{core::models::filesystem::SafePath, newtype};
+use crate::{
+	core::models::{auth::JwtSecret, filesystem::SafePath},
+	newtype,
+};
 use std::convert::AsRef;
 
-#[derive(Debug, Clone)]
+// no Debug: the struct holds JwtSecret, which must never format into a log line
+#[derive(Clone)]
 pub struct Config {
 	pub log_level: LogLevel,
 	pub data_dir: DataDir,
 	pub db_path: StoreDbPath,
 	pub keyfile_path: StoreKeyPath,
+	// --- HTTP server (spec 02-api) ---
+	pub host: Host,
+	pub port: Port,
+	/// HS256 signing secret for auth JWTs, validated at startup (min 32 bytes).
+	pub jwt_secret: JwtSecret,
+	/// CORS origins allowed to call the API; comma-separated `ALLOWED_ORIGINS`.
+	pub allowed_origins: AllowedOrigins,
+}
+
+impl Port {
+	pub fn try_new(port: u16) -> crate::Result<Self> {
+		if port == 0 {
+			return Err(crate::Error::Config("port must not be 0".to_string()));
+		}
+		Ok(Self(port))
+	}
 }
 
 newtype!(
@@ -38,3 +58,43 @@ pub type DataDir = SafePath;
 pub type StoreDbPath = SafePath;
 /// the keyfile that opens the store, inside the data dir
 pub type StoreKeyPath = SafePath;
+
+newtype!(
+	/// Bind address of the HTTP server, default `127.0.0.1`
+	Host(String)
+);
+
+impl Host {
+	pub fn try_new(s: &str) -> crate::Result<Self> {
+		// must be parseable as an IP or a resolvable hostname; light check here,
+		// the real proof is TcpListener::bind failing at startup
+		if s.trim().is_empty() {
+			return Err(crate::Error::Config("host must not be empty".to_string()));
+		}
+		Ok(Self(s.trim().to_string()))
+	}
+}
+
+newtype!(
+	/// TCP port the HTTP server listens on, default `8080`
+	Port(u16)
+);
+
+/// CORS origins allowed to call the API (`ALLOWED_ORIGINS`, comma-separated).
+#[derive(Debug, Clone)]
+pub struct AllowedOrigins(pub Vec<String>);
+
+impl std::str::FromStr for AllowedOrigins {
+	type Err = crate::Error;
+
+	fn from_str(s: &str) -> crate::Result<Self> {
+		let origins: Vec<String> =
+			s.split(',').map(str::trim).filter(|o| !o.is_empty()).map(String::from).collect();
+		if origins.is_empty() {
+			return Err(crate::Error::Config(
+				"ALLOWED_ORIGINS must list at least one origin".to_string(),
+			));
+		}
+		Ok(Self(origins))
+	}
+}

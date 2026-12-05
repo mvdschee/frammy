@@ -1,8 +1,12 @@
+use crate::repository::cipher;
 use crate::{
 	Error, Result,
 	core::{
 		handlers::filesystem::safe_path,
-		models::config::{Config, DataDir, LogLevel},
+		models::{
+			auth::JwtSecret,
+			config::{AllowedOrigins, Config, DataDir, Host, LogLevel, Port},
+		},
 	},
 };
 use std::{env, fs};
@@ -21,6 +25,21 @@ const DATA_DIR_DEFAULT: &str = ".data/";
 // STORE (encrypted SQLite, repository/)
 pub const STORE_DB_FILE: &str = "store.db";
 pub const STORE_KEY_FILE: &str = "store.key";
+/// the JWT signing secret's keyfile, next to the store keyfile; `JWT_SECRET`
+/// env overrides it
+pub const JWT_KEY_FILE: &str = "jwt.key";
+
+// HTTP SERVER (spec 02-api)
+const HOST_ENV: &str = "HOST";
+const HOST_DEFAULT: &str = "127.0.0.1";
+const PORT_ENV: &str = "PORT";
+const PORT_DEFAULT: &str = "8080";
+/// optional: overrides the `jwt.key` keyfile (multi-instance setups sharing
+/// one secret)
+const JWT_SECRET_ENV: &str = "JWT_SECRET";
+/// CORS origins allowed to call the API, comma-separated; default is the dev SPA
+const ALLOWED_ORIGINS_ENV: &str = "ALLOWED_ORIGINS";
+const ALLOWED_ORIGINS_DEFAULT: &str = "http://localhost:3000";
 
 // LOGGING
 const RUST_LOG: &str = "RUST_LOG";
@@ -35,11 +54,30 @@ impl Config {
 		let safe_db_path = safe_path(safe_data_dir.as_str(), STORE_DB_FILE)?;
 		let safe_keyfile_path = safe_path(safe_data_dir.as_str(), STORE_KEY_FILE)?;
 
+		let host = Host::try_new(
+			load_env(HOST_ENV).unwrap_or_else(|_| HOST_DEFAULT.to_string()).as_str(),
+		)?;
+		let port = load_env(PORT_ENV)
+			.unwrap_or_else(|_| PORT_DEFAULT.to_string())
+			.parse::<u16>()
+			.map_err(|e| Error::Config(format!("invalid {PORT_ENV}: {e}")))?;
+		let jwt_secret = match load_env(JWT_SECRET_ENV) {
+			Ok(secret) => JwtSecret::try_new(secret)?,
+			Err(_) => JwtSecret::try_new(cipher::ensure_jwt_keyfile(&safe_data_dir)?)?,
+		};
+		let allowed_origins: AllowedOrigins = load_env(ALLOWED_ORIGINS_ENV)
+			.unwrap_or_else(|_| ALLOWED_ORIGINS_DEFAULT.to_string())
+			.parse()?;
+
 		Ok(Config {
 			log_level: LogLevel::from(rust_log),
 			data_dir: safe_data_dir,
 			db_path: safe_db_path,
 			keyfile_path: safe_keyfile_path,
+			host,
+			port: Port::try_new(port)?,
+			jwt_secret,
+			allowed_origins,
 		})
 	}
 }

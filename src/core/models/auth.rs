@@ -207,7 +207,9 @@ pub struct User {
 	pub created_at: DateTime<Utc>,
 }
 
-#[derive(Serialize, Deserialize)]
+// Clone: the web middleware inserts Claims into request extensions (http
+// crate requires Clone + Send + Sync + 'static).
+#[derive(Clone, Serialize, Deserialize)]
 pub struct Claims {
 	pub sub: Uuid,
 	pub email: Email,

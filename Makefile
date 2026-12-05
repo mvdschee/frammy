@@ -12,7 +12,7 @@ dev-ui:
 	cd frontend && pnpm run dev
 
 dev:
-	watchexec -q -c -w src --exts rs --restart "cargo run"
+	RUST_LOG=frammy=trace,tower_http=trace watchexec -q -c -w src --exts rs --restart "cargo run"
 
 # tags the version in Cargo.toml and pushes it, which starts release.yml
 VERSION := $(shell sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)

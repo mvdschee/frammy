@@ -1,0 +1,248 @@
+use crate::{
+	core::{
+		handlers::auth as core_auth,
+		models::auth::{
+			Email, Password, RefreshToken, ResetToken, SuccessAuthResponse, UserPayload,
+		},
+	},
+	services::web::{
+		HttpServerState,
+		middleware::{client_ip, error_json, map_error},
+	},
+};
+use axum::{
+	Json,
+	extract::{ConnectInfo, State},
+	http::{HeaderMap, StatusCode},
+	response::{IntoResponse, Response},
+};
+use axum_extra::extract::cookie::{Cookie, CookieJar, SameSite};
+use serde::Deserialize;
+use std::net::SocketAddr;
+use time::Duration;
+
+// --- Request payloads ---
+//
+// Register reuses `UserPayload` from core/models; these three stay here until
+// more routes need them, then they move to core/models.
+
+// no Debug: the payload contains the plaintext password
+#[derive(Clone, Deserialize)]
+pub struct LoginPayload {
+	pub email: Email,
+	pub password: Password,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct ForgotPayload {
+	pub email: Email,
+}
+
+// no Debug: the payload contains the plaintext password
+#[derive(Clone, Deserialize)]
+pub struct ResetPayload {
+	pub token: String,
+	pub password: Password,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct WhitelistEmailPayload {
+	pub email: Email,
+}
+
+// --- Cookies ---
+
+const JWT_COOKIE: &str = "jwt_token";
+const REFRESH_COOKIE: &str = "refresh_token";
+const REFRESH_COOKIE_PATH: &str = "/api/v1/auth";
+
+/// Sets both auth cookies. `http_only` (no JS access) + `SameSite=Strict`.
+/// SECURITY TODO: add `Secure` once the server always sits behind TLS; plain
+/// HTTP for local dev would drop Secure cookies.
+fn auth_cookies(jar: CookieJar, res: &SuccessAuthResponse) -> CookieJar {
+	let access = Cookie::build((JWT_COOKIE, res.access_token.to_string()))
+		.path("/")
+		.http_only(true)
+		.same_site(SameSite::Strict)
+		.max_age(Duration::seconds(15 * 60));
+
+	let refresh = Cookie::build((REFRESH_COOKIE, res.refresh_token.to_string()))
+		.path(REFRESH_COOKIE_PATH)
+		.http_only(true)
+		.same_site(SameSite::Strict)
+		.max_age(Duration::seconds(7 * 24 * 60 * 60));
+
+	jar.add(access).add(refresh)
+}
+
+fn cleared_cookies(jar: CookieJar) -> CookieJar {
+	jar.remove(Cookie::from((JWT_COOKIE, ""))).remove(Cookie::from((REFRESH_COOKIE, "")))
+}
+
+// --- Handlers ---
+// SECURITY: register/login/refresh/forgot/reset are public by design (the
+// rate limits and whitelist gating live inside the core handlers);
+// whitelist_* require the admin middleware (`current_admin`) at the router.
+
+pub async fn register_handler(
+	State(state): State<HttpServerState>,
+	jar: CookieJar,
+	ConnectInfo(addr): ConnectInfo<SocketAddr>,
+	headers: HeaderMap,
+	Json(payload): Json<UserPayload>,
+) -> Response {
+	tracing::trace!("POST /api/v1/auth/register");
+
+	match core_auth::register(
+		&state.db,
+		&state.cache,
+		&state.jwt_secret,
+		&client_ip(&headers, &addr),
+		payload,
+	)
+	.await
+	{
+		Ok(res) => (StatusCode::OK, auth_cookies(jar, &res)).into_response(),
+		Err(e) => map_error(e),
+	}
+}
+
+pub async fn login_handler(
+	State(state): State<HttpServerState>,
+	jar: CookieJar,
+	ConnectInfo(addr): ConnectInfo<SocketAddr>,
+	headers: HeaderMap,
+	Json(payload): Json<LoginPayload>,
+) -> Response {
+	tracing::trace!("POST /api/v1/auth/login");
+
+	match core_auth::login(
+		&state.db,
+		&state.cache,
+		&state.jwt_secret,
+		&client_ip(&headers, &addr),
+		&payload.email,
+		&payload.password,
+	)
+	.await
+	{
+		Ok(res) => (StatusCode::OK, auth_cookies(jar, &res)).into_response(),
+		Err(e) => map_error(e),
+	}
+}
+
+pub async fn refresh_handler(
+	State(state): State<HttpServerState>,
+	jar: CookieJar,
+	ConnectInfo(addr): ConnectInfo<SocketAddr>,
+	headers: HeaderMap,
+) -> Response {
+	tracing::trace!("POST /api/v1/auth/refresh");
+
+	let Some(cookie) = jar.get(REFRESH_COOKIE) else {
+		return (StatusCode::UNAUTHORIZED, error_json("invalid or expired token")).into_response();
+	};
+
+	match core_auth::refresh(
+		&state.db,
+		&state.cache,
+		&state.jwt_secret,
+		&client_ip(&headers, &addr),
+		&RefreshToken::new(cookie.value().to_string()),
+	)
+	.await
+	{
+		Ok(res) => (StatusCode::OK, auth_cookies(jar, &res)).into_response(),
+		Err(e) => map_error(e),
+	}
+}
+
+pub async fn logout_handler(State(state): State<HttpServerState>, jar: CookieJar) -> Response {
+	tracing::trace!("POST /api/v1/auth/logout");
+
+	let Some(cookie) = jar.get(REFRESH_COOKIE) else {
+		return (StatusCode::OK, cleared_cookies(jar)).into_response();
+	};
+
+	match core_auth::logout(&state.db, &RefreshToken::new(cookie.value().to_string())).await {
+		Ok(()) => (StatusCode::OK, cleared_cookies(jar)).into_response(),
+		Err(e) => map_error(e),
+	}
+}
+
+pub async fn forgot_password_handler(
+	State(state): State<HttpServerState>,
+	ConnectInfo(addr): ConnectInfo<SocketAddr>,
+	headers: HeaderMap,
+	Json(payload): Json<ForgotPayload>,
+) -> Response {
+	tracing::trace!("POST /api/v1/auth/forgot-password");
+
+	match core_auth::forgot_password(
+		&state.db,
+		&state.cache,
+		&client_ip(&headers, &addr),
+		&payload.email,
+	)
+	.await
+	{
+		Ok(()) => StatusCode::OK.into_response(),
+		Err(e) => map_error(e),
+	}
+}
+
+pub async fn reset_password_handler(
+	State(state): State<HttpServerState>,
+	ConnectInfo(addr): ConnectInfo<SocketAddr>,
+	headers: HeaderMap,
+	Json(payload): Json<ResetPayload>,
+) -> Response {
+	tracing::trace!("POST /api/v1/auth/reset-password");
+
+	match core_auth::reset_password(
+		&state.db,
+		&state.cache,
+		&ResetToken::new(payload.token),
+		&payload.password,
+	)
+	.await
+	{
+		Ok(()) => StatusCode::OK.into_response(),
+		Err(e) => map_error(e),
+	}
+}
+
+// --- Admin: whitelist management ---
+
+pub async fn whitelist_invite_handler(
+	State(state): State<HttpServerState>,
+	Json(payload): Json<WhitelistEmailPayload>,
+) -> Response {
+	tracing::trace!("POST /api/v1/admin/whitelist");
+
+	match core_auth::whitelist_invite(&state.db, &payload.email).await {
+		Ok(()) => StatusCode::OK.into_response(),
+		Err(e) => map_error(e),
+	}
+}
+
+pub async fn whitelist_list_handler(State(state): State<HttpServerState>) -> Response {
+	tracing::trace!("GET /api/v1/admin/whitelist");
+
+	match core_auth::whitelist_list(&state.db).await {
+		Ok(list) => Json(list).into_response(),
+		Err(e) => map_error(e),
+	}
+}
+
+pub async fn whitelist_remove_handler(
+	State(state): State<HttpServerState>,
+	Json(payload): Json<WhitelistEmailPayload>,
+) -> Response {
+	tracing::trace!("DELETE /api/v1/admin/whitelist");
+
+	match core_auth::whitelist_remove(&state.db, &payload.email).await {
+		Ok(()) => StatusCode::OK.into_response(),
+		Err(e) => map_error(e),
+	}
+}
