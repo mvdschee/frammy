@@ -1,0 +1,31 @@
+// Cross-feature helpers. Per the UI guide: if two features need it, it lives
+// here.
+
+/** Same-origin JSON request against `/api/v1`; throws on non-OK. */
+export async function request<T>(path: string, init?: RequestInit): Promise<T> {
+    // foxguard: ignore[js/no-ssrf]
+    // browser API client; every call is the app's own same-origin `/api/v1`
+    const res = await fetch(`/api/v1${path}`, {
+        credentials: "same-origin",
+        ...init,
+        headers: { "Content-Type": "application/json", ...init?.headers },
+    });
+    if (!res.ok) {
+        throw new Error(`API ${path}: ${res.status}`);
+    }
+    return (await res.json()) as T;
+}
+
+/** Same as [`request`], for endpoints that return no body. */
+export async function requestVoid(path: string, init?: RequestInit): Promise<void> {
+    // foxguard: ignore[js/no-ssrf]
+    // browser API client; every call is the app's own same-origin `/api/v1`
+    const res = await fetch(`/api/v1${path}`, {
+        credentials: "same-origin",
+        ...init,
+        headers: { "Content-Type": "application/json", ...init?.headers },
+    });
+    if (!res.ok) {
+        throw new Error(`API ${path}: ${res.status}`);
+    }
+}

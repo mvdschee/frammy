@@ -1,0 +1,78 @@
+import { createRouter, createWebHistory } from "vue-router";
+import { useAuth } from "@/features/auth/composables/useAuth";
+import { state } from "@/features/auth/api/auth";
+import { useSettings } from "@/shared/config/settings";
+import LoginPage from "@/features/auth/pages/LoginPage.vue";
+import SetupPage from "@/features/auth/pages/SetupPage.vue";
+import SettingsPage from "@/features/admin/pages/SettingsPage.vue";
+import WelcomePage from "@/features/admin/pages/WelcomePage.vue";
+import ChatPage from "@/features/chat/pages/ChatPage.vue";
+
+// App-level composition: the guard wires auth (who) + admin (keys) into the
+// URL structure. Features stay isolated; the wiring lives here.
+
+// "Skip for now" on the welcome form, for the current session only.
+let welcomeDismissed = false;
+
+export function dismissWelcome(): void {
+    welcomeDismissed = true;
+}
+
+export const router = createRouter({
+    history: createWebHistory(),
+    routes: [
+        { path: "/login", component: LoginPage },
+        { path: "/setup", component: SetupPage },
+        { path: "/welcome", component: WelcomePage },
+        { path: "/settings", component: SettingsPage },
+        { path: "/", component: ChatPage },
+    ],
+});
+
+// First-run probe, cached per guest session. After /setup the account
+// exists, so the cache is dropped whenever the probe says first run.
+let firstRun: boolean | null = null;
+
+async function isFirstRun(): Promise<boolean> {
+    firstRun ??= await state()
+        .then((s) => s.first_run)
+        .catch(() => false);
+    return firstRun;
+}
+
+router.beforeEach(async (to) => {
+    const auth = useAuth();
+
+    if (auth.state.value === "guest") {
+        welcomeDismissed = false;
+
+        // First run: the app has no account yet — /setup creates the admin.
+        if (await isFirstRun()) {
+            firstRun = null; // probe again next navigation (setup may finish)
+            return to.path === "/setup" ? true : { path: "/setup" };
+        }
+        if (to.path === "/setup") return { path: "/login" };
+
+        return to.path === "/login" ? true : { path: "/login" };
+    }
+
+    if (auth.state.value === "checking") {
+        await auth.init();
+        return to.fullPath; // re-run the guard with the session known
+    }
+
+    // Authed.
+    if (to.path === "/login" || to.path === "/setup") return { path: "/" };
+
+    if (to.path === "/welcome" && !auth.isAdmin.value) return { path: "/" };
+
+    // Admin lands on the welcome form until a default provider/model is
+    // chosen (skippable for the session). Provider keys are personal and set
+    // in /settings, so they are not the trigger here.
+    if (to.path === "/" && auth.isAdmin.value && !welcomeDismissed) {
+        const { model } = useSettings();
+        if (!model.value) return { path: "/welcome" };
+    }
+
+    return true;
+});

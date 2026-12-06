@@ -22,6 +22,44 @@
         "streamFailed": "De stream mislukte.",
         "tryAgain": "Probeer opnieuw."
     },
+    "auth": {
+        "title": "Log in bij Frammy",
+        "headline": "Vraag wat eraan komt",
+        "legal": "Door verder te gaan, ga je akkoord met de voorwaarden van deze instantie.",
+        "email": "E-mail",
+        "password": "Wachtwoord",
+        "login": "Inloggen",
+        "forgot": "Wachtwoord vergeten?",
+        "forgotSend": "Stuur herstel-link",
+        "forgotSent": "Bestaat dat e-mailadres, dan is de herstel-link onderweg.",
+        "backToLogin": "Terug naar inloggen",
+        "errorInvalid": "Ongeldig e-mailadres of wachtwoord."
+    },
+    "setup": {
+        "headline": "Frammy instellen",
+        "tagline": "Maak het beheerdersaccount voor deze instantie aan.",
+        "confirm": "Bevestig wachtwoord",
+        "create": "Account aanmaken",
+        "errorMismatch": "Wachtwoorden komen niet overeen."
+    },
+    "welcome": {
+        "title": "Welkom",
+        "intro": "Kies de provider en het standaardmodel voor nieuwe gesprekken op deze instantie.",
+        "keyNote": "Provider-sleutels zijn persoonlijk — je zet je eigen sleutel in Instellingen. Chatten heeft een sleutel voor de gekozen provider nodig.",
+        "modelPlaceholder": "bijv. openai/gpt-4o-mini",
+        "defaultModel": "Standaardmodel",
+        "skip": "Nu overslaan",
+        "enter": "De app in"
+    },
+    "page": {
+        "settings": "Instellingen",
+        "settingsIntro": "Provider-sleutels zijn persoonlijk: ze horen bij jouw account en worden alleen voor jouw gesprekken gebruikt. Chatten werkt alleen via providers waar je een sleutel hebt gezet.",
+        "keyPlaceholder": "API-sleutel",
+        "keySet": "sleutel gezet",
+        "saveKey": "Opslaan",
+        "removeKey": "Verwijderen",
+        "keyPersonal": "Sleutels worden per account opgeslagen en na het opslaan nooit meer getoond."
+    },
     "settings": {
         "provider": "Provider",
         "model": "Model",

@@ -25,6 +25,17 @@ pub enum DbValue {
 	Null,
 }
 
+impl DbValue {
+	/// `Some` → Text, `None` → NULL (not the empty string, which breaks
+	/// JSON columns on read-back).
+	pub fn from_option_text(value: Option<String>) -> Self {
+		match value {
+			Some(text) => DbValue::Text(text),
+			None => DbValue::Null,
+		}
+	}
+}
+
 impl ToSql for DbValue {
 	fn to_sql(&self) -> rusqlite::Result<ToSqlOutput<'_>> {
 		match self {

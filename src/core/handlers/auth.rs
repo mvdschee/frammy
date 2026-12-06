@@ -158,6 +158,20 @@ pub fn verify_access_token(token: &AccessToken, jwt_secret: &JwtSecret) -> Resul
 	Ok(decode::<Claims>(&**token, &key, &Validation::new(Algorithm::HS256))?.claims)
 }
 
+// --- Authenticated user identity / first-run state ---
+
+/// `GET /auth/me` core: fetch the user for a verified token subject. Errors
+/// with [`Error::InvalidToken`] when the account no longer exists.
+pub async fn me(db: &Database, user_id: Uuid) -> Result<User> {
+	db.get_record::<User>(schemas::USERS_FIND_BY_ID, vec![DbValue::Text(user_id.to_string())])?
+		.ok_or(Error::InvalidToken)
+}
+
+/// `GET /auth/state` core: first-run probe — true while no account exists.
+pub async fn first_run(db: &Database) -> Result<bool> {
+	Ok(db.count(schemas::USERS_COUNT, vec![])? == 0)
+}
+
 // --- Refresh tokens (opaque UUID, SHA-256 hashed in the store, one-time-use) ---
 
 fn create_refresh_token(db: &Database, user_id: Uuid) -> Result<RefreshToken> {

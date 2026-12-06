@@ -1,5 +1,8 @@
 import { createApp } from "vue";
 import App from "./App.vue";
-import "./style.scss";
+import { installPlugins } from "./app/plugins";
+import "./app/style.scss";
 
-createApp(App).mount("#app");
+const app = createApp(App);
+installPlugins(app);
+app.mount("#app");

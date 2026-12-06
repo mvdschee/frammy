@@ -22,6 +22,44 @@
         "streamFailed": "The stream failed.",
         "tryAgain": "Try again."
     },
+    "auth": {
+        "title": "Sign in to Frammy",
+        "headline": "Ask what comes next",
+        "legal": "By continuing, you acknowledge the terms of this instance.",
+        "email": "Email",
+        "password": "Password",
+        "login": "Sign in",
+        "forgot": "Forgot your password?",
+        "forgotSend": "Send reset link",
+        "forgotSent": "If that email exists, a reset link is on its way.",
+        "backToLogin": "Back to sign in",
+        "errorInvalid": "Invalid email or password."
+    },
+    "setup": {
+        "headline": "Set up Frammy",
+        "tagline": "Create the admin account for this instance.",
+        "confirm": "Confirm password",
+        "create": "Create account",
+        "errorMismatch": "Passwords do not match."
+    },
+    "welcome": {
+        "title": "Welcome",
+        "intro": "Pick the provider and default model for new conversations on this instance.",
+        "keyNote": "Provider keys are personal — you set your own in Settings. Chat needs a key for the chosen provider.",
+        "modelPlaceholder": "e.g. openai/gpt-4o-mini",
+        "defaultModel": "Default model",
+        "skip": "Skip for now",
+        "enter": "Enter the app"
+    },
+    "page": {
+        "settings": "Settings",
+        "settingsIntro": "Provider keys are personal: they belong to your account and are only used for your chats. Chat only works through providers where you set a key.",
+        "keyPlaceholder": "API key",
+        "keySet": "key set",
+        "saveKey": "Save",
+        "removeKey": "Remove",
+        "keyPersonal": "Keys are stored per account and never shown again after saving."
+    },
     "settings": {
         "provider": "Provider",
         "model": "Model",

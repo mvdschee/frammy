@@ -37,6 +37,12 @@ pub fn auth_routes() -> Router<HttpServerState> {
 		.route("/auth/logout", post(auth::logout_handler))
 		.route("/auth/forgot-password", post(auth::forgot_password_handler))
 		.route("/auth/reset-password", post(auth::reset_password_handler))
+		.route("/auth/state", get(auth::state_handler))
+}
+
+/// Protected auth routes; rate limits live inside the core handlers.
+pub fn protected_auth_routes() -> Router<HttpServerState> {
+	Router::new().route("/auth/me", get(auth::me_handler))
 }
 
 /// Admin routes: the whitelist gate that register checks against.
@@ -52,6 +58,7 @@ pub fn router(state: &HttpServerState) -> Router<HttpServerState> {
 	Router::new()
 		.route("/healthcheck", get(system::healthcheck_handler))
 		.nest("/api/v1", auth_routes())
+		.nest("/api/v1", protected(protected_auth_routes(), state))
 		.nest("/api/v1", protected(provider_routes(), state))
 		.nest("/api/v1", protected(chat_routes(), state))
 		.nest("/api/v1", admin_only(admin_routes(), state))

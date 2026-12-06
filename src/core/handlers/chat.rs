@@ -173,8 +173,8 @@ fn insert_message(db: &Database, message: &Message) -> Result<()> {
 			DbValue::Text(message.conversation_id.to_string()),
 			DbValue::Text(message.role.as_str().to_string()),
 			DbValue::Text(message.content.clone()),
-			DbValue::Text(message.tool_call_id.clone().unwrap_or_default()),
-			DbValue::Text(message.tool_calls_json.clone().unwrap_or_default()),
+			DbValue::from_option_text(message.tool_call_id.clone()),
+			DbValue::from_option_text(message.tool_calls_json.clone()),
 			DbValue::Text(message.created_at.to_rfc3339()),
 		],
 	)?;
@@ -191,8 +191,8 @@ fn insert_message(db: &Database, message: &Message) -> Result<()> {
 /// Storage row → provider-facing message. Tool calls stay the raw JSON string
 /// the model produced.
 pub fn to_chat_message(m: &Message) -> Result<ChatMessage> {
-	let tool_calls = match &m.tool_calls_json {
-		None => Vec::new(),
+	let tool_calls = match m.tool_calls_json.as_deref() {
+		None | Some("") => Vec::new(), // "" rows are legacy NULLs written as empty strings
 		Some(json) => serde_json::from_str::<Vec<ToolCall>>(json).map_err(|e| {
 			Error::Database(format!("corrupt tool_calls_json in message {}: {e}", m.id))
 		})?,

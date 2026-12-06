@@ -1,10 +1,13 @@
 use crate::{
+	Error,
 	core::{
 		handlers::auth as core_auth,
 		models::auth::{
-			Email, Password, RefreshToken, ResetToken, SuccessAuthResponse, UserPayload,
+			Claims, Email, Password, RefreshToken, ResetToken, SuccessAuthResponse, User,
+			UserPayload,
 		},
 	},
+	repository::{DbValue, schemas},
 	services::web::{
 		HttpServerState,
 		middleware::{client_ip, error_json, map_error},
@@ -12,14 +15,24 @@ use crate::{
 };
 use axum::{
 	Json,
-	extract::{ConnectInfo, State},
+	extract::{ConnectInfo, Extension, State},
 	http::{HeaderMap, StatusCode},
 	response::{IntoResponse, Response},
 };
 use axum_extra::extract::cookie::{Cookie, CookieJar, SameSite};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
+use serde_json::json;
 use std::net::SocketAddr;
 use time::Duration;
+
+// no Debug: an auth response; nothing sensitive, but keep the payload family
+// uniform with the request payloads above.
+#[derive(Serialize)]
+pub struct MeResponse {
+	pub email: Email,
+	pub name: Option<String>,
+	pub role: String,
+}
 
 // --- Request payloads ---
 //
@@ -209,6 +222,41 @@ pub async fn reset_password_handler(
 	.await
 	{
 		Ok(()) => StatusCode::OK.into_response(),
+		Err(e) => map_error(e),
+	}
+}
+
+// --- Authenticated user info ---
+
+/// `GET /auth/me`: identity for the frontend, which cannot read the httpOnly
+/// cookies. The DB is the source of truth for the role (claims carry none).
+pub async fn me_handler(
+	State(state): State<HttpServerState>,
+	Extension(claims): Extension<Claims>,
+) -> Response {
+	tracing::trace!("GET /api/v1/auth/me");
+
+	match core_auth::me(&state.db, claims.sub).await {
+		Ok(user) => Json(MeResponse {
+			email: user.email,
+			name: user.name.map(|n| n.to_string()),
+			role: user.role.to_string(),
+		})
+		.into_response(),
+		Err(e) => map_error(e),
+	}
+}
+
+// --- First-run state ---
+
+/// `GET /auth/state`: public probe for the frontend's first-run flow — true
+/// while no account exists, so the UI can offer creating the admin account.
+pub async fn state_handler(State(state): State<HttpServerState>) -> Response {
+	tracing::trace!("GET /api/v1/auth/state");
+
+	match core_auth::first_run(&state.db).await {
+		Ok(true) => Json(json!({ "first_run": true })).into_response(),
+		Ok(false) => Json(json!({ "first_run": false })).into_response(),
 		Err(e) => map_error(e),
 	}
 }

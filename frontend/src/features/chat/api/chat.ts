@@ -59,19 +59,7 @@ export type StreamEvent = DeltaEvent | ReasoningEvent | ToolDeltaEvent | DoneEve
 
 // --- REST ---
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
-    // foxguard: ignore[js/no-ssrf]
-    // browser API client; every call is the app's own same-origin `/api/v1`
-    const res = await fetch(`/api/v1${path}`, {
-        credentials: "same-origin",
-        ...init,
-        headers: { "Content-Type": "application/json", ...init?.headers },
-    });
-    if (!res.ok) {
-        throw new Error(`API ${path}: ${res.status}`);
-    }
-    return (await res.json()) as T;
-}
+import { request, requestVoid } from "@/shared/utils";
 
 export function listConversations(): Promise<Conversation[]> {
     return request("/conversations");
@@ -86,12 +74,7 @@ export function createConversation(payload: {
 }
 
 export function deleteConversation(id: string): Promise<void> {
-    // foxguard: ignore[js/no-ssrf]
-    // same-origin DELETE on the app's own conversations endpoint
-    return fetch(`/api/v1/conversations/${id}`, {
-        method: "DELETE",
-        credentials: "same-origin",
-    }).then(() => undefined);
+    return requestVoid(`/conversations/${id}`, { method: "DELETE" });
 }
 
 export function getMessages(conversationId: string): Promise<Message[]> {

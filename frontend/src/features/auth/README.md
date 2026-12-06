@@ -1,0 +1,56 @@
+# auth feature
+
+Frontend half of the auth flow. Backend contract lives in
+`src/services/web/handlers/auth.rs`.
+
+## Cookie model (why there is no token handling here)
+
+- `jwt_token`: access token, 15 min, path `/`.
+- `refresh_token`: 7 days, path-scoped to `/api/v1/auth` (so the browser only
+  sends it to auth endpoints), rotated on every use — one-time use.
+- Both are httpOnly + `SameSite=Strict`: JS can never read them. All calls are
+  same-origin with `credentials: "same-origin"`; the browser does the rest.
+
+## How the session is discovered
+
+`/auth/me` is the only identity endpoint (`{email, name, role}`), 401 means
+guest. `useAuth.init()` probes it once at app start; on 401 it tries
+`refresh()` once before declaring `state === "guest"`. A probe (null on 401)
+instead of a throwing call, because "not logged in" is a normal state here.
+
+## First-run flow
+
+`GET /auth/state` is a public probe returning `{first_run: bool}` (true while
+the users table is empty). The router guard sends guests to `/setup` then,
+where `SetupPage` collects email + password; submitting calls `login()`,
+which creates the admin account on an empty DB (`src/core/handlers/auth.rs`
+"first login" path). From there the guard continues into `/welcome`. The
+probe result is cached per guest session and dropped once first-run is seen,
+so the next navigation re-checks.
+
+## Admin
+
+The first account ever created (via login or /setup on an empty DB) is the
+admin; everyone else registers through the whitelist. Role is only in the DB,
+and `/auth/me` reads it there — never trust a role from a JWT claim.
+
+## Login layout
+
+The login page follows the claude.ai split layout: brand + serif headline +
+form card on the left, inset rounded photo panel on the right (hidden under
+60rem). The photo is `frontend/public/login.jpg`; without it a dark gradient
+shows. Note the primary button is light (`--text` on `--bg`), matching that
+design, unlike the accent-filled buttons elsewhere.
+
+## Routing
+
+The guard in `src/app/router` (app-level composition) redirects guests to
+`/login` and uses this composable's `init()` (idempotent) before deciding.
+After login the page pushes `/`; the guard sends admins without provider keys
+to `/welcome`.
+
+## Errors
+
+Wire errors are generic ("invalid credentials"); the page maps them to a
+single `auth.errorInvalid` i18n key. Errors are stored as i18n keys and
+rendered through `t()` (the ChatPage pattern).

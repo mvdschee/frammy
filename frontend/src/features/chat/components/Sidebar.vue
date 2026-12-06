@@ -17,12 +17,17 @@
                 <button class="del" :title="c.id" @click="emit('remove', c.id)">×</button>
             </li>
         </ul>
+        <div class="spacer"></div>
+        <button class="settings" @click="router.push('/settings')">{{ t("page.settings") }}</button>
     </aside>
 </template>
 
 <script lang="ts" setup>
+import { useRouter } from "vue-router";
 import type { Conversation } from "../api/chat";
 import { t } from "@/i18n";
+
+const router = useRouter();
 
 defineProps<{
     conversations: Conversation[];
@@ -50,6 +55,26 @@ const emit = defineEmits<{
     font-family: var(--display);
     font-size: 1.2rem;
     padding: 0.3rem 0.5rem 1rem;
+}
+
+.spacer {
+    flex: 1;
+}
+
+.settings {
+    text-align: left;
+    padding: 0.5rem 0.6rem;
+    border: none;
+    border-radius: 0.5rem;
+    background: none;
+    color: var(--muted);
+    font: inherit;
+    cursor: pointer;
+
+    &:hover {
+        background: var(--hover);
+        color: var(--text);
+    }
 }
 
 .new {
