@@ -1,0 +1,30 @@
+{
+    "app": {
+        "title": "Frammy",
+        "tagline": "Selfhosted AI workspace."
+    },
+    "chat": {
+        "title": "Chat",
+        "new": "New",
+        "chats": "Chats",
+        "emptyConversation": "No messages yet. Say something.",
+        "messagePlaceholder": "Write a message…",
+        "sending": "…",
+        "thinking": "Thinking...",
+        "usingTool": "Calling a tool",
+        "disclaimer": "Frammy can make mistakes. Please double-check responses.",
+        "greetingMorning": "Good morning",
+        "greetingAfternoon": "Good afternoon",
+        "greetingEvening": "Good evening",
+        "loadConversationsFailed": "Could not load conversations.",
+        "loadMessagesFailed": "Could not load messages.",
+        "createFailed": "Could not create the conversation.",
+        "streamFailed": "The stream failed.",
+        "tryAgain": "Try again."
+    },
+    "settings": {
+        "provider": "Provider",
+        "model": "Model",
+        "modelPlaceholder": "pick a model"
+    }
+}

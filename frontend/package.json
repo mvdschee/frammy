@@ -5,21 +5,26 @@
     "type": "module",
     "scripts": {
         "dev": "vite",
-        "build": "vite build",
+        "build": "tsc -b && vite build",
+        "typecheck": "tsc -b",
         "preview": "vite preview",
         "lint": "oxlint",
         "fmt": "oxfmt",
         "fmt:check": "oxfmt --check"
     },
     "dependencies": {
-        "vue": "^3.5.46"
+        "@mvdschee/use": "^0.3.3",
+        "@vueuse/core": "^15.1.0",
+        "vue": "^3.5.47"
     },
     "devDependencies": {
-        "@vitejs/plugin-vue": "^6.1.0",
-        "oxfmt": "^0.79.0",
+        "@types/node": "^26.6.11",
+        "@vitejs/plugin-vue": "^6.1.1",
+        "oxfmt": "^0.81.0",
         "oxlint": "^1.96.0",
         "sass": "^1.108.2",
-        "vite": "^8.4.0"
+        "typescript": "^7.0.2",
+        "vite": "^8.4.1"
     },
     "packageManager": "pnpm@12.21.0"
 }

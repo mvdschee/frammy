@@ -1,16 +1,9 @@
 <template>
-    <main class="app">
-        <h1>Frammy</h1>
-        <p>Selfhosted AI workspace.</p>
-    </main>
+    <ChatPage />
 </template>
 
-<script lang="ts" setup></script>
+<script lang="ts" setup>
+import ChatPage from "@/features/chat/pages/ChatPage.vue";
+</script>
 
-<style lang="scss" scoped>
-.app {
-    max-width: 40rem;
-    margin: 4rem auto;
-    padding: 0 1rem;
-}
-</style>
+<style lang="scss" scoped></style>

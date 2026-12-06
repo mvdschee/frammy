@@ -1,0 +1,131 @@
+import { computed, ref } from "vue";
+import type { Conversation, Message, StreamEvent } from "../api/chat";
+import { createConversation, deleteConversation, getMessages, listConversations, sendMessageStream } from "../api/chat";
+
+// Live state of the streaming reply while it builds. Cleared once the
+// terminal `done`/`error` event arrives and persisted history is reloaded.
+export interface StreamState {
+    active: boolean;
+    text: string;
+    reasoning: string;
+    toolRunning: boolean;
+}
+
+export function useChat() {
+    const conversations = ref<Conversation[]>([]);
+    const activeId = ref<string | null>(null);
+    const messages = ref<Message[]>([]);
+    const stream = ref<StreamState>({ active: false, text: "", reasoning: "", toolRunning: false });
+    const error = ref<string | null>(null);
+
+    const activeConversation = computed(() => conversations.value.find((c) => c.id === activeId.value) ?? null);
+
+    async function loadConversations(): Promise<void> {
+        error.value = null;
+        try {
+            conversations.value = await listConversations();
+        } catch {
+            error.value = "chat.loadConversationsFailed";
+        }
+    }
+
+    async function select(id: string): Promise<void> {
+        activeId.value = id;
+        stream.value = { active: false, text: "", reasoning: "", toolRunning: false };
+        try {
+            messages.value = await getMessages(id);
+        } catch {
+            error.value = "chat.loadMessagesFailed";
+        }
+    }
+
+    async function create(provider: string, model: string): Promise<void> {
+        error.value = null;
+        try {
+            const conversation = await createConversation({ provider, model });
+            conversations.value = [conversation, ...conversations.value];
+            activeId.value = conversation.id;
+            messages.value = [];
+        } catch {
+            error.value = "chat.createFailed";
+        }
+    }
+
+    async function remove(id: string): Promise<void> {
+        await deleteConversation(id);
+        conversations.value = conversations.value.filter((c) => c.id !== id);
+        if (activeId.value === id) {
+            activeId.value = null;
+            messages.value = [];
+        }
+    }
+
+    function handleEvent(event: StreamEvent): void {
+        switch (event.type) {
+            case "delta":
+                stream.value.text += event.text;
+                break;
+            case "reasoning":
+                stream.value.reasoning += event.text;
+                break;
+            case "tool_delta":
+                stream.value.toolRunning = true;
+                break;
+            case "error":
+                error.value = "chat.streamFailed";
+                stream.value.text += event.message;
+                break;
+        }
+    }
+
+    async function send(content: string): Promise<void> {
+        const conversationId = activeId.value;
+        if (!conversationId || stream.value.active) return;
+
+        error.value = null;
+        stream.value = { active: true, text: "", reasoning: "", toolRunning: false };
+        messages.value = [
+            ...messages.value,
+            {
+                id: `local-${Date.now()}`,
+                conversation_id: conversationId,
+                role: "user",
+                content,
+                tool_call_id: null,
+                tool_calls_json: null,
+                created_at: new Date().toISOString(),
+            },
+        ];
+
+        try {
+            await sendMessageStream(conversationId, content, (event) => {
+                handleEvent(event);
+            });
+        } catch {
+            error.value = "chat.streamFailed";
+        } finally {
+            // The server persists the assistant reply (and tool messages) as
+            // it goes, so the round-trip through GET is the source of truth.
+            try {
+                messages.value = await getMessages(conversationId);
+            } catch {
+                error.value = "chat.loadMessagesFailed";
+            }
+            stream.value = { active: false, text: "", reasoning: "", toolRunning: false };
+        }
+    }
+
+    return {
+        conversations,
+        activeId,
+        activeConversation,
+        messages,
+        stream,
+        error,
+        loadConversations,
+        select,
+        create,
+        remove,
+        send,
+    };
+}

@@ -1,0 +1,30 @@
+{
+    "app": {
+        "title": "Frammy",
+        "tagline": "Zelfgehoste AI-werkplek."
+    },
+    "chat": {
+        "title": "Chat",
+        "new": "Nieuw",
+        "chats": "Chats",
+        "emptyConversation": "Nog geen berichten. Zeg iets.",
+        "messagePlaceholder": "Schrijf een bericht…",
+        "sending": "…",
+        "thinking": "Denkt na...",
+        "usingTool": "Roept een tool aan",
+        "disclaimer": "Frammy kan fouten maken. Controleer de antwoorden.",
+        "greetingMorning": "Goedemorgen",
+        "greetingAfternoon": "Goedemiddag",
+        "greetingEvening": "Goedenavond",
+        "loadConversationsFailed": "Kan gesprekken niet laden.",
+        "loadMessagesFailed": "Kan berichten niet laden.",
+        "createFailed": "Kan het gesprek niet aanmaken.",
+        "streamFailed": "De stream mislukte.",
+        "tryAgain": "Probeer opnieuw."
+    },
+    "settings": {
+        "provider": "Provider",
+        "model": "Model",
+        "modelPlaceholder": "kies een model"
+    }
+}
