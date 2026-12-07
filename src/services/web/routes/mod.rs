@@ -7,6 +7,7 @@ use axum::{
 	Router,
 	routing::{delete, get, patch, post, put},
 };
+use tower_http::services::{ServeDir, ServeFile};
 
 /// Protected provider routes: per-user API key management (presence only) and
 /// the per-user provider configuration (enabled providers, allowed models).
@@ -63,13 +64,28 @@ pub fn admin_routes() -> Router<HttpServerState> {
 		)
 }
 
-/// Whole server: `/healthcheck` unversioned, everything else under `/api/v1`.
+/// Whole server: `/healthcheck` unversioned, everything else under `/api/v1`,
+/// and — when the built SPA exists on disk — every other path serves the SPA
+/// with unknown paths falling back to `index.html` (client-side routing).
 pub fn router(state: &HttpServerState) -> Router<HttpServerState> {
-	Router::new()
+	let mut router = Router::new()
 		.route("/healthcheck", get(system::healthcheck_handler))
 		.nest("/api/v1", auth_routes())
 		.nest("/api/v1", protected(protected_auth_routes(), state))
 		.nest("/api/v1", protected(provider_routes(), state))
 		.nest("/api/v1", protected(chat_routes(), state))
-		.nest("/api/v1", admin_only(admin_routes(), state))
+		.nest("/api/v1", admin_only(admin_routes(), state));
+
+	// foxguard: ignore[rs/no-path-traversal]
+	// assets dir comes from `safe_path`-validated config, never user input
+	let path = std::path::Path::new(state.assets_dir.as_str());
+
+	if path.is_dir() {
+		router = router.fallback_service(
+			ServeDir::new(state.assets_dir.as_str())
+				.fallback(ServeFile::new(path.join("index.html"))),
+		);
+	}
+
+	router
 }

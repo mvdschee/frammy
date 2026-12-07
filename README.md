@@ -44,7 +44,26 @@ make dev
 make dev-ui
 ```
 
-All settings have defaults, so no environment variables are required. The API listens on `127.0.0.1:8080` and the frontend proxies `/api` requests to it. Data and keys live in `.data/` in the project root. To change any of this, set `HOST`, `PORT`, `ALLOWED_ORIGINS`, `DATA_DIR` or `RUST_LOG`. `JWT_SECRET` is optional; the app generates a keyfile for you.
+All settings have defaults, so no environment variables are required. The API listens on `127.0.0.1:8080` and the frontend proxies `/api` requests to it. Data and keys live in `.data/` in the project root. To change any of this, set `HOST`, `PORT`, `ALLOWED_ORIGINS`, `DATA_DIR`, `ASSETS_DIR` or `RUST_LOG`. `JWT_SECRET` is optional; the app generates a keyfile for you.
+
+## Run with Docker or Podman
+
+Frammy is available as a multi-arch image on GHCR. The image serves both the API and the web UI on port 8080, so one container is all you need:
+
+```sh
+docker run --rm -p 8080:8080 -v frammy-data:/app/data ghcr.io/mvdschee/frammy:latest
+```
+
+Or with compose (`docker compose up -d`, or `podman-compose up -d`), using the [`compose.yaml`](compose.yaml) in this repo:
+
+```sh
+curl -O https://raw.githubusercontent.com/mvdschee/frammy/main/compose.yaml
+docker compose up -d
+```
+
+Then open http://localhost:8080.
+
+Everything (the encrypted database, its keyfile and the JWT key) is stored in the mounted volume, so upgrades keep your data. Set `ALLOWED_ORIGINS` to the origin you browse Frammy on — when it's an `https://` origin, auth cookies are served with the `Secure` flag (the case when you put a reverse proxy with TLS in front). `JWT_SECRET`, `PORT` and `RUST_LOG` can be set the same way.
 
 ## License
 

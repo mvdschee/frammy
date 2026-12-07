@@ -2,7 +2,7 @@ use crate::{
 	Result,
 	core::models::{
 		auth::JwtSecret,
-		config::{DataDir, Host, Port},
+		config::{AssetsDir, DataDir, Host, Port},
 	},
 	repository::{CacheRepository, Database},
 };
@@ -30,6 +30,9 @@ pub struct HttpServerState {
 	/// Auth cookies get `Secure` when every allowed origin is https (setup.rs
 	/// computes it; behind a reverse proxy we can't see TLS from the request).
 	pub cookie_secure: bool,
+	/// Directory with the built SPA; served as the router fallback when it
+	/// exists on disk (routes/mod.rs), otherwise the server stays API-only.
+	pub assets_dir: AssetsDir,
 }
 
 /// Where the server binds.

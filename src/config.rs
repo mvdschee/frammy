@@ -6,7 +6,8 @@ use crate::{
 		models::{
 			auth::JwtSecret,
 			config::{
-				AllowedOrigins, Config, DataDir, Host, LogLevel, Port, StoreDbPath, StoreKeyPath,
+				AllowedOrigins, AssetsDir, Config, DataDir, Host, LogLevel, Port, StoreDbPath,
+				StoreKeyPath,
 			},
 		},
 	},
@@ -43,6 +44,12 @@ const JWT_SECRET_ENV: &str = "JWT_SECRET";
 const ALLOWED_ORIGINS_ENV: &str = "ALLOWED_ORIGINS";
 const ALLOWED_ORIGINS_DEFAULT: &str = "http://localhost:3000";
 
+// STATIC ASSETS (services/web, SPA fallback; relative to the working directory)
+/// optional: directory with the built SPA (`frontend/dist`); when missing the
+/// server stays API-only
+const ASSETS_DIR_ENV: &str = "ASSETS_DIR";
+const ASSETS_DIR_DEFAULT: &str = "./frontend/dist";
+
 // LOGGING
 const RUST_LOG: &str = "RUST_LOG";
 const RUST_LOG_DEFAULT: &str = "frammy=debug,tower_http=debug";
@@ -72,6 +79,10 @@ impl Config {
 		let allowed_origins: AllowedOrigins = load_env(ALLOWED_ORIGINS_ENV)
 			.unwrap_or_else(|_| ALLOWED_ORIGINS_DEFAULT.to_string())
 			.parse()?;
+		let safe_assets_dir = AssetsDir::from(safe_path(
+			"./",
+			load_env(ASSETS_DIR_ENV).unwrap_or_else(|_| ASSETS_DIR_DEFAULT.to_string()).as_str(),
+		)?);
 
 		Ok(Config {
 			log_level: LogLevel::from(rust_log),
@@ -82,6 +93,7 @@ impl Config {
 			port: Port::try_new(port)?,
 			jwt_secret,
 			allowed_origins,
+			assets_dir: safe_assets_dir,
 		})
 	}
 }

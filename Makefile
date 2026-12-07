@@ -5,8 +5,9 @@ check:
 	cd frontend && pnpm run lint && pnpm run fmt
 
 build:
-	cargo build
 	cd frontend && pnpm run build
+	cargo build --release
+
 
 dev-ui:
 	cd frontend && pnpm run dev

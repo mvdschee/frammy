@@ -1,0 +1,13 @@
+services:
+  frammy:
+    image: ghcr.io/mvdschee/frammy:latest
+    ports:
+      - "8080:8080"
+    environment:
+      # Set this to the origin you actually browse frammy on; when it is an
+      # https:// origin the auth cookies are served with the Secure flag.
+      - ALLOWED_ORIGINS=http://localhost:8080
+    volumes:
+      - frammy-data:/app/data
+volumes:
+  frammy-data:

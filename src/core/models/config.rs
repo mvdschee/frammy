@@ -18,6 +18,9 @@ pub struct Config {
 	pub jwt_secret: JwtSecret,
 	/// CORS origins allowed to call the API; comma-separated `ALLOWED_ORIGINS`.
 	pub allowed_origins: AllowedOrigins,
+	/// Directory with the built SPA (`ASSETS_DIR`); when it doesn't exist on
+	/// disk the server stays API-only.
+	pub assets_dir: AssetsDir,
 }
 
 impl Port {
@@ -102,6 +105,23 @@ impl AsRef<SafePath> for StoreKeyPath {
 impl From<SafePath> for StoreKeyPath {
 	fn from(path: SafePath) -> Self {
 		StoreKeyPath(path)
+	}
+}
+
+newtype!(
+	/// Directory with the built SPA (validated via `safe_path`).
+	AssetsDir(SafePath)
+);
+
+impl AsRef<SafePath> for AssetsDir {
+	fn as_ref(&self) -> &SafePath {
+		&self.0
+	}
+}
+
+impl From<SafePath> for AssetsDir {
+	fn from(path: SafePath) -> Self {
+		AssetsDir(path)
 	}
 }
 

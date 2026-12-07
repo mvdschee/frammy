@@ -37,16 +37,10 @@ impl<'de> Deserialize<'de> for AllowedModel {
 }
 
 /// Whether the provider is on for the user. Construction is the validation.
-newtype!(
-	Enabled(bool),
-	derive(Serialize, Deserialize)
-);
+newtype!(Enabled(bool), derive(Serialize, Deserialize));
 
 /// Request the provider not retain or train on our data. Default on.
-newtype!(
-	ZeroRetention(bool),
-	derive(Serialize, Deserialize)
-);
+newtype!(ZeroRetention(bool), derive(Serialize, Deserialize));
 
 /// The user's configuration for one provider: on/off, zero-retention
 /// preference, the models they allow and the compacting model.

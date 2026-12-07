@@ -121,6 +121,7 @@ impl HandleServer {
 			jwt_secret: self.config.jwt_secret.clone(),
 			cors_origins: Arc::new(origins.clone()),
 			cookie_secure: all_https,
+			assets_dir: self.config.assets_dir.clone(),
 		};
 
 		let server = HttpServer::new(
