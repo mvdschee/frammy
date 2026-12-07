@@ -10,6 +10,7 @@ DOMPurify.addHook("afterSanitizeAttributes", (node) => {
     }
 });
 
-export function renderMarkdown(source: string): string {
+export function renderMarkdown(source: string | null | undefined): string {
+    if (!source) return "";
     return DOMPurify.sanitize(marked.parse(source) as string, { ADD_ATTR: ["target", "rel"] });
 }
