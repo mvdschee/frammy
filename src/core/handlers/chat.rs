@@ -8,6 +8,7 @@ use crate::{
 		models::config::DataDir,
 		models::filesystem::ConversationPath,
 		models::providers::ProviderId,
+		prompts::chat_prompt,
 	},
 	repository::{CacheRepository, Database, DbValue, schemas},
 	services::providers::{
@@ -25,6 +26,9 @@ const SEND_WINDOW: Duration = Duration::from_secs(60);
 
 /// Max tool-call rounds per user message, so a looping model cannot spin.
 const MAX_TOOL_ROUNDS: usize = 4;
+
+/// Longest conversation title we store or display.
+const TITLE_MAX_CHARS: usize = 60;
 
 // --- Request payloads ---
 
@@ -261,7 +265,8 @@ pub async fn send_message(
 	)?;
 
 	// store the user message before anything streams
-	let user_message = Message::try_new_text(conversation.id, ChatRole::User, payload.content)?;
+	let user_message =
+		Message::try_new_text(conversation.id, ChatRole::User, payload.content.clone())?;
 	insert_message(&db, &user_message)?;
 
 	let history: Vec<Message> = db.get_records(
@@ -276,7 +281,7 @@ pub async fn send_message(
 		provider_settings::provider_zero_retention(&db, user_id, &conversation.provider)?;
 
 	spawn_reply_loop(
-		db,
+		db.clone(),
 		data_dir,
 		user_id,
 		conversation.id,
@@ -285,8 +290,23 @@ pub async fn send_message(
 		zero_retention,
 		provider,
 		messages,
-		tx,
+		tx.clone(),
 	);
+
+	// No title yet: generate one from the first message with the compacting
+	// model, falling back to a truncated message. Fire-and-forget.
+	if conversation.title.as_deref().is_none_or(|t| t.trim().is_empty()) {
+		spawn_title_generation(
+			db,
+			user_id,
+			conversation.id,
+			conversation.provider.clone(),
+			conversation.model.clone(),
+			zero_retention,
+			payload.content,
+			tx.clone(),
+		);
+	}
 
 	Ok(Box::pin(tokio_stream::wrappers::ReceiverStream::new(rx)))
 }
@@ -371,6 +391,9 @@ fn spawn_reply_loop(
 						let _ = tx.send(ProviderEvent::Error(message)).await;
 						return;
 					},
+					// Only ever emitted by the title-generation task on the
+					// channel's send side, never by a provider.
+					ProviderEvent::Title(_) => {},
 				}
 			}
 
@@ -427,6 +450,122 @@ fn spawn_reply_loop(
 			))
 			.await;
 	});
+}
+
+// --- Title generation ---
+
+/// Fire-and-forget title generation for an untitled conversation's first
+/// message. Uses the user's compacting model when one is configured, run on
+/// the conversation's provider (its key is the one loaded), else the
+/// conversation's own model — a valid, keyed model by construction. The
+/// generated title is stored and also pushed as a `Title` event on the
+/// message stream, so the client updates the sidebar live; holding the
+/// sender keeps the SSE stream open until this task finishes.
+#[allow(clippy::too_many_arguments)]
+fn spawn_title_generation(
+	db: std::sync::Arc<Database>,
+	user_id: Uuid,
+	conversation_id: ConversationId,
+	provider: String,
+	conversation_model: String,
+	zero_retention: bool,
+	first_message: String,
+	notify: mpsc::Sender<ProviderEvent>,
+) {
+	tokio::spawn(async move {
+		let title = match generate_title(
+			&db,
+			user_id,
+			&provider,
+			&conversation_model,
+			zero_retention,
+			&first_message,
+		)
+		.await
+		{
+			Ok(title) => title,
+			Err(e) => {
+				tracing::debug!("title generation (conversation {conversation_id}): {e}");
+				fallback_title(&first_message)
+			},
+		};
+		if let Err(e) = db.execute(
+			schemas::CONVERSATIONS_UPDATE_TITLE,
+			vec![DbValue::Text(conversation_id.to_string()), DbValue::Text(title.clone())],
+		) {
+			tracing::error!("store title (conversation {conversation_id}): {e}");
+		}
+		let _ = notify.send(ProviderEvent::Title(title)).await;
+	});
+}
+
+/// One small non-streaming-shaped request (collected from the stream) asking
+/// the compacting model for a title.
+async fn generate_title(
+	db: &Database,
+	user_id: Uuid,
+	provider: &str,
+	conversation_model: &str,
+	zero_retention: bool,
+	first_message: &str,
+) -> Result<String> {
+	let provider_id = ProviderId::try_new(provider)?;
+	let model = provider_settings::load_compaction_model(db, user_id)?
+		.map(|m| m.to_string())
+		.unwrap_or_else(|| conversation_model.to_string());
+	let api_key = provider_keys::load_key(db, user_id, &provider_id)?;
+	let provider = providers::RegisteredProvider::for_id(&provider_id, &api_key)?;
+
+	let request = providers::ChatRequest {
+		model,
+		messages: vec![
+			providers::ChatMessage::system(chat_prompt::TITLE),
+			providers::ChatMessage::user(first_message.chars().take(500).collect::<String>()),
+		],
+		tools: Vec::new(),
+		effort: None,
+		zero_retention,
+	};
+
+	let mut stream = provider.stream_chat(request).await?;
+	let mut text = String::new();
+	while let Some(event) = stream.next().await {
+		match event {
+			ProviderEvent::Delta(delta) => text.push_str(&delta),
+			ProviderEvent::Done {
+				..
+			} => break,
+			ProviderEvent::Error(message) => return Err(Error::Chat(message)),
+			_ => {},
+		}
+	}
+	Ok(sanitize_title(&text))
+}
+
+/// Cleans a model-produced title: first line only, quotes stripped, bounded
+/// length.
+fn sanitize_title(raw: &str) -> String {
+	let mut title: String = raw
+		.trim()
+		.lines()
+		.next()
+		.unwrap_or_default()
+		.trim_matches(|c| c == '"' || c == '\'')
+		.trim()
+		.chars()
+		.take(TITLE_MAX_CHARS)
+		.collect();
+	if title.is_empty() {
+		title = fallback_title(raw);
+	}
+	title
+}
+
+/// Truncated first words of the message, for when the compacting model is not
+/// configured or fails.
+fn fallback_title(first_message: &str) -> String {
+	let words = first_message.split_whitespace().take(8).collect::<Vec<_>>().join(" ");
+	words.chars().take(TITLE_MAX_CHARS).collect()
 }
 
 /// Per-conversation tool workspace: `{data_dir}/{user}/workspaces/{conversation}`.

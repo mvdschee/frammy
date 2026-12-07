@@ -1,6 +1,9 @@
 use crate::{Error, Result, core::models::providers::ProviderId, newtype};
 use serde::{Deserialize, Serialize};
 
+/// Key of a scalar `instance_settings` row.
+pub const INSTANCE_SETTING_COMPACTION_MODEL: &str = "compaction_model";
+
 /// One allowed model id for a provider: trimmed, non-empty. Construction is
 /// the validation.
 newtype!(
@@ -103,8 +106,31 @@ impl TryFrom<&rusqlite::Row<'_>> for InstanceSettingRecord {
 	}
 }
 
-/// Key of a scalar `instance_settings` row.
-pub const INSTANCE_SETTING_COMPACTION_MODEL: &str = "compaction_model";
+/// One `model_verifications` row: the outcome of the admin's minimal test
+/// request for an allowed model. `status` is `ok`, `zdr` (no zero-retention
+/// endpoints) or `error`; `detail` carries the provider message on failure.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct ModelVerification {
+	pub provider: ProviderId,
+	pub model: AllowedModel,
+	pub status: String,
+	pub detail: Option<String>,
+	pub verified_at: String,
+}
+
+impl TryFrom<&rusqlite::Row<'_>> for ModelVerification {
+	type Error = Error;
+
+	fn try_from(row: &rusqlite::Row<'_>) -> Result<Self> {
+		Ok(ModelVerification {
+			provider: ProviderId::try_new(&row.get::<_, String>("provider")?)?,
+			model: AllowedModel::try_new(&row.get::<_, String>("model")?)?,
+			status: row.get("status")?,
+			detail: row.get("detail")?,
+			verified_at: row.get("verified_at")?,
+		})
+	}
+}
 
 /// The whole per-user provider configuration, as stored and sent over the wire.
 #[derive(Debug, Clone, Serialize, Deserialize)]

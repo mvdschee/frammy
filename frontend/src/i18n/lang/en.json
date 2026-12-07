@@ -22,7 +22,10 @@
         "loadMessagesFailed": "Could not load messages.",
         "createFailed": "Could not create the conversation.",
         "streamFailed": "The stream failed.",
-        "tryAgain": "Try again."
+        "tryAgain": "Try again.",
+        "menu": "Conversation options",
+        "rename": "Rename",
+        "remove": "Delete"
     },
     "auth": {
         "title": "Sign in to Frammy",
@@ -63,7 +66,13 @@
         "compactionModel": "Compacting model",
         "compactionHint": "Used later to compact long conversations.",
         "saveFailed": "Could not save the configuration.",
-        "freeModel": "Free"
+        "freeModel": "Free",
+        "test": "Test",
+        "testAll": "Test models",
+        "testing": "Testing…",
+        "noZdr": "No ZDR",
+        "failed": "Failed",
+        "testFailed": "The test run could not start."
     },
     "page": {
         "settings": "Settings",

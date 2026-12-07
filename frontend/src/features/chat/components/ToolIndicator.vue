@@ -3,11 +3,7 @@
         <button class="summary" type="button" @click="expanded = !expanded">
             <span v-if="running" class="pulse" />
             <span class="label">
-                {{
-                    running
-                        ? t("chat.usingTool")
-                        : t("chat.usedTools").replace("{n}", String(calls.length))
-                }}
+                {{ running ? t("chat.usingTool") : t("chat.usedTools").replace("{n}", String(calls.length)) }}
             </span>
             <span v-if="!running" class="chevron" :class="{ open: expanded }">▾</span>
         </button>

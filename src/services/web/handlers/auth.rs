@@ -25,6 +25,10 @@ use serde_json::json;
 use std::net::SocketAddr;
 use time::Duration;
 
+const JWT_COOKIE: &str = "jwt_token";
+const REFRESH_COOKIE: &str = "refresh_token";
+const REFRESH_COOKIE_PATH: &str = "/api/v1/auth";
+
 // no Debug: an auth response; nothing sensitive, but keep the payload family
 // uniform with the request payloads above.
 #[derive(Serialize)]
@@ -62,12 +66,6 @@ pub struct ResetPayload {
 pub struct WhitelistEmailPayload {
 	pub email: Email,
 }
-
-// --- Cookies ---
-
-const JWT_COOKIE: &str = "jwt_token";
-const REFRESH_COOKIE: &str = "refresh_token";
-const REFRESH_COOKIE_PATH: &str = "/api/v1/auth";
 
 /// Sets both auth cookies. `http_only` (no JS access) + `SameSite=Strict`.
 /// `Secure` comes from `HttpServerState::cookie_secure` (all-https origins).

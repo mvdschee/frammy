@@ -10,11 +10,43 @@
 
         <ul>
             <li v-for="c in conversations" :key="c.id" :class="{ active: c.id === activeId }">
-                <button class="pick" @click="emit('select', c.id)">
-                    <span class="title">{{ c.title || c.model }}</span>
-                    <small>{{ c.model }}</small>
-                </button>
-                <button class="del" :title="c.id" @click="emit('remove', c.id)">×</button>
+                <!-- Rename mode: inline input replacing the title -->
+                <form v-if="editing === c.id" class="edit" @submit.prevent="submitRename(c.id)">
+                    <input
+                        v-model="editValue"
+                        :placeholder="c.title || c.model"
+                        @keyup.escape="editing = null"
+                        @blur="submitRename(c.id)"
+                    />
+                </form>
+                <template v-else>
+                    <button class="pick" @click="emit('select', c.id)">
+                        <span class="title">{{ c.title || c.model }}</span>
+                        <small>{{ c.model }}</small>
+                    </button>
+                    <div class="menu-wrap">
+                        <button class="menu" :aria-label="t('chat.menu')" @click.stop="toggleMenu(c.id)">⋯</button>
+                        <div v-if="menuOpen === c.id" class="popup" @click.stop>
+                            <button
+                                @click="
+                                    startRename(c.id);
+                                    menuOpen = null;
+                                "
+                            >
+                                ✏️ {{ t("chat.rename") }}
+                            </button>
+                            <button
+                                class="danger"
+                                @click="
+                                    emit('remove', c.id);
+                                    menuOpen = null;
+                                "
+                            >
+                                🗑️ {{ t("chat.remove") }}
+                            </button>
+                        </div>
+                    </div>
+                </template>
             </li>
         </ul>
         <div class="spacer"></div>
@@ -23,13 +55,14 @@
 </template>
 
 <script lang="ts" setup>
+import { onMounted, onUnmounted, ref } from "vue";
 import { useRouter } from "vue-router";
 import type { Conversation } from "../api/chat";
 import { t } from "@/i18n";
 
 const router = useRouter();
 
-defineProps<{
+const props = defineProps<{
     conversations: Conversation[];
     activeId: string | null;
 }>();
@@ -37,8 +70,38 @@ defineProps<{
 const emit = defineEmits<{
     select: [id: string];
     remove: [id: string];
+    rename: [id: string, title: string];
     new: [];
 }>();
+
+// Per-item "⋯" menu and inline rename state
+const menuOpen = ref<string | null>(null);
+const editing = ref<string | null>(null);
+const editValue = ref("");
+
+function toggleMenu(id: string): void {
+    menuOpen.value = menuOpen.value === id ? null : id;
+}
+
+function startRename(id: string): void {
+    const conversation = props.conversations.find((c) => c.id === id);
+    editValue.value = conversation?.title ?? "";
+    editing.value = id;
+}
+
+function submitRename(id: string): void {
+    if (editing.value !== id) return;
+    editing.value = null;
+    const title = editValue.value.trim();
+    if (title) emit("rename", id, title);
+}
+
+function closeMenus(event: MouseEvent): void {
+    if (!(event.target as HTMLElement).closest(".menu-wrap")) menuOpen.value = null;
+}
+
+onMounted(() => document.addEventListener("click", closeMenus));
+onUnmounted(() => document.removeEventListener("click", closeMenus));
 </script>
 
 <style lang="scss" scoped>
@@ -144,15 +207,71 @@ ul {
             }
         }
 
-        .del {
-            border: none;
-            background: none;
-            color: var(--muted);
-            cursor: pointer;
-            padding: 0 0.5rem;
+        .menu-wrap {
+            position: relative;
+            display: flex;
+            align-items: center;
 
-            &:hover {
-                color: var(--danger);
+            .menu {
+                border: none;
+                background: none;
+                color: var(--muted);
+                cursor: pointer;
+                padding: 0 0.5rem;
+                font: inherit;
+
+                &:hover {
+                    color: var(--text);
+                }
+            }
+
+            .popup {
+                position: absolute;
+                top: 100%;
+                right: 0;
+                z-index: 10;
+                min-width: 8rem;
+                background: var(--raised);
+                border: 1px solid var(--border);
+                border-radius: 0.5rem;
+                box-shadow: 0 4px 12px rgb(0 0 0 / 0.25);
+                overflow: hidden;
+
+                button {
+                    display: block;
+                    width: 100%;
+                    text-align: left;
+                    padding: 0.4rem 0.7rem;
+                    border: none;
+                    background: none;
+                    color: var(--text);
+                    cursor: pointer;
+                    font: inherit;
+
+                    &:hover {
+                        background: var(--hover);
+                    }
+
+                    &.danger:hover {
+                        color: var(--danger);
+                    }
+                }
+            }
+        }
+
+        .edit {
+            flex: 1;
+
+            input {
+                width: 100%;
+                box-sizing: border-box;
+                padding: 0.45rem 0.6rem;
+                border: 1px solid var(--accent);
+                border-radius: 0.5rem;
+                background: var(--raised);
+                color: var(--text);
+                font: inherit;
+                outline: none;
             }
         }
     }

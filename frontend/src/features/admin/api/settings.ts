@@ -46,3 +46,28 @@ export function updateSettings(settings: InstanceSettingsDto): Promise<void> {
 export function listModels(provider: string): Promise<ModelInfoDto[]> {
     return request(`/providers/${provider}/models`);
 }
+
+// --- Model verification (admin) ---
+
+// Outcome of the per-model test request. `ok` = reachable with the admin's
+// key; `zdr` = no zero-retention endpoints for the model; `error` = anything
+// else (detail carries the provider message).
+export type VerificationStatus = "ok" | "zdr" | "error";
+
+export interface ModelVerificationDto {
+    model: string;
+    status: VerificationStatus;
+    detail: string | null;
+    verified_at: string;
+}
+
+export function verifyModels(provider: string, models: string[]): Promise<ModelVerificationDto[]> {
+    return request(`/admin/providers/${provider}/verify`, {
+        method: "POST",
+        body: JSON.stringify({ models }),
+    });
+}
+
+export function listVerifications(provider: string): Promise<ModelVerificationDto[]> {
+    return request(`/admin/providers/${provider}/verify`);
+}

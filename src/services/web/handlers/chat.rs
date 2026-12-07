@@ -111,6 +111,9 @@ fn sse_event(event: crate::services::providers::ProviderEvent) -> Result<Event, 
 		crate::services::providers::ProviderEvent::Error(message) => {
 			json!({ "type": "error", "message": message })
 		},
+		crate::services::providers::ProviderEvent::Title(title) => {
+			json!({ "type": "title", "title": title })
+		},
 	};
 	Ok(Event::default().data(serde_json::to_string(&json).unwrap_or_else(|_| "{}".to_string())))
 }

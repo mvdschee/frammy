@@ -32,6 +32,7 @@ pub const CONVERSATIONS_INSERT: &str = "INSERT INTO conversations (id, user_id, 
 pub const CONVERSATIONS_FIND_BY_ID: &str = "SELECT id, user_id, title, provider, model, effort, created_at, updated_at FROM conversations WHERE id = ?1";
 pub const CONVERSATIONS_LIST_BY_USER: &str = "SELECT id, user_id, title, provider, model, effort, created_at, updated_at FROM conversations WHERE user_id = ?1 ORDER BY updated_at DESC";
 pub const CONVERSATIONS_UPDATE_SETTINGS: &str = "UPDATE conversations SET title = ?2, provider = ?3, model = ?4, effort = ?5, updated_at = ?6 WHERE id = ?1";
+pub const CONVERSATIONS_UPDATE_TITLE: &str = "UPDATE conversations SET title = ?2 WHERE id = ?1";
 pub const CONVERSATIONS_TOUCH: &str = "UPDATE conversations SET updated_at = ?2 WHERE id = ?1";
 pub const CONVERSATIONS_DELETE: &str = "DELETE FROM conversations WHERE id = ?1";
 
@@ -62,6 +63,11 @@ pub const ALLOWED_MODELS_LIST: &str =
 	"SELECT provider, model FROM allowed_models WHERE user_id = ?1";
 pub const ALLOWED_MODELS_DELETE_FOR_PROVIDER: &str =
 	"DELETE FROM allowed_models WHERE user_id = ?1 AND provider = ?2";
+
+// --- MODEL VERIFICATIONS ---
+// Result of the admin's per-model verification request.
+pub const MODEL_VERIFICATIONS_UPSERT: &str = "INSERT INTO model_verifications (user_id, provider, model, status, detail, verified_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6) ON CONFLICT (user_id, provider, model) DO UPDATE SET status = excluded.status, detail = excluded.detail, verified_at = excluded.verified_at";
+pub const MODEL_VERIFICATIONS_LIST_BY_PROVIDER: &str = "SELECT provider, model, status, detail, verified_at FROM model_verifications WHERE user_id = ?1 AND provider = ?2";
 
 // --- INSTANCE SETTINGS ---
 // Scalar per-user choices (e.g. the compacting model) as key/value rows.

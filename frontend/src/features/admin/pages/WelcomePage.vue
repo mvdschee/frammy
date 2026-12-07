@@ -35,7 +35,16 @@
 
                     <template v-if="card.enabled">
                         <div class="models">
-                            <span class="label">{{ t("welcome.allowedModels") }}</span>
+                            <div class="models-head">
+                                <span class="label">{{ t("welcome.allowedModels") }}</span>
+                                <button
+                                    class="verify-all"
+                                    :disabled="verifying[card.provider] || card.models.length === 0"
+                                    @click="verify(card, card.models)"
+                                >
+                                    {{ verifying[card.provider] ? t("welcome.testing") : t("welcome.testAll") }}
+                                </button>
+                            </div>
                             <input
                                 v-model="searches[card.provider]"
                                 type="search"
@@ -70,6 +79,27 @@
                                             {{ contextLabel(m.context_length) }} ·
                                             {{ t("welcome.freeModel") }}
                                         </span>
+                                        <!-- Verification: badge once tested (click to re-run),
+                                             test button while untested. -->
+                                        <button
+                                            v-if="card.models.includes(m.id) && verifications[card.provider]?.[m.id]"
+                                            class="verify-badge"
+                                            :class="badge(verifications[card.provider][m.id]).cls"
+                                            :disabled="verifying[card.provider]"
+                                            :title="verifications[card.provider][m.id].detail ?? ''"
+                                            @click.prevent="verify(card, [m.id])"
+                                        >
+                                            {{ badge(verifications[card.provider][m.id]).label }}
+                                        </button>
+                                        <button
+                                            v-else-if="card.models.includes(m.id)"
+                                            class="verify-badge"
+                                            :disabled="verifying[card.provider]"
+                                            :title="t('welcome.test')"
+                                            @click.prevent="verify(card, [m.id])"
+                                        >
+                                            {{ t("welcome.test") }}
+                                        </button>
                                     </label>
                                 </li>
                                 <li v-if="filtered(card).length === 0" class="hint">
@@ -96,7 +126,7 @@
                     <select v-model="state.compaction_model">
                         <option value="">—</option>
                         <option v-for="id in allAllowedModels" :key="id" :value="id">
-                            {{ id }}
+                            {{ compactionLabel(id) }}
                         </option>
                     </select>
                     <span class="hint">{{ t("welcome.compactionHint") }}</span>
@@ -123,7 +153,16 @@ import { t } from "@/i18n";
 import { dismissWelcome } from "@/app/router";
 import { useSettings } from "@/shared/config/settings";
 import { PROVIDER_OPTIONS } from "../constants";
-import { getSettings, listModels, updateSettings, type ModelInfoDto, type ProviderSettingsDto } from "../api/settings";
+import {
+    getSettings,
+    listModels,
+    listVerifications,
+    updateSettings,
+    verifyModels,
+    type ModelInfoDto,
+    type ModelVerificationDto,
+    type ProviderSettingsDto,
+} from "../api/settings";
 
 const { effort, setModelSettings } = useSettings();
 const router = useRouter();
@@ -150,6 +189,11 @@ const defaults = reactive<Record<string, string>>({});
 const stateError = ref("");
 const saving = ref(false);
 
+// Stored per-model verification results, keyed provider → model, plus the
+// per-provider "a test run is in progress" flag.
+const verifications = reactive<Record<string, Record<string, ModelVerificationDto>>>({});
+const verifying = reactive<Record<string, boolean>>({});
+
 // Load the saved configuration; an empty server response falls back to the
 // defaults above (first run, before the tables have rows for this user).
 void (async () => {
@@ -158,11 +202,53 @@ void (async () => {
         if (saved.providers.length > 0) {
             state.providers = saved.providers;
             state.compaction_model = saved.compaction_model;
+            await Promise.all(saved.providers.filter((p) => p.enabled).map((p) => loadVerifications(p.provider)));
         }
     } catch {
         // First run or server unavailable: the defaults stand.
     }
 })();
+
+async function loadVerifications(provider: string): Promise<void> {
+    try {
+        const stored = await listVerifications(provider);
+        verifications[provider] = Object.fromEntries(stored.map((v) => [v.model, v]));
+    } catch {
+        // No results yet or fetch failed: rows simply show as untested.
+    }
+}
+
+// Sends the test request for `models` and merges the results in. The server
+// applies the requester's own key and zero-retention preference.
+async function verify(card: ProviderSettingsDto, models: string[]): Promise<void> {
+    if (models.length === 0 || verifying[card.provider]) return;
+    verifying[card.provider] = true;
+    stateError.value = "";
+    try {
+        const results = await verifyModels(card.provider, models);
+        verifications[card.provider] = { ...verifications[card.provider] };
+        for (const v of results) verifications[card.provider][v.model] = v;
+    } catch {
+        stateError.value = t("welcome.testFailed");
+    } finally {
+        verifying[card.provider] = false;
+    }
+}
+
+function badge(v: ModelVerificationDto): { cls: string; label: string } {
+    if (v.status === "ok") return { cls: "ok", label: "✓" };
+    if (v.status === "zdr") return { cls: "zdr", label: t("welcome.noZdr") };
+    return { cls: "error", label: t("welcome.failed") };
+}
+
+// True when any verification of this model found no zero-retention endpoints.
+function noZdr(id: string): boolean {
+    return Object.values(verifications).some((m) => m[id]?.status === "zdr");
+}
+
+function compactionLabel(id: string): string {
+    return noZdr(id) ? `${id} — ${t("welcome.noZdr")}` : id;
+}
 
 function providerLabel(id: string): string {
     return PROVIDER_OPTIONS.find((p) => p.id === id)?.label ?? id;
@@ -180,6 +266,7 @@ async function toggle(card: ProviderSettingsDto): Promise<void> {
             modelState[card.provider].loading = false;
         }
     }
+    if (card.enabled && !verifications[card.provider]) void loadVerifications(card.provider);
 }
 
 function filtered(card: ProviderSettingsDto): ModelInfoDto[] {
@@ -369,9 +456,35 @@ function skip(): void {
     flex-direction: column;
     gap: 0.4rem;
 
+    .models-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+    }
+
     .label {
         font-size: 0.85rem;
         color: var(--muted);
+    }
+
+    .verify-all {
+        border: none;
+        background: none;
+        color: var(--muted);
+        font: inherit;
+        font-size: 0.8rem;
+        cursor: pointer;
+        text-decoration: underline;
+        padding: 0;
+
+        &:hover:not(:disabled) {
+            color: var(--text);
+        }
+
+        &:disabled {
+            cursor: default;
+            opacity: 0.6;
+        }
     }
 
     input[type="search"] {
@@ -426,6 +539,35 @@ function skip(): void {
 
         &.free {
             color: var(--accent);
+        }
+    }
+
+    .verify-badge {
+        flex-shrink: 0;
+        border: 1px solid var(--border);
+        border-radius: 0.4rem;
+        background: var(--bg);
+        color: var(--muted);
+        font: inherit;
+        font-size: 0.72rem;
+        padding: 0.1rem 0.4rem;
+        cursor: pointer;
+        white-space: nowrap;
+
+        &:disabled {
+            cursor: default;
+            opacity: 0.6;
+        }
+
+        &.ok {
+            color: var(--accent);
+            border-color: var(--accent);
+        }
+
+        &.zdr,
+        &.error {
+            color: var(--danger, #e05252);
+            border-color: var(--danger, #e05252);
         }
     }
 }

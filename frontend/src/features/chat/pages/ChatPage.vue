@@ -5,6 +5,7 @@
             :active-id="activeId"
             @select="select"
             @remove="remove"
+            @rename="rename"
             @new="startNew"
         />
 
@@ -74,6 +75,7 @@ const {
     select,
     create,
     remove,
+    rename,
     send,
 } = useChat();
 const { provider, model, effort } = useSettings();

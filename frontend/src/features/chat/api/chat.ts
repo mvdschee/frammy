@@ -56,7 +56,14 @@ export interface ErrorEvent {
     message: string;
 }
 
-export type StreamEvent = DeltaEvent | ReasoningEvent | ToolDeltaEvent | DoneEvent | ErrorEvent;
+// Generated title for an untitled conversation, pushed after background
+// title generation completes.
+export interface TitleEvent {
+    type: "title";
+    title: string;
+}
+
+export type StreamEvent = DeltaEvent | ReasoningEvent | ToolDeltaEvent | DoneEvent | ErrorEvent | TitleEvent;
 
 // --- REST ---
 
@@ -77,6 +84,10 @@ export function createConversation(payload: {
 
 export function deleteConversation(id: string): Promise<void> {
     return requestVoid(`/conversations/${id}`, { method: "DELETE" });
+}
+
+export function updateConversation(id: string, payload: { title?: string | null }): Promise<Conversation> {
+    return request(`/conversations/${id}`, { method: "PATCH", body: JSON.stringify(payload) });
 }
 
 export function getMessages(conversationId: string): Promise<Message[]> {

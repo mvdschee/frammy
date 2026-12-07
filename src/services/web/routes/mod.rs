@@ -49,12 +49,18 @@ pub fn protected_auth_routes() -> Router<HttpServerState> {
 	Router::new().route("/auth/me", get(auth::me_handler))
 }
 
-/// Admin routes: the whitelist gate that register checks against.
+/// Admin routes: the whitelist gate that register checks against, and
+/// per-model verification of allowed providers.
 pub fn admin_routes() -> Router<HttpServerState> {
 	Router::new()
 		.route("/admin/whitelist", post(auth::whitelist_invite_handler))
 		.route("/admin/whitelist", get(auth::whitelist_list_handler))
 		.route("/admin/whitelist", delete(auth::whitelist_remove_handler))
+		.route("/admin/providers/{provider}/verify", post(provider_settings::verify_models_handler))
+		.route(
+			"/admin/providers/{provider}/verify",
+			get(provider_settings::list_verifications_handler),
+		)
 }
 
 /// Whole server: `/healthcheck` unversioned, everything else under `/api/v1`.

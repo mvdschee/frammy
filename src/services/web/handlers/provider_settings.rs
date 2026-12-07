@@ -1,7 +1,12 @@
 use crate::{
 	core::{
+		handlers::model_verification as core_verification,
 		handlers::provider_settings as core_settings,
-		models::{auth::Claims, provider_settings::InstanceSettings, providers::ProviderId},
+		models::{
+			auth::Claims,
+			provider_settings::{AllowedModel, InstanceSettings, ModelVerification},
+			providers::ProviderId,
+		},
 	},
 	services::web::{HttpServerState, middleware::map_error},
 };
@@ -48,6 +53,53 @@ pub async fn list_models_handler(
 
 	match core_settings::list_models(&provider).await {
 		Ok(models) => Json(models).into_response(),
+		Err(e) => map_error(e),
+	}
+}
+
+// --- Admin model verification ---
+
+#[derive(Debug, serde::Deserialize)]
+pub struct VerifyModelsPayload {
+	pub models: Vec<AllowedModel>,
+}
+
+/// POST /api/v1/admin/providers/{provider}/verify — sends one minimal chat
+/// request per model (admin's key, admin's zero-retention preference) and
+/// returns the outcomes, which are also stored.
+pub async fn verify_models_handler(
+	State(state): State<HttpServerState>,
+	Extension(claims): Extension<Claims>,
+	axum::extract::Path(provider): axum::extract::Path<ProviderId>,
+	Json(payload): Json<VerifyModelsPayload>,
+) -> Response {
+	tracing::trace!("POST /api/v1/admin/providers/{provider}/verify");
+
+	match core_verification::verify_models(
+		state.db.clone(),
+		state.cache.clone(),
+		claims.sub,
+		&provider,
+		payload.models,
+	)
+	.await
+	{
+		Ok(results) => Json(results).into_response(),
+		Err(e) => map_error(e),
+	}
+}
+
+/// GET /api/v1/admin/providers/{provider}/verify — stored verification
+/// results, as last run.
+pub async fn list_verifications_handler(
+	State(state): State<HttpServerState>,
+	Extension(claims): Extension<Claims>,
+	axum::extract::Path(provider): axum::extract::Path<ProviderId>,
+) -> Response {
+	tracing::trace!("GET /api/v1/admin/providers/{provider}/verify");
+
+	match core_verification::list_verifications(&state.db, claims.sub, &provider) {
+		Ok(results) => Json(results).into_response(),
 		Err(e) => map_error(e),
 	}
 }

@@ -197,6 +197,10 @@ pub enum ProviderEvent {
 	},
 	/// Terminal: transport or parsing failure.
 	Error(String),
+	/// Generated conversation title. Never produced by a provider; the chat
+	/// handler emits it on the same stream after background title generation
+	/// completes, so the UI updates the sidebar without refetching.
+	Title(String),
 }
 
 pub type ProviderStream = BoxStream<'static, ProviderEvent>;

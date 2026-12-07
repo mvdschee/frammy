@@ -1,6 +1,13 @@
 import { computed, ref } from "vue";
 import type { Conversation, Message, StreamEvent, ToolCall } from "../api/chat";
-import { createConversation, deleteConversation, getMessages, listConversations, sendMessageStream } from "../api/chat";
+import {
+    createConversation,
+    deleteConversation,
+    getMessages,
+    listConversations,
+    sendMessageStream,
+    updateConversation,
+} from "../api/chat";
 
 // Live state of the streaming reply while it builds. Cleared once the
 // terminal `done`/`error` event arrives and persisted history is reloaded.
@@ -62,6 +69,11 @@ export function useChat() {
         }
     }
 
+    async function rename(id: string, title: string): Promise<void> {
+        const updated = await updateConversation(id, { title });
+        conversations.value = conversations.value.map((c) => (c.id === id ? updated : c));
+    }
+
     function handleEvent(event: StreamEvent): void {
         switch (event.type) {
             case "delta":
@@ -81,6 +93,13 @@ export function useChat() {
             case "error":
                 error.value = "chat.streamFailed";
                 stream.value.text += event.message;
+                break;
+            case "title":
+                // Sidebar updates live when the server generates a title
+                // for an untitled conversation.
+                conversations.value = conversations.value.map((c) =>
+                    c.id === activeId.value ? { ...c, title: event.title } : c,
+                );
                 break;
         }
     }
@@ -119,6 +138,13 @@ export function useChat() {
                 error.value = "chat.loadMessagesFailed";
             }
             stream.value = { active: false, text: "", reasoning: "", toolRunning: false, toolCalls: [] };
+            // The server may have generated a title from the first message;
+            // the round-trip through the list picks it up.
+            try {
+                conversations.value = await listConversations();
+            } catch {
+                error.value = "chat.loadConversationsFailed";
+            }
         }
     }
 
@@ -133,6 +159,7 @@ export function useChat() {
         select,
         create,
         remove,
+        rename,
         send,
     };
 }

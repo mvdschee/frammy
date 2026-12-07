@@ -22,7 +22,10 @@
         "loadMessagesFailed": "Kan berichten niet laden.",
         "createFailed": "Kan het gesprek niet aanmaken.",
         "streamFailed": "De stream mislukte.",
-        "tryAgain": "Probeer opnieuw."
+        "tryAgain": "Probeer opnieuw.",
+        "menu": "Gespreksopties",
+        "rename": "Hernoemen",
+        "remove": "Verwijderen"
     },
     "auth": {
         "title": "Log in bij Frammy",
@@ -63,7 +66,13 @@
         "compactionModel": "Compactmodel",
         "compactionHint": "Wordt later gebruikt om lange gesprekken te compacten.",
         "saveFailed": "Kan de configuratie niet opslaan.",
-        "freeModel": "Gratis"
+        "freeModel": "Gratis",
+        "test": "Test",
+        "testAll": "Test modellen",
+        "testing": "Testen…",
+        "noZdr": "Geen ZDR",
+        "failed": "Mislukt",
+        "testFailed": "De test kon niet starten."
     },
     "page": {
         "settings": "Instellingen",
