@@ -55,6 +55,8 @@ pub struct Conversation {
 	pub title: Option<String>,
 	pub provider: String,
 	pub model: String,
+	/// Reasoning effort; `None` = the provider's default.
+	pub effort: Option<crate::services::providers::Effort>,
 	pub created_at: DateTime<Utc>,
 	pub updated_at: DateTime<Utc>,
 }
@@ -81,6 +83,7 @@ impl Conversation {
 		title: Option<String>,
 		provider: String,
 		model: String,
+		effort: Option<crate::services::providers::Effort>,
 	) -> Result<Self> {
 		if provider.trim().is_empty() {
 			return Err(Error::Chat("provider must not be empty".to_string()));
@@ -102,6 +105,7 @@ impl Conversation {
 			title,
 			provider,
 			model,
+			effort,
 			created_at: now,
 			updated_at: now,
 		})
@@ -200,6 +204,7 @@ impl TryFrom<&rusqlite::Row<'_>> for Conversation {
 			title: row.get("title")?,
 			provider: row.get("provider")?,
 			model: row.get("model")?,
+			effort: row.get::<_, Option<String>>("effort")?.map(|s| s.parse()).transpose()?,
 			created_at: row_datetime(row, "created_at")?,
 			updated_at: row_datetime(row, "updated_at")?,
 		})

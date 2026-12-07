@@ -1,7 +1,9 @@
 use crate::{
 	Error, Result,
 	core::{
-		handlers::{auth::rate_limit, chat_tools, filesystem, providers as provider_keys},
+		handlers::{
+			auth::rate_limit, chat_tools, filesystem, provider_settings, providers as provider_keys,
+		},
 		models::chat::{ChatRole, Conversation, ConversationId, Message},
 		models::config::DataDir,
 		models::filesystem::ConversationPath,
@@ -31,6 +33,8 @@ pub struct CreateConversationPayload {
 	pub title: Option<String>,
 	pub provider: String,
 	pub model: String,
+	/// Reasoning effort; absent or null = provider default.
+	pub effort: Option<providers::Effort>,
 }
 
 #[derive(Debug, Clone, serde::Deserialize)]
@@ -38,6 +42,9 @@ pub struct UpdateConversationPayload {
 	pub title: Option<String>,
 	pub provider: Option<String>,
 	pub model: Option<String>,
+	/// Double option: absent = leave unchanged, null = clear to provider
+	/// default, a value = set it.
+	pub effort: Option<Option<providers::Effort>>,
 }
 
 #[derive(Debug, Clone, serde::Deserialize)]
@@ -52,8 +59,13 @@ pub fn create_conversation(
 	user_id: Uuid,
 	payload: CreateConversationPayload,
 ) -> Result<Conversation> {
-	let conversation =
-		Conversation::try_new(user_id, payload.title, payload.provider, payload.model)?;
+	let conversation = Conversation::try_new(
+		user_id,
+		payload.title,
+		payload.provider,
+		payload.model,
+		payload.effort,
+	)?;
 
 	db.execute(
 		schemas::CONVERSATIONS_INSERT,
@@ -63,6 +75,7 @@ pub fn create_conversation(
 			DbValue::Text(conversation.title.clone().unwrap_or_default()),
 			DbValue::Text(conversation.provider.clone()),
 			DbValue::Text(conversation.model.clone()),
+			DbValue::from_option_text(conversation.effort.map(|e| e.as_str().to_string())),
 			DbValue::Text(conversation.created_at.to_rfc3339()),
 			DbValue::Text(conversation.updated_at.to_rfc3339()),
 		],
@@ -126,12 +139,16 @@ pub fn update_conversation(
 	if let Some(model) = payload.model {
 		conversation.model = model;
 	}
+	if let Some(effort) = payload.effort {
+		conversation.effort = effort;
+	}
 	// re-run construction validation on the new combination
 	Conversation::try_new(
 		conversation.user_id,
 		conversation.title.clone(),
 		conversation.provider.clone(),
 		conversation.model.clone(),
+		conversation.effort,
 	)?;
 	conversation.updated_at = Utc::now();
 
@@ -142,6 +159,7 @@ pub fn update_conversation(
 			DbValue::Text(conversation.title.clone().unwrap_or_default()),
 			DbValue::Text(conversation.provider.clone()),
 			DbValue::Text(conversation.model.clone()),
+			DbValue::from_option_text(conversation.effort.map(|e| e.as_str().to_string())),
 			DbValue::Text(conversation.updated_at.to_rfc3339()),
 		],
 	)?;
@@ -254,6 +272,8 @@ pub async fn send_message(
 		history.iter().map(to_chat_message).collect::<Result<Vec<_>>>()?;
 
 	let (tx, rx) = mpsc::channel::<ProviderEvent>(32);
+	let zero_retention =
+		provider_settings::provider_zero_retention(&db, user_id, &conversation.provider)?;
 
 	spawn_reply_loop(
 		db,
@@ -261,6 +281,8 @@ pub async fn send_message(
 		user_id,
 		conversation.id,
 		conversation.model.clone(),
+		conversation.effort,
+		zero_retention,
 		provider,
 		messages,
 		tx,
@@ -281,6 +303,8 @@ fn spawn_reply_loop(
 	user_id: Uuid,
 	conversation_id: ConversationId,
 	model: String,
+	effort: Option<providers::Effort>,
+	zero_retention: bool,
 	provider: providers::RegisteredProvider,
 	mut messages: Vec<ChatMessage>,
 	tx: mpsc::Sender<ProviderEvent>,
@@ -310,6 +334,8 @@ fn spawn_reply_loop(
 				model: model.clone(),
 				messages: messages.clone(),
 				tools: tools.clone(),
+				effort,
+				zero_retention,
 			};
 
 			let mut stream = match provider.stream_chat(request).await {

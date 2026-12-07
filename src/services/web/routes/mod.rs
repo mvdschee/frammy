@@ -1,6 +1,6 @@
 use crate::services::web::{
 	HttpServerState,
-	handlers::{auth, chat, providers, system},
+	handlers::{auth, chat, provider_settings, providers, system},
 	middleware::{admin_only, protected},
 };
 use axum::{
@@ -8,12 +8,16 @@ use axum::{
 	routing::{delete, get, patch, post, put},
 };
 
-/// Protected provider routes: per-user API key management (presence only).
+/// Protected provider routes: per-user API key management (presence only) and
+/// the per-user provider configuration (enabled providers, allowed models).
 pub fn provider_routes() -> Router<HttpServerState> {
 	Router::new()
 		.route("/providers/keys", get(providers::key_status_handler))
 		.route("/providers/{provider}/key", put(providers::set_key_handler))
 		.route("/providers/{provider}/key", delete(providers::delete_key_handler))
+		.route("/providers/settings", get(provider_settings::get_settings_handler))
+		.route("/providers/settings", put(provider_settings::update_settings_handler))
+		.route("/providers/{provider}/models", get(provider_settings::list_models_handler))
 }
 
 /// Protected chat routes: conversations and their streamed messages.

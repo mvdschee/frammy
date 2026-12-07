@@ -4,21 +4,56 @@
         <div class="panel">
             <label>
                 <span>{{ t("settings.provider") }}</span>
-                <input v-model="provider" />
+                <select v-model="provider">
+                    <option v-for="p in enabledProviders" :key="p" :value="p">{{ p }}</option>
+                </select>
             </label>
             <label>
                 <span>{{ t("settings.model") }}</span>
-                <input v-model="model" />
+                <select v-model="model">
+                    <option value="">—</option>
+                    <option v-for="m in modelsFor(provider)" :key="m" :value="m">{{ m }}</option>
+                </select>
+            </label>
+            <label>
+                <span>{{ t("settings.effort") }}</span>
+                <select v-model="effort">
+                    <option value="">—</option>
+                    <option v-for="e in EFFORTS" :key="e" :value="e">{{ e }}</option>
+                </select>
             </label>
         </div>
     </details>
 </template>
 
 <script lang="ts" setup>
+import { computed, ref } from "vue";
 import { useSettings } from "./settings";
 import { t } from "@/i18n";
+import { getSettings, type InstanceSettingsDto } from "@/features/admin/api/settings";
 
-const { provider, model } = useSettings();
+const EFFORTS = ["minimal", "low", "medium", "high", "xhigh", "max"] as const;
+
+const { provider, model, effort } = useSettings();
+
+// The allowed set comes from the server; the picker only offers those.
+const settings = ref<InstanceSettingsDto | null>(null);
+
+void (async () => {
+    try {
+        settings.value = await getSettings();
+    } catch {
+        settings.value = null; // fall back to free choice
+    }
+})();
+
+const enabledProviders = computed(
+    () => settings.value?.providers.filter((p) => p.enabled).map((p) => p.provider) ?? [],
+);
+
+function modelsFor(id: string): string[] {
+    return settings.value?.providers.find((p) => p.provider === id)?.models ?? [];
+}
 </script>
 
 <style lang="scss" scoped>
@@ -66,7 +101,7 @@ const { provider, model } = useSettings();
                 color: var(--muted);
             }
 
-            input {
+            select {
                 padding: 0.4rem 0.5rem;
                 border: 1px solid var(--border);
                 border-radius: 0.4rem;

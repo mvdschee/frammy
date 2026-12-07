@@ -28,11 +28,10 @@ pub const REFRESH_TOKENS_DELETE: &str = "DELETE FROM refresh_tokens WHERE token_
 pub const REFRESH_TOKENS_DELETE_BY_USER: &str = "DELETE FROM refresh_tokens WHERE user_id = ?1";
 
 // --- CONVERSATIONS ---
-pub const CONVERSATIONS_INSERT: &str = "INSERT INTO conversations (id, user_id, title, provider, model, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)";
-pub const CONVERSATIONS_FIND_BY_ID: &str = "SELECT id, user_id, title, provider, model, created_at, updated_at FROM conversations WHERE id = ?1";
-pub const CONVERSATIONS_LIST_BY_USER: &str = "SELECT id, user_id, title, provider, model, created_at, updated_at FROM conversations WHERE user_id = ?1 ORDER BY updated_at DESC";
-pub const CONVERSATIONS_UPDATE_SETTINGS: &str =
-	"UPDATE conversations SET title = ?2, provider = ?3, model = ?4, updated_at = ?5 WHERE id = ?1";
+pub const CONVERSATIONS_INSERT: &str = "INSERT INTO conversations (id, user_id, title, provider, model, effort, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)";
+pub const CONVERSATIONS_FIND_BY_ID: &str = "SELECT id, user_id, title, provider, model, effort, created_at, updated_at FROM conversations WHERE id = ?1";
+pub const CONVERSATIONS_LIST_BY_USER: &str = "SELECT id, user_id, title, provider, model, effort, created_at, updated_at FROM conversations WHERE user_id = ?1 ORDER BY updated_at DESC";
+pub const CONVERSATIONS_UPDATE_SETTINGS: &str = "UPDATE conversations SET title = ?2, provider = ?3, model = ?4, effort = ?5, updated_at = ?6 WHERE id = ?1";
 pub const CONVERSATIONS_TOUCH: &str = "UPDATE conversations SET updated_at = ?2 WHERE id = ?1";
 pub const CONVERSATIONS_DELETE: &str = "DELETE FROM conversations WHERE id = ?1";
 
@@ -49,3 +48,25 @@ pub const PROVIDER_KEYS_DELETE: &str =
 	"DELETE FROM provider_keys WHERE user_id = ?1 AND provider = ?2";
 pub const PROVIDER_KEYS_LIST_PROVIDERS: &str =
 	"SELECT provider FROM provider_keys WHERE user_id = ?1";
+
+// --- PROVIDER SETTINGS ---
+// Which providers a user enabled, zero-retention preference and the allowed
+// models per provider.
+pub const PROVIDER_SETTINGS_UPSERT: &str = "INSERT INTO provider_settings (user_id, provider, enabled, zero_retention, updated_at) VALUES (?1, ?2, ?3, ?4, ?5) ON CONFLICT (user_id, provider) DO UPDATE SET enabled = excluded.enabled, zero_retention = excluded.zero_retention, updated_at = excluded.updated_at";
+pub const PROVIDER_SETTINGS_LIST: &str = "SELECT provider, enabled, zero_retention, updated_at FROM provider_settings WHERE user_id = ?1";
+pub const ALLOWED_MODELS_REPLACE_FOR_PROVIDER: &str =
+	"DELETE FROM allowed_models WHERE user_id = ?1 AND provider = ?2";
+pub const ALLOWED_MODELS_INSERT: &str =
+	"INSERT INTO allowed_models (user_id, provider, model) VALUES (?1, ?2, ?3)";
+pub const ALLOWED_MODELS_LIST: &str =
+	"SELECT provider, model FROM allowed_models WHERE user_id = ?1";
+pub const ALLOWED_MODELS_DELETE_FOR_PROVIDER: &str =
+	"DELETE FROM allowed_models WHERE user_id = ?1 AND provider = ?2";
+
+// --- INSTANCE SETTINGS ---
+// Scalar per-user choices (e.g. the compacting model) as key/value rows.
+pub const INSTANCE_SETTINGS_UPSERT: &str = "INSERT INTO instance_settings (user_id, key, value) VALUES (?1, ?2, ?3) ON CONFLICT (user_id, key) DO UPDATE SET value = excluded.value";
+pub const INSTANCE_SETTINGS_DELETE: &str =
+	"DELETE FROM instance_settings WHERE user_id = ?1 AND key = ?2";
+pub const INSTANCE_SETTINGS_LIST: &str =
+	"SELECT key, value FROM instance_settings WHERE user_id = ?1";

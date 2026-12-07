@@ -76,7 +76,7 @@ const {
     remove,
     send,
 } = useChat();
-const { provider, model } = useSettings();
+const { provider, model, effort } = useSettings();
 
 const lastContent = ref("");
 
@@ -91,7 +91,7 @@ const greeting = computed(() => {
 // the shared settings, then send the message into it.
 async function startConversation(content: string): Promise<void> {
     lastContent.value = content;
-    await create(provider.value, model.value);
+    await create(provider.value, model.value, effort.value);
     if (activeId.value) send(content);
 }
 

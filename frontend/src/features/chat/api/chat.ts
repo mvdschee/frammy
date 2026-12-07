@@ -7,6 +7,7 @@ export interface Conversation {
     title: string | null;
     provider: string;
     model: string;
+    effort: string | null;
     created_at: string;
     updated_at: string;
 }
@@ -68,6 +69,7 @@ export function listConversations(): Promise<Conversation[]> {
 export function createConversation(payload: {
     provider: string;
     model: string;
+    effort?: string | null;
     title?: string;
 }): Promise<Conversation> {
     return request("/conversations", { method: "POST", body: JSON.stringify(payload) });

@@ -26,6 +26,79 @@ impl RegisteredProvider {
 
 pub mod openrouter;
 
+// --- Reasoning effort ---
+
+/// How hard the model should reason (`reasoning.effort` on OpenRouter).
+/// `None` anywhere up the stack means the provider's default.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Effort {
+	Minimal,
+	Low,
+	Medium,
+	High,
+	Xhigh,
+	Max,
+}
+
+impl Effort {
+	pub fn as_str(&self) -> &'static str {
+		match self {
+			Self::Minimal => "minimal",
+			Self::Low => "low",
+			Self::Medium => "medium",
+			Self::High => "high",
+			Self::Xhigh => "xhigh",
+			Self::Max => "max",
+		}
+	}
+}
+
+impl std::str::FromStr for Effort {
+	type Err = Error;
+
+	fn from_str(s: &str) -> Result<Self> {
+		match s {
+			"minimal" => Ok(Self::Minimal),
+			"low" => Ok(Self::Low),
+			"medium" => Ok(Self::Medium),
+			"high" => Ok(Self::High),
+			"xhigh" => Ok(Self::Xhigh),
+			"max" => Ok(Self::Max),
+			other => Err(Error::Chat(format!("invalid effort level: {other}"))),
+		}
+	}
+}
+
+// --- Model listing ---
+
+/// A model a provider offers, as shown in the picker UI. Only what the UI
+/// needs; the full provider payload is discarded here.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct ModelInfo {
+	pub id: String,
+	pub name: String,
+	pub context_length: Option<u64>,
+	/// USD per 1M tokens, prompt and completion; `None` when unknown/free.
+	pub pricing: Option<ModelPricing>,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct ModelPricing {
+	pub prompt: f64,
+	pub completion: f64,
+	pub cache_read: Option<f64>,
+	pub cache_write: Option<f64>,
+}
+
+/// Lists the models `id`'s provider currently offers. Needs no API key.
+pub async fn list_models(id: &ProviderId) -> Result<Vec<ModelInfo>> {
+	match id.as_str() {
+		"openrouter" => openrouter::list_models().await,
+		other => Err(Error::NotFound(format!("unknown or unconfigured provider `{other}`"))),
+	}
+}
+
 // --- Request/response types ---
 
 /// Who sent a [`ChatMessage`].
@@ -93,6 +166,10 @@ pub struct ChatRequest {
 	pub model: String,
 	pub messages: Vec<ChatMessage>,
 	pub tools: Vec<ToolDef>,
+	/// Reasoning effort; `None` = provider default.
+	pub effort: Option<Effort>,
+	/// Route only through endpoints that promise zero data retention.
+	pub zero_retention: bool,
 }
 
 // --- Event stream ---

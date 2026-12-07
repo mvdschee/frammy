@@ -12,7 +12,7 @@
         "sending": "…",
         "thinking": "Thinking...",
         "usingTool": "Calling a tool",
-        "disclaimer": "Frammy can make mistakes. Please double-check responses.",
+        "disclaimer": "AI can make mistakes. Please double-check responses.",
         "greetingMorning": "Good morning",
         "greetingAfternoon": "Good afternoon",
         "greetingEvening": "Good evening",
@@ -44,12 +44,24 @@
     },
     "welcome": {
         "title": "Welcome",
-        "intro": "Pick the provider and default model for new conversations on this instance.",
+        "intro": "Enable the providers you want, pick the models to allow, and choose the default model for new conversations on this instance.",
         "keyNote": "Provider keys are personal — you set your own in Settings. Chat needs a key for the chosen provider.",
         "modelPlaceholder": "e.g. openai/gpt-4o-mini",
         "defaultModel": "Default model",
         "skip": "Skip for now",
-        "enter": "Enter the app"
+        "enter": "Enter the app",
+        "enabled": "Enabled",
+        "noRetention": "No retention",
+        "allowedModels": "Allowed models",
+        "searchModels": "Search models…",
+        "loadingModels": "Loading models…",
+        "loadModelsFailed": "Could not load the model list.",
+        "noModelsMatch": "No models match.",
+        "advanced": "Advanced",
+        "compactionModel": "Compacting model",
+        "compactionHint": "Used later to compact long conversations.",
+        "saveFailed": "Could not save the configuration.",
+        "freeModel": "Free"
     },
     "page": {
         "settings": "Settings",
@@ -63,6 +75,7 @@
     "settings": {
         "provider": "Provider",
         "model": "Model",
-        "modelPlaceholder": "pick a model"
+        "modelPlaceholder": "pick a model",
+        "effort": "Reasoning effort"
     }
 }

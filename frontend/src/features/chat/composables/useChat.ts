@@ -39,10 +39,10 @@ export function useChat() {
         }
     }
 
-    async function create(provider: string, model: string): Promise<void> {
+    async function create(provider: string, model: string, effort: string): Promise<void> {
         error.value = null;
         try {
-            const conversation = await createConversation({ provider, model });
+            const conversation = await createConversation({ provider, model, effort: effort || null });
             conversations.value = [conversation, ...conversations.value];
             activeId.value = conversation.id;
             messages.value = [];

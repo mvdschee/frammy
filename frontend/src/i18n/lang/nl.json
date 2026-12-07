@@ -12,7 +12,7 @@
         "sending": "…",
         "thinking": "Denkt na...",
         "usingTool": "Roept een tool aan",
-        "disclaimer": "Frammy kan fouten maken. Controleer de antwoorden.",
+        "disclaimer": "AI kan fouten maken. Controleer de antwoorden.",
         "greetingMorning": "Goedemorgen",
         "greetingAfternoon": "Goedemiddag",
         "greetingEvening": "Goedenavond",
@@ -44,12 +44,24 @@
     },
     "welcome": {
         "title": "Welkom",
-        "intro": "Kies de provider en het standaardmodel voor nieuwe gesprekken op deze instantie.",
+        "intro": "Zet de providers aan die je wilt, kies de toegestane modellen en stel het standaardmodel voor nieuwe gesprekken op deze instantie in.",
         "keyNote": "Provider-sleutels zijn persoonlijk — je zet je eigen sleutel in Instellingen. Chatten heeft een sleutel voor de gekozen provider nodig.",
         "modelPlaceholder": "bijv. openai/gpt-4o-mini",
         "defaultModel": "Standaardmodel",
         "skip": "Nu overslaan",
-        "enter": "De app in"
+        "enter": "De app in",
+        "enabled": "Ingeschakeld",
+        "noRetention": "Geen retentie",
+        "allowedModels": "Toegestane modellen",
+        "searchModels": "Zoek modellen…",
+        "loadingModels": "Modellen laden…",
+        "loadModelsFailed": "Kan de modellenlijst niet laden.",
+        "noModelsMatch": "Geen modellen gevonden.",
+        "advanced": "Geavanceerd",
+        "compactionModel": "Compactmodel",
+        "compactionHint": "Wordt later gebruikt om lange gesprekken te compacten.",
+        "saveFailed": "Kan de configuratie niet opslaan.",
+        "freeModel": "Gratis"
     },
     "page": {
         "settings": "Instellingen",
@@ -63,6 +75,7 @@
     "settings": {
         "provider": "Provider",
         "model": "Model",
-        "modelPlaceholder": "kies een model"
+        "modelPlaceholder": "kies een model",
+        "effort": "Redeneerinspanning"
     }
 }

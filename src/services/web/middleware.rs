@@ -167,15 +167,20 @@ pub async fn current_admin(
 	next: Next,
 ) -> Result<Response, Response> {
 	let Some(token) = extract_token(&jar) else {
+		tracing::trace!("noToken");
 		return Err(auth_failure(StatusCode::UNAUTHORIZED));
 	};
 
 	let claims = match verify_access_token(&token, &state.jwt_secret) {
 		Ok(claims) => claims,
 		Err(Error::InvalidToken | Error::Jwt(_)) => {
+			tracing::trace!("InvalidToken");
 			return Err(auth_failure(StatusCode::UNAUTHORIZED));
 		},
-		Err(other) => return Err(internal_error("token verification", &other)),
+		Err(other) => {
+			tracing::trace!("OtherTokenIssue");
+			return Err(internal_error("token verification", &other));
+		},
 	};
 
 	let user: Option<User> = state
