@@ -82,10 +82,7 @@ export function useChat() {
     }
 
     // Switches the model or effort of a conversation between messages.
-    async function updateModel(
-        id: string,
-        next: { provider: string; model: string; effort: string },
-    ): Promise<void> {
+    async function updateModel(id: string, next: { provider: string; model: string; effort: string }): Promise<void> {
         const updated = await updateConversation(id, {
             provider: next.provider,
             model: next.model,

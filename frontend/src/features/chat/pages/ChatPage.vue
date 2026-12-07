@@ -205,12 +205,12 @@ onMounted(loadConversations);
 }
 
 :deep(.horizon-content) {
-   max-width: 36rem;
-   width: 100%;
+    max-width: 36rem;
+    width: 100%;
 
-   .composer-wrap {
-       padding: 0;
-   }
+    .composer-wrap {
+        padding: 0;
+    }
 }
 
 .under-row {

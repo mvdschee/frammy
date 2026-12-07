@@ -1,9 +1,6 @@
 use crate::{Error, Result, core::models::providers::ProviderId, newtype};
 use serde::{Deserialize, Serialize};
 
-/// Key of a scalar `instance_settings` row.
-pub const INSTANCE_SETTING_COMPACTION_MODEL: &str = "compaction_model";
-
 /// One allowed model id for a provider: trimmed, non-empty. Construction is
 /// the validation.
 newtype!(
@@ -39,23 +36,39 @@ impl<'de> Deserialize<'de> for AllowedModel {
 	}
 }
 
+/// Whether the provider is on for the user. Construction is the validation.
+newtype!(
+	Enabled(bool),
+	derive(Serialize, Deserialize)
+);
+
+/// Request the provider not retain or train on our data. Default on.
+newtype!(
+	ZeroRetention(bool),
+	derive(Serialize, Deserialize)
+);
+
 /// The user's configuration for one provider: on/off, zero-retention
-/// preference and the models they allow.
+/// preference, the models they allow and the compacting model.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ProviderSettings {
 	pub provider: ProviderId,
-	pub enabled: bool,
+	pub enabled: Enabled,
 	/// Request the provider not retain or train on our data. Default on.
-	pub zero_retention: bool,
+	pub zero_retention: ZeroRetention,
 	pub models: Vec<AllowedModel>,
+	/// Compacts long conversations and generates titles via this provider.
+	/// None = the conversation's own model is used.
+	pub compaction_model: Option<AllowedModel>,
 }
 
 /// One `provider_settings` row (without the allowed-models list).
 #[derive(Debug, Clone)]
 pub struct ProviderSettingsRecord {
 	pub provider: ProviderId,
-	pub enabled: bool,
-	pub zero_retention: bool,
+	pub enabled: Enabled,
+	pub zero_retention: ZeroRetention,
+	pub compaction_model: Option<AllowedModel>,
 }
 
 impl TryFrom<&rusqlite::Row<'_>> for ProviderSettingsRecord {
@@ -64,8 +77,12 @@ impl TryFrom<&rusqlite::Row<'_>> for ProviderSettingsRecord {
 	fn try_from(row: &rusqlite::Row<'_>) -> Result<Self> {
 		Ok(ProviderSettingsRecord {
 			provider: ProviderId::try_new(&row.get::<_, String>("provider")?)?,
-			enabled: row.get::<_, i64>("enabled")? != 0,
-			zero_retention: row.get::<_, i64>("zero_retention")? != 0,
+			enabled: Enabled(row.get::<_, i64>("enabled")? != 0),
+			zero_retention: ZeroRetention(row.get::<_, i64>("zero_retention")? != 0),
+			compaction_model: row
+				.get::<_, Option<String>>("compaction_model")?
+				.map(|s| AllowedModel::try_new(&s))
+				.transpose()?,
 		})
 	}
 }
@@ -136,5 +153,4 @@ impl TryFrom<&rusqlite::Row<'_>> for ModelVerification {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct InstanceSettings {
 	pub providers: Vec<ProviderSettings>,
-	pub compaction_model: Option<AllowedModel>,
 }

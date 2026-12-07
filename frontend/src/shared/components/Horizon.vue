@@ -60,7 +60,11 @@ const fitCircle = (x1: number, y1: number, x2: number, y2: number, x3: number, y
 };
 
 /** The seven band discs for a W x H box, in field coordinates. */
-const computeBands = (W: number, H: number, { density, offset, bend }: { density: number; offset: number; bend: number }): Band[] => {
+const computeBands = (
+    W: number,
+    H: number,
+    { density, offset, bend }: { density: number; offset: number; bend: number },
+): Band[] => {
     W = Math.max(W, 1);
     H = Math.max(H, 1);
     const k = 0.5 + density;

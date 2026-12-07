@@ -1,7 +1,7 @@
 <template>
     <main class="welcome-page">
         <div class="col">
-            <h1 class="title"><span class="glyph">⌾</span>{{ t("welcome.title") }}</h1>
+            <h1 class="brand">{{ t("welcome.title") }}</h1>
             <p class="intro">{{ t("welcome.intro") }}</p>
 
             <ProviderConfigForm ref="form" />
@@ -34,20 +34,29 @@ import type { ProviderConfigSnapshot } from "@/features/admin/settings/ProviderC
 const form = ref<InstanceType<typeof ProviderConfigForm> | null>(null);
 const saving = ref(false);
 const saveError = ref("");
-const { effort, setModelSettings } = useSettings();
+const { effort, provider, setDefaults, setModelSettings } = useSettings();
 const router = useRouter();
 
 async function enter(): Promise<void> {
     const snapshot: ProviderConfigSnapshot | null = form.value?.submit() ?? null;
+
     if (!snapshot) return;
+
     saving.value = true;
     saveError.value = "";
+
     try {
-        await updateSettings({
-            providers: snapshot.providers,
-            compaction_model: snapshot.compaction_model,
-        });
-        setModelSettings({ ...snapshot.default, effort: effort.value });
+        await updateSettings({ providers: snapshot.providers });
+
+        setDefaults(snapshot.defaults);
+
+        const entries = Object.entries(snapshot.defaults);
+        const [seedProvider, seedModel] = entries.find(([p]) => p === provider.value) ?? entries[0];
+
+        if (seedProvider && seedModel) {
+            setModelSettings({ provider: seedProvider, model: seedModel, effort: effort.value });
+        }
+
         dismissWelcome();
         void router.push("/");
     } catch {

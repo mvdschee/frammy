@@ -4,8 +4,8 @@ use crate::{
 		handlers::auth::rate_limit,
 		models::{
 			provider_settings::{
-				AllowedModel, AllowedModelRecord, INSTANCE_SETTING_COMPACTION_MODEL,
-				InstanceSettingRecord, InstanceSettings, ProviderSettings, ProviderSettingsRecord,
+				AllowedModel, AllowedModelRecord, Enabled, InstanceSettings, ProviderSettings,
+				ProviderSettingsRecord, ZeroRetention,
 			},
 			providers::ProviderId,
 		},
@@ -19,15 +19,13 @@ use uuid::Uuid;
 const KEY_LIMIT: u32 = 10;
 const KEY_WINDOW: Duration = Duration::from_secs(60);
 
-/// Reads the whole per-user provider configuration: settings rows joined with
-/// their allowed-model lists, plus the compacting model if set.
+/// Reads the whole per-user provider configuration: settings rows (with each
+/// provider's compacting model) joined with their allowed-model lists.
 pub fn get_settings(db: &Database, user_id: Uuid) -> Result<InstanceSettings> {
 	let records: Vec<ProviderSettingsRecord> =
 		db.get_records(schemas::PROVIDER_SETTINGS_LIST, vec![DbValue::Text(user_id.to_string())])?;
 	let models: Vec<AllowedModelRecord> =
 		db.get_records(schemas::ALLOWED_MODELS_LIST, vec![DbValue::Text(user_id.to_string())])?;
-	let scalars: Vec<InstanceSettingRecord> =
-		db.get_records(schemas::INSTANCE_SETTINGS_LIST, vec![DbValue::Text(user_id.to_string())])?;
 
 	let mut settings = InstanceSettings {
 		providers: records
@@ -36,10 +34,10 @@ pub fn get_settings(db: &Database, user_id: Uuid) -> Result<InstanceSettings> {
 				provider: r.provider,
 				enabled: r.enabled,
 				zero_retention: r.zero_retention,
+				compaction_model: r.compaction_model,
 				models: Vec::new(),
 			})
 			.collect(),
-		compaction_model: None,
 	};
 
 	for record in models {
@@ -49,12 +47,6 @@ pub fn get_settings(db: &Database, user_id: Uuid) -> Result<InstanceSettings> {
 			provider.models.push(record.model);
 		}
 	}
-
-	settings.compaction_model = scalars
-		.iter()
-		.find(|s| s.key == INSTANCE_SETTING_COMPACTION_MODEL)
-		.map(|s| AllowedModel::try_new(&s.value))
-		.transpose()?;
 
 	Ok(settings)
 }
@@ -80,8 +72,11 @@ pub fn update_settings(
 			vec![
 				user(),
 				DbValue::Text(provider.provider.to_string()),
-				DbValue::Integer(i64::from(provider.enabled)),
-				DbValue::Integer(i64::from(provider.zero_retention)),
+				DbValue::Integer(i64::from(*provider.enabled)),
+				DbValue::Integer(i64::from(*provider.zero_retention)),
+				DbValue::from_option_text(
+					provider.compaction_model.as_ref().map(|m| m.to_string()),
+				),
 				DbValue::Text(now.clone()),
 			],
 		)?;
@@ -96,19 +91,6 @@ pub fn update_settings(
 		}
 	}
 
-	let key = || DbValue::Text(INSTANCE_SETTING_COMPACTION_MODEL.to_string());
-	match &settings.compaction_model {
-		Some(model) => {
-			db.execute(
-				schemas::INSTANCE_SETTINGS_UPSERT,
-				vec![user(), key(), DbValue::Text(model.to_string())],
-			)?;
-		},
-		None => {
-			db.execute(schemas::INSTANCE_SETTINGS_DELETE, vec![user(), key()])?;
-		},
-	}
-
 	Ok(())
 }
 
@@ -119,23 +101,27 @@ pub async fn list_models(
 	crate::services::providers::list_models(provider).await
 }
 
-/// Loads the compacting model for the user, if one is configured and the model
-/// is allowed for one of the enabled providers. Compaction reads this.
-pub fn load_compaction_model(db: &Database, user_id: Uuid) -> Result<Option<AllowedModel>> {
-	let scalars: Vec<InstanceSettingRecord> =
-		db.get_records(schemas::INSTANCE_SETTINGS_LIST, vec![DbValue::Text(user_id.to_string())])?;
-	scalars
+/// Loads the compacting model configured for `provider`, if any. Compaction
+/// and title generation read this so a conversation on one provider is
+/// compacted by that provider's own model.
+pub fn load_compaction_model(
+	db: &Database,
+	user_id: Uuid,
+	provider: &str,
+) -> Result<Option<AllowedModel>> {
+	let records: Vec<ProviderSettingsRecord> =
+		db.get_records(schemas::PROVIDER_SETTINGS_LIST, vec![DbValue::Text(user_id.to_string())])?;
+	Ok(records
 		.iter()
-		.find(|s| s.key == INSTANCE_SETTING_COMPACTION_MODEL)
-		.map(|s| AllowedModel::try_new(&s.value))
-		.transpose()
+		.find(|r| r.provider.as_str() == provider)
+		.and_then(|r| r.compaction_model.clone()))
 }
 
 /// True when `provider` is enabled for the user. Chat creation checks this.
 pub fn provider_enabled(db: &Database, user_id: Uuid, provider: &str) -> Result<bool> {
 	let records: Vec<ProviderSettingsRecord> =
 		db.get_records(schemas::PROVIDER_SETTINGS_LIST, vec![DbValue::Text(user_id.to_string())])?;
-	Ok(records.iter().any(|r| r.provider.as_str() == provider && r.enabled))
+	Ok(records.iter().any(|r| r.provider.as_str() == provider && *r.enabled))
 }
 
 /// Zero-retention preference for `provider`: the stored flag, or `true` (the
@@ -146,6 +132,6 @@ pub fn provider_zero_retention(db: &Database, user_id: Uuid, provider: &str) -> 
 	Ok(records
 		.iter()
 		.find(|r| r.provider.as_str() == provider)
-		.map(|r| r.zero_retention)
+		.map(|r| *r.zero_retention)
 		.unwrap_or(true))
 }

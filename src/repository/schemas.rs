@@ -51,10 +51,10 @@ pub const PROVIDER_KEYS_LIST_PROVIDERS: &str =
 	"SELECT provider FROM provider_keys WHERE user_id = ?1";
 
 // --- PROVIDER SETTINGS ---
-// Which providers a user enabled, zero-retention preference and the allowed
-// models per provider.
-pub const PROVIDER_SETTINGS_UPSERT: &str = "INSERT INTO provider_settings (user_id, provider, enabled, zero_retention, updated_at) VALUES (?1, ?2, ?3, ?4, ?5) ON CONFLICT (user_id, provider) DO UPDATE SET enabled = excluded.enabled, zero_retention = excluded.zero_retention, updated_at = excluded.updated_at";
-pub const PROVIDER_SETTINGS_LIST: &str = "SELECT provider, enabled, zero_retention, updated_at FROM provider_settings WHERE user_id = ?1";
+// Which providers a user enabled, zero-retention preference, the allowed
+// models per provider and the per-provider compacting model.
+pub const PROVIDER_SETTINGS_UPSERT: &str = "INSERT INTO provider_settings (user_id, provider, enabled, zero_retention, compaction_model, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6) ON CONFLICT (user_id, provider) DO UPDATE SET enabled = excluded.enabled, zero_retention = excluded.zero_retention, compaction_model = excluded.compaction_model, updated_at = excluded.updated_at";
+pub const PROVIDER_SETTINGS_LIST: &str = "SELECT provider, enabled, zero_retention, compaction_model, updated_at FROM provider_settings WHERE user_id = ?1";
 pub const ALLOWED_MODELS_REPLACE_FOR_PROVIDER: &str =
 	"DELETE FROM allowed_models WHERE user_id = ?1 AND provider = ?2";
 pub const ALLOWED_MODELS_INSERT: &str =

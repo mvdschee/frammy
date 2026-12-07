@@ -510,7 +510,7 @@ async fn generate_title(
 	first_message: &str,
 ) -> Result<String> {
 	let provider_id = ProviderId::try_new(provider)?;
-	let model = provider_settings::load_compaction_model(db, user_id)?
+	let model = provider_settings::load_compaction_model(db, user_id, provider)?
 		.map(|m| m.to_string())
 		.unwrap_or_else(|| conversation_model.to_string());
 	let api_key = provider_keys::load_key(db, user_id, &provider_id)?;

@@ -1,29 +1,29 @@
 // Theme colors. The --hz-* ramp is the horizon glow from light core to ink (violet).
 :root {
-   --hz-0: #efeeea;
-   --hz-1: #f3e6ff;
-   --hz-2: #d4a8ff;
-   --hz-3: #a66cf5;
-   --hz-4: #7034d1;
-   --hz-5: #3f1d7a;
-   --hz-6: #1f1433;
-   --hz-7: #15140f;
+    --hz-0: #efeeea;
+    --hz-1: #f3e6ff;
+    --hz-2: #d4a8ff;
+    --hz-3: #a66cf5;
+    --hz-4: #7034d1;
+    --hz-5: #3f1d7a;
+    --hz-6: #1f1433;
+    --hz-7: #15140f;
 
-   --bg: #15140f;
-   --sidebar: #222125;
-   --raised: #222125;
-   --action: #383547;
-   --border: #383547;
-   --text: #efeeea;
-   --muted: #a6a3b8;
-   --accent: #7034d1;
-   --danger: #e07b56;
-   --hover: rgba(255, 255, 255, 0.06);
-   --display: Charter, Georgia, "Times New Roman", serif;
+    --bg: #15140f;
+    --sidebar: #222125;
+    --raised: #222125;
+    --action: #383547;
+    --border: #383547;
+    --text: #efeeea;
+    --muted: #a6a3b8;
+    --accent: #7034d1;
+    --danger: #e07b56;
+    --hover: rgba(255, 255, 255, 0.06);
+    --display: Charter, Georgia, "Times New Roman", serif;
 }
 
 .brand {
-   font-family: var(--display);
-   font-size: 1.15rem;
-   line-height: 0.75;
+    font-family: var(--display);
+    font-size: 1.15rem;
+    line-height: 0.75;
 }

@@ -1,7 +1,7 @@
 <template>
     <div class="login-page">
         <section class="pane left">
-            <header class="brand"><span class="glyph">⌾</span>{{ t("app.title") }}</header>
+            <h1 class="brand">{{ t("app.title") }}</h1>
 
             <div class="center">
                 <h1 class="headline">{{ t("setup.headline") }}</h1>

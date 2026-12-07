@@ -1,6 +1,6 @@
 // Types and endpoints for the per-user provider configuration: enabled
-// providers, zero retention, allowed models and the compacting model.
-// Backend: src/services/web/handlers/provider_settings.rs.
+// providers, zero retention, allowed models and each provider's compacting
+// model. Backend: src/services/web/handlers/provider_settings.rs.
 import { request, requestVoid } from "@/shared/utils";
 
 // --- Wire shapes (mirror the core InstanceSettings model) ---
@@ -10,11 +10,13 @@ export interface ProviderSettingsDto {
     enabled: boolean;
     zero_retention: boolean;
     models: string[];
+    // Compacts long conversations and generates titles on this provider;
+    // null = the conversation's own model is used.
+    compaction_model: string | null;
 }
 
 export interface InstanceSettingsDto {
     providers: ProviderSettingsDto[];
-    compaction_model: string | null;
 }
 
 export interface ModelPricingDto {

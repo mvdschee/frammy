@@ -18,7 +18,14 @@
                     >
                         <span class="name">{{ m }}</span>
                         <svg v-if="provider === p && model === m" class="check" viewBox="0 0 16 16" aria-hidden="true">
-                            <path d="M3 8.5 6.5 12 13 4.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+                            <path
+                                d="M3 8.5 6.5 12 13 4.5"
+                                fill="none"
+                                stroke="currentColor"
+                                stroke-width="1.8"
+                                stroke-linecap="round"
+                                stroke-linejoin="round"
+                            />
                         </svg>
                     </button>
                 </template>
@@ -30,7 +37,14 @@
                 <span class="value">
                     {{ effort || "—" }}
                     <svg class="chev" viewBox="0 0 16 16" aria-hidden="true">
-                        <path d="m6 4 4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+                        <path
+                            d="m6 4 4 4-4 4"
+                            fill="none"
+                            stroke="currentColor"
+                            stroke-width="1.5"
+                            stroke-linecap="round"
+                            stroke-linejoin="round"
+                        />
                     </svg>
                 </span>
                 <div class="submenu">
@@ -45,7 +59,14 @@
                         <span class="name">{{ e }}</span>
                         <span v-if="e === 'medium'" class="badge">{{ t("settings.recommended") }}</span>
                         <svg v-if="effort === e" class="check" viewBox="0 0 16 16" aria-hidden="true">
-                            <path d="M3 8.5 6.5 12 13 4.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+                            <path
+                                d="M3 8.5 6.5 12 13 4.5"
+                                fill="none"
+                                stroke="currentColor"
+                                stroke-width="1.8"
+                                stroke-linecap="round"
+                                stroke-linejoin="round"
+                            />
                         </svg>
                     </button>
                 </div>
@@ -68,7 +89,7 @@ const EFFORTS = ["minimal", "low", "medium", "high", "xhigh", "max"] as const;
 const props = defineProps<{ conversation?: Conversation | null }>();
 const emit = defineEmits<{ change: [next: { provider: string; model: string; effort: string }] }>();
 
-const { provider: sharedProvider, model: sharedModel, effort: sharedEffort } = useSettings();
+const { provider: sharedProvider, model: sharedModel, effort: sharedEffort, setDefault } = useSettings();
 
 const provider = computed(() => props.conversation?.provider ?? sharedProvider.value);
 const model = computed(() => props.conversation?.model ?? sharedModel.value);
@@ -105,6 +126,8 @@ function modelsFor(id: string): string[] {
 
 function pickModel(id: string, m: string): void {
     apply({ provider: id, model: m, effort: effort.value });
+    // A picked model becomes that provider's default for new conversations.
+    setDefault(id, m);
     closePicker();
     picker.value?.querySelector("summary")?.focus();
 }
@@ -299,7 +322,9 @@ onUnmounted(() => {
         opacity: 0;
         pointer-events: none;
         // Lingers briefly after hover-out, so crossing the gap does not close it.
-        transition: opacity 0.12s ease, visibility 0s linear 0.15s;
+        transition:
+            opacity 0.12s ease,
+            visibility 0s linear 0.15s;
 
         .item .name {
             text-transform: capitalize;

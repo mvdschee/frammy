@@ -1,115 +1,146 @@
 <template>
     <div class="provider-form">
-        <section v-for="card in state.providers" :key="card.provider" class="card" :class="{ enabled: card.enabled }">
-            <header class="card-head">
-                <span class="name">{{ providerLabel(card.provider) }}</span>
-                <button
-                    class="check"
-                    :class="{ on: card.enabled }"
-                    :aria-pressed="card.enabled"
-                    :title="t('settings.enabled')"
-                    @click="toggle(card)"
-                >
-                    ✓
-                </button>
-            </header>
+        <p class="summary" :class="{ empty: enabledCount === 0 }">{{ summary }}</p>
 
-            <button
-                class="retention"
-                :class="{ on: card.zero_retention }"
-                @click="card.zero_retention = !card.zero_retention"
-            >
-                <span class="dot" />
-                {{ t("settings.noRetention") }}
-            </button>
-
-            <template v-if="card.enabled">
-                <div class="models">
-                    <div class="models-head">
-                        <span class="label">{{ t("settings.allowedModels") }}</span>
-                        <button
-                            class="verify-all"
-                            :disabled="verifying[card.provider] || card.models.length === 0"
-                            @click="verify(card, card.models)"
-                        >
-                            {{ verifying[card.provider] ? t("settings.testing") : t("settings.testAll") }}
-                        </button>
-                    </div>
-                    <input v-model="searches[card.provider]" type="search" :placeholder="t('settings.searchModels')" />
-                    <div v-if="modelState[card.provider]?.loading" class="hint">
-                        {{ t("settings.loadingModels") }}
-                    </div>
-                    <div v-else-if="modelState[card.provider]?.error" role="alert" class="hint error">
-                        {{ t("settings.loadModelsFailed") }}
-                    </div>
-                    <ul v-else class="model-list">
-                        <li v-for="m in filtered(card)" :key="m.id">
-                            <label>
-                                <input
-                                    type="checkbox"
-                                    :checked="card.models.includes(m.id)"
-                                    @change="toggleModel(card, m.id)"
-                                />
-                                <span class="model-name">{{ m.name }}</span>
-                                <span class="model-id">{{ m.id }}</span>
-                                <span v-if="m.pricing" class="model-price">
-                                    {{ contextLabel(m.context_length) }} · in ${{ formatPrice(m.pricing.prompt) }} · out
-                                    ${{ formatPrice(m.pricing.completion) }}
-                                    <template v-if="m.pricing.cache_read !== null">
-                                        · cache ${{ formatPrice(m.pricing.cache_read) }}
-                                    </template>
-                                </span>
-                                <span v-else class="model-price free">
-                                    {{ contextLabel(m.context_length) }} · {{ t("settings.freeModel") }}
-                                </span>
-                                <!-- Verification: badge once tested (click to re-run),
-                                     test button while untested. -->
-                                <button
-                                    v-if="card.models.includes(m.id) && verifications[card.provider]?.[m.id]"
-                                    class="verify-badge"
-                                    :class="badge(verifications[card.provider][m.id]).cls"
-                                    :disabled="verifying[card.provider]"
-                                    :title="verifications[card.provider][m.id].detail ?? ''"
-                                    @click.prevent="verify(card, [m.id])"
-                                >
-                                    {{ badge(verifications[card.provider][m.id]).label }}
-                                </button>
-                                <button
-                                    v-else-if="card.models.includes(m.id)"
-                                    class="verify-badge"
-                                    :disabled="verifying[card.provider]"
-                                    :title="t('settings.test')"
-                                    @click.prevent="verify(card, [m.id])"
-                                >
-                                    {{ t("settings.test") }}
-                                </button>
-                            </label>
-                        </li>
-                        <li v-if="filtered(card).length === 0" class="hint">{{ t("settings.noModelsMatch") }}</li>
-                    </ul>
+        <ul class="rows">
+            <li v-for="card in state.providers" :key="card.provider" class="row" :class="{ enabled: card.enabled }">
+                <div class="row-head">
+                    <button
+                        class="toggle"
+                        role="switch"
+                        :aria-checked="card.enabled"
+                        :aria-label="t('settings.enabled')"
+                        @click="toggle(card)"
+                    >
+                        <span class="track" aria-hidden="true"><span class="thumb" /></span>
+                        <span class="state">{{ card.enabled ? t("settings.on") : t("settings.off") }}</span>
+                    </button>
+                    <button
+                        v-if="card.enabled"
+                        class="row-open"
+                        :aria-expanded="openId === card.provider"
+                        @click="openId = openId === card.provider ? null : card.provider"
+                    >
+                        <span class="name">{{ providerLabel(card.provider) }}</span>
+                        <span class="meta">{{ rowMeta(card) }}</span>
+                        <svg class="chevron" viewBox="0 0 24 24" aria-hidden="true">
+                            <path d="M9 6l6 6-6 6" />
+                        </svg>
+                    </button>
+                    <span v-else class="name">{{ providerLabel(card.provider) }}</span>
                 </div>
 
-                <label class="field">
-                    <span>{{ t("settings.defaultModel") }}</span>
-                    <select v-model="defaults[card.provider]">
-                        <option value="">—</option>
-                        <option v-for="id in card.models" :key="id" :value="id">{{ id }}</option>
-                    </select>
-                </label>
-            </template>
-        </section>
+                <div v-if="card.enabled && openId === card.provider" class="row-body">
+                    <div class="retention">
+                        <button
+                            class="toggle"
+                            role="switch"
+                            :aria-checked="card.zero_retention"
+                            :aria-label="t('settings.noRetention')"
+                            @click="card.zero_retention = !card.zero_retention"
+                        >
+                            <span class="track" aria-hidden="true"><span class="thumb" /></span>
+                        </button>
+                        <div class="retention-copy">
+                            <span class="retention-label">{{ t("settings.noRetention") }}</span>
+                            <span class="hint">{{ t("settings.noRetentionHint") }}</span>
+                        </div>
+                    </div>
 
-        <details class="advanced">
-            <summary>{{ t("settings.advanced") }}</summary>
-            <label class="field">
-                <span>{{ t("settings.compactionModel") }}</span>
-                <select v-model="state.compaction_model">
-                    <option value="">—</option>
-                    <option v-for="id in allAllowedModels" :key="id" :value="id">{{ compactionLabel(id) }}</option>
-                </select>
-                <span class="hint">{{ t("settings.compactionHint") }}</span>
-            </label>
-        </details>
+                    <div class="models">
+                        <div class="models-head">
+                            <span class="label"> {{ t("settings.allowedModels") }} ({{ card.models.length }}) </span>
+                            <button
+                                class="verify-all"
+                                :disabled="verifying[card.provider] || card.models.length === 0"
+                                @click="verify(card, card.models)"
+                            >
+                                {{ verifying[card.provider] ? t("settings.testing") : t("settings.testAll") }}
+                            </button>
+                        </div>
+                        <p class="hint">{{ t("settings.testHint") }}</p>
+                        <input
+                            v-model="searches[card.provider]"
+                            type="search"
+                            :placeholder="t('settings.searchModels')"
+                        />
+                        <div v-if="modelState[card.provider]?.loading" class="hint">
+                            {{ t("settings.loadingModels") }}
+                        </div>
+                        <div v-else-if="modelState[card.provider]?.error" role="alert" class="hint error">
+                            {{ t("settings.loadModelsFailed") }}
+                        </div>
+                        <ul v-else class="model-list">
+                            <li v-for="m in filtered(card)" :key="m.id">
+                                <label>
+                                    <input
+                                        type="checkbox"
+                                        :checked="card.models.includes(m.id)"
+                                        @change="toggleModel(card, m.id)"
+                                    />
+                                    <span class="model-name">{{ m.name }}</span>
+                                    <span class="model-id">{{ m.id }}</span>
+                                    <span v-if="m.pricing" class="model-price">
+                                        {{ contextLabel(m.context_length) }} · in ${{ formatPrice(m.pricing.prompt) }} ·
+                                        out ${{ formatPrice(m.pricing.completion) }}
+                                        <template v-if="m.pricing.cache_read !== null">
+                                            · cache ${{ formatPrice(m.pricing.cache_read) }}
+                                        </template>
+                                    </span>
+                                    <span v-else class="model-price free">
+                                        {{ contextLabel(m.context_length) }} · {{ t("settings.freeModel") }}
+                                    </span>
+                                    <!-- Verification: badge once tested (click to re-run),
+                                         test button while untested. -->
+                                    <button
+                                        v-if="card.models.includes(m.id) && verifications[card.provider]?.[m.id]"
+                                        class="verify-badge"
+                                        :class="badge(verifications[card.provider][m.id]).cls"
+                                        :disabled="verifying[card.provider]"
+                                        :title="verifications[card.provider][m.id].detail ?? ''"
+                                        @click.prevent="verify(card, [m.id])"
+                                    >
+                                        {{ badge(verifications[card.provider][m.id]).label }}
+                                    </button>
+                                    <button
+                                        v-else-if="card.models.includes(m.id)"
+                                        class="verify-badge"
+                                        :disabled="verifying[card.provider]"
+                                        :title="t('settings.test')"
+                                        @click.prevent="verify(card, [m.id])"
+                                    >
+                                        {{ t("settings.test") }}
+                                    </button>
+                                </label>
+                            </li>
+                            <li v-if="filtered(card).length === 0" class="hint">{{ t("settings.noModelsMatch") }}</li>
+                        </ul>
+                    </div>
+
+                    <div class="choices">
+                        <label class="field">
+                            <span>{{ t("settings.defaultModel") }}</span>
+                            <select :value="defaultFor(card)" @change="setDefaultFor(card, $event)">
+                                <option value="">—</option>
+                                <option v-for="id in card.models" :key="id" :value="id">{{ id }}</option>
+                            </select>
+                            <span class="hint">{{ t("settings.defaultModelHint") }}</span>
+                        </label>
+
+                        <label class="field">
+                            <span>{{ t("settings.compactionModel") }}</span>
+                            <select :value="compactionFor(card)" @change="setCompactionFor(card, $event)">
+                                <option value="">—</option>
+                                <option v-for="id in card.models" :key="id" :value="id">
+                                    {{ compactionLabel(id) }}
+                                </option>
+                            </select>
+                            <span class="hint">{{ t("settings.compactionHint") }}</span>
+                        </label>
+                    </div>
+                </div>
+            </li>
+        </ul>
 
         <p v-if="error" role="alert" class="hint error">{{ error }}</p>
     </div>
@@ -136,8 +167,8 @@ import {
 
 export interface ProviderConfigSnapshot {
     providers: ProviderSettingsDto[];
-    compaction_model: string | null;
-    default: { provider: string; model: string } | null;
+    // The per-provider default model for new conversations, kept client-side.
+    defaults: Record<string, string>;
 }
 
 interface ModelState {
@@ -146,18 +177,20 @@ interface ModelState {
     list: ModelInfoDto[];
 }
 
-const state = reactive<{ providers: ProviderSettingsDto[]; compaction_model: string | null }>({
+const state = reactive<{ providers: ProviderSettingsDto[] }>({
     providers: PROVIDER_OPTIONS.map((p) => ({
         provider: p.id,
         enabled: false,
         zero_retention: true,
         models: [],
+        compaction_model: null,
     })),
-    compaction_model: null,
 });
 const modelState = reactive<Record<string, ModelState>>({});
 const searches = reactive<Record<string, string>>({});
-// The per-provider chosen default for new conversations.
+// Which provider's model list is expanded for editing. Null = all collapsed.
+const openId = ref<string | null>(null);
+// The per-provider default model for new conversations (client-side state).
 const defaults = reactive<Record<string, string>>({});
 const error = ref("");
 
@@ -171,20 +204,37 @@ onMounted(async () => {
         const saved = await getSettings();
         if (saved.providers.length > 0) {
             state.providers = saved.providers;
-            state.compaction_model = saved.compaction_model;
             const enabled = saved.providers.filter((p) => p.enabled);
             await Promise.all(enabled.flatMap((p) => [loadModelList(p.provider), loadVerifications(p.provider)]));
-            // Restore the instance default chosen earlier (a client-side
-            // setting), so the select does not show "—" after reopening.
-            const { provider, model } = useSettings();
-            if (enabled.some((p) => p.provider === provider.value)) {
-                defaults[provider.value] = model.value;
+            // Restore the per-provider defaults chosen earlier (client-side
+            // settings), keeping only pairs still allowed by the provider.
+            const stored = useSettings().defaults.value;
+            for (const [provider, model] of Object.entries(stored)) {
+                const card = enabled.find((p) => p.provider === provider);
+                if (card?.models.includes(model)) defaults[provider] = model;
             }
+            // With a single enabled provider, open its model editing directly.
+            if (enabled.length === 1) openId.value = enabled[0].provider;
         }
     } catch {
         // First run or server unavailable: the defaults stand.
     }
 });
+
+const enabledProviders = computed(() => state.providers.filter((p) => p.enabled));
+const enabledCount = computed(() => enabledProviders.value.length);
+
+const summary = computed(() => {
+    if (enabledCount.value === 0) return t("settings.noneEnabled");
+    const models = enabledProviders.value.reduce((n, p) => n + p.models.length, 0);
+    return `${enabledCount.value} / ${state.providers.length} ${t("settings.providersEnabled")} · ${models} ${t("settings.modelsAllowed")}`;
+});
+
+function rowMeta(card: ProviderSettingsDto): string {
+    const parts = [`${card.models.length} ${t("settings.modelsAllowed")}`];
+    if (card.zero_retention) parts.push(t("settings.noRetention"));
+    return parts.join(" · ");
+}
 
 // Fetches the provider's catalog once; repeated calls (re-enabling, remounts
 // in the same session) reuse the loaded list.
@@ -227,7 +277,7 @@ async function verify(card: ProviderSettingsDto, models: string[]): Promise<void
 }
 
 function badge(v: ModelVerificationDto): { cls: string; label: string } {
-    if (v.status === "ok") return { cls: "ok", label: "✓" };
+    if (v.status === "ok") return { cls: "ok", label: t("settings.works") };
     if (v.status === "zdr") return { cls: "zdr", label: t("settings.noZdr") };
     return { cls: "error", label: t("settings.failed") };
 }
@@ -247,15 +297,25 @@ function providerLabel(id: string): string {
 
 async function toggle(card: ProviderSettingsDto): Promise<void> {
     card.enabled = !card.enabled;
-    if (card.enabled) void loadModelList(card.provider);
-    if (card.enabled && !verifications[card.provider]) void loadVerifications(card.provider);
+    if (card.enabled) {
+        void loadModelList(card.provider);
+        if (!verifications[card.provider]) void loadVerifications(card.provider);
+        openId.value = card.provider;
+    }
 }
 
 function filtered(card: ProviderSettingsDto): ModelInfoDto[] {
     const query = (searches[card.provider] ?? "").toLowerCase();
     const list = modelState[card.provider]?.list ?? [];
-    if (!query) return list;
-    return list.filter((m) => m.id.toLowerCase().includes(query) || m.name.toLowerCase().includes(query));
+    const matches = query
+        ? list.filter((m) => m.id.toLowerCase().includes(query) || m.name.toLowerCase().includes(query))
+        : [...list];
+    // Selected models lead so the current choice is visible without scrolling.
+    return matches.sort((a, b) => {
+        const sa = card.models.includes(a.id) ? 0 : 1;
+        const sb = card.models.includes(b.id) ? 0 : 1;
+        return sa - sb;
+    });
 }
 
 // USD per 1M tokens; strip trailing zeros ("0.5" not "0.500").
@@ -271,44 +331,47 @@ function contextLabel(tokens: number | null): string {
     return `${Math.round(tokens / 1_000)}K`;
 }
 
+// Select values: unset (undefined/null) reads as "—", not a blank control.
+function defaultFor(card: ProviderSettingsDto): string {
+    return defaults[card.provider] ?? "";
+}
+
+function setDefaultFor(card: ProviderSettingsDto, event: Event): void {
+    defaults[card.provider] = (event.target as HTMLSelectElement).value;
+}
+
+function compactionFor(card: ProviderSettingsDto): string {
+    return card.compaction_model ?? "";
+}
+
+function setCompactionFor(card: ProviderSettingsDto, event: Event): void {
+    card.compaction_model = (event.target as HTMLSelectElement).value || null;
+}
+
 function toggleModel(card: ProviderSettingsDto, id: string): void {
     const i = card.models.indexOf(id);
     if (i >= 0) {
         card.models.splice(i, 1);
         if (defaults[card.provider] === id) defaults[card.provider] = "";
-        if (state.compaction_model === id) state.compaction_model = null;
+        if (card.compaction_model === id) card.compaction_model = null;
     } else {
         card.models.push(id);
     }
 }
 
-const allAllowedModels = computed(() => state.providers.flatMap((p) => (p.enabled ? p.models : [])));
-
-// Disabling a provider drops its choice as the default.
-function selectedDefault(): { provider: string; model: string } | null {
-    for (const p of state.providers) {
-        const model = defaults[p.provider];
-        if (p.enabled && model) return { provider: p.provider, model };
-    }
-    return null;
-}
-
 /**
  * Validate and hand the current configuration to the caller, which persists
- * it. Returns null (and flags the error) when no default model is chosen.
+ * it. Returns null (and flags the error) when an enabled provider has no
+ * default model.
  */
 function submit(): ProviderConfigSnapshot | null {
-    const chosen = selectedDefault();
-    if (!chosen) {
-        error.value = t("settings.defaultRequired");
+    const missing = state.providers.find((p) => p.enabled && !defaults[p.provider]);
+    if (missing) {
+        error.value = `${t("settings.defaultRequired")} (${providerLabel(missing.provider)})`;
         return null;
     }
     error.value = "";
-    return {
-        providers: state.providers,
-        compaction_model: state.compaction_model || null,
-        default: chosen,
-    };
+    return { providers: state.providers, defaults: { ...defaults } };
 }
 
 defineExpose({ submit });
@@ -321,80 +384,225 @@ defineExpose({ submit });
     gap: 0.8rem;
 }
 
-.card {
-    border: 1px solid var(--border);
-    border-radius: 0.75rem;
-    background: var(--raised);
-    padding: 0.9rem;
+.summary {
+    font-size: 0.8rem;
+    color: var(--muted);
+    margin: 0;
+
+    &.empty {
+        color: var(--text);
+    }
+}
+
+.rows {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+
+    .row {
+        border-bottom: 1px solid var(--border);
+
+        &:last-child {
+            border-bottom: none;
+        }
+
+        &.enabled .name {
+            color: var(--text);
+        }
+    }
+}
+
+.row-head {
+    display: flex;
+    align-items: center;
+    gap: 0.7rem;
+    padding: 0.5rem 0.2rem;
+
+    > .name {
+        color: var(--muted);
+        flex: 1;
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+}
+
+// On/off switch: the state is text next to the track, never color alone.
+.toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+    border: none;
+    background: none;
+    padding: 0;
+    cursor: pointer;
+    font: inherit;
+    font-size: 0.8rem;
+    color: var(--muted);
+    flex-shrink: 0;
+
+    .track {
+        position: relative;
+        width: 2.2rem;
+        height: 1.25rem;
+        border-radius: 999px;
+        background: var(--bg);
+        border: 1px solid var(--border);
+        transition:
+            background 0.15s ease-out,
+            border-color 0.15s ease-out;
+    }
+
+    .thumb {
+        position: absolute;
+        top: 2px;
+        left: 2px;
+        width: 0.85rem;
+        height: 0.85rem;
+        border-radius: 50%;
+        background: var(--muted);
+        transition:
+            transform 0.15s ease-out,
+            background 0.15s ease-out;
+    }
+
+    &[aria-checked="true"] {
+        color: var(--text);
+
+        .track {
+            background: var(--accent);
+            border-color: var(--accent);
+        }
+
+        .thumb {
+            transform: translateX(0.95rem);
+            background: var(--text);
+        }
+    }
+
+    // Larger touch target with the pointer cursor
+    @media (pointer: coarse) {
+        .track {
+            width: 2.75rem;
+            height: 1.55rem;
+        }
+
+        .thumb {
+            width: 1.15rem;
+            height: 1.15rem;
+            top: 3px;
+        }
+
+        &[aria-checked="true"] .thumb {
+            transform: translateX(1.2rem);
+        }
+    }
+}
+
+.row-open {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    align-items: baseline;
+    gap: 0.7rem;
+    border: none;
+    background: none;
+    padding: 0.35rem 0.4rem;
+    border-radius: 0.4rem;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+
+    &:hover {
+        background: var(--hover);
+    }
+
+    .name {
+        color: var(--text);
+    }
+
+    .meta {
+        flex: 1;
+        min-width: 0;
+        color: var(--muted);
+        font-size: 0.8rem;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+
+    .chevron {
+        align-self: center;
+        width: 0.9rem;
+        height: 0.9rem;
+        flex-shrink: 0;
+        fill: none;
+        stroke: var(--muted);
+        stroke-width: 2;
+        stroke-linecap: round;
+        stroke-linejoin: round;
+        transition: transform 0.15s ease-out;
+
+        [aria-expanded="true"] & {
+            transform: rotate(90deg);
+        }
+    }
+
+    // Meta drops under the name on narrow screens
+    @media (max-width: 640px) {
+        flex-wrap: wrap;
+        row-gap: 0.1rem;
+
+        .name {
+            flex: 1;
+            min-width: 0;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }
+
+        .meta {
+            flex: 1 0 100%;
+        }
+
+        .chevron {
+            order: 3;
+        }
+    }
+}
+
+.row-body {
     display: flex;
     flex-direction: column;
     gap: 0.7rem;
-
-    &.enabled {
-        border-color: var(--accent);
-    }
+    padding: 0.2rem 0.2rem 0.9rem;
 }
 
-.card-head {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-
-    .name {
-        font-size: 1rem;
-    }
-}
-
-.check {
-    width: 1.7rem;
-    height: 1.7rem;
-    border-radius: 0.4rem;
-    border: 1px solid var(--border);
-    background: var(--bg);
-    color: transparent;
-    cursor: pointer;
-    font: inherit;
-    line-height: 1;
-
-    // Real touch target for the enable toggle
-    @media (pointer: coarse) {
-        width: 2.5rem;
-        height: 2.5rem;
-    }
-
-    &.on {
-        background: var(--accent);
-        border-color: var(--accent);
-        color: var(--text);
-    }
-}
-
+// Retention preference as a labeled switch with a helper line.
 .retention {
     display: flex;
-    align-items: center;
-    gap: 0.4rem;
-    align-self: flex-start;
-    border: none;
-    background: none;
-    color: var(--muted);
-    font: inherit;
-    font-size: 0.8rem;
-    cursor: pointer;
-    padding: 0;
+    align-items: flex-start;
+    gap: 0.7rem;
 
-    .dot {
-        width: 0.5rem;
-        height: 0.5rem;
-        border-radius: 50%;
-        background: var(--border);
+    .toggle {
+        margin-top: 0.15rem;
+
+        // No state text beside this one; the label column carries the name.
+        .state {
+            display: none;
+        }
     }
 
-    &.on {
-        color: var(--text);
+    .retention-copy {
+        display: flex;
+        flex-direction: column;
+        gap: 0.15rem;
+    }
 
-        .dot {
-            background: var(--accent);
-        }
+    .retention-label {
+        font-size: 0.85rem;
+        color: var(--text);
     }
 }
 
@@ -484,8 +692,10 @@ defineExpose({ submit });
         font-size: 0.75rem;
         white-space: nowrap;
 
+        // Small accent text on dark: the light ramp end, --accent itself is
+        // below contrast for body-size text here.
         &.free {
-            color: var(--accent);
+            color: var(--hz-2);
         }
     }
 
@@ -519,8 +729,8 @@ defineExpose({ submit });
         }
 
         &.ok {
-            color: var(--accent);
-            border-color: var(--accent);
+            color: var(--hz-2);
+            border-color: var(--hz-2);
         }
 
         &.zdr,
@@ -528,6 +738,17 @@ defineExpose({ submit });
             color: var(--danger, #e05252);
             border-color: var(--danger, #e05252);
         }
+    }
+}
+
+// Per-provider default and compacting model, side by side on wide screens.
+.choices {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 0.8rem;
+
+    @media (max-width: 640px) {
+        grid-template-columns: 1fr;
     }
 }
 
@@ -540,15 +761,6 @@ defineExpose({ submit });
     }
 }
 
-.advanced {
-    summary {
-        cursor: pointer;
-        color: var(--muted);
-        font-size: 0.85rem;
-        margin-bottom: 0.5rem;
-    }
-}
-
 .field {
     display: flex;
     flex-direction: column;
@@ -557,7 +769,7 @@ defineExpose({ submit });
     color: var(--muted);
 
     select {
-        background: var(--raised);
+        background: var(--bg);
         border: 1px solid var(--border);
         color: var(--text);
         padding: 0.55rem 0.7rem;

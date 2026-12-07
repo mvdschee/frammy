@@ -1,7 +1,7 @@
 <template>
     <aside class="sidebar" :class="{ open }">
         <header class="sidebar-header">
-            <h1>{{ t("app.title") }}</h1>
+            <h1 class="brand">{{ t("app.title") }}</h1>
         </header>
         <div class="sidebar-content">
             <button class="new" @click="onNew">

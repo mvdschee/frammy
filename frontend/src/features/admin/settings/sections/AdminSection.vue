@@ -33,6 +33,8 @@ import { updateSettings } from "@/features/admin/api/settings";
 import ProviderConfigForm from "@/features/admin/settings/ProviderConfigForm.vue";
 import type { ProviderConfigSnapshot } from "@/features/admin/settings/ProviderConfigForm";
 
+const { effort, provider, setDefaults, setModelSettings } = useSettings();
+
 // Admin-only settings: instance provider configuration (shared form with the
 // welcome flow) and whitelist management (one-time invites).
 const form = ref<InstanceType<typeof ProviderConfigForm> | null>(null);
@@ -58,18 +60,17 @@ async function save(): Promise<void> {
     saving.value = true;
     saveError.value = "";
     try {
-        await updateSettings({
-            providers: snapshot.providers,
-            compaction_model: snapshot.compaction_model,
-        });
-        // Keep the instance default in sync: the settings modal is a
-        // full alternative to the welcome flow for choosing it.
-        const { effort, setModelSettings } = useSettings();
-        setModelSettings({
-            provider: snapshot.default.provider,
-            model: snapshot.default.model,
-            effort: effort.value,
-        });
+        await updateSettings({ providers: snapshot.providers });
+        // Keep the client-side defaults in sync: the settings modal is a
+        // full alternative to the welcome flow for choosing them.
+        setDefaults(snapshot.defaults);
+        // Seed the shared pair from the current provider's default, else
+        // the first configured one.
+        const entries = Object.entries(snapshot.defaults);
+        const [seedProvider, seedModel] = entries.find(([p]) => p === provider.value) ?? entries[0];
+        if (seedProvider && seedModel) {
+            setModelSettings({ provider: seedProvider, model: seedModel, effort: effort.value });
+        }
     } catch {
         saveError.value = t("settings.saveFailed");
     } finally {

@@ -13,6 +13,10 @@ const provider = useStorage("frammy.provider", "openrouter");
 const model = useStorage("frammy.model", "");
 // Reasoning effort sent with every message; "" = the provider's default.
 const effort = useStorage("frammy.effort", "");
+// The remembered default model per provider: what a new conversation starts
+// on when that provider is picked. The admin form seeds it, picking a model
+// in the picker updates it.
+const defaults = useStorage<Record<string, string>>("frammy.modelDefaults", {});
 
 export function useSettings() {
     function setModelSettings(next: ModelSettings): void {
@@ -21,5 +25,14 @@ export function useSettings() {
         effort.value = next.effort;
     }
 
-    return { provider, model, effort, setModelSettings };
+    function setDefault(providerId: string, modelId: string): void {
+        if (!providerId || !modelId) return;
+        defaults.value = { ...defaults.value, [providerId]: modelId };
+    }
+
+    function setDefaults(next: Record<string, string>): void {
+        defaults.value = { ...next };
+    }
+
+    return { provider, model, effort, defaults, setModelSettings, setDefault, setDefaults };
 }
