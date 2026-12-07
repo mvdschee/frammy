@@ -2,10 +2,9 @@
     <div class="login-page">
         <!-- Left: brand, headline, form card -->
         <section class="pane left">
-            <header class="brand"><span class="glyph">⌾</span>{{ t("app.title") }}</header>
+            <h1 class="brand">{{ t("app.title") }}</h1>
 
             <div class="center">
-                <h1 class="headline">{{ t("auth.headline") }}</h1>
                 <p class="tagline">{{ t("app.tagline") }}</p>
 
                 <form class="card" @submit.prevent="submit">
@@ -22,7 +21,9 @@
 
                         <p v-if="error" role="alert" class="error">{{ t(error) }}</p>
 
-                        <button class="primary" type="submit" :disabled="busy">{{ t("auth.login") }}</button>
+                        <button class="primary" type="submit" :disabled="busy">
+                            {{ busy ? t("auth.signingIn") : t("auth.login") }}
+                        </button>
                         <button class="link" type="button" @click="mode = 'forgot'">
                             {{ t("auth.forgot") }}
                         </button>
@@ -33,7 +34,7 @@
                         <p v-else-if="error" role="alert" class="error">{{ t(error) }}</p>
 
                         <button class="primary" type="submit" :disabled="busy">
-                            {{ t("auth.forgotSend") }}
+                            {{ busy ? t("auth.sending") : t("auth.forgotSend") }}
                         </button>
                         <button class="link" type="button" @click="backToLogin">
                             {{ t("auth.backToLogin") }}
@@ -45,9 +46,15 @@
             </div>
         </section>
 
-        <!-- Right: photo panel. Drop an image at frontend/public/login.jpg;
-             without one the dark gradient shows instead. -->
-        <aside class="pane right" aria-hidden="true"></aside>
+        <!-- Right: the Horizon glow with a note on what this instance is. -->
+        <aside class="pane right">
+            <Horizon class="panel-glow" :depth="0.65">
+                <div class="panel-copy">
+                    <p class="panel-title">{{ t("auth.panelTitle") }}</p>
+                    <p class="panel-body">{{ t("auth.panelBody") }}</p>
+                </div>
+            </Horizon>
+        </aside>
     </div>
 </template>
 
@@ -56,6 +63,7 @@ import { ref } from "vue";
 import { useRouter } from "vue-router";
 import { t } from "@/i18n";
 import { requestVoid } from "@/shared/utils";
+import Horizon from "@/shared/components/Horizon.vue";
 import { useAuth } from "@/features/auth/composables/useAuth";
 
 const { login } = useAuth();
@@ -116,30 +124,12 @@ async function requestForgot(email: string): Promise<void> {
     padding: 1.4rem 2rem;
 }
 
-.brand {
-    font-family: var(--display);
-    font-size: 1.15rem;
-
-    .glyph {
-        color: var(--accent);
-        margin-right: 0.45rem;
-    }
-}
-
 .center {
     flex: 1;
     display: flex;
     flex-direction: column;
     align-items: center;
     justify-content: center;
-}
-
-.headline {
-    font-family: var(--display);
-    font-weight: 400;
-    font-size: 3rem;
-    margin: 0 0 0.5rem;
-    text-align: center;
 }
 
 .tagline {
@@ -171,11 +161,12 @@ async function requestForgot(email: string): Promise<void> {
         background: var(--bg);
         border: 1px solid var(--border);
         color: var(--text);
-        padding: 0.55rem 0.7rem;
+        padding: 0.65rem 0.8rem;
         font: inherit;
-        outline: none;
+        border-radius: 0.5rem;
+        transition: border-color 0.15s ease-out;
 
-        &:focus {
+        &:focus-visible {
             border-color: var(--accent);
         }
 
@@ -195,6 +186,11 @@ async function requestForgot(email: string): Promise<void> {
     font-weight: 600;
     cursor: pointer;
     border-radius: 0.5rem;
+    transition: filter 0.15s ease-out;
+
+    &:hover:not(:disabled) {
+        filter: brightness(0.94);
+    }
 
     &:active:not(:disabled) {
         filter: brightness(0.88);
@@ -235,15 +231,37 @@ async function requestForgot(email: string): Promise<void> {
     margin: 0;
 }
 
-/* Photo panel, inset with rounded corners like the claude.ai login. */
+/* Horizon panel, inset with rounded corners like the claude.ai login.
+   The glow rises from the bottom edge; the copy sits in the dark sky above it. */
 .pane.right {
     width: 46%;
     margin: 1.4rem 1.4rem 1.4rem 0;
+}
+
+.panel-glow {
+    height: 100%;
     border-radius: 1rem;
-    background:
-        linear-gradient(160deg, rgba(112, 52, 209, 0.25), transparent 55%),
-        var(--raised) url("/login.jpg") center / cover no-repeat;
     border: 1px solid var(--border);
+}
+
+.panel-copy {
+    padding: 2.5rem;
+    max-width: 32rem;
+}
+
+.panel-title {
+    font-family: var(--display);
+    font-weight: 400;
+    font-size: 2.5rem;
+    margin: 0 0 0.6rem;
+}
+
+.panel-body {
+    color: var(--muted);
+    font-size: 0.9rem;
+    margin: 0;
+    // Own measure, so "walled garden." never wraps onto a one-word last line.
+    max-width: 26rem;
 }
 
 @media (max-width: 60rem) {

@@ -86,16 +86,6 @@ async function submit(): Promise<void> {
     padding: 1.4rem 2rem;
 }
 
-.brand {
-    font-family: var(--display);
-    font-size: 1.15rem;
-
-    .glyph {
-        color: var(--accent);
-        margin-right: 0.45rem;
-    }
-}
-
 .center {
     flex: 1;
     display: flex;
