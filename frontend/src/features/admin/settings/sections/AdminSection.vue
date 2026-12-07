@@ -27,6 +27,7 @@
 <script lang="ts" setup>
 import { onMounted, ref } from "vue";
 import { t } from "@/i18n";
+import { useSettings } from "@/shared/config/settings";
 import * as adminApi from "@/features/admin/api/admin";
 import { updateSettings } from "@/features/admin/api/settings";
 import ProviderConfigForm from "@/features/admin/settings/ProviderConfigForm.vue";
@@ -60,6 +61,14 @@ async function save(): Promise<void> {
         await updateSettings({
             providers: snapshot.providers,
             compaction_model: snapshot.compaction_model,
+        });
+        // Keep the instance default in sync: the settings modal is a
+        // full alternative to the welcome flow for choosing it.
+        const { effort, setModelSettings } = useSettings();
+        setModelSettings({
+            provider: snapshot.default.provider,
+            model: snapshot.default.model,
+            effort: effort.value,
         });
     } catch {
         saveError.value = t("settings.saveFailed");

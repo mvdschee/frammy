@@ -42,6 +42,7 @@
         "forgotSend": "Stuur herstel-link",
         "forgotSent": "Bestaat dat e-mailadres, dan is de herstel-link onderweg.",
         "backToLogin": "Terug naar inloggen",
+        "signOut": "Uitloggen",
         "errorInvalid": "Ongeldig e-mailadres of wachtwoord."
     },
     "setup": {

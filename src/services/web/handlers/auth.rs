@@ -26,6 +26,7 @@ use std::net::SocketAddr;
 use time::Duration;
 
 const JWT_COOKIE: &str = "jwt_token";
+const JWT_COOKIE_PATH: &str = "/";
 const REFRESH_COOKIE: &str = "refresh_token";
 const REFRESH_COOKIE_PATH: &str = "/api/v1/auth";
 
@@ -71,7 +72,7 @@ pub struct WhitelistEmailPayload {
 /// `Secure` comes from `HttpServerState::cookie_secure` (all-https origins).
 fn auth_cookies(jar: CookieJar, res: &SuccessAuthResponse, secure: bool) -> CookieJar {
 	let access = Cookie::build((JWT_COOKIE, res.access_token.to_string()))
-		.path("/")
+		.path(JWT_COOKIE_PATH)
 		.http_only(true)
 		.same_site(SameSite::Strict)
 		.secure(secure)
@@ -87,8 +88,15 @@ fn auth_cookies(jar: CookieJar, res: &SuccessAuthResponse, secure: bool) -> Cook
 	jar.add(access).add(refresh)
 }
 
+// Removal must match the original cookie's path exactly: without an explicit
+// path the browser defaults to the request's directory (/api/v1/auth), which
+// would leave the path-"/" access cookie alive after logout.
 fn cleared_cookies(jar: CookieJar) -> CookieJar {
-	jar.remove(Cookie::from((JWT_COOKIE, ""))).remove(Cookie::from((REFRESH_COOKIE, "")))
+	let access = Cookie::build((JWT_COOKIE, "")).path(JWT_COOKIE_PATH).max_age(Duration::ZERO);
+	let refresh =
+		Cookie::build((REFRESH_COOKIE, "")).path(REFRESH_COOKIE_PATH).max_age(Duration::ZERO);
+
+	jar.add(access).add(refresh)
 }
 
 // --- Handlers ---

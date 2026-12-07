@@ -84,22 +84,48 @@
             </ul>
         </div>
         <footer class="sidebar-footer">
-            <button class="settings" @click="onSettings">
-                <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
-                    <circle cx="12" cy="12" r="3" />
-                    <path
-                        d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"
-                    />
-                </svg>
-                {{ t("page.settings") }}
-            </button>
+            <div class="row">
+                <button class="settings" @click="onSettings">
+                    <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                        <circle cx="12" cy="12" r="3" />
+                        <path
+                            d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"
+                        />
+                    </svg>
+                    {{ t("page.settings") }}
+                </button>
+                <div class="user-wrap">
+                    <button
+                        class="user"
+                        :aria-label="t('settings.account')"
+                        :aria-expanded="userOpen"
+                        @click="userOpen = !userOpen"
+                    >
+                        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                            <circle cx="12" cy="8" r="3.5" />
+                            <path d="M5 20a7 7 0 0 1 14 0" />
+                        </svg>
+                    </button>
+                    <div v-if="userOpen" class="popup" @click.stop @keydown.escape="userOpen = false">
+                        <span class="who">{{ me?.email }}</span>
+                        <button class="signout" @click="onLogout">
+                            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                                <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9" />
+                            </svg>
+                            {{ t("auth.signOut") }}
+                        </button>
+                    </div>
+                </div>
+            </div>
         </footer>
     </aside>
 </template>
 
 <script lang="ts" setup>
 import { nextTick, onMounted, onUnmounted, ref, watch } from "vue";
+import { useRouter } from "vue-router";
 import { useChat } from "@/features/chat/composables/useChat";
+import { useAuth } from "@/features/auth/composables/useAuth";
 import { t } from "@/i18n";
 
 const props = defineProps<{ open?: boolean }>();
@@ -113,10 +139,13 @@ const emit = defineEmits<{
 // same conversations. `navigate` fires on every action that moves the user
 // somewhere, so the shell can close the mobile drawer.
 const { conversations, activeId, select, remove, rename, newChat } = useChat();
+const { me, logout } = useAuth();
+const router = useRouter();
 
 // Chat list collapse (header chevron), per-item "…" menu and inline rename state
 const collapsed = ref(false);
 const menuOpen = ref<string | null>(null);
+const userOpen = ref(false);
 const editing = ref<string | null>(null);
 const editValue = ref("");
 const renameInput = ref<HTMLInputElement | null>(null);
@@ -164,7 +193,16 @@ function onMenuEscape(event: KeyboardEvent): void {
 }
 
 function closeMenus(event: MouseEvent): void {
-    if (!(event.target as HTMLElement).closest(".menu-wrap")) menuOpen.value = null;
+    if (!(event.target as HTMLElement).closest(".menu-wrap, .user-wrap")) {
+        menuOpen.value = null;
+        userOpen.value = false;
+    }
+}
+
+async function onLogout(): Promise<void> {
+    userOpen.value = false;
+    await logout();
+    router.push("/login");
 }
 
 function onKeydown(event: KeyboardEvent): void {
@@ -351,7 +389,7 @@ ul {
             }
 
             .title {
-               font-size: 0.9rem;
+                font-size: 0.9rem;
                 overflow: hidden;
                 text-overflow: ellipsis;
                 white-space: nowrap;
@@ -441,11 +479,18 @@ ul {
 }
 
 .sidebar-footer {
+    .row {
+        display: flex;
+        align-items: stretch;
+        gap: 0.3rem;
+    }
+
     .settings {
+        flex: 1;
+        min-width: 0;
         display: flex;
         align-items: center;
         gap: 0.5rem;
-        width: 100%;
         text-align: left;
         padding: 0.55rem 0.6rem;
         border: none;
@@ -458,6 +503,74 @@ ul {
         &:hover {
             background: var(--hover);
             color: var(--text);
+        }
+    }
+
+    .user-wrap {
+        position: relative;
+        display: flex;
+
+        .user {
+            display: grid;
+            place-items: center;
+            width: 2.4rem;
+            border: none;
+            border-radius: 0.5rem;
+            background: none;
+            color: var(--muted);
+            cursor: pointer;
+
+            &:hover {
+                background: var(--hover);
+                color: var(--text);
+            }
+
+            // Comfortable target under fingers
+            @media (pointer: coarse) {
+                width: 2.75rem;
+            }
+        }
+
+        .popup {
+            position: absolute;
+            bottom: calc(100% + 0.4rem);
+            right: 0;
+            z-index: 10;
+            min-width: 11rem;
+            display: flex;
+            flex-direction: column;
+            gap: 0.2rem;
+            padding: 0.5rem;
+            background: var(--raised);
+            border: 1px solid var(--border);
+            border-radius: 0.5rem;
+            box-shadow: 0 4px 12px rgb(0 0 0 / 0.25);
+
+            .who {
+                font-size: 0.85rem;
+                color: var(--text);
+                padding: 0.2rem 0.3rem;
+                overflow-wrap: anywhere;
+            }
+
+            .signout {
+                display: flex;
+                align-items: center;
+                gap: 0.5rem;
+                text-align: left;
+                padding: 0.45rem 0.5rem;
+                border: none;
+                border-radius: 0.4rem;
+                background: none;
+                color: var(--text);
+                cursor: pointer;
+                font: inherit;
+
+                &:hover {
+                    background: var(--hover);
+                    color: var(--danger);
+                }
+            }
         }
     }
 }

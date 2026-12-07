@@ -118,6 +118,7 @@
 <script lang="ts" setup>
 import { computed, onMounted, reactive, ref } from "vue";
 import { t } from "@/i18n";
+import { useSettings } from "@/shared/config/settings";
 import { PROVIDER_OPTIONS } from "@/features/admin/constants";
 import {
     getSettings,
@@ -171,12 +172,33 @@ onMounted(async () => {
         if (saved.providers.length > 0) {
             state.providers = saved.providers;
             state.compaction_model = saved.compaction_model;
-            await Promise.all(saved.providers.filter((p) => p.enabled).map((p) => loadVerifications(p.provider)));
+            const enabled = saved.providers.filter((p) => p.enabled);
+            await Promise.all(enabled.flatMap((p) => [loadModelList(p.provider), loadVerifications(p.provider)]));
+            // Restore the instance default chosen earlier (a client-side
+            // setting), so the select does not show "—" after reopening.
+            const { provider, model } = useSettings();
+            if (enabled.some((p) => p.provider === provider.value)) {
+                defaults[provider.value] = model.value;
+            }
         }
     } catch {
         // First run or server unavailable: the defaults stand.
     }
 });
+
+// Fetches the provider's catalog once; repeated calls (re-enabling, remounts
+// in the same session) reuse the loaded list.
+async function loadModelList(provider: string): Promise<void> {
+    if (modelState[provider]) return;
+    modelState[provider] = { loading: true, error: false, list: [] };
+    try {
+        modelState[provider].list = await listModels(provider);
+    } catch {
+        modelState[provider].error = true;
+    } finally {
+        modelState[provider].loading = false;
+    }
+}
 
 async function loadVerifications(provider: string): Promise<void> {
     try {
@@ -225,16 +247,7 @@ function providerLabel(id: string): string {
 
 async function toggle(card: ProviderSettingsDto): Promise<void> {
     card.enabled = !card.enabled;
-    if (card.enabled && !modelState[card.provider]) {
-        modelState[card.provider] = { loading: true, error: false, list: [] };
-        try {
-            modelState[card.provider].list = await listModels(card.provider);
-        } catch {
-            modelState[card.provider].error = true;
-        } finally {
-            modelState[card.provider].loading = false;
-        }
-    }
+    if (card.enabled) void loadModelList(card.provider);
     if (card.enabled && !verifications[card.provider]) void loadVerifications(card.provider);
 }
 

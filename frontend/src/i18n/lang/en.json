@@ -42,6 +42,7 @@
         "forgotSend": "Send reset link",
         "forgotSent": "If that email exists, a reset link is on its way.",
         "backToLogin": "Back to sign in",
+        "signOut": "Sign out",
         "errorInvalid": "Invalid email or password."
     },
     "setup": {
