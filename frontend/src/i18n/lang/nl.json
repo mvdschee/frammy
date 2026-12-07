@@ -12,6 +12,8 @@
         "sending": "…",
         "thinking": "Denkt na...",
         "usingTool": "Roept een tool aan",
+        "toolRunning": "Draait…",
+        "usedTools": "{n} tools gebruikt",
         "disclaimer": "AI kan fouten maken. Controleer de antwoorden.",
         "greetingMorning": "Goedemorgen",
         "greetingAfternoon": "Goedemiddag",

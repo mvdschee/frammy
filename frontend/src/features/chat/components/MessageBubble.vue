@@ -1,6 +1,6 @@
 <template>
     <li class="bubble" :class="role">
-        <ToolIndicator :running="false" :calls-json="message.tool_calls_json" />
+        <ToolIndicator :running="false" :calls="toolCalls" />
         <p v-if="role === 'user'" class="content">{{ message.content }}</p>
         <!-- markdown is sanitized in renderMarkdown -->
         <!-- eslint-disable-next-line vue/no-v-html -->
@@ -10,7 +10,7 @@
 
 <script lang="ts" setup>
 import { computed } from "vue";
-import type { Message } from "../api/chat";
+import type { Message, ToolCall } from "../api/chat";
 import { renderMarkdown } from "../lib/markdown";
 import ToolIndicator from "./ToolIndicator.vue";
 
@@ -18,6 +18,15 @@ const props = defineProps<{ message: Message }>();
 
 const role = computed(() => (props.message.role === "user" ? "user" : "assistant"));
 const rendered = computed(() => renderMarkdown(props.message.content));
+
+const toolCalls = computed<ToolCall[]>(() => {
+    if (!props.message.tool_calls_json) return [];
+    try {
+        return JSON.parse(props.message.tool_calls_json) as ToolCall[];
+    } catch {
+        return [];
+    }
+});
 </script>
 
 <style lang="scss" scoped>

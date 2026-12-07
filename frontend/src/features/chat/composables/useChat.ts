@@ -1,5 +1,5 @@
 import { computed, ref } from "vue";
-import type { Conversation, Message, StreamEvent } from "../api/chat";
+import type { Conversation, Message, StreamEvent, ToolCall } from "../api/chat";
 import { createConversation, deleteConversation, getMessages, listConversations, sendMessageStream } from "../api/chat";
 
 // Live state of the streaming reply while it builds. Cleared once the
@@ -9,13 +9,15 @@ export interface StreamState {
     text: string;
     reasoning: string;
     toolRunning: boolean;
+    // Tool calls completed in earlier rounds of this reply.
+    toolCalls: ToolCall[];
 }
 
 export function useChat() {
     const conversations = ref<Conversation[]>([]);
     const activeId = ref<string | null>(null);
     const messages = ref<Message[]>([]);
-    const stream = ref<StreamState>({ active: false, text: "", reasoning: "", toolRunning: false });
+    const stream = ref<StreamState>({ active: false, text: "", reasoning: "", toolRunning: false, toolCalls: [] });
     const error = ref<string | null>(null);
 
     const activeConversation = computed(() => conversations.value.find((c) => c.id === activeId.value) ?? null);
@@ -31,7 +33,7 @@ export function useChat() {
 
     async function select(id: string): Promise<void> {
         activeId.value = id;
-        stream.value = { active: false, text: "", reasoning: "", toolRunning: false };
+        stream.value = { active: false, text: "", reasoning: "", toolRunning: false, toolCalls: [] };
         try {
             messages.value = await getMessages(id);
         } catch {
@@ -71,6 +73,11 @@ export function useChat() {
             case "tool_delta":
                 stream.value.toolRunning = true;
                 break;
+            case "done":
+                // A tool round finished: its calls move from "running" to the
+                // settled list; the next round (if any) re-opens the spinner.
+                stream.value.toolCalls.push(...event.tool_calls);
+                break;
             case "error":
                 error.value = "chat.streamFailed";
                 stream.value.text += event.message;
@@ -83,7 +90,7 @@ export function useChat() {
         if (!conversationId || stream.value.active) return;
 
         error.value = null;
-        stream.value = { active: true, text: "", reasoning: "", toolRunning: false };
+        stream.value = { active: true, text: "", reasoning: "", toolRunning: false, toolCalls: [] };
         messages.value = [
             ...messages.value,
             {
@@ -111,7 +118,7 @@ export function useChat() {
             } catch {
                 error.value = "chat.loadMessagesFailed";
             }
-            stream.value = { active: false, text: "", reasoning: "", toolRunning: false };
+            stream.value = { active: false, text: "", reasoning: "", toolRunning: false, toolCalls: [] };
         }
     }
 

@@ -31,7 +31,7 @@
 
                     <div v-if="stream.active" class="stream">
                         <ReasoningBlock v-if="stream.reasoning" :text="stream.reasoning" />
-                        <ToolIndicator :running="stream.toolRunning" :calls-json="null" />
+                        <ToolIndicator :running="stream.toolRunning" :calls="stream.toolCalls" />
                         <p v-if="stream.text" class="stream-text">{{ stream.text }}</p>
                     </div>
 
