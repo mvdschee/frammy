@@ -2,13 +2,14 @@
     <aside class="sidebar">
         <div class="brand">{{ t("app.title") }}</div>
 
-        <button class="new" @click="emit('new')">+ {{ t("chat.new") }}</button>
+        <button class="new" @click="newChat()">+ {{ t("chat.new") }}</button>
 
-        <div class="section">
-            <span>{{ t("chat.chats") }}</span>
-        </div>
+        <button class="header" @click="collapsed = !collapsed">
+            <span>{{ t("chat.chatsAndTasks") }}</span>
+            <span class="chevron" :class="{ collapsed }">▾</span>
+        </button>
 
-        <ul>
+        <ul v-show="!collapsed">
             <li v-for="c in conversations" :key="c.id" :class="{ active: c.id === activeId }">
                 <!-- Rename mode: inline input replacing the title -->
                 <form v-if="editing === c.id" class="edit" @submit.prevent="submitRename(c.id)">
@@ -20,9 +21,9 @@
                     />
                 </form>
                 <template v-else>
-                    <button class="pick" @click="emit('select', c.id)">
+                    <button class="pick" @click="select(c.id)">
+                        <span class="dot"></span>
                         <span class="title">{{ c.title || c.model }}</span>
-                        <small>{{ c.model }}</small>
                     </button>
                     <div class="menu-wrap">
                         <button class="menu" :aria-label="t('chat.menu')" @click.stop="toggleMenu(c.id)">⋯</button>
@@ -38,7 +39,7 @@
                             <button
                                 class="danger"
                                 @click="
-                                    emit('remove', c.id);
+                                    remove(c.id);
                                     menuOpen = null;
                                 "
                             >
@@ -49,32 +50,27 @@
                 </template>
             </li>
         </ul>
-        <div class="spacer"></div>
-        <button class="settings" @click="router.push('/settings')">{{ t("page.settings") }}</button>
+        <button class="settings" @click="emit('open-settings')">
+            <span class="gear">⚙</span>{{ t("page.settings") }}
+        </button>
     </aside>
 </template>
 
 <script lang="ts" setup>
 import { onMounted, onUnmounted, ref } from "vue";
-import { useRouter } from "vue-router";
-import type { Conversation } from "../api/chat";
+import { useChat } from "@/shared/composables/useChat";
 import { t } from "@/i18n";
 
-const router = useRouter();
-
-const props = defineProps<{
-    conversations: Conversation[];
-    activeId: string | null;
-}>();
-
 const emit = defineEmits<{
-    select: [id: string];
-    remove: [id: string];
-    rename: [id: string, title: string];
-    new: [];
+    "open-settings": [];
 }>();
 
-// Per-item "⋯" menu and inline rename state
+// Reads the shared chat state directly: sidebar and chat page work on the
+// same conversations.
+const { conversations, activeId, select, remove, rename, newChat } = useChat();
+
+// Chat list collapse (header chevron), per-item "⋯" menu and inline rename state
+const collapsed = ref(false);
 const menuOpen = ref<string | null>(null);
 const editing = ref<string | null>(null);
 const editValue = ref("");
@@ -84,7 +80,7 @@ function toggleMenu(id: string): void {
 }
 
 function startRename(id: string): void {
-    const conversation = props.conversations.find((c) => c.id === id);
+    const conversation = conversations.value.find((c) => c.id === id);
     editValue.value = conversation?.title ?? "";
     editing.value = id;
 }
@@ -93,7 +89,7 @@ function submitRename(id: string): void {
     if (editing.value !== id) return;
     editing.value = null;
     const title = editValue.value.trim();
-    if (title) emit("rename", id, title);
+    if (title) rename(id, title);
 }
 
 function closeMenus(event: MouseEvent): void {
@@ -108,7 +104,7 @@ onUnmounted(() => document.removeEventListener("click", closeMenus));
 .sidebar {
     display: flex;
     flex-direction: column;
-    width: 16rem;
+    width: 17rem;
     flex-shrink: 0;
     background: var(--sidebar);
     padding: 0.8rem;
@@ -117,22 +113,54 @@ onUnmounted(() => document.removeEventListener("click", closeMenus));
 .brand {
     font-family: var(--display);
     font-size: 1.2rem;
-    padding: 0.3rem 0.5rem 1rem;
+    padding: 0 0 1rem 2rem;
 }
 
-.spacer {
-    flex: 1;
+.header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    text-align: left;
+    padding: 0.4rem 0.6rem;
+    border: none;
+    border-radius: 0.5rem;
+    background: none;
+    color: var(--text);
+    font: inherit;
+    font-weight: 600;
+    cursor: pointer;
+
+    &:hover {
+        background: var(--hover);
+    }
+
+    .chevron {
+        color: var(--muted);
+        font-size: 0.8rem;
+        transition: transform 0.15s;
+
+        &.collapsed {
+            transform: rotate(-90deg);
+        }
+    }
 }
 
 .settings {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
     text-align: left;
-    padding: 0.5rem 0.6rem;
+    padding: 0.55rem 0.6rem;
     border: none;
     border-radius: 0.5rem;
     background: none;
     color: var(--muted);
     font: inherit;
     cursor: pointer;
+
+    .gear {
+        font-size: 1rem;
+    }
 
     &:hover {
         background: var(--hover);
@@ -155,15 +183,10 @@ onUnmounted(() => document.removeEventListener("click", closeMenus));
     }
 }
 
-.section {
-    padding: 1rem 0.5rem 0.4rem;
-    font-size: 0.75rem;
-    color: var(--muted);
-}
-
 ul {
     list-style: none;
-    margin: 0;
+    height: 100%;
+    margin: 0.4rem 0 0;
     padding: 0;
     overflow-y: auto;
 
@@ -183,6 +206,9 @@ ul {
         .pick {
             flex: 1;
             min-width: 0;
+            display: flex;
+            align-items: center;
+            gap: 0.5rem;
             text-align: left;
             padding: 0.45rem 0.6rem;
             border: none;
@@ -191,16 +217,15 @@ ul {
             cursor: pointer;
             font: inherit;
 
-            .title {
-                display: block;
-                overflow: hidden;
-                text-overflow: ellipsis;
-                white-space: nowrap;
+            .dot {
+                flex-shrink: 0;
+                width: 0.45rem;
+                height: 0.45rem;
+                border: 1px solid var(--muted);
+                border-radius: 50%;
             }
 
-            small {
-                display: block;
-                color: var(--muted);
+            .title {
                 overflow: hidden;
                 text-overflow: ellipsis;
                 white-space: nowrap;

@@ -10,8 +10,18 @@ Provider keys are **per account** (`PUT /providers/{provider}/key` scopes on
 the JWT subject): a key belongs to the user who saved it and is used only for
 their chats. They are never global. The welcome form deliberately does _not_
 collect keys — it only picks the instance's default provider and model
-(localStorage via `shared/config/settings.ts`). Key entry lives in
-`/settings` with the wording "keys are personal".
+(localStorage via `shared/config/settings.ts`). Key entry lives in the
+Settings modal (`shared/settings/SettingsModal.vue`) with the
+wording "keys are personal".
+
+## Shared settings surface
+
+The settings modal (`shared/settings/`) is the big Claude-style surface with
+left-nav sections (Account, API keys, Admin). The provider configuration form
+lives in `shared/settings/ProviderConfigForm.vue` and is used both by this
+welcome flow and by the Admin tab; the form exposes `submit()`, callers
+persist the snapshot. Whitelist UI is in the Admin tab
+(`shared/settings/sections/AdminSection.vue`).
 
 ## Welcome trigger
 

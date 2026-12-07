@@ -25,7 +25,8 @@
         "tryAgain": "Try again.",
         "menu": "Conversation options",
         "rename": "Rename",
-        "remove": "Delete"
+        "remove": "Delete",
+        "chatsAndTasks": "Chats and tasks"
     },
     "auth": {
         "title": "Sign in to Frammy",
@@ -51,10 +52,38 @@
         "title": "Welcome",
         "intro": "Enable the providers you want, pick the models to allow, and choose the default model for new conversations on this instance.",
         "keyNote": "Provider keys are personal — you set your own in Settings. Chat needs a key for the chosen provider.",
-        "modelPlaceholder": "e.g. openai/gpt-4o-mini",
-        "defaultModel": "Default model",
         "skip": "Skip for now",
         "enter": "Enter the app",
+        "saveFailed": "Could not save the configuration."
+    },
+    "page": {
+        "settings": "Settings",
+        "settingsIntro": "Provider keys are personal: they belong to your account and are only used for your chats. Chat only works through providers where you set a key.",
+        "keyPlaceholder": "API key",
+        "keySet": "key set",
+        "saveKey": "Save",
+        "editKey": "Edit",
+        "cancel": "Cancel",
+        "close": "Close",
+        "removeKey": "Remove",
+        "keyPersonal": "Keys are stored per account and never shown again after saving."
+    },
+    "settings": {
+        "provider": "Provider",
+        "model": "Model",
+        "modelPlaceholder": "pick a model",
+        "effort": "Reasoning effort",
+        "account": "Account",
+        "apiKeys": "API keys",
+        "admin": "Admin",
+        "name": "Name",
+        "email": "Email",
+        "role": "Role",
+        "roleAdmin": "Admin",
+        "roleMember": "Member",
+        "save": "Save changes",
+        "defaultRequired": "Pick a default model first.",
+        "defaultModel": "Default model",
         "enabled": "Enabled",
         "noRetention": "No retention",
         "allowedModels": "Allowed models",
@@ -65,28 +94,20 @@
         "advanced": "Advanced",
         "compactionModel": "Compacting model",
         "compactionHint": "Used later to compact long conversations.",
-        "saveFailed": "Could not save the configuration.",
         "freeModel": "Free",
         "test": "Test",
         "testAll": "Test models",
         "testing": "Testing…",
         "noZdr": "No ZDR",
         "failed": "Failed",
-        "testFailed": "The test run could not start."
-    },
-    "page": {
-        "settings": "Settings",
-        "settingsIntro": "Provider keys are personal: they belong to your account and are only used for your chats. Chat only works through providers where you set a key.",
-        "keyPlaceholder": "API key",
-        "keySet": "key set",
-        "saveKey": "Save",
-        "removeKey": "Remove",
-        "keyPersonal": "Keys are stored per account and never shown again after saving."
-    },
-    "settings": {
-        "provider": "Provider",
-        "model": "Model",
-        "modelPlaceholder": "pick a model",
-        "effort": "Reasoning effort"
+        "testFailed": "The test run could not start.",
+        "saveFailed": "Could not save the configuration.",
+        "providers": "Providers",
+        "whitelist": "Whitelist",
+        "whitelistNote": "Invites are one-time: registering consumes the entry.",
+        "whitelistEmpty": "Nobody on the whitelist yet.",
+        "whitelistLoadFailed": "Could not load the whitelist.",
+        "invitePlaceholder": "Email to invite",
+        "invite": "Invite"
     }
 }

@@ -1,14 +1,5 @@
 <template>
     <div class="chat-page">
-        <Sidebar
-            :conversations="conversations"
-            :active-id="activeId"
-            @select="select"
-            @remove="remove"
-            @rename="rename"
-            @new="startNew"
-        />
-
         <!-- Empty state: greeting + first message, no conversation yet -->
         <main v-if="!activeId" class="hero">
             <h1 class="greeting"><span class="glyph">⌾</span>{{ greeting }}</h1>
@@ -59,25 +50,11 @@ import { useSettings } from "@/shared/config/settings";
 import Composer from "../components/Composer.vue";
 import MessageList from "../components/MessageList.vue";
 import ReasoningBlock from "../components/ReasoningBlock.vue";
-import Sidebar from "../components/Sidebar.vue";
 import ToolIndicator from "../components/ToolIndicator.vue";
-import { useChat } from "../composables/useChat";
+import { useChat } from "@/shared/composables/useChat";
 import { t } from "@/i18n";
 
-const {
-    conversations,
-    activeId,
-    activeConversation,
-    messages,
-    stream,
-    error,
-    loadConversations,
-    select,
-    create,
-    remove,
-    rename,
-    send,
-} = useChat();
+const { activeId, activeConversation, messages, stream, error, loadConversations, create, send } = useChat();
 const { provider, model, effort } = useSettings();
 
 const lastContent = ref("");
@@ -102,17 +79,14 @@ function onSend(content: string): void {
     send(content);
 }
 
-function startNew(): void {
-    activeId.value = null;
-}
-
 onMounted(loadConversations);
 </script>
 
 <style lang="scss" scoped>
 .chat-page {
+    flex: 1;
     display: flex;
-    height: 100vh;
+    min-width: 0;
 }
 
 .hero {

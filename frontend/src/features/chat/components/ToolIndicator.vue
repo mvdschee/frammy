@@ -29,7 +29,7 @@
 
 <script lang="ts" setup>
 import { ref, watch } from "vue";
-import type { ToolCall } from "../api/chat";
+import type { ToolCall } from "@/shared/api/chat";
 import { t } from "@/i18n";
 
 const props = defineProps<{ running: boolean; calls: ToolCall[] }>();

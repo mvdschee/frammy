@@ -25,7 +25,8 @@
         "tryAgain": "Probeer opnieuw.",
         "menu": "Gespreksopties",
         "rename": "Hernoemen",
-        "remove": "Verwijderen"
+        "remove": "Verwijderen",
+        "chatsAndTasks": "Chats en taken"
     },
     "auth": {
         "title": "Log in bij Frammy",
@@ -51,10 +52,38 @@
         "title": "Welkom",
         "intro": "Zet de providers aan die je wilt, kies de toegestane modellen en stel het standaardmodel voor nieuwe gesprekken op deze instantie in.",
         "keyNote": "Provider-sleutels zijn persoonlijk — je zet je eigen sleutel in Instellingen. Chatten heeft een sleutel voor de gekozen provider nodig.",
-        "modelPlaceholder": "bijv. openai/gpt-4o-mini",
-        "defaultModel": "Standaardmodel",
         "skip": "Nu overslaan",
         "enter": "De app in",
+        "saveFailed": "Kan de configuratie niet opslaan."
+    },
+    "page": {
+        "settings": "Instellingen",
+        "settingsIntro": "Provider-sleutels zijn persoonlijk: ze horen bij jouw account en worden alleen voor jouw gesprekken gebruikt. Chatten werkt alleen via providers waar je een sleutel hebt gezet.",
+        "keyPlaceholder": "API-sleutel",
+        "keySet": "sleutel gezet",
+        "saveKey": "Opslaan",
+        "editKey": "Bewerken",
+        "cancel": "Annuleren",
+        "close": "Sluiten",
+        "removeKey": "Verwijderen",
+        "keyPersonal": "Sleutels worden per account opgeslagen en na het opslaan nooit meer getoond."
+    },
+    "settings": {
+        "provider": "Provider",
+        "model": "Model",
+        "modelPlaceholder": "kies een model",
+        "effort": "Redeneerinspanning",
+        "account": "Account",
+        "apiKeys": "API-sleutels",
+        "admin": "Beheer",
+        "name": "Naam",
+        "email": "E-mail",
+        "role": "Rol",
+        "roleAdmin": "Beheerder",
+        "roleMember": "Gebruiker",
+        "save": "Wijzigingen opslaan",
+        "defaultRequired": "Kies eerst een standaardmodel.",
+        "defaultModel": "Standaardmodel",
         "enabled": "Ingeschakeld",
         "noRetention": "Geen retentie",
         "allowedModels": "Toegestane modellen",
@@ -65,28 +94,20 @@
         "advanced": "Geavanceerd",
         "compactionModel": "Compactmodel",
         "compactionHint": "Wordt later gebruikt om lange gesprekken te compacten.",
-        "saveFailed": "Kan de configuratie niet opslaan.",
         "freeModel": "Gratis",
         "test": "Test",
         "testAll": "Test modellen",
         "testing": "Testen…",
         "noZdr": "Geen ZDR",
         "failed": "Mislukt",
-        "testFailed": "De test kon niet starten."
-    },
-    "page": {
-        "settings": "Instellingen",
-        "settingsIntro": "Provider-sleutels zijn persoonlijk: ze horen bij jouw account en worden alleen voor jouw gesprekken gebruikt. Chatten werkt alleen via providers waar je een sleutel hebt gezet.",
-        "keyPlaceholder": "API-sleutel",
-        "keySet": "sleutel gezet",
-        "saveKey": "Opslaan",
-        "removeKey": "Verwijderen",
-        "keyPersonal": "Sleutels worden per account opgeslagen en na het opslaan nooit meer getoond."
-    },
-    "settings": {
-        "provider": "Provider",
-        "model": "Model",
-        "modelPlaceholder": "kies een model",
-        "effort": "Redeneerinspanning"
+        "testFailed": "De test kon niet starten.",
+        "saveFailed": "Kan de configuratie niet opslaan.",
+        "providers": "Providers",
+        "whitelist": "Whitelist",
+        "whitelistNote": "Uitnodigingen zijn eenmalig: registratie gebruikt de invoer op.",
+        "whitelistEmpty": "Nog niemand op de whitelist.",
+        "whitelistLoadFailed": "Kan de whitelist niet laden.",
+        "invitePlaceholder": "E-mail om uit te nodigen",
+        "invite": "Uitnodigen"
     }
 }

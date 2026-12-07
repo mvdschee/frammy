@@ -1,11 +1,11 @@
 import { createRouter, createWebHistory } from "vue-router";
-import { useAuth } from "@/features/auth/composables/useAuth";
-import { state } from "@/features/auth/api/auth";
+import { useAuth } from "@/shared/composables/useAuth";
+import { state } from "@/shared/api/auth";
 import { useSettings } from "@/shared/config/settings";
 import LoginPage from "@/features/auth/pages/LoginPage.vue";
 import SetupPage from "@/features/auth/pages/SetupPage.vue";
-import SettingsPage from "@/features/admin/pages/SettingsPage.vue";
 import WelcomePage from "@/features/admin/pages/WelcomePage.vue";
+import AppLayout from "@/shared/layouts/AppLayout.vue";
 import ChatPage from "@/features/chat/pages/ChatPage.vue";
 
 // App-level composition: the guard wires auth (who) + admin (keys) into the
@@ -24,8 +24,8 @@ export const router = createRouter({
         { path: "/login", component: LoginPage },
         { path: "/setup", component: SetupPage },
         { path: "/welcome", component: WelcomePage },
-        { path: "/settings", component: SettingsPage },
-        { path: "/", component: ChatPage },
+        // Internal pages render inside the layout shell (sidebar + settings).
+        { path: "/", component: AppLayout, children: [{ path: "", component: ChatPage }] },
     ],
 });
 
@@ -68,7 +68,7 @@ router.beforeEach(async (to) => {
 
     // Admin lands on the welcome form until a default provider/model is
     // chosen (skippable for the session). Provider keys are personal and set
-    // in /settings, so they are not the trigger here.
+    // in the Settings modal, so they are not the trigger here.
     if (to.path === "/" && auth.isAdmin.value && !welcomeDismissed) {
         const { model } = useSettings();
         if (!model.value) return { path: "/welcome" };

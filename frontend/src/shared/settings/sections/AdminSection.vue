@@ -1,0 +1,212 @@
+<template>
+    <div class="admin">
+        <h3 class="block-title">{{ t("settings.providers") }}</h3>
+        <ProviderConfigForm ref="form" />
+        <p v-if="saveError" class="hint error">{{ saveError }}</p>
+        <div class="actions">
+            <button class="primary" :disabled="saving" @click="save">{{ t("settings.save") }}</button>
+        </div>
+
+        <h3 class="block-title whitelist-title">{{ t("settings.whitelist") }}</h3>
+        <p class="hint">{{ t("settings.whitelistNote") }}</p>
+        <form class="invite" @submit.prevent="invite">
+            <input v-model="email" type="email" :placeholder="t('settings.invitePlaceholder')" autocomplete="off" />
+            <button type="submit" class="secondary" :disabled="busy || !email">{{ t("settings.invite") }}</button>
+        </form>
+        <ul class="whitelist">
+            <li v-for="entry in whitelist" :key="entry">
+                <span class="email">{{ entry }}</span>
+                <button class="ghost" :disabled="busy" @click="removeEntry(entry)">{{ t("page.removeKey") }}</button>
+            </li>
+            <li v-if="whitelist.length === 0" class="hint">{{ t("settings.whitelistEmpty") }}</li>
+        </ul>
+        <p v-if="listError" class="hint error">{{ t("settings.whitelistLoadFailed") }}</p>
+    </div>
+</template>
+
+<script lang="ts" setup>
+import { onMounted, ref } from "vue";
+import { t } from "@/i18n";
+import * as adminApi from "@/shared/api/admin";
+import { updateSettings } from "@/shared/api/settings";
+import ProviderConfigForm from "@/shared/settings/ProviderConfigForm.vue";
+import type { ProviderConfigSnapshot } from "@/shared/settings/ProviderConfigForm";
+
+// Admin-only settings: instance provider configuration (shared form with the
+// welcome flow) and whitelist management (one-time invites).
+const form = ref<InstanceType<typeof ProviderConfigForm> | null>(null);
+const saving = ref(false);
+const saveError = ref("");
+
+const whitelist = ref<string[]>([]);
+const email = ref("");
+const busy = ref(false);
+const listError = ref(false);
+
+onMounted(async () => {
+    try {
+        whitelist.value = await adminApi.listWhitelist();
+    } catch {
+        listError.value = true;
+    }
+});
+
+async function save(): Promise<void> {
+    const snapshot: ProviderConfigSnapshot | null = form.value?.submit() ?? null;
+    if (!snapshot) return;
+    saving.value = true;
+    saveError.value = "";
+    try {
+        await updateSettings({
+            providers: snapshot.providers,
+            compaction_model: snapshot.compaction_model,
+        });
+    } catch {
+        saveError.value = t("settings.saveFailed");
+    } finally {
+        saving.value = false;
+    }
+}
+
+async function invite(): Promise<void> {
+    const value = email.value.trim();
+    if (!value) return;
+    busy.value = true;
+    try {
+        await adminApi.invite(value);
+        whitelist.value = [...whitelist.value, value];
+        email.value = "";
+    } finally {
+        busy.value = false;
+    }
+}
+
+async function removeEntry(entry: string): Promise<void> {
+    busy.value = true;
+    try {
+        await adminApi.removeWhitelisted(entry);
+        whitelist.value = whitelist.value.filter((e) => e !== entry);
+    } finally {
+        busy.value = false;
+    }
+}
+</script>
+
+<style lang="scss" scoped>
+.block-title {
+    font-family: var(--display);
+    font-weight: 400;
+    font-size: 1.1rem;
+    margin: 0 0 0.4rem;
+}
+
+.whitelist-title {
+    margin-top: 1.2rem;
+}
+
+.actions {
+    display: flex;
+    justify-content: flex-end;
+    margin-top: 0.4rem;
+}
+
+.primary {
+    background: var(--accent);
+    border: none;
+    color: var(--text);
+    padding: 0.55rem 0.9rem;
+    border-radius: 0.4rem;
+    font: inherit;
+    cursor: pointer;
+
+    &:disabled {
+        opacity: 0.6;
+        cursor: default;
+    }
+}
+
+.secondary {
+    background: var(--raised);
+    border: 1px solid var(--border);
+    color: var(--text);
+    padding: 0.55rem 0.9rem;
+    border-radius: 0.4rem;
+    font: inherit;
+    cursor: pointer;
+
+    &:hover {
+        background: var(--hover);
+    }
+
+    &:disabled {
+        opacity: 0.6;
+        cursor: default;
+    }
+}
+
+.invite {
+    display: flex;
+    gap: 0.5rem;
+    margin: 0.5rem 0 0.6rem;
+
+    input {
+        flex: 1;
+        background: var(--bg);
+        border: 1px solid var(--border);
+        color: var(--text);
+        padding: 0.55rem 0.7rem;
+        font: inherit;
+        outline: none;
+
+        &:focus {
+            border-color: var(--accent);
+        }
+    }
+}
+
+.whitelist {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+
+    li {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 1rem;
+        padding: 0.55rem 0.2rem;
+        border-bottom: 1px solid var(--border);
+        font-size: 0.9rem;
+
+        .email {
+            overflow-wrap: anywhere;
+        }
+    }
+}
+
+.ghost {
+    border: none;
+    background: none;
+    color: var(--muted);
+    font: inherit;
+    font-size: 0.8rem;
+    cursor: pointer;
+    text-decoration: underline;
+    flex-shrink: 0;
+
+    &:disabled {
+        cursor: default;
+        opacity: 0.6;
+    }
+}
+
+.hint {
+    color: var(--muted);
+    font-size: 0.8rem;
+    margin: 0;
+
+    &.error {
+        color: var(--danger, #e05252);
+    }
+}
+</style>

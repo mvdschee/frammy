@@ -1,6 +1,6 @@
 import { computed, ref } from "vue";
-import * as authApi from "../api/auth";
-import type { Me } from "../api/auth";
+import * as authApi from "@/shared/api/auth";
+import type { Me } from "@/shared/api/auth";
 
 // Module-level refs: one shared auth state for the whole app (the useSettings
 // pattern). App.vue is the consumer that gates the UI on it.

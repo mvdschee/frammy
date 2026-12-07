@@ -1,5 +1,5 @@
 import { computed, ref } from "vue";
-import type { Conversation, Message, StreamEvent, ToolCall } from "../api/chat";
+import type { Conversation, Message, StreamEvent, ToolCall } from "@/shared/api/chat";
 import {
     createConversation,
     deleteConversation,
@@ -7,7 +7,7 @@ import {
     listConversations,
     sendMessageStream,
     updateConversation,
-} from "../api/chat";
+} from "@/shared/api/chat";
 
 // Live state of the streaming reply while it builds. Cleared once the
 // terminal `done`/`error` event arrives and persisted history is reloaded.
@@ -20,15 +20,22 @@ export interface StreamState {
     toolCalls: ToolCall[];
 }
 
+// Shared app state: the sidebar (layout feature) and the chat page both work
+// on the same conversations, so state is module-level and every useChat()
+// call returns the same instance.
+const conversations = ref<Conversation[]>([]);
+const activeId = ref<string | null>(null);
+const messages = ref<Message[]>([]);
+const stream = ref<StreamState>({ active: false, text: "", reasoning: "", toolRunning: false, toolCalls: [] });
+const error = ref<string | null>(null);
+
+const activeConversation = computed(() => conversations.value.find((c) => c.id === activeId.value) ?? null);
+
+function newChat(): void {
+    activeId.value = null;
+}
+
 export function useChat() {
-    const conversations = ref<Conversation[]>([]);
-    const activeId = ref<string | null>(null);
-    const messages = ref<Message[]>([]);
-    const stream = ref<StreamState>({ active: false, text: "", reasoning: "", toolRunning: false, toolCalls: [] });
-    const error = ref<string | null>(null);
-
-    const activeConversation = computed(() => conversations.value.find((c) => c.id === activeId.value) ?? null);
-
     async function loadConversations(): Promise<void> {
         error.value = null;
         try {
@@ -161,5 +168,6 @@ export function useChat() {
         remove,
         rename,
         send,
+        newChat,
     };
 }
