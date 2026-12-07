@@ -39,7 +39,7 @@
                     <div v-if="modelState[card.provider]?.loading" class="hint">
                         {{ t("settings.loadingModels") }}
                     </div>
-                    <div v-else-if="modelState[card.provider]?.error" class="hint error">
+                    <div v-else-if="modelState[card.provider]?.error" role="alert" class="hint error">
                         {{ t("settings.loadModelsFailed") }}
                     </div>
                     <ul v-else class="model-list">
@@ -111,7 +111,7 @@
             </label>
         </details>
 
-        <p v-if="error" class="hint error">{{ error }}</p>
+        <p v-if="error" role="alert" class="hint error">{{ error }}</p>
     </div>
 </template>
 
@@ -343,6 +343,12 @@ defineExpose({ submit });
     font: inherit;
     line-height: 1;
 
+    // Real touch target for the enable toggle
+    @media (pointer: coarse) {
+        width: 2.5rem;
+        height: 2.5rem;
+    }
+
     &.on {
         background: var(--accent);
         border-color: var(--accent);
@@ -470,6 +476,18 @@ defineExpose({ submit });
         }
     }
 
+    // Model rows reflow to two lines instead of overflowing on phones
+    @media (max-width: 640px) {
+        label {
+            flex-wrap: wrap;
+            row-gap: 0.2rem;
+        }
+
+        .model-name {
+            flex: 1 0 100%;
+        }
+    }
+
     .verify-badge {
         flex-shrink: 0;
         border: 1px solid var(--border);
@@ -535,6 +553,11 @@ defineExpose({ submit });
 
         &:focus {
             border-color: var(--accent);
+        }
+
+        // 16px on phones: iOS Safari zooms the viewport on focus otherwise
+        @media (max-width: 639px) {
+            font-size: 1rem;
         }
     }
 }

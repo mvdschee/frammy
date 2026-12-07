@@ -1,44 +1,50 @@
 <template>
     <Teleport to="body">
-        <div v-if="open" class="overlay" @click.self="close">
-            <div class="panel" role="dialog" :aria-label="t('page.settings')">
-                <header class="head">
-                    <h2 class="title">{{ t("page.settings") }}</h2>
-                    <button class="close" :aria-label="t('page.close')" @click="close">✕</button>
-                </header>
+        <Transition name="modal">
+            <div v-if="open" class="overlay" @click.self="close">
+                <div class="panel" role="dialog" aria-modal="true" tabindex="-1" :aria-label="t('page.settings')">
+                    <header class="head">
+                        <h2 class="title">{{ t("page.settings") }}</h2>
+                        <button class="close" :aria-label="t('page.close')" @click="close">
+                            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                                <path d="M18 6L6 18M6 6l12 12" />
+                            </svg>
+                        </button>
+                    </header>
 
-                <div class="body">
-                    <nav class="nav">
-                        <button class="item" :class="{ active: active === 'account' }" @click="active = 'account'">
-                            {{ t("settings.account") }}
-                        </button>
-                        <button class="item" :class="{ active: active === 'keys' }" @click="active = 'keys'">
-                            {{ t("settings.apiKeys") }}
-                        </button>
-                        <!-- Admin sections only make sense for the admin role. -->
-                        <button
-                            v-if="isAdmin"
-                            class="item"
-                            :class="{ active: active === 'admin' }"
-                            @click="active = 'admin'"
-                        >
-                            {{ t("settings.admin") }}
-                        </button>
-                    </nav>
+                    <div class="body">
+                        <nav class="nav" :aria-label="t('page.settings')">
+                            <button class="item" :class="{ active: active === 'account' }" @click="active = 'account'">
+                                {{ t("settings.account") }}
+                            </button>
+                            <button class="item" :class="{ active: active === 'keys' }" @click="active = 'keys'">
+                                {{ t("settings.apiKeys") }}
+                            </button>
+                            <!-- Admin sections only make sense for the admin role. -->
+                            <button
+                                v-if="isAdmin"
+                                class="item"
+                                :class="{ active: active === 'admin' }"
+                                @click="active = 'admin'"
+                            >
+                                {{ t("settings.admin") }}
+                            </button>
+                        </nav>
 
-                    <div class="content">
-                        <AccountSection v-if="active === 'account'" />
-                        <ApiKeysSection v-else-if="active === 'keys'" />
-                        <AdminSection v-else-if="isAdmin" />
+                        <div class="content">
+                            <AccountSection v-if="active === 'account'" />
+                            <ApiKeysSection v-else-if="active === 'keys'" />
+                            <AdminSection v-else-if="isAdmin" />
+                        </div>
                     </div>
                 </div>
             </div>
-        </div>
+        </Transition>
     </Teleport>
 </template>
 
 <script lang="ts" setup>
-import { onUnmounted, ref } from "vue";
+import { nextTick, onUnmounted, ref, watch } from "vue";
 import { t } from "@/i18n";
 import { useAuth } from "@/features/auth/composables/useAuth";
 import AccountSection from "@/features/admin/settings/sections/AccountSection.vue";
@@ -47,15 +53,61 @@ import AdminSection from "@/features/admin/settings/sections/AdminSection.vue";
 
 // Large settings surface with a left nav of sections, Claude-style. Sections
 // mount on selection (fresh data each time); the admin tab is role-gated.
+// The dialog traps keyboard focus and restores it to the trigger on close.
 const open = defineModel<boolean>("open", { default: false });
 
 type Section = "account" | "keys" | "admin";
 const active = ref<Section>("account");
 const { isAdmin } = useAuth();
 
+const panel = ref<HTMLElement | null>(null);
+let lastActive: HTMLElement | null = null;
+
+watch(open, (isOpen) => {
+    if (isOpen) {
+        lastActive = document.activeElement as HTMLElement | null;
+        document.body.style.overflow = "hidden";
+        nextTick(() => panel.value?.focus());
+    } else {
+        document.body.style.overflow = "";
+        lastActive?.focus();
+        lastActive = null;
+    }
+});
+
+onUnmounted(() => {
+    document.body.style.overflow = "";
+});
+
 function onKeydown(event: KeyboardEvent): void {
-    if (event.key === "Escape") close();
+    if (!open.value || !panel.value) return;
+    if (event.key === "Escape") {
+        close();
+        return;
+    }
+    // Tab cycles inside the dialog instead of reaching the page behind it
+    if (event.key !== "Tab") return;
+    const focusables = Array.from(
+        panel.value.querySelectorAll<HTMLElement>(
+            'button, input, select, textarea, a[href], [tabindex]:not([tabindex="-1"])',
+        ),
+    ).filter((el) => !el.hasAttribute("disabled"));
+    if (focusables.length === 0) {
+        event.preventDefault();
+        return;
+    }
+    const first = focusables[0];
+    const last = focusables[focusables.length - 1];
+    const current = document.activeElement;
+    if (event.shiftKey && (current === first || current === panel.value)) {
+        event.preventDefault();
+        last.focus();
+    } else if (!event.shiftKey && current === last) {
+        event.preventDefault();
+        first.focus();
+    }
 }
+
 window.addEventListener("keydown", onKeydown);
 onUnmounted(() => window.removeEventListener("keydown", onKeydown));
 
@@ -86,13 +138,17 @@ function close(): void {
     background: var(--raised);
     border: 1px solid var(--border);
     border-radius: 0.75rem;
-    box-shadow: 0 12px 40px rgb(0 0 0 / 0.4);
+    box-shadow: 0 8px 32px rgb(0 0 0 / 0.35);
     overflow: hidden;
+
+    &:focus {
+        outline: none;
+    }
 }
 
 .head {
     display: flex;
-    align-items: baseline;
+    align-items: center;
     justify-content: space-between;
     padding: 1.1rem 1.4rem 0.9rem;
 
@@ -104,16 +160,32 @@ function close(): void {
     }
 
     .close {
+        display: grid;
+        place-items: center;
+        width: 2.75rem;
+        height: 2.75rem;
+        flex-shrink: 0;
         border: none;
+        border-radius: 0.5rem;
         background: none;
         color: var(--muted);
-        font: inherit;
         cursor: pointer;
 
         &:hover {
+            background: var(--hover);
             color: var(--text);
         }
     }
+}
+
+.icon {
+    width: 1rem;
+    height: 1rem;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
 }
 
 .body {
@@ -139,7 +211,7 @@ function close(): void {
         color: var(--muted);
         font: inherit;
         font-size: 0.9rem;
-        padding: 0.55rem 0.7rem;
+        padding: 0.6rem 0.7rem;
         border-radius: 0.4rem;
         cursor: pointer;
 
@@ -160,6 +232,74 @@ function close(): void {
     flex: 1;
     min-width: 0;
     overflow-y: auto;
+    overscroll-behavior: contain;
     padding: 1.2rem 1.4rem;
+}
+
+// Entrance: short functional fade, panel rises a few pixels
+.modal-enter-active,
+.modal-leave-active {
+    transition: opacity 0.14s ease;
+}
+
+.modal-enter-from,
+.modal-leave-to {
+    opacity: 0;
+}
+
+.modal-enter-active .panel {
+    transition: transform 0.14s ease;
+}
+
+.modal-enter-from .panel {
+    transform: translateY(6px) scale(0.98);
+}
+
+// Narrow screens: full-height sheet, nav becomes a horizontal tab row
+@media (max-width: 640px) {
+    .overlay {
+        padding: 0;
+    }
+
+    .panel {
+        width: 100%;
+        height: 100%;
+        max-height: 100%;
+        border: none;
+        border-radius: 0;
+    }
+
+    .head {
+        padding-top: calc(1.1rem + env(safe-area-inset-top, 0px));
+    }
+
+    .body {
+        flex-direction: column;
+    }
+
+    .nav {
+        width: auto;
+        flex-direction: row;
+        overflow-x: auto;
+        padding: 0.4rem 0.8rem;
+        border-right: none;
+        border-bottom: 1px solid var(--border);
+
+        .item {
+            flex-shrink: 0;
+        }
+    }
+
+    .content {
+        padding-bottom: calc(1.2rem + env(safe-area-inset-bottom, 0px));
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .modal-enter-active,
+    .modal-leave-active,
+    .modal-enter-active .panel {
+        transition: none;
+    }
 }
 </style>

@@ -21,7 +21,7 @@
                         <input v-model="confirm" type="password" required autocomplete="new-password" />
                     </label>
 
-                    <p v-if="error" class="error">{{ t(error) }}</p>
+                    <p v-if="error" role="alert" class="error">{{ t(error) }}</p>
 
                     <button class="primary" type="submit" :disabled="busy">{{ t("setup.create") }}</button>
                 </form>
@@ -73,6 +73,7 @@ async function submit(): Promise<void> {
 <style lang="scss" scoped>
 .login-page {
     height: 100vh;
+    height: 100dvh;
     display: flex;
     background: var(--bg);
 }
@@ -147,6 +148,11 @@ async function submit(): Promise<void> {
         &:focus {
             border-color: var(--accent);
         }
+
+        // 16px on phones: iOS Safari zooms the viewport on focus otherwise
+        @media (max-width: 639px) {
+            font-size: 1rem;
+        }
     }
 }
 
@@ -159,6 +165,10 @@ async function submit(): Promise<void> {
     font-weight: 600;
     cursor: pointer;
     border-radius: 0.5rem;
+
+    &:active:not(:disabled) {
+        filter: brightness(0.88);
+    }
 
     &:disabled {
         opacity: 0.6;
@@ -185,6 +195,16 @@ async function submit(): Promise<void> {
 @media (max-width: 60rem) {
     .pane.right {
         display: none;
+    }
+}
+
+@media (max-width: 40rem) {
+    .pane.left {
+        padding: 1.4rem 1.2rem;
+    }
+
+    .headline {
+        font-size: 2.2rem;
     }
 }
 </style>

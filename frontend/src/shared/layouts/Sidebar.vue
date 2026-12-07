@@ -1,79 +1,144 @@
 <template>
-    <aside class="sidebar">
-        <div class="brand">{{ t("app.title") }}</div>
+    <aside class="sidebar" :class="{ open }">
+        <header class="sidebar-header">
+            <h1>{{ t("app.title") }}</h1>
+        </header>
+        <div class="sidebar-content">
+            <button class="new" @click="onNew">
+                <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M12 5v14M5 12h14" />
+                </svg>
+                {{ t("chat.new") }}
+            </button>
 
-        <button class="new" @click="newChat()">+ {{ t("chat.new") }}</button>
+            <button class="header" :aria-expanded="!collapsed" @click="collapsed = !collapsed">
+                <span>{{ t("chat.chatsAndTasks") }}</span>
+                <svg class="icon chevron" :class="{ collapsed }" viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M6 9l6 6 6-6" />
+                </svg>
+            </button>
 
-        <button class="header" @click="collapsed = !collapsed">
-            <span>{{ t("chat.chatsAndTasks") }}</span>
-            <span class="chevron" :class="{ collapsed }">▾</span>
-        </button>
-
-        <ul v-show="!collapsed">
-            <li v-for="c in conversations" :key="c.id" :class="{ active: c.id === activeId }">
-                <!-- Rename mode: inline input replacing the title -->
-                <form v-if="editing === c.id" class="edit" @submit.prevent="submitRename(c.id)">
-                    <input
-                        v-model="editValue"
-                        :placeholder="c.title || c.model"
-                        @keyup.escape="editing = null"
-                        @blur="submitRename(c.id)"
-                    />
-                </form>
-                <template v-else>
-                    <button class="pick" @click="select(c.id)">
-                        <span class="dot"></span>
-                        <span class="title">{{ c.title || c.model }}</span>
-                    </button>
-                    <div class="menu-wrap">
-                        <button class="menu" :aria-label="t('chat.menu')" @click.stop="toggleMenu(c.id)">⋯</button>
-                        <div v-if="menuOpen === c.id" class="popup" @click.stop>
+            <!-- Empty state: nothing to list yet -->
+            <p v-if="conversations.length === 0" class="empty">{{ t("chat.noConversations") }}</p>
+            <ul v-show="!collapsed">
+                <li v-for="c in conversations" :key="c.id" :class="{ active: c.id === activeId }">
+                    <!-- Rename mode: inline input replacing the title -->
+                    <form v-if="editing === c.id" class="edit" @submit.prevent="submitRename(c.id)">
+                        <input
+                            ref="renameInput"
+                            v-model="editValue"
+                            :placeholder="c.title || c.model"
+                            :aria-label="t('chat.rename')"
+                            @keyup.escape="editing = null"
+                            @blur="submitRename(c.id)"
+                        />
+                    </form>
+                    <template v-else>
+                        <button class="pick" @click="onSelect(c.id)">
+                            <span class="dot" aria-hidden="true"></span>
+                            <span class="title">{{ c.title || c.model }}</span>
+                        </button>
+                        <div class="menu-wrap">
                             <button
-                                @click="
-                                    startRename(c.id);
-                                    menuOpen = null;
-                                "
+                                class="menu"
+                                :aria-label="t('chat.menu')"
+                                :aria-expanded="menuOpen === c.id"
+                                @click.stop="toggleMenu(c.id)"
                             >
-                                ✏️ {{ t("chat.rename") }}
+                                <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                                    <circle cx="5" cy="12" r="1.6" style="fill: currentColor; stroke: none" />
+                                    <circle cx="12" cy="12" r="1.6" style="fill: currentColor; stroke: none" />
+                                    <circle cx="19" cy="12" r="1.6" style="fill: currentColor; stroke: none" />
+                                </svg>
                             </button>
-                            <button
-                                class="danger"
-                                @click="
-                                    remove(c.id);
-                                    menuOpen = null;
-                                "
-                            >
-                                🗑️ {{ t("chat.remove") }}
-                            </button>
+                            <div v-if="menuOpen === c.id" class="popup" @click.stop @keydown.escape.stop="onMenuEscape">
+                                <button
+                                    @click="
+                                        startRename(c.id);
+                                        menuOpen = null;
+                                    "
+                                >
+                                    <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                                        <path d="M17 3a2.83 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z" />
+                                    </svg>
+                                    {{ t("chat.rename") }}
+                                </button>
+                                <button
+                                    class="danger"
+                                    @click="
+                                        remove(c.id);
+                                        menuOpen = null;
+                                    "
+                                >
+                                    <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                                        <path
+                                            d="M3 6h18M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2m3 0v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6h14zM10 11v6M14 11v6"
+                                        />
+                                    </svg>
+                                    {{ t("chat.remove") }}
+                                </button>
+                            </div>
                         </div>
-                    </div>
-                </template>
-            </li>
-        </ul>
-        <button class="settings" @click="emit('open-settings')">
-            <span class="gear">⚙</span>{{ t("page.settings") }}
-        </button>
+                    </template>
+                </li>
+            </ul>
+        </div>
+        <footer class="sidebar-footer">
+            <button class="settings" @click="onSettings">
+                <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                    <circle cx="12" cy="12" r="3" />
+                    <path
+                        d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"
+                    />
+                </svg>
+                {{ t("page.settings") }}
+            </button>
+        </footer>
     </aside>
 </template>
 
 <script lang="ts" setup>
-import { onMounted, onUnmounted, ref } from "vue";
+import { nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import { useChat } from "@/features/chat/composables/useChat";
 import { t } from "@/i18n";
 
+const props = defineProps<{ open?: boolean }>();
 const emit = defineEmits<{
     "open-settings": [];
+    close: [];
+    navigate: [];
 }>();
 
 // Reads the shared chat state directly: sidebar and chat page work on the
-// same conversations.
+// same conversations. `navigate` fires on every action that moves the user
+// somewhere, so the shell can close the mobile drawer.
 const { conversations, activeId, select, remove, rename, newChat } = useChat();
 
-// Chat list collapse (header chevron), per-item "⋯" menu and inline rename state
+// Chat list collapse (header chevron), per-item "…" menu and inline rename state
 const collapsed = ref(false);
 const menuOpen = ref<string | null>(null);
 const editing = ref<string | null>(null);
 const editValue = ref("");
+const renameInput = ref<HTMLInputElement | null>(null);
+
+// Rename mode renders the input in place; it must hold focus immediately,
+// or keyboard users lose their place.
+watch(editing, () => nextTick(() => renameInput.value?.focus()));
+
+function onSelect(id: string): void {
+    select(id);
+    emit("navigate");
+}
+
+function onNew(): void {
+    newChat();
+    emit("navigate");
+}
+
+function onSettings(): void {
+    emit("open-settings");
+    emit("navigate");
+}
 
 function toggleMenu(id: string): void {
     menuOpen.value = menuOpen.value === id ? null : id;
@@ -92,12 +157,28 @@ function submitRename(id: string): void {
     if (title) rename(id, title);
 }
 
+function onMenuEscape(event: KeyboardEvent): void {
+    const wrap = (event.currentTarget as HTMLElement).closest(".menu-wrap");
+    wrap?.querySelector<HTMLElement>(".menu")?.focus();
+    menuOpen.value = null;
+}
+
 function closeMenus(event: MouseEvent): void {
     if (!(event.target as HTMLElement).closest(".menu-wrap")) menuOpen.value = null;
 }
 
-onMounted(() => document.addEventListener("click", closeMenus));
-onUnmounted(() => document.removeEventListener("click", closeMenus));
+function onKeydown(event: KeyboardEvent): void {
+    if (event.key === "Escape" && props.open) emit("close");
+}
+
+onMounted(() => {
+    document.addEventListener("click", closeMenus);
+    document.addEventListener("keydown", onKeydown);
+});
+onUnmounted(() => {
+    document.removeEventListener("click", closeMenus);
+    document.removeEventListener("keydown", onKeydown);
+});
 </script>
 
 <style lang="scss" scoped>
@@ -106,20 +187,86 @@ onUnmounted(() => document.removeEventListener("click", closeMenus));
     flex-direction: column;
     width: 17rem;
     flex-shrink: 0;
+    height: 100vh;
+    height: 100dvh;
     background: var(--sidebar);
     padding: 0.8rem;
+    overflow: hidden;
+
+    // Off-canvas drawer on narrow screens, toggled by the shell
+    @media (max-width: 760px) {
+        position: fixed;
+        inset-block: 0;
+        left: 0;
+        z-index: 70;
+        transform: translateX(-100%);
+        transition: transform 0.18s cubic-bezier(0.2, 0.7, 0.3, 1);
+        padding-left: calc(0.8rem + env(safe-area-inset-left, 0px));
+        padding-bottom: calc(0.8rem + env(safe-area-inset-bottom, 0px));
+
+        &.open {
+            transform: none;
+        }
+    }
 }
 
-.brand {
-    font-family: var(--display);
-    font-size: 1.2rem;
-    padding: 0 0 1rem 2rem;
+.icon {
+    width: 1rem;
+    height: 1rem;
+    flex-shrink: 0;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+}
+
+.sidebar-header {
+    h1 {
+        font-family: var(--display);
+        font-size: 1.2rem;
+        margin: 0;
+        padding: 0.2rem 0.6rem 1rem;
+    }
+}
+
+.sidebar-content {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+}
+
+.new {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    width: 100%;
+    text-align: left;
+    padding: 0.55rem 0.6rem;
+    border: none;
+    border-radius: 0.5rem;
+    background: var(--action);
+    color: var(--text);
+    font: inherit;
+    font-weight: 600;
+    cursor: pointer;
+    margin-bottom: 1.2rem;
+
+    &:hover {
+        background: color-mix(in oklab, var(--accent) 85%, black);
+    }
+
+    &:active {
+        background: color-mix(in oklab, var(--accent) 75%, black);
+    }
 }
 
 .header {
     display: flex;
     align-items: center;
     justify-content: space-between;
+    width: 100%;
     text-align: left;
     padding: 0.4rem 0.6rem;
     border: none;
@@ -136,7 +283,6 @@ onUnmounted(() => document.removeEventListener("click", closeMenus));
 
     .chevron {
         color: var(--muted);
-        font-size: 0.8rem;
         transition: transform 0.15s;
 
         &.collapsed {
@@ -145,47 +291,16 @@ onUnmounted(() => document.removeEventListener("click", closeMenus));
     }
 }
 
-.settings {
-    display: flex;
-    align-items: center;
-    gap: 0.5rem;
-    text-align: left;
-    padding: 0.55rem 0.6rem;
-    border: none;
-    border-radius: 0.5rem;
-    background: none;
+.empty {
+    margin: 0.5rem 0.2rem;
     color: var(--muted);
-    font: inherit;
-    cursor: pointer;
-
-    .gear {
-        font-size: 1rem;
-    }
-
-    &:hover {
-        background: var(--hover);
-        color: var(--text);
-    }
-}
-
-.new {
-    text-align: left;
-    padding: 0.5rem 0.6rem;
-    border: none;
-    border-radius: 0.5rem;
-    background: var(--raised);
-    color: var(--text);
-    font: inherit;
-    cursor: pointer;
-
-    &:hover {
-        background: var(--hover);
-    }
+    font-size: 0.85rem;
 }
 
 ul {
     list-style: none;
-    height: 100%;
+    flex: 1;
+    min-height: 0;
     margin: 0.4rem 0 0;
     padding: 0;
     overflow-y: auto;
@@ -201,6 +316,11 @@ ul {
 
         &.active {
             background: var(--raised);
+
+            .dot {
+                background: var(--accent);
+                border-color: var(--accent);
+            }
         }
 
         .pick {
@@ -217,6 +337,11 @@ ul {
             cursor: pointer;
             font: inherit;
 
+            // Generous rows under fingers
+            @media (pointer: coarse) {
+                padding-block: 0.65rem;
+            }
+
             .dot {
                 flex-shrink: 0;
                 width: 0.45rem;
@@ -226,6 +351,7 @@ ul {
             }
 
             .title {
+               font-size: 0.9rem;
                 overflow: hidden;
                 text-overflow: ellipsis;
                 white-space: nowrap;
@@ -238,15 +364,25 @@ ul {
             align-items: center;
 
             .menu {
+                display: grid;
+                place-items: center;
+                width: 2rem;
+                height: 2.25rem;
                 border: none;
+                border-radius: 0.4rem;
                 background: none;
                 color: var(--muted);
                 cursor: pointer;
-                padding: 0 0.5rem;
-                font: inherit;
 
                 &:hover {
+                    background: var(--hover);
                     color: var(--text);
+                }
+
+                // Comfortable target under fingers
+                @media (pointer: coarse) {
+                    width: 2.75rem;
+                    height: 2.75rem;
                 }
             }
 
@@ -255,7 +391,7 @@ ul {
                 top: 100%;
                 right: 0;
                 z-index: 10;
-                min-width: 8rem;
+                min-width: 9rem;
                 background: var(--raised);
                 border: 1px solid var(--border);
                 border-radius: 0.5rem;
@@ -263,10 +399,12 @@ ul {
                 overflow: hidden;
 
                 button {
-                    display: block;
+                    display: flex;
+                    align-items: center;
+                    gap: 0.5rem;
                     width: 100%;
                     text-align: left;
-                    padding: 0.4rem 0.7rem;
+                    padding: 0.5rem 0.7rem;
                     border: none;
                     background: none;
                     color: var(--text);
@@ -299,6 +437,34 @@ ul {
                 outline: none;
             }
         }
+    }
+}
+
+.sidebar-footer {
+    .settings {
+        display: flex;
+        align-items: center;
+        gap: 0.5rem;
+        width: 100%;
+        text-align: left;
+        padding: 0.55rem 0.6rem;
+        border: none;
+        border-radius: 0.5rem;
+        background: none;
+        color: var(--muted);
+        font: inherit;
+        cursor: pointer;
+
+        &:hover {
+            background: var(--hover);
+            color: var(--text);
+        }
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .sidebar {
+        transition: none;
     }
 }
 </style>

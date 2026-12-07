@@ -2,7 +2,7 @@
     <div class="admin">
         <h3 class="block-title">{{ t("settings.providers") }}</h3>
         <ProviderConfigForm ref="form" />
-        <p v-if="saveError" class="hint error">{{ saveError }}</p>
+        <p v-if="saveError" role="alert" class="hint error">{{ saveError }}</p>
         <div class="actions">
             <button class="primary" :disabled="saving" @click="save">{{ t("settings.save") }}</button>
         </div>
@@ -20,7 +20,7 @@
             </li>
             <li v-if="whitelist.length === 0" class="hint">{{ t("settings.whitelistEmpty") }}</li>
         </ul>
-        <p v-if="listError" class="hint error">{{ t("settings.whitelistLoadFailed") }}</p>
+        <p v-if="listError" role="alert" class="hint error">{{ t("settings.whitelistLoadFailed") }}</p>
     </div>
 </template>
 
@@ -160,6 +160,20 @@ async function removeEntry(entry: string): Promise<void> {
 
         &:focus {
             border-color: var(--accent);
+        }
+
+        // 16px on phones: iOS Safari zooms the viewport on focus otherwise
+        @media (max-width: 639px) {
+            font-size: 1rem;
+        }
+    }
+
+    // Input gets a full row, the button drops below on phones
+    @media (max-width: 639px) {
+        flex-wrap: wrap;
+
+        input {
+            flex: 1 0 100%;
         }
     }
 }

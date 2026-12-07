@@ -1,7 +1,8 @@
 {
     "app": {
         "title": "Frammy",
-        "tagline": "Selfhosted AI workspace."
+        "tagline": "Selfhosted AI workspace.",
+        "menu": "Menu"
     },
     "chat": {
         "title": "Chat",
@@ -9,7 +10,7 @@
         "chats": "Chats",
         "emptyConversation": "No messages yet. Say something.",
         "messagePlaceholder": "Write a message…",
-        "sending": "…",
+        "sending": "Sending…",
         "thinking": "Thinking...",
         "usingTool": "Calling a tool",
         "toolRunning": "Running…",
@@ -22,11 +23,13 @@
         "loadMessagesFailed": "Could not load messages.",
         "createFailed": "Could not create the conversation.",
         "streamFailed": "The stream failed.",
+        "updateFailed": "Could not switch the model.",
         "tryAgain": "Try again.",
         "menu": "Conversation options",
         "rename": "Rename",
         "remove": "Delete",
-        "chatsAndTasks": "Chats and tasks"
+        "chatsAndTasks": "Chats and tasks",
+        "noConversations": "No conversations yet."
     },
     "auth": {
         "title": "Sign in to Frammy",
@@ -66,13 +69,18 @@
         "cancel": "Cancel",
         "close": "Close",
         "removeKey": "Remove",
-        "keyPersonal": "Keys are stored per account and never shown again after saving."
+        "keyPersonal": "Keys are stored per account and never shown again after saving.",
+        "loading": "Loading…",
+        "keyStatusFailed": "Could not load the key status. Keys can still be saved.",
+        "keySaveFailed": "Could not save the key. Check the connection and try again."
     },
     "settings": {
         "provider": "Provider",
         "model": "Model",
         "modelPlaceholder": "pick a model",
         "effort": "Reasoning effort",
+        "effortShort": "Effort",
+        "recommended": "Recommended",
         "account": "Account",
         "apiKeys": "API keys",
         "admin": "Admin",

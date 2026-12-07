@@ -3,43 +3,54 @@
         <h3 class="block-title">{{ t("settings.apiKeys") }}</h3>
         <p class="intro">{{ t("page.settingsIntro") }}</p>
 
-        <section v-for="option in PROVIDER_OPTIONS" :key="option.id" class="provider">
-            <div class="provider-head">
-                <span class="label">{{ option.label }}</span>
-                <span v-if="isSet(option.id)" class="set">{{ t("page.keySet") }}</span>
-            </div>
-
-            <!-- Key stored: masked placeholder, never the real value -->
-            <template v-if="isSet(option.id) && editing !== option.id">
-                <div class="row">
-                    <span class="masked">••••••••</span>
-                    <button class="secondary" @click="startEdit(option.id)">{{ t("page.editKey") }}</button>
-                    <button class="ghost" :disabled="busy[option.id]" @click="remove(option.id)">
-                        {{ t("page.removeKey") }}
-                    </button>
+        <template v-if="loaded">
+            <section v-for="option in PROVIDER_OPTIONS" :key="option.id" class="provider">
+                <div class="provider-head">
+                    <span class="label">{{ option.label }}</span>
+                    <span v-if="isSet(option.id)" class="set">{{ t("page.keySet") }}</span>
                 </div>
-            </template>
 
-            <!-- No key yet, or editing: input form -->
-            <template v-else>
-                <div class="row">
-                    <input
-                        v-model="keys[option.id]"
-                        type="password"
-                        :placeholder="t('page.keyPlaceholder')"
-                        autocomplete="off"
-                        @keyup.enter="save(option.id)"
-                        @keyup.escape="cancelEdit(option.id)"
-                    />
-                    <button class="primary" :disabled="busy[option.id] || !keys[option.id]" @click="save(option.id)">
-                        {{ t("page.saveKey") }}
-                    </button>
-                    <button v-if="editing === option.id" class="ghost" @click="cancelEdit(option.id)">
-                        {{ t("page.cancel") }}
-                    </button>
-                </div>
-            </template>
-        </section>
+                <!-- Key stored: masked placeholder, never the real value -->
+                <template v-if="isSet(option.id) && editing !== option.id">
+                    <div class="row">
+                        <span class="masked">••••••••</span>
+                        <button class="secondary" @click="startEdit(option.id)">{{ t("page.editKey") }}</button>
+                        <button class="ghost" :disabled="busy[option.id]" @click="remove(option.id)">
+                            {{ t("page.removeKey") }}
+                        </button>
+                    </div>
+                </template>
+
+                <!-- No key yet, or editing: input form -->
+                <template v-else>
+                    <div class="row">
+                        <input
+                            v-model="keys[option.id]"
+                            type="password"
+                            :placeholder="t('page.keyPlaceholder')"
+                            autocomplete="off"
+                            @keyup.enter="save(option.id)"
+                            @keyup.escape="cancelEdit(option.id)"
+                        />
+                        <button
+                            class="primary"
+                            :disabled="busy[option.id] || !keys[option.id]"
+                            @click="save(option.id)"
+                        >
+                            {{ t("page.saveKey") }}
+                        </button>
+                        <button v-if="editing === option.id" class="ghost" @click="cancelEdit(option.id)">
+                            {{ t("page.cancel") }}
+                        </button>
+                    </div>
+                </template>
+            </section>
+        </template>
+
+        <!-- Status is loading: hold the provider rows until it lands -->
+        <p v-else class="note">{{ t("page.loading") }}</p>
+        <p v-if="failed" role="alert" class="note">{{ t("page.keyStatusFailed") }}</p>
+        <p v-if="saveError" role="alert" class="note">{{ saveError }}</p>
 
         <p class="note">{{ t("page.keyPersonal") }}</p>
     </div>
@@ -57,12 +68,23 @@ const keys = reactive<Record<string, string>>({});
 const busy = reactive<Record<string, boolean>>({});
 const setProviders = ref<string[]>([]);
 const editing = ref<string | null>(null);
+const loaded = ref(false);
+const failed = ref(false);
+const saveError = ref("");
 
 // Keys are loaded when the section mounts; the modal re-creates it on every
-// open, so the status is always fresh.
+// open, so the status is always fresh. Rows stay hidden until the status
+// lands, so unset providers don't flash as "no key".
 onMounted(async () => {
-    const status = await adminApi.listKeys().catch(() => []);
-    setProviders.value = status.filter((s) => s.set).map((s) => s.provider);
+    try {
+        const status = await adminApi.listKeys();
+        setProviders.value = status.filter((s) => s.set).map((s) => s.provider);
+    } catch {
+        // Keys can still be set without knowing which are already stored
+        failed.value = true;
+    } finally {
+        loaded.value = true;
+    }
 });
 
 function isSet(provider: string): boolean {
@@ -82,11 +104,15 @@ function cancelEdit(provider: string): void {
 
 async function save(provider: string): Promise<void> {
     busy[provider] = true;
+    saveError.value = "";
     try {
         await adminApi.setKey(provider, keys[provider]);
         if (!isSet(provider)) setProviders.value.push(provider);
         keys[provider] = "";
         editing.value = null;
+    } catch {
+        // The typed value stays in the field for another try
+        saveError.value = t("page.keySaveFailed");
     } finally {
         busy[provider] = false;
     }
@@ -94,9 +120,12 @@ async function save(provider: string): Promise<void> {
 
 async function remove(provider: string): Promise<void> {
     busy[provider] = true;
+    saveError.value = "";
     try {
         await adminApi.deleteKey(provider);
         setProviders.value = setProviders.value.filter((p) => p !== provider);
+    } catch {
+        saveError.value = t("page.keySaveFailed");
     } finally {
         busy[provider] = false;
     }
@@ -178,6 +207,10 @@ async function remove(provider: string): Promise<void> {
     font: inherit;
     cursor: pointer;
 
+    &:active:not(:disabled) {
+        background: color-mix(in oklab, var(--accent) 80%, black);
+    }
+
     &:disabled {
         opacity: 0.6;
         cursor: default;
@@ -195,6 +228,10 @@ async function remove(provider: string): Promise<void> {
 
     &:hover {
         background: var(--hover);
+    }
+
+    &:active {
+        background: var(--border);
     }
 }
 

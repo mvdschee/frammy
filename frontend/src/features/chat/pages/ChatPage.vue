@@ -2,19 +2,20 @@
     <div class="chat-page">
         <!-- Empty state: greeting + first message, no conversation yet -->
         <main v-if="!activeId" class="hero">
-            <h1 class="greeting"><span class="glyph">⌾</span>{{ greeting }}</h1>
-            <div class="composer-wrap">
-                <Composer :busy="stream.active" @send="startConversation">
-                    <template #left><ModelPicker /></template>
-                </Composer>
-            </div>
+            <Horizon class="hero-horizon" :depth="0.55">
+                <h1 class="greeting">{{ greeting }}</h1>
+                <div class="composer-wrap">
+                    <Composer :busy="stream.active" @send="startConversation">
+                        <template #right><ModelPicker /></template>
+                    </Composer>
+                </div>
+            </Horizon>
         </main>
 
         <!-- Active chat: top bar, messages, bottom composer -->
         <main v-else class="thread">
             <header class="topbar">
                 <span class="title">{{ activeConversation?.title || activeConversation?.model }}</span>
-                <span class="model">{{ activeConversation?.provider }} · {{ activeConversation?.model }}</span>
             </header>
 
             <div class="scroll">
@@ -32,12 +33,15 @@
             </div>
 
             <div class="composer-wrap">
-                <p v-if="error" class="error">
+                <p v-if="error" role="alert" class="error">
                     {{ t(error) }}
                     <button @click="send(lastContent)">{{ t("chat.tryAgain") }}</button>
                 </p>
                 <Composer :busy="stream.active" @send="onSend" />
-                <p class="disclaimer">{{ t("chat.disclaimer") }}</p>
+                <div class="under-row">
+                    <p class="disclaimer">{{ t("chat.disclaimer") }}</p>
+                    <ModelPicker :conversation="activeConversation" @change="onModelChange" />
+                </div>
             </div>
         </main>
     </div>
@@ -52,9 +56,11 @@ import MessageList from "../components/MessageList.vue";
 import ReasoningBlock from "../components/ReasoningBlock.vue";
 import ToolIndicator from "../components/ToolIndicator.vue";
 import { useChat } from "@/features/chat/composables/useChat";
+import Horizon from "@/shared/components/Horizon.vue";
 import { t } from "@/i18n";
 
-const { activeId, activeConversation, messages, stream, error, loadConversations, create, send } = useChat();
+const { activeId, activeConversation, messages, stream, error, loadConversations, create, send, updateModel } =
+    useChat();
 const { provider, model, effort } = useSettings();
 
 const lastContent = ref("");
@@ -79,6 +85,16 @@ function onSend(content: string): void {
     send(content);
 }
 
+// Model or effort switch mid-conversation: persisted on the conversation.
+async function onModelChange(next: { provider: string; model: string; effort: string }): Promise<void> {
+    if (!activeId.value) return;
+    try {
+        await updateModel(activeId.value, next);
+    } catch {
+        error.value = "chat.updateFailed";
+    }
+}
+
 onMounted(loadConversations);
 </script>
 
@@ -92,6 +108,13 @@ onMounted(loadConversations);
 .hero {
     flex: 1;
     display: flex;
+    min-width: 0;
+}
+
+.hero-horizon {
+    flex: 1;
+    min-width: 0;
+    display: flex;
     flex-direction: column;
     align-items: center;
     justify-content: center;
@@ -104,9 +127,8 @@ onMounted(loadConversations);
     font-size: 2.2rem;
     margin-bottom: 1.6rem;
 
-    .glyph {
-        color: var(--accent);
-        margin-right: 0.4rem;
+    @media (max-width: 30rem) {
+        font-size: 1.8rem;
     }
 }
 
@@ -121,16 +143,33 @@ onMounted(loadConversations);
     display: flex;
     align-items: baseline;
     justify-content: space-between;
+    gap: 1rem;
     padding: 0.9rem 1.4rem;
     border-bottom: 1px solid var(--border);
 
     .title {
         font-weight: 600;
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
     }
 
     .model {
         font-size: 0.8rem;
         color: var(--muted);
+        flex-shrink: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+
+    // Narrow screens: clear the fixed drawer toggle, title centered with it
+    @media (max-width: 760px) {
+        align-items: center;
+        min-height: 4.25rem;
+        padding: 0.75rem 1rem;
+        padding-left: 4.25rem;
     }
 }
 
@@ -162,20 +201,47 @@ onMounted(loadConversations);
     max-width: 52rem;
     width: 100%;
     margin: 0 auto;
-    padding: 0 1rem 1rem;
+    padding: 0 1rem calc(1rem + env(safe-area-inset-bottom, 0px));
 }
 
-.hero .composer-wrap {
-    width: 36rem;
-    max-width: 100%;
-    padding: 0;
+:deep(.horizon-content) {
+   max-width: 36rem;
+   width: 100%;
+
+   .composer-wrap {
+       padding: 0;
+   }
+}
+
+.under-row {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 1rem;
+    margin-top: 0.3rem;
+
+    // Narrow screens: picker row first, disclaimer underneath at full width
+    @media (max-width: 30rem) {
+        flex-wrap: wrap;
+        row-gap: 0.15rem;
+
+        > :last-child {
+            order: 1;
+            margin-left: auto;
+        }
+
+        .disclaimer {
+            order: 2;
+            flex: 1 1 100%;
+        }
+    }
 }
 
 .disclaimer {
-    text-align: center;
     font-size: 0.75rem;
     color: var(--muted);
-    margin: 0.5rem 0 0;
+    margin: 0;
+    min-width: 0;
 }
 
 .error {

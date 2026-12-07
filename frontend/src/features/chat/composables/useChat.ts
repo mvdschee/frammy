@@ -81,6 +81,19 @@ export function useChat() {
         conversations.value = conversations.value.map((c) => (c.id === id ? updated : c));
     }
 
+    // Switches the model or effort of a conversation between messages.
+    async function updateModel(
+        id: string,
+        next: { provider: string; model: string; effort: string },
+    ): Promise<void> {
+        const updated = await updateConversation(id, {
+            provider: next.provider,
+            model: next.model,
+            effort: next.effort || null,
+        });
+        conversations.value = conversations.value.map((c) => (c.id === id ? updated : c));
+    }
+
     function handleEvent(event: StreamEvent): void {
         switch (event.type) {
             case "delta":
@@ -167,6 +180,7 @@ export function useChat() {
         create,
         remove,
         rename,
+        updateModel,
         send,
         newChat,
     };

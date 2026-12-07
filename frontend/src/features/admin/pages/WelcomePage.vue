@@ -7,7 +7,7 @@
             <ProviderConfigForm ref="form" />
 
             <p class="note">{{ t("welcome.keyNote") }}</p>
-            <p v-if="saveError" class="note error">{{ saveError }}</p>
+            <p v-if="saveError" role="alert" class="note error">{{ saveError }}</p>
 
             <div class="actions">
                 <button class="ghost" @click="skip">{{ t("welcome.skip") }}</button>
@@ -27,7 +27,7 @@ import { dismissWelcome } from "@/app/router";
 import { useSettings } from "@/shared/config/settings";
 import { updateSettings } from "@/features/admin/api/settings";
 import ProviderConfigForm from "@/features/admin/settings/ProviderConfigForm.vue";
-import type { ProviderConfigSnapshot } from "@/features/admin/settings/ProviderConfigForm";
+import type { ProviderConfigSnapshot } from "@/features/admin/settings/ProviderConfigForm.vue";
 
 // First-run wrapper around the shared provider config form: persists the
 // snapshot and applies the chosen default to the local user settings.

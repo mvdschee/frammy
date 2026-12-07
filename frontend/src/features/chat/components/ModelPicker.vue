@@ -1,40 +1,88 @@
 <template>
-    <details class="picker">
-        <summary>{{ provider }} · {{ model || t("settings.modelPlaceholder") }}</summary>
+    <details ref="picker" class="picker">
+        <summary class="trigger">
+            <span class="model">{{ model || t("settings.modelPlaceholder") }}</span>
+            <span v-if="model" class="effort">{{ effort || "—" }}</span>
+        </summary>
         <div class="panel">
-            <label>
-                <span>{{ t("settings.provider") }}</span>
-                <select v-model="provider">
-                    <option v-for="p in enabledProviders" :key="p" :value="p">{{ p }}</option>
-                </select>
-            </label>
-            <label>
-                <span>{{ t("settings.model") }}</span>
-                <select v-model="model">
-                    <option value="">—</option>
-                    <option v-for="m in modelsFor(provider)" :key="m" :value="m">{{ m }}</option>
-                </select>
-            </label>
-            <label>
-                <span>{{ t("settings.effort") }}</span>
-                <select v-model="effort">
-                    <option value="">—</option>
-                    <option v-for="e in EFFORTS" :key="e" :value="e">{{ e }}</option>
-                </select>
-            </label>
+            <div class="list">
+                <template v-for="p in enabledProviders" :key="p">
+                    <p class="group">{{ p }}</p>
+                    <button
+                        v-for="m in modelsFor(p)"
+                        :key="m"
+                        type="button"
+                        class="item"
+                        :class="{ active: provider === p && model === m }"
+                        @click="pickModel(p, m)"
+                    >
+                        <span class="name">{{ m }}</span>
+                        <svg v-if="provider === p && model === m" class="check" viewBox="0 0 16 16" aria-hidden="true">
+                            <path d="M3 8.5 6.5 12 13 4.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+                        </svg>
+                    </button>
+                </template>
+                <p v-if="enabledProviders.length === 0" class="group">{{ t("settings.modelPlaceholder") }}</p>
+            </div>
+            <hr />
+            <div class="item effort-host">
+                <span class="name">{{ t("settings.effortShort") }}</span>
+                <span class="value">
+                    {{ effort || "—" }}
+                    <svg class="chev" viewBox="0 0 16 16" aria-hidden="true">
+                        <path d="m6 4 4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+                    </svg>
+                </span>
+                <div class="submenu">
+                    <button
+                        v-for="e in EFFORTS"
+                        :key="e"
+                        type="button"
+                        class="item"
+                        :class="{ active: effort === e }"
+                        @click="setEffort(e)"
+                    >
+                        <span class="name">{{ e }}</span>
+                        <span v-if="e === 'medium'" class="badge">{{ t("settings.recommended") }}</span>
+                        <svg v-if="effort === e" class="check" viewBox="0 0 16 16" aria-hidden="true">
+                            <path d="M3 8.5 6.5 12 13 4.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+                        </svg>
+                    </button>
+                </div>
+            </div>
         </div>
     </details>
 </template>
 
 <script lang="ts" setup>
-import { computed, ref } from "vue";
+import { computed, onMounted, onUnmounted, ref } from "vue";
 import { useSettings } from "@/shared/config/settings";
 import { t } from "@/i18n";
 import { getSettings, type InstanceSettingsDto } from "@/features/admin/api/settings";
+import type { Conversation } from "@/features/chat/api/chat";
 
 const EFFORTS = ["minimal", "low", "medium", "high", "xhigh", "max"] as const;
 
-const { provider, model, effort } = useSettings();
+// Without a conversation the picker edits the shared defaults; with one, it edits
+// that conversation's settings and reports the change upward for persistence.
+const props = defineProps<{ conversation?: Conversation | null }>();
+const emit = defineEmits<{ change: [next: { provider: string; model: string; effort: string }] }>();
+
+const { provider: sharedProvider, model: sharedModel, effort: sharedEffort } = useSettings();
+
+const provider = computed(() => props.conversation?.provider ?? sharedProvider.value);
+const model = computed(() => props.conversation?.model ?? sharedModel.value);
+const effort = computed(() => props.conversation?.effort ?? sharedEffort.value);
+
+function apply(next: { provider: string; model: string; effort: string }): void {
+    if (props.conversation) {
+        emit("change", next);
+        return;
+    }
+    sharedProvider.value = next.provider;
+    sharedModel.value = next.model;
+    sharedEffort.value = next.effort;
+}
 
 // The allowed set comes from the server; the picker only offers those.
 const settings = ref<InstanceSettingsDto | null>(null);
@@ -54,19 +102,61 @@ const enabledProviders = computed(
 function modelsFor(id: string): string[] {
     return settings.value?.providers.find((p) => p.provider === id)?.models ?? [];
 }
+
+function pickModel(id: string, m: string): void {
+    apply({ provider: id, model: m, effort: effort.value });
+    closePicker();
+    picker.value?.querySelector("summary")?.focus();
+}
+
+function setEffort(e: string): void {
+    apply({ provider: provider.value, model: model.value, effort: e });
+    closePicker();
+    picker.value?.querySelector("summary")?.focus();
+}
+
+// The details panel closes predictably: Escape (focus back on the trigger)
+// and clicks outside it.
+const picker = ref<HTMLDetailsElement | null>(null);
+
+function closePicker(): void {
+    if (picker.value) picker.value.open = false;
+}
+
+function onDocumentClick(event: MouseEvent): void {
+    if (picker.value?.open && !picker.value.contains(event.target as Node)) closePicker();
+}
+
+function onDocumentKeydown(event: KeyboardEvent): void {
+    if (event.key === "Escape" && picker.value?.open) {
+        closePicker();
+        picker.value.querySelector("summary")?.focus();
+    }
+}
+
+onMounted(() => {
+    document.addEventListener("click", onDocumentClick);
+    document.addEventListener("keydown", onDocumentKeydown);
+});
+onUnmounted(() => {
+    document.removeEventListener("click", onDocumentClick);
+    document.removeEventListener("keydown", onDocumentKeydown);
+});
 </script>
 
 <style lang="scss" scoped>
 .picker {
     position: relative;
 
-    summary {
+    .trigger {
+        display: flex;
+        align-items: baseline;
+        gap: 0.45rem;
         list-style: none;
         cursor: pointer;
-        font-size: 0.85rem;
-        color: var(--muted);
-        padding: 0.3rem 0.5rem;
-        border-radius: 0.4rem;
+        padding: 0.4rem 0.6rem;
+        border-radius: 0.55rem;
+        max-width: 16rem;
 
         &::-webkit-details-marker {
             display: none;
@@ -75,40 +165,176 @@ function modelsFor(id: string): string[] {
         &:hover {
             background: var(--hover, rgba(255, 255, 255, 0.06));
         }
+
+        @media (pointer: coarse) {
+            padding: 0.55rem 0.7rem;
+        }
+
+        .model {
+            color: var(--text);
+            font-size: 0.9rem;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }
+
+        .effort {
+            color: var(--muted);
+            font-size: 0.9rem;
+            text-transform: capitalize;
+            flex-shrink: 0;
+        }
     }
 
     .panel {
         position: absolute;
         bottom: calc(100% + 0.4rem);
-        left: 0;
+        right: 0;
         z-index: 10;
-        display: flex;
-        flex-direction: column;
-        gap: 0.6rem;
-        width: 18rem;
-        padding: 0.8rem;
+        width: 21rem;
+        max-width: calc(100vw - 2rem);
+        padding: 0.4rem;
         border: 1px solid var(--border);
-        border-radius: 0.75rem;
+        border-radius: 0.9rem;
         background: var(--raised);
+        box-shadow: 0 12px 32px rgb(0 0 0 / 0.35);
 
-        label {
+        hr {
+            border: none;
+            border-top: 1px solid var(--border);
+            margin: 0.35rem 0.55rem;
+        }
+    }
+
+    // Only the model list scrolls; the panel itself must not clip the submenu.
+    .list {
+        max-height: min(20rem, 45vh);
+        overflow-y: auto;
+    }
+
+    .group {
+        padding: 0.45rem 0.65rem 0.2rem;
+        font-size: 0.75rem;
+        color: var(--muted);
+    }
+
+    .item {
+        display: flex;
+        align-items: center;
+        gap: 0.5rem;
+        width: 100%;
+        padding: 0.5rem 0.65rem;
+        border: none;
+        border-radius: 0.55rem;
+        background: none;
+        color: var(--text);
+        font: inherit;
+        font-size: 0.9rem;
+        text-align: left;
+        cursor: pointer;
+
+        &:hover,
+        &:focus-visible {
+            background: var(--hover, rgba(255, 255, 255, 0.06));
+        }
+
+        .name {
+            min-width: 0;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }
+
+        .check {
+            flex-shrink: 0;
+            width: 1rem;
+            height: 1rem;
+            margin-left: auto;
+            color: var(--accent);
+        }
+
+        .badge {
+            flex-shrink: 0;
+            padding: 0.1rem 0.45rem;
+            border-radius: 999px;
+            background: var(--hover, rgba(255, 255, 255, 0.06));
+            color: var(--muted);
+            font-size: 0.7rem;
+        }
+    }
+
+    .effort-host {
+        cursor: default;
+
+        .value {
             display: flex;
-            flex-direction: column;
-            gap: 0.25rem;
-            font-size: 0.8rem;
+            align-items: center;
+            gap: 0.3rem;
+            margin-left: auto;
+            color: var(--muted);
+            text-transform: capitalize;
+        }
 
-            span {
-                color: var(--muted);
-            }
+        .chev {
+            width: 0.9rem;
+            height: 0.9rem;
+        }
+    }
 
-            select {
-                padding: 0.4rem 0.5rem;
-                border: 1px solid var(--border);
-                border-radius: 0.4rem;
-                background: var(--bg);
-                color: var(--text);
-                font: inherit;
-            }
+    .submenu {
+        position: absolute;
+        left: calc(100% + 0.4rem);
+        bottom: -0.4rem;
+        z-index: 11;
+        flex-direction: column;
+        width: 15rem;
+        max-height: min(20rem, 50vh);
+        overflow-y: auto;
+        padding: 0.4rem;
+        border: 1px solid var(--border);
+        border-radius: 0.9rem;
+        background: var(--raised);
+        box-shadow: 0 12px 32px rgb(0 0 0 / 0.35);
+        visibility: hidden;
+        opacity: 0;
+        pointer-events: none;
+        // Lingers briefly after hover-out, so crossing the gap does not close it.
+        transition: opacity 0.12s ease, visibility 0s linear 0.15s;
+
+        .item .name {
+            text-transform: capitalize;
+        }
+    }
+
+    // The submenu opens on hover and stays for keyboard users while focus is inside.
+    .effort-host:hover .submenu,
+    .effort-host:focus-within .submenu {
+        visibility: visible;
+        opacity: 1;
+        pointer-events: auto;
+        transition: opacity 0.12s ease;
+    }
+
+    // Invisible bridge over the gap, so the pointer can travel from row to submenu.
+    .effort-host::after {
+        content: "";
+        position: absolute;
+        top: -0.75rem;
+        bottom: -0.75rem;
+        right: -0.5rem;
+        width: 0.5rem;
+    }
+
+    // Narrow screens: the hero clips its glow, so the submenu flips to the menu's left side.
+    @media (max-width: 56rem) {
+        .submenu {
+            left: auto;
+            right: calc(100% + 0.4rem);
+        }
+
+        .effort-host::after {
+            right: auto;
+            left: -0.5rem;
         }
     }
 }

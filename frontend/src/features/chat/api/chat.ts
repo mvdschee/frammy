@@ -86,7 +86,11 @@ export function deleteConversation(id: string): Promise<void> {
     return requestVoid(`/conversations/${id}`, { method: "DELETE" });
 }
 
-export function updateConversation(id: string, payload: { title?: string | null }): Promise<Conversation> {
+// `effort` is a double option: absent = leave unchanged, null = clear to the provider default.
+export function updateConversation(
+    id: string,
+    payload: { title?: string | null; provider?: string; model?: string; effort?: string | null },
+): Promise<Conversation> {
     return request(`/conversations/${id}`, { method: "PATCH", body: JSON.stringify(payload) });
 }
 

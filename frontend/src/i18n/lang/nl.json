@@ -1,7 +1,8 @@
 {
     "app": {
         "title": "Frammy",
-        "tagline": "Zelfgehoste AI-werkplek."
+        "tagline": "Zelfgehoste AI-werkplek.",
+        "menu": "Menu"
     },
     "chat": {
         "title": "Chat",
@@ -9,7 +10,7 @@
         "chats": "Chats",
         "emptyConversation": "Nog geen berichten. Zeg iets.",
         "messagePlaceholder": "Schrijf een bericht…",
-        "sending": "…",
+        "sending": "Versturen…",
         "thinking": "Denkt na...",
         "usingTool": "Roept een tool aan",
         "toolRunning": "Draait…",
@@ -22,11 +23,13 @@
         "loadMessagesFailed": "Kan berichten niet laden.",
         "createFailed": "Kan het gesprek niet aanmaken.",
         "streamFailed": "De stream mislukte.",
+        "updateFailed": "Kon het model niet wisselen.",
         "tryAgain": "Probeer opnieuw.",
         "menu": "Gespreksopties",
         "rename": "Hernoemen",
         "remove": "Verwijderen",
-        "chatsAndTasks": "Chats en taken"
+        "chatsAndTasks": "Chats en taken",
+        "noConversations": "Nog geen gesprekken."
     },
     "auth": {
         "title": "Log in bij Frammy",
@@ -66,13 +69,18 @@
         "cancel": "Annuleren",
         "close": "Sluiten",
         "removeKey": "Verwijderen",
-        "keyPersonal": "Sleutels worden per account opgeslagen en na het opslaan nooit meer getoond."
+        "keyPersonal": "Sleutels worden per account opgeslagen en na het opslaan nooit meer getoond.",
+        "loading": "Laden…",
+        "keyStatusFailed": "Kan de sleutelstatus niet laden. Sleutels kunnen nog steeds worden opgeslagen.",
+        "keySaveFailed": "Kan de sleutel niet opslaan. Controleer de verbinding en probeer het opnieuw."
     },
     "settings": {
         "provider": "Provider",
         "model": "Model",
         "modelPlaceholder": "kies een model",
         "effort": "Redeneerinspanning",
+        "effortShort": "Inspanning",
+        "recommended": "Aanbevolen",
         "account": "Account",
         "apiKeys": "API-sleutels",
         "admin": "Beheer",
