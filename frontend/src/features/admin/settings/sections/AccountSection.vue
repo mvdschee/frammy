@@ -20,7 +20,7 @@
 
 <script lang="ts" setup>
 import { t } from "@/i18n";
-import { useAuth } from "@/shared/composables/useAuth";
+import { useAuth } from "@/features/auth/composables/useAuth";
 
 // Read-only account info from the session (/auth/me).
 const { me } = useAuth();

@@ -8,7 +8,7 @@
 
 <script lang="ts" setup>
 import { ref } from "vue";
-import SettingsModal from "@/shared/settings/SettingsModal.vue";
+import SettingsModal from "@/features/admin/settings/SettingsModal.vue";
 import Sidebar from "./Sidebar.vue";
 
 // Shell shared by all internal pages: sidebar + settings modal around the

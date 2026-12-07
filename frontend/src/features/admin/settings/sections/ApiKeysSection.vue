@@ -48,8 +48,8 @@
 <script lang="ts" setup>
 import { onMounted, reactive, ref } from "vue";
 import { t } from "@/i18n";
-import * as adminApi from "@/shared/api/admin";
-import { PROVIDER_OPTIONS } from "@/shared/constants/admin";
+import * as adminApi from "@/features/admin/api/admin";
+import { PROVIDER_OPTIONS } from "@/features/admin/constants";
 
 // Per-account provider keys. The backend only reports presence (never the
 // key value), so a stored key shows as masked dots.

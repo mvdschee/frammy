@@ -58,7 +58,7 @@
 
 <script lang="ts" setup>
 import { onMounted, onUnmounted, ref } from "vue";
-import { useChat } from "@/shared/composables/useChat";
+import { useChat } from "@/features/chat/composables/useChat";
 import { t } from "@/i18n";
 
 const emit = defineEmits<{

@@ -28,9 +28,9 @@
 
 <script lang="ts" setup>
 import { computed, ref } from "vue";
-import { useSettings } from "./settings";
+import { useSettings } from "@/shared/config/settings";
 import { t } from "@/i18n";
-import { getSettings, type InstanceSettingsDto } from "@/shared/api/settings";
+import { getSettings, type InstanceSettingsDto } from "@/features/admin/api/settings";
 
 const EFFORTS = ["minimal", "low", "medium", "high", "xhigh", "max"] as const;
 

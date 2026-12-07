@@ -5,7 +5,7 @@
 </template>
 
 <script lang="ts" setup>
-import type { Message } from "@/shared/api/chat";
+import type { Message } from "@/features/chat/api/chat";
 import MessageBubble from "./MessageBubble.vue";
 
 defineProps<{ messages: Message[] }>();

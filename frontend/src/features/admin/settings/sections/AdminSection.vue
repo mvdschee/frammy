@@ -27,10 +27,10 @@
 <script lang="ts" setup>
 import { onMounted, ref } from "vue";
 import { t } from "@/i18n";
-import * as adminApi from "@/shared/api/admin";
-import { updateSettings } from "@/shared/api/settings";
-import ProviderConfigForm from "@/shared/settings/ProviderConfigForm.vue";
-import type { ProviderConfigSnapshot } from "@/shared/settings/ProviderConfigForm";
+import * as adminApi from "@/features/admin/api/admin";
+import { updateSettings } from "@/features/admin/api/settings";
+import ProviderConfigForm from "@/features/admin/settings/ProviderConfigForm.vue";
+import type { ProviderConfigSnapshot } from "@/features/admin/settings/ProviderConfigForm";
 
 // Admin-only settings: instance provider configuration (shared form with the
 // welcome flow) and whitelist management (one-time invites).

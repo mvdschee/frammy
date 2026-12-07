@@ -45,13 +45,13 @@
 
 <script lang="ts" setup>
 import { computed, onMounted, ref } from "vue";
-import ModelPicker from "@/shared/config/ModelPicker.vue";
+import ModelPicker from "@/features/chat/components/ModelPicker.vue";
 import { useSettings } from "@/shared/config/settings";
 import Composer from "../components/Composer.vue";
 import MessageList from "../components/MessageList.vue";
 import ReasoningBlock from "../components/ReasoningBlock.vue";
 import ToolIndicator from "../components/ToolIndicator.vue";
-import { useChat } from "@/shared/composables/useChat";
+import { useChat } from "@/features/chat/composables/useChat";
 import { t } from "@/i18n";
 
 const { activeId, activeConversation, messages, stream, error, loadConversations, create, send } = useChat();

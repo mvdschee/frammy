@@ -1,6 +1,6 @@
 import { createRouter, createWebHistory } from "vue-router";
-import { useAuth } from "@/shared/composables/useAuth";
-import { state } from "@/shared/api/auth";
+import { useAuth } from "@/features/auth/composables/useAuth";
+import { state } from "@/features/auth/api/auth";
 import { useSettings } from "@/shared/config/settings";
 import LoginPage from "@/features/auth/pages/LoginPage.vue";
 import SetupPage from "@/features/auth/pages/SetupPage.vue";

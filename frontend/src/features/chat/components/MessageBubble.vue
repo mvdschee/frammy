@@ -10,7 +10,7 @@
 
 <script lang="ts" setup>
 import { computed } from "vue";
-import type { Message, ToolCall } from "@/shared/api/chat";
+import type { Message, ToolCall } from "@/features/chat/api/chat";
 import { renderMarkdown } from "../lib/markdown";
 import ToolIndicator from "./ToolIndicator.vue";
 

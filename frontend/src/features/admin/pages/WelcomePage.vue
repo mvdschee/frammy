@@ -25,9 +25,9 @@ import { useRouter } from "vue-router";
 import { t } from "@/i18n";
 import { dismissWelcome } from "@/app/router";
 import { useSettings } from "@/shared/config/settings";
-import { updateSettings } from "@/shared/api/settings";
-import ProviderConfigForm from "@/shared/settings/ProviderConfigForm.vue";
-import type { ProviderConfigSnapshot } from "@/shared/settings/ProviderConfigForm";
+import { updateSettings } from "@/features/admin/api/settings";
+import ProviderConfigForm from "@/features/admin/settings/ProviderConfigForm.vue";
+import type { ProviderConfigSnapshot } from "@/features/admin/settings/ProviderConfigForm";
 
 // First-run wrapper around the shared provider config form: persists the
 // snapshot and applies the chosen default to the local user settings.

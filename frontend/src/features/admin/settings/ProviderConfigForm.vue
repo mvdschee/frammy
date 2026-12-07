@@ -118,7 +118,7 @@
 <script lang="ts" setup>
 import { computed, onMounted, reactive, ref } from "vue";
 import { t } from "@/i18n";
-import { PROVIDER_OPTIONS } from "@/shared/constants/admin";
+import { PROVIDER_OPTIONS } from "@/features/admin/constants";
 import {
     getSettings,
     listModels,
@@ -127,7 +127,7 @@ import {
     type ModelInfoDto,
     type ModelVerificationDto,
     type ProviderSettingsDto,
-} from "@/shared/api/settings";
+} from "@/features/admin/api/settings";
 
 // The provider configuration form shared by the welcome flow and the admin
 // settings tab. Owns editing state; the caller triggers `submit()` and

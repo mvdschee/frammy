@@ -56,7 +56,7 @@ import { ref } from "vue";
 import { useRouter } from "vue-router";
 import { t } from "@/i18n";
 import { requestVoid } from "@/shared/utils";
-import { useAuth } from "@/shared/composables/useAuth";
+import { useAuth } from "@/features/auth/composables/useAuth";
 
 const { login } = useAuth();
 const router = useRouter();

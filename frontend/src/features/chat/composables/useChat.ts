@@ -1,5 +1,5 @@
 import { computed, ref } from "vue";
-import type { Conversation, Message, StreamEvent, ToolCall } from "@/shared/api/chat";
+import type { Conversation, Message, StreamEvent, ToolCall } from "@/features/chat/api/chat";
 import {
     createConversation,
     deleteConversation,
@@ -7,7 +7,7 @@ import {
     listConversations,
     sendMessageStream,
     updateConversation,
-} from "@/shared/api/chat";
+} from "@/features/chat/api/chat";
 
 // Live state of the streaming reply while it builds. Cleared once the
 // terminal `done`/`error` event arrives and persisted history is reloaded.
