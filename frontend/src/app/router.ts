@@ -23,15 +23,15 @@ export function dismissWelcome(): void {
     welcomeDismissed.value = true;
 }
 
-// Server-stored defaults are the source of truth; seed them once per
-// session when this device has no default model yet.
-let seeded = false;
+// Server-stored defaults are the source of truth; loaded once per session on
+// the device, whatever it has cached.
+let loaded = false;
 
-async function seedDefaults(): Promise<void> {
-    if (seeded) return;
+async function loadServerDefaults(): Promise<void> {
+    if (loaded) return;
     try {
         applyServerSettings(await getSettings());
-        seeded = true;
+        loaded = true;
     } catch {
         // Server unreachable or no settings yet: retry on the next navigation.
     }
@@ -89,14 +89,17 @@ router.beforeEach(async (to) => {
 
     if (to.path === "/welcome" && !auth.isAdmin.value) return { path: "/" };
 
+    // Every session starts on the server's default model, so a fresh device
+    // never opens on an empty picker.
+    if (to.path === "/") await loadServerDefaults();
+
     // Admin lands on the welcome form until a default provider/model is
-    // chosen (dismissal is remembered per device). The server holds the
-    // choice, so a fresh device seeds it instead of seeing the welcome form
-    // again. Provider keys are personal and set in the Settings modal, so
-    // they are not the trigger here.
+    // chosen (dismissal is remembered per device). A fresh device loads the
+    // choice first instead of seeing the welcome form again. Provider keys
+    // are personal and set in the Settings modal, so they are not the
+    // trigger here.
     if (to.path === "/" && auth.isAdmin.value && !welcomeDismissed) {
         const { model } = useSettings();
-        if (!model.value) await seedDefaults();
         if (!model.value) return { path: "/welcome" };
     }
 

@@ -1,4 +1,4 @@
-use super::OpenAiAdapter;
+use super::{OpenAiAdapter, extract_error_message};
 use crate::services::providers as p;
 use futures_util::StreamExt;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -140,6 +140,27 @@ async fn http_error_carries_the_body() {
 
 	assert!(err.to_string().contains("401"), "{err}");
 	assert!(err.to_string().contains("bad key"), "{err}");
+}
+
+#[test]
+fn extracts_the_message_from_the_error_envelope() {
+	// Z.ai-style envelope: the message this whole path exists for.
+	assert_eq!(
+		extract_error_message(
+			"{\"message\":\"This model always thinks and does not support disabling thinking; \
+			 please use reasoning_effort: low, high, or max.\",\"type\":\"invalid_request_error\"}"
+		),
+		"This model always thinks and does not support disabling thinking; \
+		 please use reasoning_effort: low, high, or max."
+	);
+	// OpenAI-style envelope.
+	assert_eq!(extract_error_message("{\"error\":{\"message\":\"rate limited\"}}"), "rate limited");
+	// Plain text and unknown shapes fall back to the raw body.
+	assert_eq!(extract_error_message("gateway timeout"), "gateway timeout");
+	assert_eq!(extract_error_message("{\"error\":\"bad key\"}"), "{\"error\":\"bad key\"}");
+	// Oversized bodies are truncated to keep them displayable.
+	let long = "x".repeat(500);
+	assert!(extract_error_message(&long).chars().count() == 301);
 }
 
 #[tokio::test]

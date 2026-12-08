@@ -131,6 +131,24 @@ impl OpenAiAdapter {
 	}
 }
 
+/// Pulls the human-readable message out of an error body. Providers disagree
+/// on the envelope — OpenAI-style `{"error":{"message":..}}`, Z.ai-style
+/// `{"message":..}`, or a plain-text body — so fall back to a truncated raw
+/// body. The result goes on the wire to the user, keep it free of JSON noise.
+fn extract_error_message(body: &str) -> String {
+	if let Ok(v) = serde_json::from_str::<Value>(body)
+		&& let Some(msg) = v["error"]["message"].as_str().or_else(|| v["message"].as_str())
+	{
+		return msg.to_string();
+	}
+	let raw = body.trim();
+	if raw.chars().count() <= 300 {
+		raw.to_string()
+	} else {
+		format!("{}…", raw.chars().take(300).collect::<String>())
+	}
+}
+
 /// The only field the standard guarantees on a `/models` entry.
 fn parse_standard_model(m: &Value) -> Option<p::ModelInfo> {
 	let id = m["id"].as_str()?.to_string();
@@ -197,7 +215,10 @@ impl p::Provider for OpenAiAdapter {
 		if !response.status().is_success() {
 			let status = response.status();
 			let text = response.text().await.unwrap_or_default();
-			return Err(Error::Provider(format!("chat completions failed ({status}): {text}")));
+			return Err(Error::Provider(format!(
+				"chat completions failed ({status}): {}",
+				extract_error_message(&text)
+			)));
 		}
 
 		let (tx, rx) = tokio::sync::mpsc::channel::<p::ProviderEvent>(32);

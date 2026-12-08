@@ -49,15 +49,6 @@ select {
     font: inherit;
 }
 
-// Skip the double-tap-zoom delay on touch: taps act immediately
-button,
-a,
-summary,
-label,
-select {
-    touch-action: manipulation;
-}
-
 input[type="checkbox"] {
     appearance: none;
     padding: 0;

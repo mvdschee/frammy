@@ -352,9 +352,7 @@ fn spawn_reply_loop(
 				Ok(s) => s,
 				Err(e) => {
 					tracing::error!("provider stream start (conversation {conversation_id}): {e}");
-					let _ = tx
-						.send(ProviderEvent::Error("the model provider is unavailable".to_string()))
-						.await;
+					let _ = tx.send(ProviderEvent::Error(e.to_string())).await;
 					return;
 				},
 			};

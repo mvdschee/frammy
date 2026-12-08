@@ -239,6 +239,7 @@ onUnmounted(() => {
         z-index: 70;
         transform: translateX(-100%);
         transition: transform 0.18s cubic-bezier(0.2, 0.7, 0.3, 1);
+        padding-top: calc(0.8rem + env(safe-area-inset-top, 0px));
         padding-left: calc(0.8rem + env(safe-area-inset-left, 0px));
         padding-bottom: calc(0.8rem + env(safe-area-inset-bottom, 0px));
 

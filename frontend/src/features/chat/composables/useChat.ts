@@ -28,6 +28,9 @@ const activeId = ref<string | null>(null);
 const messages = ref<Message[]>([]);
 const stream = ref<StreamState>({ active: false, text: "", reasoning: "", toolRunning: false, toolCalls: [] });
 const error = ref<string | null>(null);
+// Provider's own message from a stream `error` event, shown under the
+// generic banner so the user can act on it (e.g. an unsupported effort).
+const errorDetail = ref<string | null>(null);
 
 const activeConversation = computed(() => conversations.value.find((c) => c.id === activeId.value) ?? null);
 
@@ -38,6 +41,7 @@ function newChat(): void {
 export function useChat() {
     async function loadConversations(): Promise<void> {
         error.value = null;
+        errorDetail.value = null;
         try {
             conversations.value = await listConversations();
         } catch {
@@ -57,6 +61,7 @@ export function useChat() {
 
     async function create(provider: string, model: string, effort: string): Promise<void> {
         error.value = null;
+        errorDetail.value = null;
         try {
             const conversation = await createConversation({ provider, model, effort: effort || null });
             conversations.value = [conversation, ...conversations.value];
@@ -109,7 +114,7 @@ export function useChat() {
                 break;
             case "error":
                 error.value = "chat.streamFailed";
-                stream.value.text += event.message;
+                errorDetail.value = event.message;
                 break;
             case "title":
                 // Sidebar updates live when the server generates a title
@@ -126,6 +131,7 @@ export function useChat() {
         if (!conversationId || stream.value.active) return;
 
         error.value = null;
+        errorDetail.value = null;
         stream.value = { active: true, text: "", reasoning: "", toolRunning: false, toolCalls: [] };
         messages.value = [
             ...messages.value,
@@ -172,6 +178,7 @@ export function useChat() {
         messages,
         stream,
         error,
+        errorDetail,
         loadConversations,
         select,
         create,

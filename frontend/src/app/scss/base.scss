@@ -23,6 +23,19 @@
     --font-mono: "JetBrains Mono", "Cascadia Code", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
 }
 
+// App shell, not a document: taps act immediately and the page can't be pinch-zoomed
+// (iOS ignores user-scalable=no). Universal because one element with pinch-zoom
+// allowed, or an inner scroller, re-enables zoom for touches that start there.
+* {
+    touch-action: pan-x pan-y;
+}
+
+html,
+body {
+    // No rubber-banding past the top/bottom edge, which drags the fixed shell along
+    overscroll-behavior: none;
+}
+
 .brand {
     font-family: var(--display);
     font-size: 1.2rem;

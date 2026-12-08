@@ -37,6 +37,7 @@
             <div class="composer-wrap">
                 <p v-if="error" role="alert" class="error">
                     {{ t(error) }}
+                    <span v-if="errorDetail" class="error-detail">{{ errorDetail }}</span>
                     <button @click="send(lastContent)">{{ t("chat.tryAgain") }}</button>
                 </p>
                 <Composer :busy="stream.active" @send="onSend" />
@@ -62,8 +63,18 @@ import { useAuth } from "@/features/auth/composables/useAuth";
 import Horizon from "@/shared/components/Horizon.vue";
 import { t } from "@/i18n";
 
-const { activeId, activeConversation, messages, stream, error, loadConversations, create, send, updateModel } =
-    useChat();
+const {
+    activeId,
+    activeConversation,
+    messages,
+    stream,
+    error,
+    errorDetail,
+    loadConversations,
+    create,
+    send,
+    updateModel,
+} = useChat();
 const { provider, model, effort } = useSettings();
 
 const lastContent = ref("");
@@ -260,6 +271,12 @@ onMounted(loadConversations);
     color: var(--danger);
     font-size: 0.85rem;
     margin: 0 0 0.4rem;
+
+    .error-detail {
+        display: block;
+        margin-top: 0.2rem;
+        opacity: 0.8;
+    }
 
     button {
         border: none;
