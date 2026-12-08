@@ -41,11 +41,12 @@ RUN cargo build --release --locked --bin frammy ${CARGO_BUILD_EXTRA} \
   && strip target/release/frammy
 
 
-# --- runtime: CA certs for HTTPS (TLS is statically linked) ---
+# --- runtime: CA certs for HTTPS (TLS is statically linked), curl for the
+# --- HEALTHCHECK against the /healthcheck endpoint ---
 FROM debian:trixie-slim
 
 RUN apt-get update \
-  && apt-get install -y --no-install-recommends ca-certificates \
+  && apt-get install -y --no-install-recommends ca-certificates curl \
   && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
@@ -61,5 +62,8 @@ ENV HOST=0.0.0.0 \
     ASSETS_DIR=./assets
 VOLUME /app/data
 EXPOSE 8080
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
+  CMD curl -fsS "http://127.0.0.1:${PORT:-8080}/healthcheck" || exit 1
 
 ENTRYPOINT ["/usr/local/bin/frammy"]
