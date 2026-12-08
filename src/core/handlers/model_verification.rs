@@ -117,8 +117,7 @@ async fn verify_one(
 			},
 			ProviderEvent::Delta(_)
 			| ProviderEvent::ReasoningDelta(_)
-			| ProviderEvent::ToolDelta(_)
-			| ProviderEvent::Title(_) => {},
+			| ProviderEvent::ToolDelta(_) => {},
 		}
 	}
 

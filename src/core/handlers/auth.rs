@@ -15,8 +15,10 @@ use std::sync::OnceLock;
 use uuid::Uuid;
 
 // --- Constants ---
-const ACCESS_TOKEN_TTL_SECS: usize = 15 * 60;
-const REFRESH_TOKEN_TTL_DAYS: i64 = 7;
+// Public: the web layer gives its auth cookies the same lifetime as the
+// tokens they carry.
+pub const ACCESS_TOKEN_TTL_SECS: usize = 15 * 60;
+pub const REFRESH_TOKEN_TTL_DAYS: i64 = 7;
 const RESET_TOKEN_TTL_SECS: u64 = 60 * 60;
 
 // --- In-memory state ---

@@ -70,23 +70,19 @@ pub struct OpenRouterProvider {
 
 impl OpenRouterProvider {
 	/// `api_key` comes from the user's encrypted store, never from config.
-	pub fn new(api_key: &str) -> Result<Self> {
-		Ok(Self {
+	pub fn new(api_key: &str) -> Self {
+		Self {
 			inner: OpenAiAdapter::new(BASE_URL, api_key).with_extra_body(|request| {
 				// Zero retention: route only through ZDR endpoints; the
 				// request fails rather than silently landing on a provider
 				// that may train on it.
 				request.zero_retention.then(|| json!({ "provider": { "zdr": true } }))
 			}),
-		})
+		}
 	}
 }
 
 impl p::Provider for OpenRouterProvider {
-	fn id(&self) -> &'static str {
-		"openrouter"
-	}
-
 	async fn stream_chat(&self, request: p::ChatRequest) -> Result<p::ProviderStream> {
 		self.inner.stream_chat(request).await
 	}

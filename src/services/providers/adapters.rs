@@ -1,14 +1,28 @@
 use crate::{Error, Result, services::providers as p};
 use futures_util::StreamExt;
 use serde_json::{Value, json};
+use std::{sync::LazyLock, time::Duration};
 use tokio_stream::wrappers::ReceiverStream;
+
+/// Upper bound on connecting to a provider. Streams get no read timeout on
+/// purpose: a slow model is not a failure.
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// One client for every provider request. A `reqwest::Client` owns a
+/// connection pool and the TLS config; building one per request throws
+/// both away. Built once; the outcome is kept as a `Result` because the
+/// TLS backend can fail to initialise, and the request paths return it.
+static CLIENT: LazyLock<std::result::Result<reqwest::Client, String>> = LazyLock::new(|| {
+	reqwest::Client::builder().connect_timeout(CONNECT_TIMEOUT).build().map_err(|e| e.to_string())
+});
 
 /// Adapter for any OpenAI chat-completions-compatible endpoint
 /// (OpenRouter, Groq, DeepSeek, Mistral, Ollama, vLLM, ...): one standard
 /// wire format, only `base_url` and the key change. Built on raw reqwest +
 /// hand-rolled SSE parsing, no SDK — proven by `prototypes/openai_compat_demo.rs`.
 pub struct OpenAiAdapter {
-	client: reqwest::Client,
+	/// The shared client, or why it could not be built (see [`CLIENT`]).
+	client: std::result::Result<reqwest::Client, String>,
 	/// No trailing slash, e.g. `https://openrouter.ai/api/v1`.
 	base_url: String,
 	api_key: String,
@@ -16,7 +30,7 @@ pub struct OpenAiAdapter {
 	/// (e.g. OpenRouter's ZDR routing preference).
 	extra_body: Option<Box<ExtraBodyFn>>,
 	/// Per-request headers for the chat call (e.g. Command Code's ZDR
-	/// header). Not applied to `/models`, which stays keyless.
+	/// header). Not applied to `/models`.
 	extra_headers: Option<Box<ExtraHeadersFn>>,
 	/// Turns a raw `/models` entry into a [`p::ModelInfo`]; provider-specific
 	/// because only `id` is standardized.
@@ -30,7 +44,7 @@ type ModelParserFn = dyn Fn(&Value) -> Option<p::ModelInfo> + Send + Sync;
 impl OpenAiAdapter {
 	pub fn new(base_url: impl Into<String>, api_key: impl Into<String>) -> Self {
 		Self {
-			client: reqwest::Client::new(),
+			client: CLIENT.clone(),
 			base_url: base_url.into(),
 			api_key: api_key.into(),
 			extra_body: None,
@@ -63,11 +77,17 @@ impl OpenAiAdapter {
 		self
 	}
 
+	/// The shared HTTP client. Errors only when it could not be built, in
+	/// which case no request can be sent at all.
+	fn client(&self) -> Result<&reqwest::Client> {
+		self.client.as_ref().map_err(|e| Error::Provider(format!("http client: {e}")))
+	}
+
 	/// Lists the provider's models via `GET {base_url}/models` — part of the
 	/// OpenAI-compatible standard, but only `data[].id` is guaranteed; richer
 	/// metadata comes from the [`Self::with_model_parser`] hook.
 	pub async fn list_models(&self) -> Result<Vec<p::ModelInfo>> {
-		let mut builder = self.client.get(format!("{}/models", self.base_url));
+		let mut builder = self.client()?.get(format!("{}/models", self.base_url));
 		if !self.api_key.is_empty() {
 			builder = builder.bearer_auth(&self.api_key);
 		}
@@ -191,14 +211,10 @@ fn message_body(m: &p::ChatMessage) -> Result<Value> {
 }
 
 impl p::Provider for OpenAiAdapter {
-	fn id(&self) -> &'static str {
-		"openai-compat"
-	}
-
 	async fn stream_chat(&self, request: p::ChatRequest) -> Result<p::ProviderStream> {
 		let body = self.build_body(&request)?;
 		let mut builder =
-			self.client.post(format!("{}/chat/completions", self.base_url)).json(&body);
+			self.client()?.post(format!("{}/chat/completions", self.base_url)).json(&body);
 		if !self.api_key.is_empty() {
 			builder = builder.bearer_auth(&self.api_key);
 		}
@@ -232,7 +248,7 @@ impl p::Provider for OpenAiAdapter {
 /// as `ToolDelta` for the UI) so the terminal `Done` carries them assembled.
 async fn stream_sse(response: reqwest::Response, tx: tokio::sync::mpsc::Sender<p::ProviderEvent>) {
 	let mut stream = response.bytes_stream();
-	let mut buf = String::new();
+	let mut frames = SseFrames::default();
 	let mut state = ParseState::default();
 
 	while let Some(chunk) = stream.next().await {
@@ -241,36 +257,15 @@ async fn stream_sse(response: reqwest::Response, tx: tokio::sync::mpsc::Sender<p
 			let _ = tx.send(p::ProviderEvent::Error(format!("chat completions stream: {e}"))).await;
 			return;
 		};
-		buf.push_str(&String::from_utf8_lossy(&bytes));
-
-		while let Some(pos) = buf.find("\n\n") {
-			let frame: String = buf.drain(..pos + 2).collect();
-			for line in frame.lines() {
-				let Some(data) = line.strip_prefix("data: ") else {
-					continue; // `: OPENROUTER PROCESSING` style comments, empty lines
-				};
-				if data.trim() == "[DONE]" {
-					continue;
-				}
-				let Ok(v) = serde_json::from_str::<Value>(data) else {
-					continue; // keep-alive frames or formats we don't care about
-				};
-
-				for event in map_frame(&v, &mut state) {
-					let terminal =
-						matches!(event, p::ProviderEvent::Done { .. } | p::ProviderEvent::Error(_));
-					if tx.send(event).await.is_err() {
-						return; // consumer gone, nothing left to stream to
-					}
-					if terminal {
-						return;
-					}
-				}
-			}
+		if send_frames(frames.push(&bytes), &mut state, &tx).await {
+			return;
 		}
 	}
 
-	// Some providers close the stream without a final event.
+	// Some providers close the stream without a final blank line or event.
+	if send_frames(frames.finish(), &mut state, &tx).await {
+		return;
+	}
 	if !state.done {
 		let _ = tx
 			.send(p::ProviderEvent::Done {
@@ -279,6 +274,101 @@ async fn stream_sse(response: reqwest::Response, tx: tokio::sync::mpsc::Sender<p
 			})
 			.await;
 	}
+}
+
+/// Sends the events of complete frames. Returns true when the stream is over.
+async fn send_frames(
+	frames: Vec<String>,
+	state: &mut ParseState,
+	tx: &tokio::sync::mpsc::Sender<p::ProviderEvent>,
+) -> bool {
+	for frame in &frames {
+		if send_frame(frame, state, tx).await {
+			return true;
+		}
+	}
+	false
+}
+
+/// Parses one frame's `data:` lines into events and sends them. Returns true
+/// when the stream is over: a terminal event went out, or the consumer is
+/// gone and there is nothing left to stream to.
+async fn send_frame(
+	frame: &str,
+	state: &mut ParseState,
+	tx: &tokio::sync::mpsc::Sender<p::ProviderEvent>,
+) -> bool {
+	for line in frame.lines() {
+		// `: OPENROUTER PROCESSING` style comments, `event:` and empty
+		// lines carry no payload. The space after `data:` is optional.
+		let Some(data) = line.strip_prefix("data:") else {
+			continue;
+		};
+		let data = data.strip_prefix(' ').unwrap_or(data);
+		if data.trim() == "[DONE]" {
+			continue;
+		}
+		let Ok(v) = serde_json::from_str::<Value>(data) else {
+			continue; // keep-alive frames or formats we don't care about
+		};
+
+		for event in map_frame(&v, state) {
+			let terminal =
+				matches!(event, p::ProviderEvent::Done { .. } | p::ProviderEvent::Error(_));
+			if tx.send(event).await.is_err() {
+				return true;
+			}
+			if terminal {
+				return true;
+			}
+		}
+	}
+	false
+}
+
+/// Buffers raw SSE bytes and hands out complete frames. Bytes are held until
+/// their terminator arrives, so a multi-byte character cut across two chunks
+/// is never decoded on its own.
+#[derive(Debug, Default)]
+struct SseFrames {
+	buf: Vec<u8>,
+}
+
+impl SseFrames {
+	/// Adds a chunk and returns every frame it completes.
+	fn push(&mut self, chunk: &[u8]) -> Vec<String> {
+		self.buf.extend_from_slice(chunk);
+		let mut frames = Vec::new();
+		while let Some((end, sep_len)) = frame_end(&self.buf) {
+			frames.push(String::from_utf8_lossy(&self.buf[..end]).into_owned());
+			self.buf.drain(..end + sep_len);
+		}
+		frames
+	}
+
+	/// The frame still in the buffer when the body ends, if any.
+	fn finish(&mut self) -> Vec<String> {
+		if self.buf.is_empty() {
+			return Vec::new();
+		}
+		let frame = String::from_utf8_lossy(&self.buf).into_owned();
+		self.buf.clear();
+		vec![frame]
+	}
+}
+
+/// Start and length of the blank line ending the next frame, if the buffer
+/// holds one. Line endings may be LF, CRLF or a mix of both. UTF-8
+/// continuation bytes are always `>= 0x80`, so these ASCII sequences can
+/// never match inside a character.
+fn frame_end(buf: &[u8]) -> Option<(usize, usize)> {
+	let separators: [(&[u8], usize); 3] =
+		[(&b"\n\n"[..], 2), (&b"\r\n\r\n"[..], 4), (&b"\n\r\n"[..], 3)];
+
+	separators
+		.iter()
+		.filter_map(|(sep, len)| buf.windows(*len).position(|w| w == *sep).map(|pos| (pos, *len)))
+		.min_by_key(|(pos, _)| *pos)
 }
 
 #[derive(Debug, Default)]

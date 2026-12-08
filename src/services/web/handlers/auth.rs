@@ -1,16 +1,14 @@
 use crate::{
-	Error,
 	core::{
 		handlers::auth as core_auth,
 		models::auth::{
-			Claims, Email, Name, Password, RefreshToken, ResetToken, SuccessAuthResponse, User,
+			Claims, Email, Name, Password, RefreshToken, ResetToken, SuccessAuthResponse,
 			UserPayload,
 		},
 	},
-	repository::{DbValue, schemas},
 	services::web::{
 		HttpServerState,
-		middleware::{client_ip, error_json, map_error},
+		middleware::{error_json, map_error},
 	},
 };
 use axum::{
@@ -25,7 +23,7 @@ use serde_json::json;
 use std::net::SocketAddr;
 use time::Duration;
 
-const JWT_COOKIE: &str = "jwt_token";
+pub(crate) const JWT_COOKIE: &str = "jwt_token";
 const JWT_COOKIE_PATH: &str = "/";
 const REFRESH_COOKIE: &str = "refresh_token";
 const REFRESH_COOKIE_PATH: &str = "/api/v1/auth";
@@ -81,14 +79,14 @@ fn auth_cookies(jar: CookieJar, res: &SuccessAuthResponse, secure: bool) -> Cook
 		.http_only(true)
 		.same_site(SameSite::Strict)
 		.secure(secure)
-		.max_age(Duration::seconds(15 * 60));
+		.max_age(Duration::seconds(core_auth::ACCESS_TOKEN_TTL_SECS as i64));
 
 	let refresh = Cookie::build((REFRESH_COOKIE, res.refresh_token.to_string()))
 		.path(REFRESH_COOKIE_PATH)
 		.http_only(true)
 		.same_site(SameSite::Strict)
 		.secure(secure)
-		.max_age(Duration::seconds(7 * 24 * 60 * 60));
+		.max_age(Duration::days(core_auth::REFRESH_TOKEN_TTL_DAYS));
 
 	jar.add(access).add(refresh)
 }
@@ -119,8 +117,13 @@ pub async fn register_handler(
 ) -> Response {
 	tracing::trace!("POST /api/v1/auth/register");
 
-	match core_auth::register(&state.db, &state.jwt_secret, &client_ip(&headers, &addr), payload)
-		.await
+	match core_auth::register(
+		&state.db,
+		&state.jwt_secret,
+		&state.client_ip(&headers, &addr),
+		payload,
+	)
+	.await
 	{
 		Ok(res) => (StatusCode::OK, auth_cookies(jar, &res, state.cookie_secure)).into_response(),
 		Err(e) => map_error(e),
@@ -139,7 +142,7 @@ pub async fn login_handler(
 	match core_auth::login(
 		&state.db,
 		&state.jwt_secret,
-		&client_ip(&headers, &addr),
+		&state.client_ip(&headers, &addr),
 		&payload.email,
 		&payload.password,
 	)
@@ -247,15 +250,7 @@ pub async fn update_me_handler(
 		return map_error(e);
 	}
 
-	match core_auth::me(&state.db, claims.sub).await {
-		Ok(user) => Json(MeResponse {
-			email: user.email,
-			name: user.name.map(|n| n.to_string()),
-			role: user.role.to_string(),
-		})
-		.into_response(),
-		Err(e) => map_error(e),
-	}
+	me_handler(State(state), Extension(claims)).await
 }
 
 // --- First-run state ---
@@ -266,8 +261,7 @@ pub async fn state_handler(State(state): State<HttpServerState>) -> Response {
 	tracing::trace!("GET /api/v1/auth/state");
 
 	match core_auth::first_run(&state.db).await {
-		Ok(true) => Json(json!({ "first_run": true })).into_response(),
-		Ok(false) => Json(json!({ "first_run": false })).into_response(),
+		Ok(first_run) => Json(json!({ "first_run": first_run })).into_response(),
 		Err(e) => map_error(e),
 	}
 }

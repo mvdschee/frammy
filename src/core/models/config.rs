@@ -18,6 +18,9 @@ pub struct Config {
 	pub jwt_secret: JwtSecret,
 	/// CORS origins allowed to call the API; comma-separated `ALLOWED_ORIGINS`.
 	pub allowed_origins: AllowedOrigins,
+	/// Whether a trusted reverse proxy sits in front of the server
+	/// (`TRUST_PROXY`); only then do its headers name the client.
+	pub trust_proxy: TrustProxy,
 	/// Directory with the built SPA (`ASSETS_DIR`); when it doesn't exist on
 	/// disk the server stays API-only.
 	pub assets_dir: AssetsDir,
@@ -139,6 +142,24 @@ newtype!(
 	/// TCP port the HTTP server listens on, default `8080`
 	Port(u16)
 );
+
+newtype!(
+	/// Whether the server runs behind a trusted reverse proxy that reports the
+	/// client in `X-Real-IP` / `X-Forwarded-For`. Off by default: a client can
+	/// send those headers itself, so a directly exposed server must use the
+	/// socket address or rate limits and audit logs can be spoofed.
+	TrustProxy(bool)
+);
+
+impl TrustProxy {
+	pub fn try_new(s: &str) -> crate::Result<Self> {
+		match s.trim().to_ascii_lowercase().as_str() {
+			"true" => Ok(Self(true)),
+			"false" => Ok(Self(false)),
+			_ => Err(crate::Error::Config("must be `true` or `false`".to_string())),
+		}
+	}
+}
 
 /// CORS origins allowed to call the API (`ALLOWED_ORIGINS`, comma-separated).
 #[derive(Debug, Clone)]

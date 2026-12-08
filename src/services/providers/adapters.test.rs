@@ -1,4 +1,4 @@
-use super::{OpenAiAdapter, extract_error_message};
+use super::{OpenAiAdapter, SseFrames, extract_error_message};
 use crate::services::providers as p;
 use futures_util::StreamExt;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -161,6 +161,78 @@ fn extracts_the_message_from_the_error_envelope() {
 	// Oversized bodies are truncated to keep them displayable.
 	let long = "x".repeat(500);
 	assert!(extract_error_message(&long).chars().count() == 301);
+}
+
+#[test]
+fn frame_split_survives_a_character_cut_across_chunks() {
+	let body = "data: {\"choices\":[{\"delta\":{\"content\":\"héllo 👋\"}}]}\n\n".as_bytes();
+	// cut inside the four-byte emoji
+	let cut = body.windows(4).position(|w| w == "👋".as_bytes()).expect("emoji") + 2;
+	let mut frames = SseFrames::default();
+
+	assert!(frames.push(&body[..cut]).is_empty(), "incomplete frame stays buffered");
+	assert_eq!(
+		frames.push(&body[cut..]),
+		vec!["data: {\"choices\":[{\"delta\":{\"content\":\"héllo 👋\"}}]}"]
+	);
+	assert!(frames.finish().is_empty(), "nothing left after the terminator");
+}
+
+#[test]
+fn frames_split_on_crlf_and_without_a_final_blank_line() {
+	let mut frames = SseFrames::default();
+
+	assert_eq!(frames.push(b"data: a\r\n\r\ndata: b"), vec!["data: a"]);
+	assert_eq!(frames.finish(), vec!["data: b"]);
+	assert!(frames.finish().is_empty());
+}
+
+#[tokio::test]
+async fn crlf_stream_without_a_final_blank_line_is_parsed() {
+	let base_url = spawn_mock(concat!(
+		"HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n",
+		"data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Hello 👋\"}}]}\r\n\r\n",
+		"data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}",
+	));
+
+	let stream =
+		p::Provider::stream_chat(&provider_for(base_url), request()).await.expect("stream starts");
+	let events = collect(stream).await;
+
+	assert_eq!(
+		events,
+		vec![
+			p::ProviderEvent::Delta("Hello 👋".to_string()),
+			p::ProviderEvent::Done {
+				tool_calls: Vec::new(),
+				finish_reason: Some("stop".to_string()),
+			},
+		]
+	);
+}
+
+#[tokio::test]
+async fn data_line_without_a_space_is_parsed() {
+	let base_url = spawn_mock(concat!(
+		"HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n",
+		"data:{\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Hi\"},\"finish_reason\":\"stop\"}]}\n\n",
+		"data: [DONE]\n\n",
+	));
+
+	let stream =
+		p::Provider::stream_chat(&provider_for(base_url), request()).await.expect("stream starts");
+	let events = collect(stream).await;
+
+	assert_eq!(
+		events,
+		vec![
+			p::ProviderEvent::Delta("Hi".to_string()),
+			p::ProviderEvent::Done {
+				tool_calls: Vec::new(),
+				finish_reason: Some("stop".to_string()),
+			},
+		]
+	);
 }
 
 #[tokio::test]

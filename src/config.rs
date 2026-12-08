@@ -7,7 +7,7 @@ use crate::{
 			auth::JwtSecret,
 			config::{
 				AllowedOrigins, AssetsDir, Config, DataDir, Host, LogLevel, Port, StoreDbPath,
-				StoreKeyPath,
+				StoreKeyPath, TrustProxy,
 			},
 		},
 	},
@@ -43,6 +43,10 @@ const JWT_SECRET_ENV: &str = "JWT_SECRET";
 /// CORS origins allowed to call the API, comma-separated; default is the dev SPA
 const ALLOWED_ORIGINS_ENV: &str = "ALLOWED_ORIGINS";
 const ALLOWED_ORIGINS_DEFAULT: &str = "http://localhost:3000";
+/// optional: `true` when a reverse proxy fronts the server and reports the
+/// client IP in `X-Real-IP` / `X-Forwarded-For`; default `false`
+const TRUST_PROXY_ENV: &str = "TRUST_PROXY";
+const TRUST_PROXY_DEFAULT: &str = "false";
 
 // STATIC ASSETS (services/web, SPA fallback; relative to the working directory)
 /// optional: directory with the built SPA (`frontend/dist`); when missing the
@@ -79,6 +83,10 @@ impl Config {
 		let allowed_origins: AllowedOrigins = load_env(ALLOWED_ORIGINS_ENV)
 			.unwrap_or_else(|_| ALLOWED_ORIGINS_DEFAULT.to_string())
 			.parse()?;
+		let trust_proxy = TrustProxy::try_new(
+			&load_env(TRUST_PROXY_ENV).unwrap_or_else(|_| TRUST_PROXY_DEFAULT.to_string()),
+		)
+		.map_err(|e| Error::Config(format!("invalid {TRUST_PROXY_ENV}: {e}")))?;
 		let safe_assets_dir = AssetsDir::from(safe_path(
 			"./",
 			load_env(ASSETS_DIR_ENV).unwrap_or_else(|_| ASSETS_DIR_DEFAULT.to_string()).as_str(),
@@ -93,6 +101,7 @@ impl Config {
 			port: Port::try_new(port)?,
 			jwt_secret,
 			allowed_origins,
+			trust_proxy,
 			assets_dir: safe_assets_dir,
 		})
 	}

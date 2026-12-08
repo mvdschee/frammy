@@ -44,7 +44,7 @@ make dev
 make dev-ui
 ```
 
-All settings have defaults, so no environment variables are required. The API listens on `127.0.0.1:8080` and the frontend proxies `/api` requests to it. Data and keys live in `.data/` in the project root. To change any of this, set `HOST`, `PORT`, `ALLOWED_ORIGINS`, `DATA_DIR`, `ASSETS_DIR` or `RUST_LOG`. `JWT_SECRET` is optional; the app generates a keyfile for you.
+All settings have defaults, so no environment variables are required. The API listens on `127.0.0.1:8080` and the frontend proxies `/api` requests to it. Data and keys live in `.data/` in the project root. To change any of this, set `HOST`, `PORT`, `ALLOWED_ORIGINS`, `TRUST_PROXY`, `DATA_DIR`, `ASSETS_DIR` or `RUST_LOG`. `JWT_SECRET` is optional; the app generates a keyfile for you.
 
 ## Run with Docker or Podman
 
@@ -63,7 +63,7 @@ docker compose up -d
 
 Then open http://localhost:8080.
 
-Everything (the encrypted database, its keyfile and the JWT key) is stored in the mounted volume, so upgrades keep your data. Set `ALLOWED_ORIGINS` to the origin you browse Frammy on — when it's an `https://` origin, auth cookies are served with the `Secure` flag (the case when you put a reverse proxy with TLS in front). `JWT_SECRET`, `PORT` and `RUST_LOG` can be set the same way.
+Everything (the encrypted database, its keyfile and the JWT key) is stored in the mounted volume, so upgrades keep your data. Set `ALLOWED_ORIGINS` to the origin you browse Frammy on — when it's an `https://` origin, auth cookies are served with the `Secure` flag (the case when you put a reverse proxy with TLS in front). Behind such a proxy, also set `TRUST_PROXY=true`: the server then takes each visitor's IP address from the proxy's headers for rate limiting and logging. Leave it off when Frammy is reachable directly, because otherwise anyone could fake that address by sending the headers themselves. `JWT_SECRET`, `PORT` and `RUST_LOG` can be set the same way.
 
 ## License
 

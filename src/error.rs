@@ -50,7 +50,7 @@ pub enum Error {
 
 	/// Domain-level auth failure with a human-readable, client-safe reason
 	/// (e.g. password too short, email malformed). Client: 4xx with the
-	/// `Display` string.
+	/// reason.
 	#[error("auth error: {0}")]
 	Auth(String),
 
@@ -61,18 +61,18 @@ pub enum Error {
 	Jwt(#[from] jsonwebtoken::errors::Error),
 
 	/// Chat domain failure with a client-safe reason (invalid role pairing,
-	/// empty model/provider). Client: 4xx with the `Display` string.
+	/// empty model/provider). Client: 4xx with the reason.
 	#[error("chat error: {0}")]
 	Chat(String),
 
 	/// Requested resource does not exist or belongs to another user. Client:
-	/// generic 404 with the `Display` string.
+	/// 404 with the reason.
 	#[error("not found: {0}")]
 	NotFound(String),
 
-	/// Model provider failure (client build, request build, transport). The
-	/// message names the provider; the upstream cause is traced, never shown.
-	/// Client: generic 502.
+	/// Model provider failure (request build, transport, a rejected request).
+	/// The reason carries the provider's own message, which the client sees
+	/// so the user can act on it; Client: 502 with the reason.
 	#[error("provider error: {0}")]
 	Provider(String),
 

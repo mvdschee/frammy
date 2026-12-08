@@ -1,12 +1,15 @@
-use crate::core::handlers::chat::{
-	CreateConversationPayload, SendMessagePayload, UpdateConversationPayload,
-};
 use crate::{
 	core::{
-		handlers::chat as core_chat,
+		handlers::chat::{
+			self as core_chat, CreateConversationPayload, ReplyEvent, SendMessagePayload,
+			UpdateConversationPayload,
+		},
 		models::{auth::Claims, chat::ConversationId},
 	},
-	services::web::{HttpServerState, middleware::map_error},
+	services::{
+		providers::ProviderEvent,
+		web::{HttpServerState, middleware::map_error},
+	},
 };
 use axum::{
 	Extension, Json,
@@ -90,36 +93,34 @@ pub async fn delete_conversation_handler(
 
 // --- Message + streaming handler ---
 
-/// One [`ProviderEvent`] as JSON for the SSE wire.
-fn sse_event(event: crate::services::providers::ProviderEvent) -> Result<Event, Infallible> {
+/// One [`ReplyEvent`] as JSON for the SSE wire.
+fn sse_event(event: ReplyEvent) -> Result<Event, Infallible> {
 	let json: Value = match event {
-		crate::services::providers::ProviderEvent::Delta(text) => {
+		ReplyEvent::Provider(ProviderEvent::Delta(text)) => {
 			json!({ "type": "delta", "text": text })
 		},
-		crate::services::providers::ProviderEvent::ReasoningDelta(text) => {
+		ReplyEvent::Provider(ProviderEvent::ReasoningDelta(text)) => {
 			json!({ "type": "reasoning", "text": text })
 		},
-		crate::services::providers::ProviderEvent::ToolDelta(value) => {
+		ReplyEvent::Provider(ProviderEvent::ToolDelta(value)) => {
 			json!({ "type": "tool_delta", "value": value })
 		},
-		crate::services::providers::ProviderEvent::Done {
+		ReplyEvent::Provider(ProviderEvent::Done {
 			tool_calls,
 			finish_reason,
-		} => {
+		}) => {
 			json!({ "type": "done", "tool_calls": tool_calls, "finish_reason": finish_reason })
 		},
-		crate::services::providers::ProviderEvent::Error(message) => {
+		ReplyEvent::Provider(ProviderEvent::Error(message)) => {
 			json!({ "type": "error", "message": message })
 		},
-		crate::services::providers::ProviderEvent::Title(title) => {
-			json!({ "type": "title", "title": title })
-		},
+		ReplyEvent::Title(title) => json!({ "type": "title", "title": title }),
 	};
 	Ok(Event::default().data(serde_json::to_string(&json).unwrap_or_else(|_| "{}".to_string())))
 }
 
 fn as_sse(
-	stream: impl Stream<Item = crate::services::providers::ProviderEvent> + Send + 'static,
+	stream: impl Stream<Item = ReplyEvent> + Send + 'static,
 ) -> Sse<impl futures_util::Stream<Item = Result<Event, Infallible>>> {
 	Sse::new(stream.map(sse_event).boxed()).keep_alive(KeepAlive::default())
 }

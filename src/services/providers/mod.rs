@@ -8,8 +8,9 @@ use std::future::Future;
 
 // --- Registration ---
 //
-// One enum variant + one match arm per provider: adding a provider is a new
-// `Provider` impl and a variant here, no call-site changes.
+// Adding a provider takes four edits, all in this module tree: a `Provider`
+// impl (its own file), a variant here, an arm in `for_id` and an arm in
+// `list_models`. No code outside this module changes.
 
 pub enum RegisteredProvider {
 	CommandCode(CommandCodeProvider),
@@ -20,8 +21,8 @@ impl RegisteredProvider {
 	/// Builds the provider registered under `id`, using the user's stored key.
 	pub fn for_id(id: &ProviderId, api_key: &ProviderApiKey) -> Result<Self> {
 		match id.as_str() {
-			"commandcode" => Ok(Self::CommandCode(CommandCodeProvider::new(api_key)?)),
-			"openrouter" => Ok(Self::OpenRouter(OpenRouterProvider::new(api_key)?)),
+			"commandcode" => Ok(Self::CommandCode(CommandCodeProvider::new(api_key))),
+			"openrouter" => Ok(Self::OpenRouter(OpenRouterProvider::new(api_key))),
 			other => Err(Error::NotFound(format!("unknown or unconfigured provider `{other}`"))),
 		}
 	}
@@ -159,10 +160,6 @@ pub enum ProviderEvent {
 	},
 	/// Terminal: transport or parsing failure.
 	Error(String),
-	/// Generated conversation title. Never produced by a provider; the chat
-	/// handler emits it on the same stream after background title generation
-	/// completes, so the UI updates the sidebar without refetching.
-	Title(String),
 }
 
 pub type ProviderStream = BoxStream<'static, ProviderEvent>;
@@ -170,9 +167,6 @@ pub type ProviderStream = BoxStream<'static, ProviderEvent>;
 // --- Trait ---
 
 pub trait Provider: Send + Sync {
-	/// Stable provider id, e.g. "openrouter" (stored per conversation).
-	fn id(&self) -> &'static str;
-
 	/// Stream one round of the conversation. Yields deltas, then one terminal
 	/// event. The caller owns tool execution and calls again with the results.
 	fn stream_chat(
@@ -182,13 +176,6 @@ pub trait Provider: Send + Sync {
 }
 
 impl Provider for RegisteredProvider {
-	fn id(&self) -> &'static str {
-		match self {
-			Self::CommandCode(p) => p.id(),
-			Self::OpenRouter(p) => p.id(),
-		}
-	}
-
 	async fn stream_chat(&self, request: ChatRequest) -> Result<ProviderStream> {
 		match self {
 			Self::CommandCode(p) => p.stream_chat(request).await,

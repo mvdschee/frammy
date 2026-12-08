@@ -7,6 +7,10 @@ services:
       # Set this to the origin you actually browse frammy on; when it is an
       # https:// origin the auth cookies are served with the Secure flag.
       - ALLOWED_ORIGINS=http://localhost:8080
+      # Set this to true when a reverse proxy sits in front of frammy: the
+      # visitor's IP is then read from the proxy's headers (rate limiting,
+      # logs). Leave it out when the port is reachable directly.
+      # - TRUST_PROXY=true
     volumes:
       - frammy-data:/app/data
 volumes:

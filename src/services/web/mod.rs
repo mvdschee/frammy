@@ -2,13 +2,12 @@ use crate::{
 	Result,
 	core::models::{
 		auth::JwtSecret,
-		config::{AssetsDir, DataDir, Host, Port},
+		config::{AssetsDir, DataDir, Host, Port, TrustProxy},
 	},
 	repository::{CacheRepository, Database},
 };
 use axum::{Router, middleware as axum_middleware};
-use std::net::SocketAddr;
-use std::sync::Arc;
+use std::{net::SocketAddr, sync::Arc};
 use tokio::net::TcpListener;
 
 pub mod handlers;
@@ -31,6 +30,9 @@ pub struct HttpServerState {
 	/// Auth cookies get `Secure` when every allowed origin is https (setup.rs
 	/// computes it; behind a reverse proxy we can't see TLS from the request).
 	pub cookie_secure: bool,
+	/// Whether a trusted reverse proxy reports the client IP; see
+	/// [`HttpServerState::client_ip`] in `middleware.rs`.
+	pub trust_proxy: TrustProxy,
 	/// Directory with the built SPA; served as the router fallback when it
 	/// exists on disk (routes/mod.rs), otherwise the server stays API-only.
 	pub assets_dir: AssetsDir,
@@ -58,10 +60,10 @@ impl HttpServer {
 			.layer(middleware::cors_layer(cors_origins))
 			.with_state(state);
 
-		let addr: SocketAddr = format!("{}:{}", config.host, config.port)
-			.parse()
-			.map_err(|e| crate::Error::Config(format!("invalid bind address: {e}")))?;
-		let listener = TcpListener::bind(addr).await?;
+		let listener =
+			TcpListener::bind((config.host.as_str(), *config.port)).await.map_err(|e| {
+				crate::Error::Config(format!("cannot bind {}:{}: {e}", config.host, config.port))
+			})?;
 
 		Ok(Self {
 			router,

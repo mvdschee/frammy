@@ -11,7 +11,7 @@ use axum::{
 use tower_http::services::{ServeDir, ServeFile};
 
 /// Protected provider routes: per-user API key management (presence only),
-/// the settings document and the per-user provider configuration.
+/// the instance settings document and the live model list.
 pub fn provider_routes() -> Router<HttpServerState> {
 	Router::new()
 		.route("/providers/keys", get(providers::key_status_handler))
@@ -41,7 +41,8 @@ pub fn chat_routes() -> Router<HttpServerState> {
 }
 
 /// Public auth routes: register is the only non-admin route that creates an
-/// account; rate limits live inside the core handlers.
+/// account; the whitelist gate lives inside the core handlers, the rate
+/// limits in services/web/rate_limit.rs.
 pub fn auth_routes() -> Router<HttpServerState> {
 	Router::new()
 		.route("/auth/register", post(auth::register_handler))
@@ -53,7 +54,8 @@ pub fn auth_routes() -> Router<HttpServerState> {
 		.route("/auth/state", get(auth::state_handler))
 }
 
-/// Protected auth routes; rate limits live inside the core handlers.
+/// Authenticated account routes; rate limits live in
+/// services/web/rate_limit.rs.
 pub fn protected_auth_routes() -> Router<HttpServerState> {
 	Router::new()
 		.route("/auth/me", get(auth::me_handler))
@@ -76,9 +78,10 @@ pub fn admin_routes() -> Router<HttpServerState> {
 		)
 }
 
-/// Whole server: `/healthcheck` unversioned, everything else under `/api/v1`,
-/// and — when the built SPA exists on disk — every other path serves the SPA
-/// with unknown paths falling back to `index.html` (client-side routing).
+/// Whole server: `/healthcheck` unversioned, everything else under `/api/v1`
+/// (unknown API paths get a JSON 404), and — when the built SPA exists on
+/// disk — every other path serves the SPA with unknown paths falling back to
+/// `index.html` (client-side routing).
 pub fn router(state: &HttpServerState) -> Router<HttpServerState> {
 	let mut router = Router::new()
 		.route("/healthcheck", get(system::healthcheck_handler))
@@ -87,7 +90,9 @@ pub fn router(state: &HttpServerState) -> Router<HttpServerState> {
 		.nest("/api/v1", protected(provider_routes(), state))
 		.nest("/api/v1", protected(user_routes(), state))
 		.nest("/api/v1", protected(chat_routes(), state))
-		.nest("/api/v1", admin_only(admin_routes(), state));
+		.nest("/api/v1", admin_only(admin_routes(), state))
+		// last, so it only catches paths no route above matched
+		.nest("/api/v1", Router::new().fallback(system::not_found_handler));
 
 	// foxguard: ignore[rs/no-path-traversal]
 	// assets dir comes from `safe_path`-validated config, never user input

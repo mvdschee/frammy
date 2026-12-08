@@ -17,6 +17,7 @@ use crate::{
 use chrono::Utc;
 use futures_util::StreamExt;
 use tokio::sync::mpsc;
+use tokio_stream::wrappers::ReceiverStream;
 use uuid::Uuid;
 
 /// Max tool-call rounds per user message, so a looping model cannot spin.
@@ -24,6 +25,14 @@ const MAX_TOOL_ROUNDS: usize = 4;
 
 /// Longest conversation title we store or display.
 const TITLE_MAX_CHARS: usize = 60;
+
+/// One event of the reply stream: whatever the provider emits, plus the
+/// title this handler generates.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ReplyEvent {
+	Provider(ProviderEvent),
+	Title(String),
+}
 
 // --- Request payloads ---
 
@@ -244,7 +253,7 @@ pub async fn send_message(
 	user_id: Uuid,
 	conversation_id: ConversationId,
 	payload: SendMessagePayload,
-) -> Result<providers::ProviderStream> {
+) -> Result<ReceiverStream<ReplyEvent>> {
 	if payload.content.trim().is_empty() {
 		return Err(Error::Chat("message must not be empty".to_string()));
 	}
@@ -265,7 +274,7 @@ pub async fn send_message(
 	let mut messages: Vec<ChatMessage> =
 		history.iter().map(to_chat_message).collect::<Result<Vec<_>>>()?;
 
-	let (tx, rx) = mpsc::channel::<ProviderEvent>(32);
+	let (tx, rx) = mpsc::channel::<ReplyEvent>(32);
 	let ctx = ReplyContext {
 		zero_retention: instance_settings::provider_zero_retention(&db, &conversation.provider)?,
 		db,
@@ -281,7 +290,7 @@ pub async fn send_message(
 		spawn_title_generation(ctx, payload.content, tx);
 	}
 
-	Ok(Box::pin(tokio_stream::wrappers::ReceiverStream::new(rx)))
+	Ok(ReceiverStream::new(rx))
 }
 
 /// Runs the reply loop off the request stack: `send_message` returns the
@@ -294,7 +303,7 @@ fn spawn_reply_loop(
 	data_dir: DataDir,
 	provider: providers::RegisteredProvider,
 	mut messages: Vec<ChatMessage>,
-	tx: mpsc::Sender<ProviderEvent>,
+	tx: mpsc::Sender<ReplyEvent>,
 ) {
 	tokio::spawn(async move {
 		let ReplyContext {
@@ -304,21 +313,19 @@ fn spawn_reply_loop(
 			zero_retention,
 		} = ctx;
 		let conversation_id = conversation.id;
+		let tx = &tx;
 
 		let workspace = match workspace_dir(&data_dir, user_id, conversation_id) {
 			Ok(w) => w,
 			Err(e) => {
 				tracing::error!("workspace path for conversation {conversation_id}: {e}");
-				let _ = tx
-					.send(ProviderEvent::Error("workspace could not be prepared".to_string()))
-					.await;
+				let _ = tx.send(reply_error("workspace could not be prepared")).await;
 				return;
 			},
 		};
 		if let Err(e) = ensure_workspace(&workspace) {
 			tracing::error!("workspace setup for conversation {conversation_id}: {e}");
-			let _ =
-				tx.send(ProviderEvent::Error("workspace could not be prepared".to_string())).await;
+			let _ = tx.send(reply_error("workspace could not be prepared")).await;
 			return;
 		}
 		let tools = chat_tools::registered_tools(&workspace);
@@ -337,7 +344,7 @@ fn spawn_reply_loop(
 				Ok(s) => s,
 				Err(e) => {
 					tracing::error!("provider stream start (conversation {conversation_id}): {e}");
-					let _ = tx.send(ProviderEvent::Error(e.to_string())).await;
+					let _ = tx.send(reply_error(&e.to_string())).await;
 					return;
 				},
 			};
@@ -347,10 +354,13 @@ fn spawn_reply_loop(
 				match event {
 					ProviderEvent::Delta(delta) => accumulated.push_str(&delta),
 					ProviderEvent::ToolDelta(value) => {
-						let _ = tx.send(ProviderEvent::ToolDelta(value)).await;
+						let _ =
+							tx.send(ReplyEvent::Provider(ProviderEvent::ToolDelta(value))).await;
 					},
 					ProviderEvent::ReasoningDelta(text) => {
-						let _ = tx.send(ProviderEvent::ReasoningDelta(text)).await;
+						let _ = tx
+							.send(ReplyEvent::Provider(ProviderEvent::ReasoningDelta(text)))
+							.await;
 					},
 					ProviderEvent::Done {
 						tool_calls,
@@ -361,22 +371,19 @@ fn spawn_reply_loop(
 							"provider stream error (conversation {conversation_id}): {message}"
 						);
 						persist_assistant_reply(&db, conversation_id, round, &accumulated, None);
-						let _ = tx.send(ProviderEvent::Error(message)).await;
+						let _ = tx.send(reply_error(&message)).await;
 						return;
 					},
-					// Only ever emitted by the title-generation task on the
-					// channel's send side, never by a provider.
-					ProviderEvent::Title(_) => {},
 				}
 			}
 
 			if round_tool_calls.is_empty() {
 				persist_assistant_reply(&db, conversation_id, round, &accumulated, None);
 				let _ = tx
-					.send(ProviderEvent::Done {
+					.send(ReplyEvent::Provider(ProviderEvent::Done {
 						tool_calls: Vec::new(),
 						finish_reason: Some("stop".to_string()),
-					})
+					}))
 					.await;
 				return;
 			}
@@ -424,11 +431,15 @@ fn spawn_reply_loop(
 
 		tracing::warn!("tool loop hit {MAX_TOOL_ROUNDS} rounds (conversation {conversation_id})");
 		let _ = tx
-			.send(ProviderEvent::Error(
-				"the model kept requesting tools and the round limit was reached".to_string(),
-			))
+			.send(reply_error("the model kept requesting tools and the round limit was reached"))
 			.await;
 	});
+}
+
+/// A terminal `Error` on the reply stream, for failures that originate here
+/// rather than with the provider.
+fn reply_error(message: &str) -> ReplyEvent {
+	ReplyEvent::Provider(ProviderEvent::Error(message.to_string()))
 }
 
 // --- Title generation ---
@@ -443,7 +454,7 @@ fn spawn_reply_loop(
 fn spawn_title_generation(
 	ctx: ReplyContext,
 	first_message: String,
-	notify: mpsc::Sender<ProviderEvent>,
+	notify: mpsc::Sender<ReplyEvent>,
 ) {
 	tokio::spawn(async move {
 		let conversation_id = ctx.conversation.id;
@@ -460,7 +471,7 @@ fn spawn_title_generation(
 		) {
 			tracing::error!("store title (conversation {conversation_id}): {e}");
 		}
-		let _ = notify.send(ProviderEvent::Title(title)).await;
+		let _ = notify.send(ReplyEvent::Title(title)).await;
 	});
 }
 

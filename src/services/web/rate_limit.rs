@@ -7,10 +7,7 @@
 use crate::{
 	Error,
 	core::models::auth::Claims,
-	services::web::{
-		HttpServerState,
-		middleware::{client_ip, map_error},
-	},
+	services::web::{HttpServerState, middleware::map_error},
 };
 use axum::{
 	extract::{ConnectInfo, MatchedPath, Request, State},
@@ -32,7 +29,8 @@ pub(crate) enum Limit {
 	/// out no email in v1, so traffic is spam or probing. 3/hour.
 	High,
 	/// Public endpoint clients call automatically (refresh on access-token
-	/// expiry): must never throttle normal use. 30/min.
+	/// expiry, logout, the first-run probe): must never throttle normal use.
+	/// 30/min.
 	Medium,
 	/// Interactive authenticated writes: chat sends and conversation CRUD.
 	/// 20/min.
@@ -66,8 +64,11 @@ fn rule_for(method: &str, path: &str) -> Option<Limit> {
 		},
 		// Public with zero legitimate volume (no email delivery in v1).
 		("POST", "/auth/forgot-password") => Some(Limit::High),
-		// Public but client-automated (rotation on access-token expiry).
-		("POST", "/auth/refresh") => Some(Limit::Medium),
+		// Public but client-automated (rotation on access-token expiry,
+		// leaving the app, the first-run probe on every page load).
+		("POST", "/auth/refresh") | ("POST", "/auth/logout") | ("GET", "/auth/state") => {
+			Some(Limit::Medium)
+		},
 		// Occasional authenticated writes and admin actions.
 		("PATCH", "/auth/me")
 		| ("PUT" | "DELETE", "/providers/{provider}/key")
@@ -110,7 +111,7 @@ pub async fn enforce(State(state): State<HttpServerState>, req: Request, next: N
 
 	let identity = match req.extensions().get::<Claims>() {
 		Some(claims) => format!("user:{}", claims.sub),
-		None => format!("ip:{}", request_ip(&req)),
+		None => format!("ip:{}", request_ip(&state, &req)),
 	};
 	let key = format!("limit:{method}:{}:{identity}", path.unwrap_or_default());
 	let (limit, window) = level.preset();
@@ -122,13 +123,14 @@ pub async fn enforce(State(state): State<HttpServerState>, req: Request, next: N
 	}
 }
 
-/// [`client_ip`] for a whole request: the socket address comes from the
-/// `ConnectInfo` extension, inserted by `into_make_service_with_connect_info`.
-fn request_ip(req: &Request) -> String {
+/// [`HttpServerState::client_ip`] for a whole request: the socket address
+/// comes from the `ConnectInfo` extension, inserted by
+/// `into_make_service_with_connect_info`.
+fn request_ip(state: &HttpServerState, req: &Request) -> String {
 	let addr = req
 		.extensions()
 		.get::<ConnectInfo<SocketAddr>>()
 		.map(|c| c.0)
 		.unwrap_or_else(|| SocketAddr::new(IpAddr::from([0, 0, 0, 0]), 0));
-	client_ip(req.headers(), &addr)
+	state.client_ip(req.headers(), &addr)
 }

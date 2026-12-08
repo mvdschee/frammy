@@ -40,8 +40,8 @@ pub struct CommandCodeProvider {
 
 impl CommandCodeProvider {
 	/// `api_key` comes from the user's encrypted store, never from config.
-	pub fn new(api_key: &str) -> Result<Self> {
-		Ok(Self {
+	pub fn new(api_key: &str) -> Self {
+		Self {
 			inner: OpenAiAdapter::new(BASE_URL, api_key).with_extra_headers(|request| {
 				// Zero retention: `x-cmd-zdr` routes only through ZDR-capable
 				// upstreams; the request fails (422) rather than silently
@@ -52,15 +52,11 @@ impl CommandCodeProvider {
 					.into_iter()
 					.collect()
 			}),
-		})
+		}
 	}
 }
 
 impl p::Provider for CommandCodeProvider {
-	fn id(&self) -> &'static str {
-		"commandcode"
-	}
-
 	async fn stream_chat(&self, request: p::ChatRequest) -> Result<p::ProviderStream> {
 		self.inner.stream_chat(request).await
 	}
