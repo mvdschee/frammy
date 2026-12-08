@@ -24,6 +24,7 @@ impl RegisteredProvider {
 	}
 }
 
+pub mod adapters;
 pub mod openrouter;
 
 // --- Reasoning effort ---
@@ -74,7 +75,7 @@ impl std::str::FromStr for Effort {
 
 /// A model a provider offers, as shown in the picker UI. Only what the UI
 /// needs; the full provider payload is discarded here.
-#[derive(Debug, Clone, serde::Serialize)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
 pub struct ModelInfo {
 	pub id: String,
 	pub name: String,
@@ -83,7 +84,7 @@ pub struct ModelInfo {
 	pub pricing: Option<ModelPricing>,
 }
 
-#[derive(Debug, Clone, serde::Serialize)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
 pub struct ModelPricing {
 	pub prompt: f64,
 	pub completion: f64,
@@ -153,7 +154,7 @@ pub struct ToolDef {
 
 /// One tool call as requested by the model (or replayed from history).
 /// Arguments stay the raw JSON string the model produced.
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct ToolCall {
 	pub id: String,
 	pub name: String,
@@ -176,7 +177,7 @@ pub struct ChatRequest {
 
 /// Provider events, in order. `Delta`s come first, then exactly one terminal
 /// event (`Done` or `Error`). Terminal `Done` carries the assembled tool calls.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum ProviderEvent {
 	/// Text delta from the model.
 	Delta(String),

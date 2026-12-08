@@ -60,14 +60,13 @@ sha2 = "0.11.3"
 hex = "0.4.3"
 jsonwebtoken = { version = "12.0.0", features = ["rust_crypto"] }
 
-# Provider model listing (public /models; openrouter-rs refuses keyless calls)
 # stream: bytes_stream() for hand-rolled SSE parsing; json: .json()
 reqwest = { version = "0.13.5", features = ["stream", "json"] }
-# Image data-URI encoding (openai_compat_demo)
+# Image data-URI encoding
 base64 = "0.23.1"
 
 # Prototypes (prototypes/)
-openrouter-rs = { version = "0.26.1", features = ["reqwest"] }
+openrouter-rs = { version = "0.27.0", features = ["reqwest"] }
 
 [[bin]]
 name = "openrouter_demo"

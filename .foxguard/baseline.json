@@ -1,4 +1,59 @@
 {
   "version": 1,
-  "entries": []
+  "entries": [
+    {
+      "fingerprint": "04d2c255e563c0f9cb18d8c769b08eeda609108eaa9d8c93c932ba4a1015e98c",
+      "rule_id": "rs/no-unwrap-in-lib",
+      "file": "src/services/providers/adapters.test.rs",
+      "line": 11
+    },
+    {
+      "fingerprint": "846f9f17d8a4e43daaa2e6db67e779783757864dca5d188708bdf2e1b78c8cfe",
+      "rule_id": "rs/no-unwrap-in-lib",
+      "file": "src/services/providers/adapters.test.rs",
+      "line": 12
+    },
+    {
+      "fingerprint": "73dd7b4efecd7d2f36c888e91fde8856acd9c5efc58bd13de927cdf15bcad30e",
+      "rule_id": "rs/no-unwrap-in-lib",
+      "file": "src/services/providers/adapters.test.rs",
+      "line": 15
+    },
+    {
+      "fingerprint": "583abd8b3d681a9ed4d34eb2ee73994beb8cbc8c15c1f8953002ee7220283ec2",
+      "rule_id": "rs/no-unwrap-in-lib",
+      "file": "src/services/providers/adapters.test.rs",
+      "line": 16
+    },
+    {
+      "fingerprint": "b72d1ccf1719c2bacb9e93e694c7957cac4b4e9bbcd0e4973e3b04aab3a4f944",
+      "rule_id": "rs/no-unwrap-in-lib",
+      "file": "src/services/providers/adapters.test.rs",
+      "line": 21
+    },
+    {
+      "fingerprint": "33b3097417a294f37abd0ed91a16ac9cfbf56e550f6374c7a9b31342a3f3573e",
+      "rule_id": "rs/no-unwrap-in-lib",
+      "file": "src/services/providers/adapters.test.rs",
+      "line": 29
+    },
+    {
+      "fingerprint": "83203574347770d050adb79329cf0d89eb7d98f9211a3cdf610a4ea8cb9b3c11",
+      "rule_id": "rs/no-unwrap-in-lib",
+      "file": "src/services/providers/adapters.test.rs",
+      "line": 36
+    },
+    {
+      "fingerprint": "856d93907b7dc6982c09779e23f00365f8a5833bfb19c60d84e22baa5e63c34a",
+      "rule_id": "rs/no-unwrap-in-lib",
+      "file": "src/services/providers/adapters.test.rs",
+      "line": 38
+    },
+    {
+      "fingerprint": "02565b2c68b1f405aefd846104a50a18e0d0d6c75e513f6e4df6fa097135541e",
+      "rule_id": "rs/no-unwrap-in-lib",
+      "file": "src/services/providers/adapters.test.rs",
+      "line": 63
+    }
+  ]
 }
