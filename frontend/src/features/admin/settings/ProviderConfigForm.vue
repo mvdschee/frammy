@@ -149,7 +149,6 @@
 <script lang="ts" setup>
 import { computed, onMounted, reactive, ref } from "vue";
 import { t } from "@/i18n";
-import { useSettings } from "@/shared/config/settings";
 import { PROVIDER_OPTIONS } from "@/features/admin/constants";
 import {
     getSettings,
@@ -206,9 +205,9 @@ onMounted(async () => {
             state.providers = saved.providers;
             const enabled = saved.providers.filter((p) => p.enabled);
             await Promise.all(enabled.flatMap((p) => [loadModelList(p.provider), loadVerifications(p.provider)]));
-            // Restore the per-provider defaults chosen earlier (client-side
+            // Restore the per-provider defaults chosen earlier (server-stored
             // settings), keeping only pairs still allowed by the provider.
-            const stored = useSettings().defaults.value;
+            const stored = saved.model_defaults ?? {};
             for (const [provider, model] of Object.entries(stored)) {
                 const card = enabled.find((p) => p.provider === provider);
                 if (card?.models.includes(model)) defaults[provider] = model;

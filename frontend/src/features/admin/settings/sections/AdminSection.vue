@@ -59,15 +59,20 @@ async function save(): Promise<void> {
     if (!snapshot) return;
     saving.value = true;
     saveError.value = "";
+    // Seed the shared pair from the current provider's default, else
+    // the first configured one.
+    const entries = Object.entries(snapshot.defaults);
+    const [seedProvider, seedModel] = entries.find(([p]) => p === provider.value) ?? entries[0];
     try {
-        await updateSettings({ providers: snapshot.providers });
+        await updateSettings({
+            providers: snapshot.providers,
+            default_model:
+                seedProvider && seedModel ? { provider: seedProvider, model: seedModel, effort: effort.value } : null,
+            model_defaults: snapshot.defaults,
+        });
         // Keep the client-side defaults in sync: the settings modal is a
         // full alternative to the welcome flow for choosing them.
         setDefaults(snapshot.defaults);
-        // Seed the shared pair from the current provider's default, else
-        // the first configured one.
-        const entries = Object.entries(snapshot.defaults);
-        const [seedProvider, seedModel] = entries.find(([p]) => p === provider.value) ?? entries[0];
         if (seedProvider && seedModel) {
             setModelSettings({ provider: seedProvider, model: seedModel, effort: effort.value });
         }

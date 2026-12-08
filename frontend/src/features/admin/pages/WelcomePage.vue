@@ -45,13 +45,18 @@ async function enter(): Promise<void> {
     saving.value = true;
     saveError.value = "";
 
+    const entries = Object.entries(snapshot.defaults);
+    const [seedProvider, seedModel] = entries.find(([p]) => p === provider.value) ?? entries[0];
+
     try {
-        await updateSettings({ providers: snapshot.providers });
+        await updateSettings({
+            providers: snapshot.providers,
+            default_model:
+                seedProvider && seedModel ? { provider: seedProvider, model: seedModel, effort: effort.value } : null,
+            model_defaults: snapshot.defaults,
+        });
 
         setDefaults(snapshot.defaults);
-
-        const entries = Object.entries(snapshot.defaults);
-        const [seedProvider, seedModel] = entries.find(([p]) => p === provider.value) ?? entries[0];
 
         if (seedProvider && seedModel) {
             setModelSettings({ provider: seedProvider, model: seedModel, effort: effort.value });
@@ -79,6 +84,10 @@ function skip(): void {
     align-items: center;
     justify-content: center;
     padding: 2rem 1rem;
+
+    h1 {
+        font-size: 2.5rem;
+    }
 }
 
 .col {

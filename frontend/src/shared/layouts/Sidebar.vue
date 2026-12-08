@@ -261,8 +261,6 @@ onUnmounted(() => {
 
 .sidebar-header {
     h1 {
-        font-family: var(--display);
-        font-size: 1.2rem;
         margin: 0;
         padding: 0.2rem 0.6rem 1rem;
     }

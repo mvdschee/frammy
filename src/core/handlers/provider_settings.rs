@@ -1,13 +1,14 @@
 use crate::{
-	Result,
+	Error, Result,
 	core::{
 		handlers::auth::rate_limit,
 		models::{
 			provider_settings::{
-				AllowedModel, AllowedModelRecord, Enabled, InstanceSettings, ProviderSettings,
+				AllowedModel, AllowedModelRecord, Enabled, InstanceSettingRecord, ProviderSettings,
 				ProviderSettingsRecord, ZeroRetention,
 			},
 			providers::ProviderId,
+			settings::{Settings, UserSettings},
 		},
 	},
 	repository::{CacheRepository, Database, DbValue, schemas},
@@ -19,46 +20,63 @@ use uuid::Uuid;
 const KEY_LIMIT: u32 = 10;
 const KEY_WINDOW: Duration = Duration::from_secs(60);
 
-/// Reads the whole per-user provider configuration: settings rows (with each
-/// provider's compacting model) joined with their allowed-model lists.
-pub fn get_settings(db: &Database, user_id: Uuid) -> Result<InstanceSettings> {
+/// The single `instance_settings` row holding the scalar settings JSON.
+const SETTINGS_KEY: &str = "settings";
+
+/// Parses the stored settings blob. Only reached with a value this server
+/// wrote, so a parse failure means corrupted stored data.
+fn parse_user_settings(json: &str) -> Result<UserSettings> {
+	serde_json::from_str(json).map_err(|e| Error::Database(format!("invalid stored settings: {e}")))
+}
+
+/// Reads the whole per-user settings document: the provider configuration
+/// (settings rows with each provider's compacting model, joined with their
+/// allowed-model lists) plus the scalar settings blob.
+pub fn get_settings(db: &Database, user_id: Uuid) -> Result<Settings> {
 	let records: Vec<ProviderSettingsRecord> =
 		db.get_records(schemas::PROVIDER_SETTINGS_LIST, vec![DbValue::Text(user_id.to_string())])?;
 	let models: Vec<AllowedModelRecord> =
 		db.get_records(schemas::ALLOWED_MODELS_LIST, vec![DbValue::Text(user_id.to_string())])?;
 
-	let mut settings = InstanceSettings {
-		providers: records
-			.into_iter()
-			.map(|r| ProviderSettings {
-				provider: r.provider,
-				enabled: r.enabled,
-				zero_retention: r.zero_retention,
-				compaction_model: r.compaction_model,
-				models: Vec::new(),
-			})
-			.collect(),
-	};
+	let mut providers = records
+		.into_iter()
+		.map(|r| ProviderSettings {
+			provider: r.provider,
+			enabled: r.enabled,
+			zero_retention: r.zero_retention,
+			compaction_model: r.compaction_model,
+			models: Vec::new(),
+		})
+		.collect::<Vec<_>>();
 
 	for record in models {
-		if let Some(provider) =
-			settings.providers.iter_mut().find(|p| p.provider == record.provider)
-		{
+		if let Some(provider) = providers.iter_mut().find(|p| p.provider == record.provider) {
 			provider.models.push(record.model);
 		}
 	}
 
-	Ok(settings)
+	let rows: Vec<InstanceSettingRecord> =
+		db.get_records(schemas::INSTANCE_SETTINGS_LIST, vec![DbValue::Text(user_id.to_string())])?;
+	let user = match rows.into_iter().find(|r| r.key == SETTINGS_KEY) {
+		Some(row) => parse_user_settings(&row.value)?,
+		None => UserSettings::default(),
+	};
+
+	Ok(Settings {
+		providers,
+		user,
+	})
 }
 
-/// Full replace of the user's provider configuration. Provider rows are
-/// upserted, each allowed-model list is deleted and reinserted, and the
-/// compacting model row is upserted or removed.
+/// Full replace of the user's settings document. Provider rows are upserted,
+/// each allowed-model list is deleted and reinserted, the compacting model
+/// row is upserted or removed, and the scalar part is stored as one JSON
+/// blob (removed when empty).
 pub fn update_settings(
 	db: &Database,
 	cache: &CacheRepository,
 	user_id: Uuid,
-	settings: &InstanceSettings,
+	settings: &Settings,
 ) -> Result<()> {
 	rate_limit(cache, &format!("provider-settings:{user_id}"), KEY_LIMIT, KEY_WINDOW)?;
 
@@ -89,6 +107,19 @@ pub fn update_settings(
 				vec![user(), provider_id(), DbValue::Text(model.to_string())],
 			)?;
 		}
+	}
+
+	db.execute(
+		schemas::INSTANCE_SETTINGS_DELETE,
+		vec![user(), DbValue::Text(SETTINGS_KEY.to_string())],
+	)?;
+	if !settings.user.is_empty() {
+		let json = serde_json::to_string(&settings.user)
+			.map_err(|e| Error::Database(format!("serialize settings: {e}")))?;
+		db.execute(
+			schemas::INSTANCE_SETTINGS_UPSERT,
+			vec![user(), DbValue::Text(SETTINGS_KEY.to_string()), DbValue::Text(json)],
+		)?;
 	}
 
 	Ok(())

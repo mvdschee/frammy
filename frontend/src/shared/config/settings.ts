@@ -36,3 +36,26 @@ export function useSettings() {
 
     return { provider, model, effort, defaults, setModelSettings, setDefault, setDefaults };
 }
+
+// Server-stored part of SettingsDto, declared locally so shared
+// config stays independent of the admin feature.
+interface ServerModelDefaults {
+    default_model: { provider: string; model: string; effort: string } | null;
+    model_defaults: Record<string, string>;
+}
+
+// Applies the server-stored defaults to the local settings. Devices stay
+// stateless: the server copy is authoritative, localStorage is the cache.
+export function applyServerSettings(server: ServerModelDefaults): void {
+    const { effort, setDefaults, setModelSettings } = useSettings();
+
+    setDefaults(server.model_defaults ?? {});
+
+    if (server.default_model?.provider && server.default_model?.model) {
+        setModelSettings({
+            provider: server.default_model.provider,
+            model: server.default_model.model,
+            effort: server.default_model.effort || effort.value,
+        });
+    }
+}

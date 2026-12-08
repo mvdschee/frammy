@@ -142,9 +142,3 @@ impl TryFrom<&rusqlite::Row<'_>> for ModelVerification {
 		})
 	}
 }
-
-/// The whole per-user provider configuration, as stored and sent over the wire.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct InstanceSettings {
-	pub providers: Vec<ProviderSettings>,
-}

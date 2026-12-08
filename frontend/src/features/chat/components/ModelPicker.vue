@@ -79,7 +79,7 @@
 import { computed, onMounted, onUnmounted, ref } from "vue";
 import { useSettings } from "@/shared/config/settings";
 import { t } from "@/i18n";
-import { getSettings, type InstanceSettingsDto } from "@/features/admin/api/settings";
+import { getSettings, type SettingsDto } from "@/features/admin/api/settings";
 import type { Conversation } from "@/features/chat/api/chat";
 
 const EFFORTS = ["minimal", "low", "medium", "high", "xhigh", "max"] as const;
@@ -106,7 +106,7 @@ function apply(next: { provider: string; model: string; effort: string }): void 
 }
 
 // The allowed set comes from the server; the picker only offers those.
-const settings = ref<InstanceSettingsDto | null>(null);
+const settings = ref<SettingsDto | null>(null);
 
 void (async () => {
     try {

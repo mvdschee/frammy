@@ -1,9 +1,10 @@
-// Types and endpoints for the per-user provider configuration: enabled
-// providers, zero retention, allowed models and each provider's compacting
-// model. Backend: src/services/web/handlers/provider_settings.rs.
+// Types and endpoints for the per-user settings document: the provider
+// configuration (enabled providers, zero retention, allowed models, each
+// provider's compacting model) plus the default model settings.
+// Backend: src/services/web/handlers/provider_settings.rs.
 import { request, requestVoid } from "@/shared/utils";
 
-// --- Wire shapes (mirror the core InstanceSettings model) ---
+// --- Wire shapes (mirror the core Settings model) ---
 
 export interface ProviderSettingsDto {
     provider: string;
@@ -15,8 +16,19 @@ export interface ProviderSettingsDto {
     compaction_model: string | null;
 }
 
-export interface InstanceSettingsDto {
+export interface DefaultModelDto {
+    provider: string;
+    model: string;
+    // Reasoning effort; "" = the provider's default.
+    effort: string;
+}
+
+export interface SettingsDto {
     providers: ProviderSettingsDto[];
+    // Default model for new conversations; null = none chosen yet.
+    default_model: DefaultModelDto | null;
+    // Per-provider default model for new conversations.
+    model_defaults: Record<string, string>;
 }
 
 export interface ModelPricingDto {
@@ -34,12 +46,12 @@ export interface ModelInfoDto {
     pricing: ModelPricingDto | null;
 }
 
-export function getSettings(): Promise<InstanceSettingsDto> {
-    return request("/providers/settings");
+export function getSettings(): Promise<SettingsDto> {
+    return request("/settings");
 }
 
-export function updateSettings(settings: InstanceSettingsDto): Promise<void> {
-    return requestVoid("/providers/settings", {
+export function updateSettings(settings: SettingsDto): Promise<void> {
+    return requestVoid("/settings", {
         method: "PUT",
         body: JSON.stringify(settings),
     });

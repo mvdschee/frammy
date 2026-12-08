@@ -1,7 +1,8 @@
 import { createRouter, createWebHistory } from "vue-router";
 import { useAuth } from "@/features/auth/composables/useAuth";
 import { state } from "@/features/auth/api/auth";
-import { useSettings } from "@/shared/config/settings";
+import { getSettings } from "@/features/admin/api/settings";
+import { applyServerSettings, useSettings } from "@/shared/config/settings";
 import LoginPage from "@/features/auth/pages/LoginPage.vue";
 import SetupPage from "@/features/auth/pages/SetupPage.vue";
 import WelcomePage from "@/features/admin/pages/WelcomePage.vue";
@@ -16,6 +17,20 @@ let welcomeDismissed = false;
 
 export function dismissWelcome(): void {
     welcomeDismissed = true;
+}
+
+// Server-stored defaults are the source of truth; seed them once per
+// session when this device has no default model yet.
+let seeded = false;
+
+async function seedDefaults(): Promise<void> {
+    if (seeded) return;
+    try {
+        applyServerSettings(await getSettings());
+        seeded = true;
+    } catch {
+        // Server unreachable or no settings yet: retry on the next navigation.
+    }
 }
 
 export const router = createRouter({
@@ -67,10 +82,13 @@ router.beforeEach(async (to) => {
     if (to.path === "/welcome" && !auth.isAdmin.value) return { path: "/" };
 
     // Admin lands on the welcome form until a default provider/model is
-    // chosen (skippable for the session). Provider keys are personal and set
-    // in the Settings modal, so they are not the trigger here.
+    // chosen (skippable for the session). The server holds the choice, so a
+    // fresh device seeds it instead of seeing the welcome form again.
+    // Provider keys are personal and set in the Settings modal, so they are
+    // not the trigger here.
     if (to.path === "/" && auth.isAdmin.value && !welcomeDismissed) {
         const { model } = useSettings();
+        if (!model.value) await seedDefaults();
         if (!model.value) return { path: "/welcome" };
     }
 
