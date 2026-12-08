@@ -15,12 +15,16 @@ pub struct OpenAiAdapter {
 	/// Provider-specific request extras, merged into the top-level JSON body
 	/// (e.g. OpenRouter's ZDR routing preference).
 	extra_body: Option<Box<ExtraBodyFn>>,
+	/// Per-request headers for the chat call (e.g. Command Code's ZDR
+	/// header). Not applied to `/models`, which stays keyless.
+	extra_headers: Option<Box<ExtraHeadersFn>>,
 	/// Turns a raw `/models` entry into a [`p::ModelInfo`]; provider-specific
 	/// because only `id` is standardized.
 	parse_model: Option<Box<ModelParserFn>>,
 }
 
 type ExtraBodyFn = dyn Fn(&p::ChatRequest) -> Option<Value> + Send + Sync;
+type ExtraHeadersFn = dyn Fn(&p::ChatRequest) -> Vec<(String, String)> + Send + Sync;
 type ModelParserFn = dyn Fn(&Value) -> Option<p::ModelInfo> + Send + Sync;
 
 impl OpenAiAdapter {
@@ -30,8 +34,17 @@ impl OpenAiAdapter {
 			base_url: base_url.into(),
 			api_key: api_key.into(),
 			extra_body: None,
+			extra_headers: None,
 			parse_model: None,
 		}
+	}
+
+	pub fn with_extra_headers(
+		mut self,
+		f: impl Fn(&p::ChatRequest) -> Vec<(String, String)> + Send + Sync + 'static,
+	) -> Self {
+		self.extra_headers = Some(Box::new(f));
+		self
 	}
 
 	pub fn with_extra_body(
@@ -170,6 +183,11 @@ impl p::Provider for OpenAiAdapter {
 			self.client.post(format!("{}/chat/completions", self.base_url)).json(&body);
 		if !self.api_key.is_empty() {
 			builder = builder.bearer_auth(&self.api_key);
+		}
+		if let Some(headers) = self.extra_headers.as_ref().map(|f| f(&request)) {
+			for (name, value) in headers {
+				builder = builder.header(name, value);
+			}
 		}
 
 		let response = builder

@@ -87,8 +87,9 @@
                                             · cache ${{ formatPrice(m.pricing.cache_read) }}
                                         </template>
                                     </span>
-                                    <span v-else class="model-price free">
-                                        {{ contextLabel(m.context_length) }} · {{ t("settings.freeModel") }}
+                                    <span v-else class="model-price" :class="{ free: m.id.endsWith(':free') }">
+                                        {{ contextLabel(m.context_length) }}<template v-if="m.id.endsWith(':free')"> ·
+                                            {{ t("settings.freeModel") }}</template>
                                     </span>
                                     <!-- Verification: badge once tested (click to re-run),
                                          test button while untested. -->
@@ -202,7 +203,23 @@ onMounted(async () => {
     try {
         const saved = await getSettings();
         if (saved.providers.length > 0) {
-            state.providers = saved.providers;
+            // Stored rows keep their data, in PROVIDER_OPTIONS order; providers
+            // added since they saved join as fresh disabled cards.
+            state.providers = PROVIDER_OPTIONS.map((p) => {
+                const existing = saved.providers.find((s) => s.provider === p.id);
+                return (
+                    existing ?? {
+                        provider: p.id,
+                        enabled: false,
+                        zero_retention: true,
+                        models: [],
+                        compaction_model: null,
+                    }
+                );
+            });
+            // Stored ids that are no longer in the options stay editable too.
+            const extras = saved.providers.filter((s) => !PROVIDER_OPTIONS.some((p) => p.id === s.provider));
+            state.providers.push(...extras);
             const enabled = saved.providers.filter((p) => p.enabled);
             await Promise.all(enabled.flatMap((p) => [loadModelList(p.provider), loadVerifications(p.provider)]));
             // Restore the per-provider defaults chosen earlier (server-stored
@@ -212,8 +229,6 @@ onMounted(async () => {
                 const card = enabled.find((p) => p.provider === provider);
                 if (card?.models.includes(model)) defaults[provider] = model;
             }
-            // With a single enabled provider, open its model editing directly.
-            if (enabled.length === 1) openId.value = enabled[0].provider;
         }
     } catch {
         // First run or server unavailable: the defaults stand.

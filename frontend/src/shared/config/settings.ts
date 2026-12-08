@@ -9,7 +9,7 @@ export interface ModelSettings {
     effort: string;
 }
 
-const provider = useStorage("frammy.provider", "openrouter");
+const provider = useStorage("frammy.provider", "commandcode");
 const model = useStorage("frammy.model", "");
 // Reasoning effort sent with every message; "" = the provider's default.
 const effort = useStorage("frammy.effort", "");

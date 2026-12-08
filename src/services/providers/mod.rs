@@ -1,6 +1,7 @@
 use crate::core::models::providers::{ProviderApiKey, ProviderId};
 use crate::{Error, Result};
 use futures_util::stream::BoxStream;
+pub use commandcode::CommandCodeProvider;
 pub use openrouter::OpenRouterProvider;
 use serde_json::Value;
 use std::future::Future;
@@ -11,6 +12,7 @@ use std::future::Future;
 // `Provider` impl and a variant here, no call-site changes.
 
 pub enum RegisteredProvider {
+	CommandCode(CommandCodeProvider),
 	OpenRouter(OpenRouterProvider),
 }
 
@@ -18,6 +20,7 @@ impl RegisteredProvider {
 	/// Builds the provider registered under `id`, using the user's stored key.
 	pub fn for_id(id: &ProviderId, api_key: &ProviderApiKey) -> Result<Self> {
 		match id.as_str() {
+			"commandcode" => Ok(Self::CommandCode(CommandCodeProvider::new(api_key)?)),
 			"openrouter" => Ok(Self::OpenRouter(OpenRouterProvider::new(api_key)?)),
 			other => Err(Error::NotFound(format!("unknown or unconfigured provider `{other}`"))),
 		}
@@ -25,6 +28,7 @@ impl RegisteredProvider {
 }
 
 pub mod adapters;
+pub mod commandcode;
 pub mod openrouter;
 
 // --- Reasoning effort ---
@@ -95,6 +99,7 @@ pub struct ModelPricing {
 /// Lists the models `id`'s provider currently offers. Needs no API key.
 pub async fn list_models(id: &ProviderId) -> Result<Vec<ModelInfo>> {
 	match id.as_str() {
+		"commandcode" => commandcode::list_models().await,
 		"openrouter" => openrouter::list_models().await,
 		other => Err(Error::NotFound(format!("unknown or unconfigured provider `{other}`"))),
 	}
@@ -223,12 +228,14 @@ pub trait Provider: Send + Sync {
 impl Provider for RegisteredProvider {
 	fn id(&self) -> &'static str {
 		match self {
+			Self::CommandCode(p) => p.id(),
 			Self::OpenRouter(p) => p.id(),
 		}
 	}
 
 	async fn stream_chat(&self, request: ChatRequest) -> Result<ProviderStream> {
 		match self {
+			Self::CommandCode(p) => p.stream_chat(request).await,
 			Self::OpenRouter(p) => p.stream_chat(request).await,
 		}
 	}
