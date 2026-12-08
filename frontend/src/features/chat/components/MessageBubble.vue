@@ -4,7 +4,7 @@
         <p v-if="role === 'user'" class="content">{{ message.content }}</p>
         <!-- markdown is sanitized in renderMarkdown -->
         <!-- eslint-disable-next-line vue/no-v-html -->
-        <div v-else class="content prose" v-html="rendered" />
+        <div v-else class="content prose" v-html="rendered" @click="onContentClick" />
     </li>
 </template>
 
@@ -27,6 +27,33 @@ const toolCalls = computed<ToolCall[]>(() => {
         return [];
     }
 });
+
+const checkIcon =
+    `<svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none"` +
+    ` stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">` +
+    `<path d="M20 6 9 17l-5-5"/>` +
+    `</svg>`;
+
+function onContentClick(event: MouseEvent) {
+    const button = (event.target as HTMLElement).closest<HTMLButtonElement>(".code-block-copy");
+    if (!button || button.classList.contains("copied")) return;
+    const code = button.closest(".code-block")?.querySelector("code")?.textContent ?? "";
+    void navigator.clipboard.writeText(code).then(
+        () => {
+            const original = button.innerHTML;
+            button.innerHTML = checkIcon;
+            button.classList.add("copied");
+            setTimeout(() => {
+                button.innerHTML = original;
+                button.classList.remove("copied");
+            }, 1500);
+        },
+        () => {
+            button.classList.add("failed");
+            setTimeout(() => button.classList.remove("failed"), 1500);
+        },
+    );
+}
 </script>
 
 <style lang="scss" scoped>
@@ -141,26 +168,160 @@ const toolCalls = computed<ToolCall[]>(() => {
 
     :deep(code) {
         font-family: var(--font-mono, ui-monospace, monospace);
-        font-size: 0.9em;
-        background: var(--raised);
-        padding: 0.1rem 0.35rem;
-        border-radius: 0.3rem;
+        font-size: 0.86em;
+        background: var(--action, #383547);
+        border: 1px solid var(--border, #383547);
+        padding: 0.1em 0.4em;
+        border-radius: 0.35rem;
+        color: var(--text, #efeeea);
     }
 
-    :deep(pre) {
-        background: var(--raised);
-        padding: 0.8rem 1rem;
-        border-radius: 0.6rem;
-        overflow-x: auto;
+    /* Editor-style fenced code block (VSCode Dark+) */
+    :deep(.code-block) {
         margin: 0.6rem 0;
+        border: 1px solid var(--border, #383547);
+        border-radius: 0.6rem;
+        background: #1e1e1e;
+        overflow: hidden;
 
         &:last-child {
             margin-bottom: 0;
         }
 
-        code {
-            padding: 0;
+        .code-block-top {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 0.75rem;
+            padding: 0.45rem 0.75rem 0;
+        }
+
+        .code-block-lang {
+            font-family: var(--font-mono, ui-monospace, monospace);
+            font-size: 0.7rem;
+            letter-spacing: 0.05em;
+            text-transform: lowercase;
+            color: #858585;
+        }
+
+        .code-block-copy {
+            display: flex;
+            color: #858585;
             background: none;
+            border: none;
+            padding: 0.15rem;
+            border-radius: 0.25rem;
+            cursor: pointer;
+
+            svg {
+                display: block;
+            }
+
+            &:hover {
+                color: #cccccc;
+                background: #2a2d2e;
+            }
+
+            &.copied {
+                color: #6a9955;
+                background: none;
+            }
+
+            &.failed {
+                color: #d16969;
+                background: none;
+            }
+        }
+
+        pre {
+            margin: 0;
+            padding: 0.35rem 1rem 0.8rem;
+            overflow-x: auto;
+        }
+
+        code.hljs {
+            display: block;
+            background: none;
+            border: none;
+            padding: 0;
+            font-size: 0.82rem;
+            line-height: 1.55;
+            color: #d4d4d4;
+        }
+
+        /* VSCode Dark+ token colors */
+        .hljs-comment,
+        .hljs-quote {
+            color: #6a9955;
+            font-style: italic;
+        }
+
+        .hljs-keyword,
+        .hljs-selector-tag,
+        .hljs-literal,
+        .hljs-selector-id,
+        .hljs-tag,
+        .hljs-name {
+            color: #569cd6;
+        }
+
+        .hljs-string,
+        .hljs-doctag,
+        .hljs-regexp {
+            color: #ce9178;
+        }
+
+        .hljs-regexp {
+            color: #d16969;
+        }
+
+        .hljs-number,
+        .hljs-addition {
+            color: #b5cea8;
+        }
+
+        .hljs-title,
+        .hljs-title.function_,
+        .hljs-built_in,
+        .hljs-section {
+            color: #dcdcaa;
+        }
+
+        .hljs-title.class_,
+        .hljs-type,
+        .hljs-selector-class {
+            color: #4ec9b0;
+        }
+
+        .hljs-attr,
+        .hljs-attribute,
+        .hljs-variable,
+        .hljs-template-variable,
+        .hljs-params,
+        .hljs-property {
+            color: #9cdcfe;
+        }
+
+        .hljs-constant,
+        .hljs-symbol {
+            color: #4fc1ff;
+        }
+
+        .hljs-meta,
+        .hljs-bullet {
+            color: #d7ba7d;
+        }
+
+        .hljs-deletion {
+            color: #d16969;
+        }
+
+        .hljs-emphasis {
+            font-style: italic;
+        }
+
+        .hljs-strong {
+            font-weight: 600;
         }
     }
 
