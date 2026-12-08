@@ -22,7 +22,7 @@ export interface UserSettingsDto {
 // config stays independent of the admin feature.
 interface InstanceDefaultsDto {
     default_model: ModelSettings | null;
-    model_defaults: Record<string, string>;
+    providers: { provider: string; default_model: string | null }[];
 }
 
 const provider = ref("");
@@ -47,18 +47,18 @@ export function useSettings() {
 
 // Reflects the instance document: whether a default model is chosen, and the
 // fallback for accounts that never picked — the admin's default model, else
-// the first configured provider's default (the same seed rule the admin
+// the first provider with a pre-selected model (the same seed rule the admin
 // forms use).
 export function applyInstanceSettings(instance: InstanceDefaultsDto): void {
     hasInstanceDefault.value = Boolean(instance.default_model?.provider && instance.default_model?.model);
 
-    const fallback = instance.default_model ?? firstDefault(instance.model_defaults);
+    const fallback = instance.default_model ?? firstDefault(instance.providers);
     if (fallback) setModelSettings(fallback);
 }
 
-function firstDefault(defaults: Record<string, string>): ModelSettings | null {
-    const [providerId, modelId] = Object.entries(defaults)[0] ?? [];
-    return providerId && modelId ? { provider: providerId, model: modelId, effort: "" } : null;
+function firstDefault(providers: { provider: string; default_model: string | null }[]): ModelSettings | null {
+    const first = providers.find((p) => p.default_model);
+    return first?.default_model ? { provider: first.provider, model: first.default_model, effort: "" } : null;
 }
 
 // The account's document as this session knows it, so writers PUT the whole

@@ -168,9 +168,8 @@ import {
 // persists the returned snapshot.
 
 export interface ProviderConfigSnapshot {
+    // Provider entries with their pre-selected default model embedded.
     providers: ProviderSettingsDto[];
-    // The per-provider default model for new conversations, kept client-side.
-    defaults: Record<string, string>;
 }
 
 interface ModelState {
@@ -186,6 +185,7 @@ const state = reactive<{ providers: ProviderSettingsDto[] }>({
         zero_retention: true,
         models: [],
         compaction_model: null,
+        default_model: null,
     })),
 });
 const modelState = reactive<Record<string, ModelState>>({});
@@ -216,6 +216,7 @@ onMounted(async () => {
                         zero_retention: true,
                         models: [],
                         compaction_model: null,
+                        default_model: null,
                     }
                 );
             });
@@ -224,12 +225,12 @@ onMounted(async () => {
             state.providers.push(...extras);
             const enabled = saved.providers.filter((p) => p.enabled);
             await Promise.all(enabled.flatMap((p) => [loadModelList(p.provider), loadVerifications(p.provider)]));
-            // Restore the per-provider defaults chosen earlier (server-stored
+            // Restore the pre-selected defaults chosen earlier (server-stored
             // settings), keeping only pairs still allowed by the provider.
-            const stored = saved.model_defaults ?? {};
-            for (const [provider, model] of Object.entries(stored)) {
-                const card = enabled.find((p) => p.provider === provider);
-                if (card?.models.includes(model)) defaults[provider] = model;
+            for (const card of enabled) {
+                if (card.default_model && card.models.includes(card.default_model)) {
+                    defaults[card.provider] = card.default_model;
+                }
             }
         }
     } catch {
@@ -387,7 +388,9 @@ function submit(): ProviderConfigSnapshot | null {
         return null;
     }
     error.value = "";
-    return { providers: state.providers, defaults: { ...defaults } };
+    return {
+        providers: state.providers.map((p) => ({ ...p, default_model: defaults[p.provider] || null })),
+    };
 }
 
 defineExpose({ submit });

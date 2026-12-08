@@ -8,7 +8,7 @@
       "line": 41
     },
     {
-      "fingerprint": "ae1654122f97041730e095e14e9ada3e29ec6a55ece97afa252ba07fd62a78d6",
+      "fingerprint": "6c58d03d4e033e2ff8fdded37503e1a59718874db3340abc08a5872ec586afec",
       "rule_id": "rs/no-unwrap-in-lib",
       "file": "src/core/handlers/user_settings.test.rs",
       "line": 42

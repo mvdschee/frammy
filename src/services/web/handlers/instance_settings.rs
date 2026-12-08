@@ -1,12 +1,11 @@
 use crate::{
 	core::{
-		handlers::model_verification as core_verification,
-		handlers::provider_settings as core_settings,
+		handlers::{instance_settings as core_settings, model_verification as core_verification},
 		models::{
 			auth::Claims,
-			provider_settings::{AllowedModel, ModelVerification},
+			model_verification::ModelVerification,
 			providers::ProviderId,
-			settings::Settings,
+			settings::{AllowedModel, InstanceSettings},
 		},
 	},
 	services::web::{HttpServerState, middleware::map_error},
@@ -35,7 +34,7 @@ pub async fn get_settings_handler(State(state): State<HttpServerState>) -> Respo
 /// admin route group.
 pub async fn update_settings_handler(
 	State(state): State<HttpServerState>,
-	Json(settings): Json<Settings>,
+	Json(settings): Json<InstanceSettings>,
 ) -> Response {
 	tracing::trace!("PUT /api/v1/settings");
 

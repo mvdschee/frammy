@@ -39,7 +39,7 @@ fn temp_paths(dir: &std::path::Path) -> Result<(SafePath, SafePath), Error> {
 fn default_model(provider: &str, model: &str) -> DefaultModel {
 	DefaultModel {
 		provider: ProviderId::try_new(provider).unwrap(),
-		model: crate::core::models::provider_settings::AllowedModel::try_new(model).unwrap(),
+		model: crate::core::models::settings::AllowedModel::try_new(model).unwrap(),
 		effort: crate::core::models::settings::Effort::try_new("medium").unwrap(),
 	}
 }

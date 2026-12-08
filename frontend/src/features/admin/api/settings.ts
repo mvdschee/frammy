@@ -1,7 +1,7 @@
 // Types and endpoints for the per-user settings document: the provider
 // configuration (enabled providers, zero retention, allowed models, each
 // provider's compacting model) plus the default model settings.
-// Backend: src/services/web/handlers/provider_settings.rs.
+// Backend: src/services/web/handlers/instance_settings.rs.
 import { request, requestVoid } from "@/shared/utils";
 
 // --- Wire shapes (mirror the core Settings model) ---
@@ -14,6 +14,9 @@ export interface ProviderSettingsDto {
     // Compacts long conversations and generates titles on this provider;
     // null = the conversation's own model is used.
     compaction_model: string | null;
+    // The model pre-selected in the picker for this provider; also the
+    // fallback when the instance has no default model.
+    default_model: string | null;
 }
 
 export interface DefaultModelDto {
@@ -27,8 +30,6 @@ export interface SettingsDto {
     providers: ProviderSettingsDto[];
     // Default model for new conversations; null = none chosen yet.
     default_model: DefaultModelDto | null;
-    // Per-provider default model for new conversations.
-    model_defaults: Record<string, string>;
 }
 
 export interface ModelPricingDto {

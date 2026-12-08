@@ -44,20 +44,23 @@ async function enter(): Promise<void> {
     saving.value = true;
     saveError.value = "";
 
-    const entries = Object.entries(snapshot.defaults);
-    const [seedProvider, seedModel] = entries.find(([p]) => p === provider.value) ?? entries[0];
-    const defaultModel =
-        seedProvider && seedModel ? { provider: seedProvider, model: seedModel, effort: effort.value } : null;
+    // Seed the shared pair from the current provider's pre-selected default,
+    // else the first provider that has one.
+    const seeded =
+        snapshot.providers.find((p) => p.provider === provider.value && p.default_model) ??
+        snapshot.providers.find((p) => p.default_model);
+    const defaultModel = seeded?.default_model
+        ? { provider: seeded.provider, model: seeded.default_model, effort: effort.value }
+        : null;
 
     try {
         await updateSettings({
             providers: snapshot.providers,
             default_model: defaultModel,
-            model_defaults: snapshot.defaults,
         });
 
         // The saved document is the instance state: reflect it without a GET.
-        applyInstanceSettings({ default_model: defaultModel, model_defaults: snapshot.defaults });
+        applyInstanceSettings({ default_model: defaultModel, providers: snapshot.providers });
         // The dismissal is account state, so no device of this admin sees
         // the form again.
         await dismissWelcome();

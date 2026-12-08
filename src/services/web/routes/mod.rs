@@ -1,6 +1,6 @@
 use crate::services::web::{
 	HttpServerState,
-	handlers::{auth, chat, provider_settings, providers, system, user_settings},
+	handlers::{auth, chat, instance_settings, providers, system, user_settings},
 	middleware::{admin_only, protected},
 	rate_limit,
 };
@@ -17,8 +17,8 @@ pub fn provider_routes() -> Router<HttpServerState> {
 		.route("/providers/keys", get(providers::key_status_handler))
 		.route("/providers/{provider}/key", put(providers::set_key_handler))
 		.route("/providers/{provider}/key", delete(providers::delete_key_handler))
-		.route("/settings", get(provider_settings::get_settings_handler))
-		.route("/providers/{provider}/models", get(provider_settings::list_models_handler))
+		.route("/settings", get(instance_settings::get_settings_handler))
+		.route("/providers/{provider}/models", get(instance_settings::list_models_handler))
 }
 
 /// Protected account routes: the per-user chat settings, remembered across
@@ -65,14 +65,14 @@ pub fn protected_auth_routes() -> Router<HttpServerState> {
 /// providers.
 pub fn admin_routes() -> Router<HttpServerState> {
 	Router::new()
-		.route("/settings", put(provider_settings::update_settings_handler))
+		.route("/settings", put(instance_settings::update_settings_handler))
 		.route("/admin/whitelist", post(auth::whitelist_invite_handler))
 		.route("/admin/whitelist", get(auth::whitelist_list_handler))
 		.route("/admin/whitelist", delete(auth::whitelist_remove_handler))
-		.route("/admin/providers/{provider}/verify", post(provider_settings::verify_models_handler))
+		.route("/admin/providers/{provider}/verify", post(instance_settings::verify_models_handler))
 		.route(
 			"/admin/providers/{provider}/verify",
-			get(provider_settings::list_verifications_handler),
+			get(instance_settings::list_verifications_handler),
 		)
 }
 

@@ -103,3 +103,59 @@ fn wrong_keyfile_fails_open() -> Result<()> {
 	assert!(Database::open(&db_path, &key_path).is_err());
 	Ok(())
 }
+
+/// Runs one migration batch the way migrate() does.
+fn run_migration(conn: &rusqlite::Connection, sql: &str, version: usize) -> Result<()> {
+	conn.execute_batch(&format!("BEGIN; {} PRAGMA user_version = {}; COMMIT;", sql, version))?;
+	Ok(())
+}
+
+#[test]
+fn migration_0010_folds_the_settings_blob_and_moves_the_preselected_defaults() -> Result<()> {
+	use crate::core::models::settings::InstanceSettings;
+
+	let conn = rusqlite::Connection::open_in_memory()?;
+	for (index, sql) in super::MIGRATIONS.iter().take(9).enumerate() {
+		run_migration(&conn, sql, index + 1)?;
+	}
+
+	// Pre-migration state: a scalar blob plus provider rows.
+	conn.execute_batch(
+		"INSERT INTO instance_kv (key, value) VALUES ('settings', '{\"default_model\":{\"provider\":\"openrouter\",\"model\":\"openai/gpt-4o-mini\",\"effort\":\"medium\"},\"model_defaults\":{\"openrouter\":\"openai/gpt-4.1\"}}');
+		INSERT INTO provider_config (provider, enabled, zero_retention, compaction_model, updated_at)
+			VALUES ('openrouter', 1, 0, 'openai/gpt-4o-mini', '2026-01-01'), ('anthropic', 0, 1, NULL, '2026-01-01');
+		INSERT INTO instance_allowed_models (provider, model) VALUES ('openrouter', 'openai/gpt-4o-mini'), ('openrouter', 'openai/gpt-4.1');",
+	)?;
+
+	run_migration(&conn, super::MIGRATIONS[9], 10)?;
+
+	// The tables are gone; the blob parses as the whole document.
+	assert_eq!(
+		conn.query_row(
+			"SELECT count(*) FROM sqlite_master WHERE name IN ('provider_config', 'instance_allowed_models')",
+			[],
+			|r| r.get::<_, i64>(0),
+		)
+		.unwrap(),
+		0
+	);
+	let blob: String = conn
+		.query_row("SELECT value FROM instance_kv WHERE key = 'settings'", [], |r| r.get(0))
+		.unwrap();
+	assert!(!blob.contains("model_defaults"));
+	let doc: InstanceSettings = serde_json::from_str(&blob).unwrap();
+
+	assert_eq!(doc.providers.len(), 2);
+	let openrouter = doc.providers.iter().find(|p| p.provider.as_str() == "openrouter").unwrap();
+	assert_eq!(openrouter.models.len(), 2);
+	assert!(*openrouter.enabled);
+	assert!(!*openrouter.zero_retention);
+	assert_eq!(openrouter.compaction_model.as_ref().unwrap().as_str(), "openai/gpt-4o-mini");
+	let anthropic = doc.providers.iter().find(|p| p.provider.as_str() == "anthropic").unwrap();
+	assert!(anthropic.models.is_empty());
+	assert_eq!(anthropic.compaction_model, None);
+	assert_eq!(anthropic.default_model, None);
+	assert_eq!(doc.default_model.as_ref().unwrap().model.as_str(), "openai/gpt-4o-mini");
+	assert_eq!(openrouter.default_model.as_ref().unwrap().as_str(), "openai/gpt-4.1");
+	Ok(())
+}
