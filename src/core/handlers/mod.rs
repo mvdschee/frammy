@@ -5,3 +5,4 @@ pub mod filesystem;
 pub mod model_verification;
 pub mod provider_settings;
 pub mod providers;
+pub mod user_settings;

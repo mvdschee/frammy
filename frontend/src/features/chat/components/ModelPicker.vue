@@ -77,22 +77,21 @@
 
 <script lang="ts" setup>
 import { computed, onMounted, onUnmounted, ref } from "vue";
-import { useSettings } from "@/shared/config/settings";
+import { saveUserSettings, useSettings } from "@/shared/config/settings";
 import type { ModelSettings } from "@/shared/config/settings";
-import { useAuth } from "@/features/auth/composables/useAuth";
 import { t } from "@/i18n";
-import { getSettings, updateSettings, type SettingsDto } from "@/features/admin/api/settings";
+import { getSettings, type SettingsDto } from "@/features/admin/api/settings";
 import type { Conversation } from "@/features/chat/api/chat";
 
 const EFFORTS = ["minimal", "low", "medium", "high", "xhigh", "max"] as const;
 
-// Without a conversation the picker edits the shared defaults; with one, it edits
-// that conversation's settings and reports the change upward for persistence.
+// Without a conversation the picker edits the shared settings; with one, it
+// edits that conversation's settings and reports the change upward for
+// persistence.
 const props = defineProps<{ conversation?: Conversation | null }>();
 const emit = defineEmits<{ change: [next: ModelSettings] }>();
 
-const { provider: sharedProvider, model: sharedModel, effort: sharedEffort, setDefault } = useSettings();
-const { isAdmin } = useAuth();
+const { provider: sharedProvider, model: sharedModel, effort: sharedEffort } = useSettings();
 
 const provider = computed(() => props.conversation?.provider ?? sharedProvider.value);
 const model = computed(() => props.conversation?.model ?? sharedModel.value);
@@ -103,26 +102,9 @@ function apply(next: ModelSettings): void {
         emit("change", next);
         return;
     }
-    sharedProvider.value = next.provider;
-    sharedModel.value = next.model;
-    sharedEffort.value = next.effort;
-    if (isAdmin.value) void persistDefault(next);
-}
-
-// An admin's pick becomes the instance default on the server, so every other
-// device starts on it. The document is read fresh first: the PUT replaces it
-// whole and must not write a stale provider list back.
-async function persistDefault(next: ModelSettings): Promise<void> {
-    try {
-        const doc = await getSettings();
-        await updateSettings({
-            ...doc,
-            default_model: next,
-            model_defaults: { ...doc.model_defaults, [next.provider]: next.model },
-        });
-    } catch {
-        // Stays a pick for this device only; the next pick tries again.
-    }
+    // The pick is account state on the server, so every device starts on it.
+    // Applied locally first: the picker must not wait on the round-trip.
+    void saveUserSettings(next).catch(() => undefined);
 }
 
 // The allowed set comes from the server; the picker only offers those.
@@ -146,8 +128,6 @@ function modelsFor(id: string): string[] {
 
 function pickModel(id: string, m: string): void {
     apply({ provider: id, model: m, effort: effort.value });
-    // A picked model becomes that provider's default for new conversations.
-    setDefault(id, m);
     closePicker();
     picker.value?.querySelector("summary")?.focus();
 }

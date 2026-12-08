@@ -28,8 +28,10 @@ persist the snapshot. Whitelist UI is in the Admin tab
 ## Welcome trigger
 
 The router guard (`src/app/router`) sends admins to `/welcome` while no
-default model is chosen. Skippable for the session via `dismissWelcome()`
-(router module).
+default model is chosen. Skippable per account via `dismissWelcome()`
+(`shared/config/settings.ts`): the dismissal is a field of the account's
+settings document on the server, so no device of that admin sees the form
+again.
 
 ## Wire details
 

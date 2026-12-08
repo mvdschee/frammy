@@ -22,6 +22,7 @@ const MIGRATIONS: &[&str] = &[
 	include_str!("../../migrations/0006_create_model_verifications.sql"),
 	include_str!("../../migrations/0007_add_provider_compaction.sql"),
 	include_str!("../../migrations/0008_instance_provider_config.sql"),
+	include_str!("../../migrations/0009_create_user_kv.sql"),
 ];
 
 pub enum DbValue {

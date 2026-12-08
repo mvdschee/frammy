@@ -72,6 +72,7 @@ fn rule_for(method: &str, path: &str) -> Option<Limit> {
 		("PATCH", "/auth/me")
 		| ("PUT" | "DELETE", "/providers/{provider}/key")
 		| ("PUT", "/settings")
+		| ("GET" | "PUT", "/user/settings")
 		| ("GET", "/providers/{provider}/models")
 		| ("POST" | "DELETE", "/admin/whitelist")
 		| ("POST", "/admin/providers/{provider}/verify") => Some(Limit::Minimal),

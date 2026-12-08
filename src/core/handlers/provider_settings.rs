@@ -6,7 +6,7 @@ use crate::{
 			ProviderSettingsRecord, ZeroRetention,
 		},
 		providers::ProviderId,
-		settings::{Settings, UserSettings},
+		settings::{InstanceSettings, Settings},
 	},
 	repository::{Database, DbValue, schemas},
 };
@@ -17,7 +17,7 @@ const SETTINGS_KEY: &str = "settings";
 
 /// Parses the stored settings blob. Only reached with a value this server
 /// wrote, so a parse failure means corrupted stored data.
-fn parse_user_settings(json: &str) -> Result<UserSettings> {
+fn parse_instance_settings(json: &str) -> Result<InstanceSettings> {
 	serde_json::from_str(json).map_err(|e| Error::Database(format!("invalid stored settings: {e}")))
 }
 
@@ -47,14 +47,14 @@ pub fn get_settings(db: &Database) -> Result<Settings> {
 	}
 
 	let rows: Vec<InstanceSettingRecord> = db.get_records(schemas::INSTANCE_KV_LIST, vec![])?;
-	let user = match rows.into_iter().find(|r| r.key == SETTINGS_KEY) {
-		Some(row) => parse_user_settings(&row.value)?,
-		None => UserSettings::default(),
+	let instance = match rows.into_iter().find(|r| r.key == SETTINGS_KEY) {
+		Some(row) => parse_instance_settings(&row.value)?,
+		None => InstanceSettings::default(),
 	};
 
 	Ok(Settings {
 		providers,
-		user,
+		instance,
 	})
 }
 
@@ -93,8 +93,8 @@ pub fn update_settings(db: &Database, settings: &Settings) -> Result<()> {
 	}
 
 	db.execute(schemas::INSTANCE_KV_DELETE, vec![DbValue::Text(SETTINGS_KEY.to_string())])?;
-	if !settings.user.is_empty() {
-		let json = serde_json::to_string(&settings.user)
+	if !settings.instance.is_empty() {
+		let json = serde_json::to_string(&settings.instance)
 			.map_err(|e| Error::Database(format!("serialize settings: {e}")))?;
 		db.execute(
 			schemas::INSTANCE_KV_UPSERT,

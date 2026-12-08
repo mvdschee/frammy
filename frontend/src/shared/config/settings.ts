@@ -1,61 +1,102 @@
-import { useStorage } from "@vueuse/core";
+import { ref } from "vue";
+import { request, requestVoid } from "@/shared/utils";
 
-// App-wide settings, shared across features (not scoped to one slice).
-// Persisted in localStorage; the model settings are the defaults applied to
-// every new conversation.
+// App-wide settings, shared across features (not scoped to one slice): the
+// model settings new conversations start on. In memory only — the server is
+// the source of truth, so the settings follow the account to every device.
 export interface ModelSettings {
     provider: string;
     model: string;
     effort: string;
 }
 
-const provider = useStorage("frammy.provider", "commandcode");
-const model = useStorage("frammy.model", "");
-// Reasoning effort sent with every message; "" = the provider's default.
-const effort = useStorage("frammy.effort", "");
-// The remembered default model per provider: what a new conversation starts
-// on when that provider is picked. The admin form seeds it, picking a model
-// in the picker updates it.
-const defaults = useStorage<Record<string, string>>("frammy.modelDefaults", {});
-
-export function useSettings() {
-    function setModelSettings(next: ModelSettings): void {
-        provider.value = next.provider;
-        model.value = next.model;
-        effort.value = next.effort;
-    }
-
-    function setDefault(providerId: string, modelId: string): void {
-        if (!providerId || !modelId) return;
-        defaults.value = { ...defaults.value, [providerId]: modelId };
-    }
-
-    function setDefaults(next: Record<string, string>): void {
-        defaults.value = { ...next };
-    }
-
-    return { provider, model, effort, defaults, setModelSettings, setDefault, setDefaults };
+// The account's own settings document (GET/PUT /user/settings): the user's
+// pick plus account-level choices. Additive fields, same as the instance
+// document.
+export interface UserSettingsDto {
+    default_model: ModelSettings | null;
+    welcome_dismissed: boolean;
 }
 
-// Server-stored part of SettingsDto, declared locally so shared
+// Scalar part of the instance settings document, declared locally so shared
 // config stays independent of the admin feature.
-interface ServerModelDefaults {
-    default_model: { provider: string; model: string; effort: string } | null;
+interface InstanceDefaultsDto {
+    default_model: ModelSettings | null;
     model_defaults: Record<string, string>;
 }
 
-// Applies the server-stored defaults to the local settings. Devices stay
-// stateless: the server copy is authoritative, localStorage is the cache.
-export function applyServerSettings(server: ServerModelDefaults): void {
-    const { effort, setDefaults, setModelSettings } = useSettings();
+const provider = ref("");
+const model = ref("");
+// Reasoning effort sent with every message; "" = the provider's default.
+const effort = ref("");
+// Whether the admin has chosen the instance default model; drives the
+// welcome gate.
+const hasInstanceDefault = ref(false);
+// Whether this account dismissed the welcome form ("skip for now").
+const welcomeDismissed = ref(false);
 
-    setDefaults(server.model_defaults ?? {});
+function setModelSettings(next: ModelSettings): void {
+    provider.value = next.provider;
+    model.value = next.model;
+    effort.value = next.effort;
+}
 
-    if (server.default_model?.provider && server.default_model?.model) {
-        setModelSettings({
-            provider: server.default_model.provider,
-            model: server.default_model.model,
-            effort: server.default_model.effort || effort.value,
-        });
-    }
+export function useSettings() {
+    return { provider, model, effort, hasInstanceDefault, welcomeDismissed, setModelSettings };
+}
+
+// Reflects the instance document: whether a default model is chosen, and the
+// fallback for accounts that never picked — the admin's default model, else
+// the first configured provider's default (the same seed rule the admin
+// forms use).
+export function applyInstanceSettings(instance: InstanceDefaultsDto): void {
+    hasInstanceDefault.value = Boolean(instance.default_model?.provider && instance.default_model?.model);
+
+    const fallback = instance.default_model ?? firstDefault(instance.model_defaults);
+    if (fallback) setModelSettings(fallback);
+}
+
+function firstDefault(defaults: Record<string, string>): ModelSettings | null {
+    const [providerId, modelId] = Object.entries(defaults)[0] ?? [];
+    return providerId && modelId ? { provider: providerId, model: modelId, effort: "" } : null;
+}
+
+// The account's document as this session knows it, so writers PUT the whole
+// document without a re-read; the load fills it, the writers extend it.
+const doc = ref<UserSettingsDto>({ default_model: null, welcome_dismissed: false });
+
+// Reflects the account's own document; the pick wins over the instance
+// fallback, so it must be applied after applyInstanceSettings.
+export function applyUserSettings(server: UserSettingsDto): void {
+    doc.value = server;
+    welcomeDismissed.value = server.welcome_dismissed;
+    if (server.default_model) setModelSettings(server.default_model);
+}
+
+// Reads the account's document from the server.
+export async function getUserSettings(): Promise<UserSettingsDto> {
+    return request<UserSettingsDto>("/user/settings");
+}
+
+// Loads the account's document from the server into memory.
+export async function loadUserSettings(): Promise<void> {
+    applyUserSettings(await getUserSettings());
+}
+
+// Persists the pick.
+export async function saveUserSettings(next: ModelSettings): Promise<void> {
+    setModelSettings(next);
+    await putUserSettings({ ...doc.value, default_model: next });
+}
+
+// Persists the welcome dismissal on the account, so no device of this
+// account sees the form again.
+export async function dismissWelcome(): Promise<void> {
+    welcomeDismissed.value = true;
+    await putUserSettings({ ...doc.value, welcome_dismissed: true });
+}
+
+async function putUserSettings(next: UserSettingsDto): Promise<void> {
+    doc.value = next;
+    await requestVoid("/user/settings", { method: "PUT", body: JSON.stringify(next) });
 }

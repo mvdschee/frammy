@@ -1,6 +1,6 @@
 use crate::services::web::{
 	HttpServerState,
-	handlers::{auth, chat, provider_settings, providers, system},
+	handlers::{auth, chat, provider_settings, providers, system, user_settings},
 	middleware::{admin_only, protected},
 	rate_limit,
 };
@@ -19,6 +19,14 @@ pub fn provider_routes() -> Router<HttpServerState> {
 		.route("/providers/{provider}/key", delete(providers::delete_key_handler))
 		.route("/settings", get(provider_settings::get_settings_handler))
 		.route("/providers/{provider}/models", get(provider_settings::list_models_handler))
+}
+
+/// Protected account routes: the per-user chat settings, remembered across
+/// devices.
+pub fn user_routes() -> Router<HttpServerState> {
+	Router::new()
+		.route("/user/settings", get(user_settings::get_user_settings_handler))
+		.route("/user/settings", put(user_settings::update_user_settings_handler))
 }
 
 /// Protected chat routes: conversations and their streamed messages.
@@ -77,6 +85,7 @@ pub fn router(state: &HttpServerState) -> Router<HttpServerState> {
 		.nest("/api/v1", rate_limit::enforced(auth_routes(), state))
 		.nest("/api/v1", protected(protected_auth_routes(), state))
 		.nest("/api/v1", protected(provider_routes(), state))
+		.nest("/api/v1", protected(user_routes(), state))
 		.nest("/api/v1", protected(chat_routes(), state))
 		.nest("/api/v1", admin_only(admin_routes(), state));
 

@@ -27,13 +27,13 @@
 <script lang="ts" setup>
 import { onMounted, ref } from "vue";
 import { t } from "@/i18n";
-import { useSettings } from "@/shared/config/settings";
+import { applyInstanceSettings, loadUserSettings, useSettings } from "@/shared/config/settings";
 import * as adminApi from "@/features/admin/api/admin";
 import { updateSettings } from "@/features/admin/api/settings";
 import ProviderConfigForm from "@/features/admin/settings/ProviderConfigForm.vue";
 import type { ProviderConfigSnapshot } from "@/features/admin/settings/ProviderConfigForm";
 
-const { effort, provider, setDefaults, setModelSettings } = useSettings();
+const { effort, provider } = useSettings();
 
 // Admin-only settings: instance provider configuration (shared form with the
 // welcome flow) and whitelist management (one-time invites).
@@ -63,19 +63,18 @@ async function save(): Promise<void> {
     // the first configured one.
     const entries = Object.entries(snapshot.defaults);
     const [seedProvider, seedModel] = entries.find(([p]) => p === provider.value) ?? entries[0];
+    const defaultModel =
+        seedProvider && seedModel ? { provider: seedProvider, model: seedModel, effort: effort.value } : null;
     try {
         await updateSettings({
             providers: snapshot.providers,
-            default_model:
-                seedProvider && seedModel ? { provider: seedProvider, model: seedModel, effort: effort.value } : null,
+            default_model: defaultModel,
             model_defaults: snapshot.defaults,
         });
-        // Keep the client-side defaults in sync: the settings modal is a
-        // full alternative to the welcome flow for choosing them.
-        setDefaults(snapshot.defaults);
-        if (seedProvider && seedModel) {
-            setModelSettings({ provider: seedProvider, model: seedModel, effort: effort.value });
-        }
+        // The saved document is the instance state: reflect it without a GET.
+        applyInstanceSettings({ default_model: defaultModel, model_defaults: snapshot.defaults });
+        // The admin's own settings resolve to the default they just chose.
+        await loadUserSettings().catch(() => undefined);
     } catch {
         saveError.value = t("settings.saveFailed");
     } finally {

@@ -2,8 +2,7 @@ import { createRouter, createWebHistory } from "vue-router";
 import { useAuth } from "@/features/auth/composables/useAuth";
 import { state } from "@/features/auth/api/auth";
 import { getSettings } from "@/features/admin/api/settings";
-import { applyServerSettings, useSettings } from "@/shared/config/settings";
-import { useStorage } from "@vueuse/core";
+import { applyInstanceSettings, applyUserSettings, getUserSettings, useSettings } from "@/shared/config/settings";
 import LoginPage from "@/features/auth/pages/LoginPage.vue";
 import SetupPage from "@/features/auth/pages/SetupPage.vue";
 import SignupPage from "@/features/auth/pages/SignupPage.vue";
@@ -14,26 +13,22 @@ import ChatPage from "@/features/chat/pages/ChatPage.vue";
 // App-level composition: the guard wires auth (who) + admin (keys) into the
 // URL structure. Features stay isolated; the wiring lives here.
 
-// "Skip for now" on the welcome form, remembered per device: once dismissed,
-// the app opens at chat until the default model is picked there or the
-// welcome form is completed.
-const welcomeDismissed = useStorage("frammy.welcomeDismissed", false);
-
-export function dismissWelcome(): void {
-    welcomeDismissed.value = true;
-}
-
-// Server-stored defaults are the source of truth; loaded once per session on
-// the device, whatever it has cached.
+// Server-stored state is the source of truth; loaded once per session into
+// memory only (no localStorage): the account's settings document (pick and
+// welcome dismissal) plus the instance document the welcome gate reads.
 let loaded = false;
 
-async function loadServerDefaults(): Promise<void> {
+async function loadServerState(): Promise<void> {
     if (loaded) return;
     try {
-        applyServerSettings(await getSettings());
+        // One parallel round trip; the instance doc is applied first because
+        // it seeds the fallback the account's own pick may override.
+        const [instance, user] = await Promise.all([getSettings(), getUserSettings()]);
+        applyInstanceSettings(instance);
+        applyUserSettings(user);
         loaded = true;
     } catch {
-        // Server unreachable or no settings yet: retry on the next navigation.
+        // Server unreachable or nothing stored yet: retry on the next navigation.
     }
 }
 
@@ -69,8 +64,6 @@ router.beforeEach(async (to) => {
     await auth.ensureSession();
 
     if (auth.state.value === "guest") {
-        welcomeDismissed.value = false;
-
         // First run: the app has no account yet — /setup creates the admin.
         if (await isFirstRun()) {
             firstRun = null; // probe again next navigation (setup may finish)
@@ -89,18 +82,19 @@ router.beforeEach(async (to) => {
 
     if (to.path === "/welcome" && !auth.isAdmin.value) return { path: "/" };
 
-    // Every session starts on the server's default model, so a fresh device
-    // never opens on an empty picker.
-    if (to.path === "/") await loadServerDefaults();
+    // Every session starts on the account's server-stored settings, so a
+    // fresh device opens exactly where this account left off. /welcome needs
+    // the same state: its dismissal writes the account document.
+    if (to.path === "/" || to.path === "/welcome") await loadServerState();
 
-    // Admin lands on the welcome form until a default provider/model is
-    // chosen (dismissal is remembered per device). A fresh device loads the
-    // choice first instead of seeing the welcome form again. Provider keys
-    // are personal and set in the Settings modal, so they are not the
-    // trigger here.
-    if (to.path === "/" && auth.isAdmin.value && !welcomeDismissed) {
-        const { model } = useSettings();
-        if (!model.value) return { path: "/welcome" };
+    // Admin lands on the welcome form until the instance default model is
+    // chosen, or until they dismissed it on this account (remembered across
+    // devices). Their own pick is account state, not instance policy, so it
+    // is not the trigger here; provider keys are personal and live in the
+    // Settings modal either way.
+    if (to.path === "/" && auth.isAdmin.value && loaded) {
+        const { hasInstanceDefault, welcomeDismissed } = useSettings();
+        if (!hasInstanceDefault.value && !welcomeDismissed.value) return { path: "/welcome" };
     }
 
     return true;

@@ -74,3 +74,10 @@ pub const MODEL_VERIFICATIONS_LIST_BY_PROVIDER: &str = "SELECT provider, model, 
 pub const INSTANCE_KV_UPSERT: &str = "INSERT INTO instance_kv (key, value) VALUES (?1, ?2) ON CONFLICT (key) DO UPDATE SET value = excluded.value";
 pub const INSTANCE_KV_DELETE: &str = "DELETE FROM instance_kv WHERE key = ?1";
 pub const INSTANCE_KV_LIST: &str = "SELECT key, value FROM instance_kv";
+
+// --- USER KV ---
+// Scalar per-user choices as key/value rows (the settings JSON blob).
+pub const USER_KV_UPSERT: &str = "INSERT INTO user_kv (user_id, key, value) VALUES (?1, ?2, ?3) ON CONFLICT (user_id, key) DO UPDATE SET value = excluded.value";
+pub const USER_KV_FIND: &str =
+	"SELECT user_id, key, value FROM user_kv WHERE user_id = ?1 AND key = ?2";
+pub const USER_KV_DELETE: &str = "DELETE FROM user_kv WHERE user_id = ?1 AND key = ?2";

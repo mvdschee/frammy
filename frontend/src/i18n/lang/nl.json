@@ -73,7 +73,8 @@
         "keyNote": "Provider-sleutels zijn persoonlijk — je zet je eigen sleutel in Instellingen. Chatten heeft een sleutel voor de gekozen provider nodig.",
         "skip": "Nu overslaan",
         "enter": "De app in",
-        "saveFailed": "Kan de configuratie niet opslaan."
+        "saveFailed": "Kan de configuratie niet opslaan.",
+        "dismissFailed": "Kon dat niet opslaan. Het welkomstscherm komt terug."
     },
     "page": {
         "settings": "Instellingen",

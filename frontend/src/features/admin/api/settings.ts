@@ -46,15 +46,24 @@ export interface ModelInfoDto {
     pricing: ModelPricingDto | null;
 }
 
+// The instance document is instance policy: fetched once per session and
+// kept in memory (a reload fetches again), invalidated by every save.
+let cached: Promise<SettingsDto> | null = null;
+
 export function getSettings(): Promise<SettingsDto> {
-    return request("/settings");
+    cached ??= request<SettingsDto>("/settings").catch((e) => {
+        cached = null; // a failed fetch must not poison the session
+        throw e;
+    });
+    return cached;
 }
 
-export function updateSettings(settings: SettingsDto): Promise<void> {
-    return requestVoid("/settings", {
+export async function updateSettings(settings: SettingsDto): Promise<void> {
+    await requestVoid("/settings", {
         method: "PUT",
         body: JSON.stringify(settings),
     });
+    cached = null; // the next reader must see the saved document
 }
 
 export function listModels(provider: string): Promise<ModelInfoDto[]> {

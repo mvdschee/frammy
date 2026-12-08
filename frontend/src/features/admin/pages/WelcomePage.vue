@@ -23,18 +23,17 @@
 import { ref } from "vue";
 import { useRouter } from "vue-router";
 import { t } from "@/i18n";
-import { dismissWelcome } from "@/app/router";
-import { useSettings } from "@/shared/config/settings";
+import { applyInstanceSettings, dismissWelcome, useSettings } from "@/shared/config/settings";
 import { updateSettings } from "@/features/admin/api/settings";
 import ProviderConfigForm from "@/features/admin/settings/ProviderConfigForm.vue";
 import type { ProviderConfigSnapshot } from "@/features/admin/settings/ProviderConfigForm.vue";
 
 // First-run wrapper around the shared provider config form: persists the
-// snapshot and applies the chosen default to the local user settings.
+// snapshot as the instance configuration.
 const form = ref<InstanceType<typeof ProviderConfigForm> | null>(null);
 const saving = ref(false);
 const saveError = ref("");
-const { effort, provider, setDefaults, setModelSettings } = useSettings();
+const { effort, provider } = useSettings();
 const router = useRouter();
 
 async function enter(): Promise<void> {
@@ -47,22 +46,22 @@ async function enter(): Promise<void> {
 
     const entries = Object.entries(snapshot.defaults);
     const [seedProvider, seedModel] = entries.find(([p]) => p === provider.value) ?? entries[0];
+    const defaultModel =
+        seedProvider && seedModel ? { provider: seedProvider, model: seedModel, effort: effort.value } : null;
 
     try {
         await updateSettings({
             providers: snapshot.providers,
-            default_model:
-                seedProvider && seedModel ? { provider: seedProvider, model: seedModel, effort: effort.value } : null,
+            default_model: defaultModel,
             model_defaults: snapshot.defaults,
         });
 
-        setDefaults(snapshot.defaults);
+        // The saved document is the instance state: reflect it without a GET.
+        applyInstanceSettings({ default_model: defaultModel, model_defaults: snapshot.defaults });
+        // The dismissal is account state, so no device of this admin sees
+        // the form again.
+        await dismissWelcome();
 
-        if (seedProvider && seedModel) {
-            setModelSettings({ provider: seedProvider, model: seedModel, effort: effort.value });
-        }
-
-        dismissWelcome();
         void router.push("/");
     } catch {
         saveError.value = t("welcome.saveFailed");
@@ -71,8 +70,12 @@ async function enter(): Promise<void> {
     }
 }
 
-function skip(): void {
-    dismissWelcome();
+async function skip(): Promise<void> {
+    try {
+        await dismissWelcome();
+    } catch {
+        saveError.value = t("welcome.dismissFailed");
+    }
     void router.push("/");
 }
 </script>

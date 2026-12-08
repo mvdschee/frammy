@@ -73,7 +73,8 @@
         "keyNote": "Provider keys are personal — you set your own in Settings. Chat needs a key for the chosen provider.",
         "skip": "Skip for now",
         "enter": "Enter the app",
-        "saveFailed": "Could not save the configuration."
+        "saveFailed": "Could not save the configuration.",
+        "dismissFailed": "Could not save that. The welcome screen will show again."
     },
     "page": {
         "settings": "Settings",
