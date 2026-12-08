@@ -1,5 +1,5 @@
-use crate::{Error, Result, services::providers as p};
 use super::adapters::OpenAiAdapter;
+use crate::{Error, Result, services::providers as p};
 use serde_json::json;
 
 const BASE_URL: &str = "https://openrouter.ai/api/v1";
@@ -8,10 +8,7 @@ const BASE_URL: &str = "https://openrouter.ai/api/v1";
 /// so the adapter goes keyless. OpenRouter adds name, context length and
 /// per-token pricing on top of the standard `id`; the hook extracts those.
 pub async fn list_models() -> Result<Vec<p::ModelInfo>> {
-	OpenAiAdapter::new(BASE_URL, "")
-		.with_model_parser(parse_model)
-		.list_models()
-		.await
+	OpenAiAdapter::new(BASE_URL, "").with_model_parser(parse_model).list_models().await
 }
 
 fn parse_model(m: &serde_json::Value) -> Option<p::ModelInfo> {
@@ -75,13 +72,12 @@ impl OpenRouterProvider {
 	/// `api_key` comes from the user's encrypted store, never from config.
 	pub fn new(api_key: &str) -> Result<Self> {
 		Ok(Self {
-			inner: OpenAiAdapter::new(BASE_URL, api_key)
-				.with_extra_body(|request| {
-					// Zero retention: route only through ZDR endpoints; the
-					// request fails rather than silently landing on a provider
-					// that may train on it.
-					request.zero_retention.then(|| json!({ "provider": { "zdr": true } }))
-				}),
+			inner: OpenAiAdapter::new(BASE_URL, api_key).with_extra_body(|request| {
+				// Zero retention: route only through ZDR endpoints; the
+				// request fails rather than silently landing on a provider
+				// that may train on it.
+				request.zero_retention.then(|| json!({ "provider": { "zdr": true } }))
+			}),
 		})
 	}
 }

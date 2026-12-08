@@ -149,10 +149,7 @@ async fn list_models_parses_the_standard_shape() {
 		"{\"data\":[{\"id\":\"model-a\",\"object\":\"model\"},{\"id\":\"model-b\"}]}",
 	));
 
-	let models = provider_for(base_url)
-		.list_models()
-		.await
-		.expect("models parse");
+	let models = provider_for(base_url).list_models().await.expect("models parse");
 
 	assert_eq!(
 		models,

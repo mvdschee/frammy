@@ -81,10 +81,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 		// Replay the assistant message with its tool calls, then the results.
 		let mut assistant = json!({ "role": "assistant", "content": text });
-		assistant["tool_calls"] = json!(tool_calls.iter().map(|c| json!({
-			"id": c.id, "type": "function",
-			"function": { "name": c.name, "arguments": c.arguments },
-		})).collect::<Vec<_>>());
+		assistant["tool_calls"] = json!(
+			tool_calls
+				.iter()
+				.map(|c| json!({
+					"id": c.id, "type": "function",
+					"function": { "name": c.name, "arguments": c.arguments },
+				}))
+				.collect::<Vec<_>>()
+		);
 		messages.push(assistant);
 
 		for call in &tool_calls {
@@ -110,21 +115,15 @@ async fn stream_once(
 ) -> Result<(String, Vec<PartialCall>), Box<dyn std::error::Error>> {
 	let client = reqwest::Client::new();
 	let mut response = {
-		let mut builder = client
-			.post(format!("{base_url}/chat/completions"))
-			.json(request);
+		let mut builder = client.post(format!("{base_url}/chat/completions")).json(request);
 		if !api_key.is_empty() {
 			builder = builder.bearer_auth(api_key);
 		}
-		builder
-			.send()
-			.await?
-			.error_for_status()
-			.map_err(|e| {
-				// The raw error body is the point of a prototype: print it verbatim.
-				eprintln!("request failed: {e}");
-				e
-			})?
+		builder.send().await?.error_for_status().map_err(|e| {
+			// The raw error body is the point of a prototype: print it verbatim.
+			eprintln!("request failed: {e}");
+			e
+		})?
 	};
 
 	let mut text = String::new();
@@ -157,9 +156,8 @@ async fn stream_once(
 					text.push_str(t);
 				}
 				// OpenRouter names it `reasoning`, OpenAI o-series `reasoning_content`.
-				if let Some(t) = delta["reasoning"]
-					.as_str()
-					.or_else(|| delta["reasoning_content"].as_str())
+				if let Some(t) =
+					delta["reasoning"].as_str().or_else(|| delta["reasoning_content"].as_str())
 				{
 					eprint!("{t}");
 				}
@@ -193,10 +191,7 @@ async fn stream_once(
 		}
 	}
 
-	let tool_calls = call_order
-		.into_iter()
-		.filter_map(|i| calls.remove(&i))
-		.collect();
+	let tool_calls = call_order.into_iter().filter_map(|i| calls.remove(&i)).collect();
 	Ok((text, tool_calls))
 }
 

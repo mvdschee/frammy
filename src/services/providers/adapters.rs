@@ -70,9 +70,9 @@ impl OpenAiAdapter {
 
 		let parsed: Value = serde_json::from_str(&body)
 			.map_err(|e| Error::Provider(format!("models parse: {e}")))?;
-		let entries = parsed["data"].as_array().ok_or_else(|| {
-			Error::Provider("models response without a data list".to_string())
-		})?;
+		let entries = parsed["data"]
+			.as_array()
+			.ok_or_else(|| Error::Provider("models response without a data list".to_string()))?;
 
 		Ok(entries
 			.iter()
@@ -84,26 +84,27 @@ impl OpenAiAdapter {
 	}
 
 	fn build_body(&self, request: &p::ChatRequest) -> Result<Value> {
-		let messages: Result<Vec<Value>> =
-			request.messages.iter().map(message_body).collect();
+		let messages: Result<Vec<Value>> = request.messages.iter().map(message_body).collect();
 		let mut body = json!({
 			"model": request.model,
 			"messages": messages?,
 			"stream": true,
 		});
 		if !request.tools.is_empty() {
-			body["tools"] = json!(request
-				.tools
-				.iter()
-				.map(|t| json!({
-					"type": "function",
-					"function": {
-						"name": t.name,
-						"description": t.description,
-						"parameters": t.parameters,
-					},
-				}))
-				.collect::<Vec<_>>());
+			body["tools"] = json!(
+				request
+					.tools
+					.iter()
+					.map(|t| json!({
+						"type": "function",
+						"function": {
+							"name": t.name,
+							"description": t.description,
+							"parameters": t.parameters,
+						},
+					}))
+					.collect::<Vec<_>>()
+			);
 		}
 		if let Some(effort) = request.effort {
 			body["reasoning_effort"] = json!(effort.as_str());
@@ -135,11 +136,16 @@ fn message_body(m: &p::ChatMessage) -> Result<Value> {
 		p::ChatRole::Assistant => {
 			let mut v = json!({ "role": "assistant", "content": m.content });
 			if !m.tool_calls.is_empty() {
-				v["tool_calls"] = json!(m.tool_calls.iter().map(|c| json!({
-					"id": c.id,
-					"type": "function",
-					"function": { "name": c.name, "arguments": c.arguments_json },
-				})).collect::<Vec<_>>());
+				v["tool_calls"] = json!(
+					m.tool_calls
+						.iter()
+						.map(|c| json!({
+							"id": c.id,
+							"type": "function",
+							"function": { "name": c.name, "arguments": c.arguments_json },
+						}))
+						.collect::<Vec<_>>()
+				);
 			}
 			v
 		},
@@ -160,10 +166,8 @@ impl p::Provider for OpenAiAdapter {
 
 	async fn stream_chat(&self, request: p::ChatRequest) -> Result<p::ProviderStream> {
 		let body = self.build_body(&request)?;
-		let mut builder = self
-			.client
-			.post(format!("{}/chat/completions", self.base_url))
-			.json(&body);
+		let mut builder =
+			self.client.post(format!("{}/chat/completions", self.base_url)).json(&body);
 		if !self.api_key.is_empty() {
 			builder = builder.bearer_auth(&self.api_key);
 		}
@@ -175,9 +179,7 @@ impl p::Provider for OpenAiAdapter {
 		if !response.status().is_success() {
 			let status = response.status();
 			let text = response.text().await.unwrap_or_default();
-			return Err(Error::Provider(format!(
-				"chat completions failed ({status}): {text}"
-			)));
+			return Err(Error::Provider(format!("chat completions failed ({status}): {text}")));
 		}
 
 		let (tx, rx) = tokio::sync::mpsc::channel::<p::ProviderEvent>(32);
@@ -189,10 +191,7 @@ impl p::Provider for OpenAiAdapter {
 /// Reads the SSE body, maps each frame to our events and sends them.
 /// Text deltas pass through; tool-call fragments are accumulated (and emitted
 /// as `ToolDelta` for the UI) so the terminal `Done` carries them assembled.
-async fn stream_sse(
-	response: reqwest::Response,
-	tx: tokio::sync::mpsc::Sender<p::ProviderEvent>,
-) {
+async fn stream_sse(response: reqwest::Response, tx: tokio::sync::mpsc::Sender<p::ProviderEvent>) {
 	let mut stream = response.bytes_stream();
 	let mut buf = String::new();
 	let mut state = ParseState::default();
@@ -200,9 +199,7 @@ async fn stream_sse(
 	while let Some(chunk) = stream.next().await {
 		let Ok(bytes) = chunk else {
 			let e = chunk.unwrap_err();
-			let _ = tx
-				.send(p::ProviderEvent::Error(format!("chat completions stream: {e}")))
-				.await;
+			let _ = tx.send(p::ProviderEvent::Error(format!("chat completions stream: {e}"))).await;
 			return;
 		};
 		buf.push_str(&String::from_utf8_lossy(&bytes));
@@ -221,10 +218,8 @@ async fn stream_sse(
 				};
 
 				for event in map_frame(&v, &mut state) {
-					let terminal = matches!(
-						event,
-						p::ProviderEvent::Done { .. } | p::ProviderEvent::Error(_)
-					);
+					let terminal =
+						matches!(event, p::ProviderEvent::Done { .. } | p::ProviderEvent::Error(_));
 					if tx.send(event).await.is_err() {
 						return; // consumer gone, nothing left to stream to
 					}
@@ -238,10 +233,12 @@ async fn stream_sse(
 
 	// Some providers close the stream without a final event.
 	if !state.done {
-		let _ = tx.send(p::ProviderEvent::Done {
-			tool_calls: state.assemble(),
-			finish_reason: state.finish_reason.take(),
-		}).await;
+		let _ = tx
+			.send(p::ProviderEvent::Done {
+				tool_calls: state.assemble(),
+				finish_reason: state.finish_reason.take(),
+			})
+			.await;
 	}
 }
 
@@ -317,10 +314,7 @@ fn map_frame(v: &Value, state: &mut ParseState) -> Vec<p::ProviderEvent> {
 		events.push(p::ProviderEvent::Delta(t.to_string()));
 	}
 	// OpenRouter names it `reasoning`, OpenAI o-series `reasoning_content`.
-	if let Some(t) = delta["reasoning"]
-		.as_str()
-		.or_else(|| delta["reasoning_content"].as_str())
-	{
+	if let Some(t) = delta["reasoning"].as_str().or_else(|| delta["reasoning_content"].as_str()) {
 		events.push(p::ProviderEvent::ReasoningDelta(t.to_string()));
 	}
 
