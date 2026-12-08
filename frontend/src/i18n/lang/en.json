@@ -15,7 +15,7 @@
         "usingTool": "Calling a tool",
         "toolRunning": "Running…",
         "usedTools": "Used {n} tools",
-        "disclaimer": "AI can make mistakes. Please double-check responses.",
+        "disclaimer": "AI can make mistakes.",
         "greetingMorning": "Good morning",
         "greetingAfternoon": "Good afternoon",
         "greetingEvening": "Good evening",

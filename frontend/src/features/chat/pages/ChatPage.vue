@@ -5,9 +5,11 @@
             <Horizon class="hero-horizon" :depth="0.55">
                 <h1 class="greeting">{{ greeting }}</h1>
                 <div class="composer-wrap">
-                    <Composer :busy="stream.active" @send="startConversation">
-                        <template #right><ModelPicker /></template>
-                    </Composer>
+                    <Composer :busy="stream.active" @send="startConversation" />
+                    <div class="under-row">
+                        <p class="disclaimer">{{ t("chat.disclaimer") }}</p>
+                        <ModelPicker />
+                    </div>
                 </div>
             </Horizon>
         </main>
@@ -56,6 +58,7 @@ import MessageList from "../components/MessageList.vue";
 import ReasoningBlock from "../components/ReasoningBlock.vue";
 import ToolIndicator from "../components/ToolIndicator.vue";
 import { useChat } from "@/features/chat/composables/useChat";
+import { useAuth } from "@/features/auth/composables/useAuth";
 import Horizon from "@/shared/components/Horizon.vue";
 import { t } from "@/i18n";
 
@@ -65,11 +68,14 @@ const { provider, model, effort } = useSettings();
 
 const lastContent = ref("");
 
+const { me } = useAuth();
+
 const greeting = computed(() => {
     const hour = new Date().getHours();
-    if (hour < 12) return t("chat.greetingMorning");
-    if (hour < 18) return t("chat.greetingAfternoon");
-    return t("chat.greetingEvening");
+    const base =
+        hour < 12 ? t("chat.greetingMorning") : hour < 18 ? t("chat.greetingAfternoon") : t("chat.greetingEvening");
+    const name = me.value?.name?.trim();
+    return name ? `${base}, ${name}` : base;
 });
 
 // First message typed into the hero composer: create the conversation with
@@ -119,6 +125,11 @@ onMounted(loadConversations);
     align-items: center;
     justify-content: center;
     padding: 0 1rem;
+
+    // Small windows: keep the composer clear of the home indicator.
+    @media (max-width: 760px) {
+        padding-bottom: calc(0.75rem + min(env(safe-area-inset-bottom, 0px), 1rem));
+    }
 }
 
 .greeting {
@@ -201,7 +212,7 @@ onMounted(loadConversations);
     max-width: 52rem;
     width: 100%;
     margin: 0 auto;
-    padding: 0 1rem calc(1rem + env(safe-area-inset-bottom, 0px));
+    padding: 0 1rem calc(0.5rem + min(env(safe-area-inset-bottom, 0px), 1rem));
 }
 
 :deep(.horizon-content) {
@@ -223,6 +234,7 @@ onMounted(loadConversations);
     // Narrow screens: picker row first, disclaimer underneath at full width
     @media (max-width: 30rem) {
         flex-wrap: wrap;
+        flex-direction: row-reverse;
         row-gap: 0.15rem;
 
         > :last-child {
@@ -232,7 +244,6 @@ onMounted(loadConversations);
 
         .disclaimer {
             order: 2;
-            flex: 1 1 100%;
         }
     }
 }
@@ -242,6 +253,7 @@ onMounted(loadConversations);
     color: var(--muted);
     margin: 0;
     min-width: 0;
+    width: fit-content;
 }
 
 .error {

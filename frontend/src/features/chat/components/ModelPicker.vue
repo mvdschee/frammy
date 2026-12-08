@@ -1,5 +1,5 @@
 <template>
-    <details ref="picker" class="picker">
+    <details ref="picker" class="picker" @toggle="effortOpen = false">
         <summary class="trigger">
             <span class="model">{{ model || t("settings.modelPlaceholder") }}</span>
             <span v-if="model" class="effort">{{ effort || "—" }}</span>
@@ -32,7 +32,7 @@
                 <p v-if="enabledProviders.length === 0" class="group">{{ t("settings.modelPlaceholder") }}</p>
             </div>
             <hr />
-            <div class="item effort-host">
+            <div class="item effort-host" :class="{ open: effortOpen }" @click="toggleEffort">
                 <span class="name">{{ t("settings.effortShort") }}</span>
                 <span class="value">
                     {{ effort || "—" }}
@@ -134,8 +134,19 @@ function pickModel(id: string, m: string): void {
 
 function setEffort(e: string): void {
     apply({ provider: provider.value, model: model.value, effort: e });
+    effortOpen.value = false;
     closePicker();
     picker.value?.querySelector("summary")?.focus();
+}
+
+// Touch has no hover: the effort row opens its submenu on tap instead.
+const effortOpen = ref(false);
+
+function toggleEffort(): void {
+    const touch = window.matchMedia("(hover: none)").matches;
+    const narrow = window.matchMedia("(max-width: 56rem)").matches;
+    if (!touch && !narrow) return;
+    effortOpen.value = !effortOpen.value;
 }
 
 // The details panel closes predictably: Escape (focus back on the trigger)
@@ -331,13 +342,24 @@ onUnmounted(() => {
         }
     }
 
-    // The submenu opens on hover and stays for keyboard users while focus is inside.
-    .effort-host:hover .submenu,
-    .effort-host:focus-within .submenu {
+    // Tap (touch) or click (narrow windows) toggles the submenu; the `.open`
+    // class drives it since those layouts have no hover to rely on.
+    .effort-host.open .submenu {
         visibility: visible;
         opacity: 1;
         pointer-events: auto;
         transition: opacity 0.12s ease;
+    }
+
+    @media (hover: hover) {
+        // The submenu opens on hover and stays for keyboard users while focus is inside.
+        .effort-host:hover .submenu,
+        .effort-host:focus-within .submenu {
+            visibility: visible;
+            opacity: 1;
+            pointer-events: auto;
+            transition: opacity 0.12s ease;
+        }
     }
 
     // Invisible bridge over the gap, so the pointer can travel from row to submenu.
@@ -350,16 +372,48 @@ onUnmounted(() => {
         width: 0.5rem;
     }
 
-    // Narrow screens: the hero clips its glow, so the submenu flips to the menu's left side.
-    @media (max-width: 56rem) {
-        .submenu {
-            left: auto;
-            right: calc(100% + 0.4rem);
+    // Touch devices and narrow windows: a sideways flyout lands off-viewport there,
+    // so the submenu becomes an inline accordion under the effort row instead.
+    @media (hover: none), (max-width: 56rem) {
+        .effort-host {
+            flex-wrap: wrap;
+            cursor: pointer;
+        }
+
+        .effort-host .chev {
+            transition: transform 0.12s ease;
+        }
+
+        .effort-host.open .chev {
+            transform: rotate(90deg);
         }
 
         .effort-host::after {
-            right: auto;
-            left: -0.5rem;
+            display: none;
+        }
+
+        .submenu {
+            position: static;
+            display: none;
+            flex: 1 1 100%;
+            width: auto;
+            max-height: none;
+            overflow: visible;
+            margin: 0.35rem 0 0.1rem;
+            padding: 0;
+            border: none;
+            border-top: 1px solid var(--border);
+            border-radius: 0;
+            background: none;
+            box-shadow: none;
+            visibility: visible;
+            opacity: 1;
+            pointer-events: auto;
+            transition: none;
+        }
+
+        .effort-host.open .submenu {
+            display: block;
         }
     }
 }
