@@ -1,7 +1,7 @@
 use crate::core::models::providers::{ProviderApiKey, ProviderId};
 use crate::{Error, Result};
-use futures_util::stream::BoxStream;
 pub use commandcode::CommandCodeProvider;
+use futures_util::stream::BoxStream;
 pub use openrouter::OpenRouterProvider;
 use serde_json::Value;
 use std::future::Future;

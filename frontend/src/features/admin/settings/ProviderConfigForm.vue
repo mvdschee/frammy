@@ -88,8 +88,10 @@
                                         </template>
                                     </span>
                                     <span v-else class="model-price" :class="{ free: m.id.endsWith(':free') }">
-                                        {{ contextLabel(m.context_length) }}<template v-if="m.id.endsWith(':free')"> ·
-                                            {{ t("settings.freeModel") }}</template>
+                                        {{ contextLabel(m.context_length)
+                                        }}<template v-if="m.id.endsWith(':free')">
+                                            · {{ t("settings.freeModel") }}</template
+                                        >
                                     </span>
                                     <!-- Verification: badge once tested (click to re-run),
                                          test button while untested. -->

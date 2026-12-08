@@ -3,6 +3,7 @@ import { useAuth } from "@/features/auth/composables/useAuth";
 import { state } from "@/features/auth/api/auth";
 import { getSettings } from "@/features/admin/api/settings";
 import { applyServerSettings, useSettings } from "@/shared/config/settings";
+import { useStorage } from "@vueuse/core";
 import LoginPage from "@/features/auth/pages/LoginPage.vue";
 import SetupPage from "@/features/auth/pages/SetupPage.vue";
 import SignupPage from "@/features/auth/pages/SignupPage.vue";
@@ -13,11 +14,13 @@ import ChatPage from "@/features/chat/pages/ChatPage.vue";
 // App-level composition: the guard wires auth (who) + admin (keys) into the
 // URL structure. Features stay isolated; the wiring lives here.
 
-// "Skip for now" on the welcome form, for the current session only.
-let welcomeDismissed = false;
+// "Skip for now" on the welcome form, remembered per device: once dismissed,
+// the app opens at chat until the default model is picked there or the
+// welcome form is completed.
+const welcomeDismissed = useStorage("frammy.welcomeDismissed", false);
 
 export function dismissWelcome(): void {
-    welcomeDismissed = true;
+    welcomeDismissed.value = true;
 }
 
 // Server-stored defaults are the source of truth; seed them once per
@@ -66,7 +69,7 @@ router.beforeEach(async (to) => {
     await auth.ensureSession();
 
     if (auth.state.value === "guest") {
-        welcomeDismissed = false;
+        welcomeDismissed.value = false;
 
         // First run: the app has no account yet — /setup creates the admin.
         if (await isFirstRun()) {
@@ -87,10 +90,10 @@ router.beforeEach(async (to) => {
     if (to.path === "/welcome" && !auth.isAdmin.value) return { path: "/" };
 
     // Admin lands on the welcome form until a default provider/model is
-    // chosen (skippable for the session). The server holds the choice, so a
-    // fresh device seeds it instead of seeing the welcome form again.
-    // Provider keys are personal and set in the Settings modal, so they are
-    // not the trigger here.
+    // chosen (dismissal is remembered per device). The server holds the
+    // choice, so a fresh device seeds it instead of seeing the welcome form
+    // again. Provider keys are personal and set in the Settings modal, so
+    // they are not the trigger here.
     if (to.path === "/" && auth.isAdmin.value && !welcomeDismissed) {
         const { model } = useSettings();
         if (!model.value) await seedDefaults();

@@ -1,0 +1,16 @@
+{
+    "name": "Frammy",
+    "short_name": "Frammy",
+    "start_url": "/",
+    "scope": "/",
+    "display": "standalone",
+    "background_color": "#15140f",
+    "theme_color": "#15140f",
+    "icons": [
+        {
+            "src": "/logo.png",
+            "sizes": "112x112",
+            "type": "image/png"
+        }
+    ]
+}
