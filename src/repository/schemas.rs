@@ -8,6 +8,9 @@ pub const USERS_FIND_BY_EMAIL: &str =
 pub const USERS_FIND_BY_ID: &str =
 	"SELECT id, email, name, password_hash, role, created_at FROM users WHERE id = ?1";
 pub const USERS_INSERT: &str = "INSERT INTO users (id, email, name, password_hash, role, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)";
+/// Inserts only while the table is empty, so concurrent first logins cannot
+/// create two admins. Affects 0 rows when an account already exists.
+pub const USERS_INSERT_FIRST_ADMIN: &str = "INSERT INTO users (id, email, name, password_hash, role, created_at) SELECT ?1, ?2, ?3, ?4, ?5, ?6 WHERE NOT EXISTS (SELECT 1 FROM users)";
 pub const USERS_UPDATE_PASSWORD: &str = "UPDATE users SET password_hash = ?1 WHERE id = ?2";
 pub const USERS_UPDATE_NAME: &str = "UPDATE users SET name = ?1 WHERE id = ?2";
 pub const USERS_COUNT: &str = "SELECT count(*) FROM users";

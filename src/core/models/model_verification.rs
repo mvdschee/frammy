@@ -1,17 +1,72 @@
 use crate::{
 	Error, Result, core::models::providers::ProviderId, core::models::settings::AllowedModel,
 };
+use serde::{Deserialize, Serialize};
+
+/// Outcome of one model's verification request.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum VerificationStatus {
+	/// The model answered a minimal request.
+	Ok,
+	/// The provider answered that no endpoint matches our data policy: the
+	/// model cannot serve zero-retention traffic.
+	#[serde(rename = "zdr")]
+	ZdrUnsupported,
+	/// The request failed; `ModelVerification::detail` carries the message.
+	Error,
+}
+
+impl VerificationStatus {
+	pub fn as_str(&self) -> &'static str {
+		match self {
+			Self::Ok => "ok",
+			Self::ZdrUnsupported => "zdr",
+			Self::Error => "error",
+		}
+	}
+}
+
+impl std::str::FromStr for VerificationStatus {
+	type Err = Error;
+
+	fn from_str(s: &str) -> Result<Self> {
+		match s {
+			"ok" => Ok(Self::Ok),
+			"zdr" => Ok(Self::ZdrUnsupported),
+			"error" => Ok(Self::Error),
+			other => Err(Error::Database(format!("unknown verification status: {other}"))),
+		}
+	}
+}
 
 /// One `model_verifications` row: the outcome of the admin's minimal test
-/// request for an allowed model. `status` is `ok`, `zdr` (no zero-retention
-/// endpoints) or `error`; `detail` carries the provider message on failure.
-#[derive(Debug, Clone, serde::Serialize)]
+/// request for an allowed model.
+#[derive(Debug, Clone, Serialize)]
 pub struct ModelVerification {
 	pub provider: ProviderId,
 	pub model: AllowedModel,
-	pub status: String,
+	pub status: VerificationStatus,
+	/// The provider message on `Error`.
 	pub detail: Option<String>,
 	pub verified_at: String,
+}
+
+impl ModelVerification {
+	/// One outcome, stamped with the verification time.
+	pub fn new(
+		provider: &ProviderId,
+		model: AllowedModel,
+		status: VerificationStatus,
+		detail: Option<String>,
+	) -> Self {
+		Self {
+			provider: provider.clone(),
+			model,
+			status,
+			detail,
+			verified_at: chrono::Utc::now().to_rfc3339(),
+		}
+	}
 }
 
 impl TryFrom<&rusqlite::Row<'_>> for ModelVerification {
@@ -21,7 +76,7 @@ impl TryFrom<&rusqlite::Row<'_>> for ModelVerification {
 		Ok(ModelVerification {
 			provider: ProviderId::try_new(&row.get::<_, String>("provider")?)?,
 			model: AllowedModel::try_new(&row.get::<_, String>("model")?)?,
-			status: row.get("status")?,
+			status: row.get::<_, String>("status")?.parse()?,
 			detail: row.get("detail")?,
 			verified_at: row.get("verified_at")?,
 		})

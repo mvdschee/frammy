@@ -83,9 +83,9 @@ impl HandleCache {
 		Self
 	}
 
-	pub fn run(&self) -> Result<CacheRepository> {
+	pub fn run(&self) -> CacheRepository {
 		tracing::info!("starting cache...");
-		Ok(CacheRepository::new())
+		CacheRepository::new()
 	}
 }
 

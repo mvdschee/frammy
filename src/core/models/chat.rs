@@ -1,4 +1,11 @@
-use crate::{Error, Result};
+use crate::{
+	Error, Result,
+	core::models::{
+		auth::{row_datetime, row_uuid},
+		providers::{Effort, ProviderId},
+		settings::AllowedModel,
+	},
+};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -54,10 +61,10 @@ pub struct Conversation {
 	pub id: ConversationId,
 	pub user_id: Uuid,
 	pub title: Option<String>,
-	pub provider: String,
-	pub model: String,
+	pub provider: ProviderId,
+	pub model: AllowedModel,
 	/// Reasoning effort; `None` = the provider's default.
-	pub effort: Option<crate::services::providers::Effort>,
+	pub effort: Option<Effort>,
 	pub created_at: DateTime<Utc>,
 	pub updated_at: DateTime<Utc>,
 }
@@ -82,16 +89,10 @@ impl Conversation {
 	pub fn try_new(
 		user_id: Uuid,
 		title: Option<String>,
-		provider: String,
-		model: String,
-		effort: Option<crate::services::providers::Effort>,
+		provider: ProviderId,
+		model: AllowedModel,
+		effort: Option<Effort>,
 	) -> Result<Self> {
-		if provider.trim().is_empty() {
-			return Err(Error::Chat("provider must not be empty".to_string()));
-		}
-		if model.trim().is_empty() {
-			return Err(Error::Chat("model must not be empty".to_string()));
-		}
 		if let Some(t) = &title
 			&& t.trim().is_empty()
 		{
@@ -182,18 +183,7 @@ impl Message {
 
 // --- Row decoding ---
 //
-// SQL lives in repository/schemas.rs; these impls decode its SELECT rows.
-
-fn row_datetime(row: &rusqlite::Row<'_>, col: &str) -> Result<DateTime<Utc>> {
-	DateTime::parse_from_rfc3339(row.get::<_, String>(col)?.as_str())
-		.map(|dt| dt.with_timezone(&Utc))
-		.map_err(|e| Error::Database(format!("invalid timestamp in column `{col}`: {e}")))
-}
-
-fn row_uuid(row: &rusqlite::Row<'_>, col: &str) -> Result<Uuid> {
-	Uuid::parse_str(row.get::<_, String>(col)?.as_str())
-		.map_err(|e| Error::Database(format!("invalid uuid in column `{col}`: {e}")))
-}
+// SQL lives in repository/schemas.rs; this impl decodes its SELECT rows.
 
 impl TryFrom<&rusqlite::Row<'_>> for Conversation {
 	type Error = Error;
@@ -203,8 +193,8 @@ impl TryFrom<&rusqlite::Row<'_>> for Conversation {
 			id: row_uuid(row, "id")?,
 			user_id: row_uuid(row, "user_id")?,
 			title: row.get("title")?,
-			provider: row.get("provider")?,
-			model: row.get("model")?,
+			provider: ProviderId::try_new(&row.get::<_, String>("provider")?)?,
+			model: AllowedModel::try_new(&row.get::<_, String>("model")?)?,
 			effort: row.get::<_, Option<String>>("effort")?.map(|s| s.parse()).transpose()?,
 			created_at: row_datetime(row, "created_at")?,
 			updated_at: row_datetime(row, "updated_at")?,

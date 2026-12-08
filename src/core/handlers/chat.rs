@@ -5,8 +5,9 @@ use crate::{
 		models::chat::{ChatRole, Conversation, ConversationId, Message},
 		models::config::DataDir,
 		models::filesystem::ConversationPath,
-		models::providers::ProviderId,
-		prompts::chat_prompt,
+		models::providers::{Effort, ProviderId},
+		models::settings::AllowedModel,
+		prompts,
 	},
 	repository::{Database, DbValue, schemas},
 	services::providers::{
@@ -29,20 +30,20 @@ const TITLE_MAX_CHARS: usize = 60;
 #[derive(Debug, Clone, serde::Deserialize)]
 pub struct CreateConversationPayload {
 	pub title: Option<String>,
-	pub provider: String,
-	pub model: String,
+	pub provider: ProviderId,
+	pub model: AllowedModel,
 	/// Reasoning effort; absent or null = provider default.
-	pub effort: Option<providers::Effort>,
+	pub effort: Option<Effort>,
 }
 
 #[derive(Debug, Clone, serde::Deserialize)]
 pub struct UpdateConversationPayload {
 	pub title: Option<String>,
-	pub provider: Option<String>,
-	pub model: Option<String>,
+	pub provider: Option<ProviderId>,
+	pub model: Option<AllowedModel>,
 	/// Double option: absent = leave unchanged, null = clear to provider
 	/// default, a value = set it.
-	pub effort: Option<Option<providers::Effort>>,
+	pub effort: Option<Option<Effort>>,
 }
 
 #[derive(Debug, Clone, serde::Deserialize)]
@@ -71,8 +72,8 @@ pub fn create_conversation(
 			DbValue::Text(conversation.id.to_string()),
 			DbValue::Text(conversation.user_id.to_string()),
 			DbValue::Text(conversation.title.clone().unwrap_or_default()),
-			DbValue::Text(conversation.provider.clone()),
-			DbValue::Text(conversation.model.clone()),
+			DbValue::Text(conversation.provider.to_string()),
+			DbValue::Text(conversation.model.to_string()),
 			DbValue::from_option_text(conversation.effort.map(|e| e.as_str().to_string())),
 			DbValue::Text(conversation.created_at.to_rfc3339()),
 			DbValue::Text(conversation.updated_at.to_rfc3339()),
@@ -140,14 +141,6 @@ pub fn update_conversation(
 	if let Some(effort) = payload.effort {
 		conversation.effort = effort;
 	}
-	// re-run construction validation on the new combination
-	Conversation::try_new(
-		conversation.user_id,
-		conversation.title.clone(),
-		conversation.provider.clone(),
-		conversation.model.clone(),
-		conversation.effort,
-	)?;
 	conversation.updated_at = Utc::now();
 
 	db.execute(
@@ -155,8 +148,8 @@ pub fn update_conversation(
 		vec![
 			DbValue::Text(conversation.id.to_string()),
 			DbValue::Text(conversation.title.clone().unwrap_or_default()),
-			DbValue::Text(conversation.provider.clone()),
-			DbValue::Text(conversation.model.clone()),
+			DbValue::Text(conversation.provider.to_string()),
+			DbValue::Text(conversation.model.to_string()),
 			DbValue::from_option_text(conversation.effort.map(|e| e.as_str().to_string())),
 			DbValue::Text(conversation.updated_at.to_rfc3339()),
 		],
@@ -208,7 +201,7 @@ fn insert_message(db: &Database, message: &Message) -> Result<()> {
 /// the model produced.
 pub fn to_chat_message(m: &Message) -> Result<ChatMessage> {
 	let tool_calls = match m.tool_calls_json.as_deref() {
-		None | Some("") => Vec::new(), // "" rows are legacy NULLs written as empty strings
+		None => Vec::new(),
 		Some(json) => serde_json::from_str::<Vec<ToolCall>>(json).map_err(|e| {
 			Error::Database(format!("corrupt tool_calls_json in message {}: {e}", m.id))
 		})?,
@@ -229,6 +222,15 @@ pub fn to_chat_message(m: &Message) -> Result<ChatMessage> {
 
 // --- Message send + tool-call loop ---
 
+/// Everything the spawned reply and title tasks need about one send.
+#[derive(Clone)]
+struct ReplyContext {
+	db: std::sync::Arc<Database>,
+	user_id: Uuid,
+	conversation: Conversation,
+	zero_retention: bool,
+}
+
 /// Sends a user message and returns the reply stream.
 ///
 /// The stream emits, in order: deltas (possibly across several rounds),
@@ -248,12 +250,8 @@ pub async fn send_message(
 	}
 
 	let conversation = load_owned_conversation(&db, user_id, conversation_id)?;
-	let api_key =
-		provider_keys::load_key(&db, user_id, &ProviderId::try_new(&conversation.provider)?)?;
-	let provider = providers::RegisteredProvider::for_id(
-		&ProviderId::try_new(&conversation.provider)?,
-		&api_key,
-	)?;
+	let api_key = provider_keys::load_key(&db, user_id, &conversation.provider)?;
+	let provider = providers::RegisteredProvider::for_id(&conversation.provider, &api_key)?;
 
 	// store the user message before anything streams
 	let user_message =
@@ -268,34 +266,19 @@ pub async fn send_message(
 		history.iter().map(to_chat_message).collect::<Result<Vec<_>>>()?;
 
 	let (tx, rx) = mpsc::channel::<ProviderEvent>(32);
-	let zero_retention = instance_settings::provider_zero_retention(&db, &conversation.provider)?;
-
-	spawn_reply_loop(
-		db.clone(),
-		data_dir,
+	let ctx = ReplyContext {
+		zero_retention: instance_settings::provider_zero_retention(&db, &conversation.provider)?,
+		db,
 		user_id,
-		conversation.id,
-		conversation.model.clone(),
-		conversation.effort,
-		zero_retention,
-		provider,
-		messages,
-		tx.clone(),
-	);
+		conversation,
+	};
+
+	spawn_reply_loop(ctx.clone(), data_dir, provider, messages, tx.clone());
 
 	// No title yet: generate one from the first message with the compacting
 	// model, falling back to a truncated message. Fire-and-forget.
-	if conversation.title.as_deref().is_none_or(|t| t.trim().is_empty()) {
-		spawn_title_generation(
-			db,
-			user_id,
-			conversation.id,
-			conversation.provider.clone(),
-			conversation.model.clone(),
-			zero_retention,
-			payload.content,
-			tx.clone(),
-		);
+	if ctx.conversation.title.as_deref().is_none_or(|t| t.trim().is_empty()) {
+		spawn_title_generation(ctx, payload.content, tx);
 	}
 
 	Ok(Box::pin(tokio_stream::wrappers::ReceiverStream::new(rx)))
@@ -306,20 +289,22 @@ pub async fn send_message(
 ///
 /// Bounded tool-call loop. Every tool is scoped to the conversation's
 /// workspace: `{data_dir}/{user}/workspaces/{conversation}/`.
-#[allow(clippy::too_many_arguments)]
 fn spawn_reply_loop(
-	db: std::sync::Arc<Database>,
+	ctx: ReplyContext,
 	data_dir: DataDir,
-	user_id: Uuid,
-	conversation_id: ConversationId,
-	model: String,
-	effort: Option<providers::Effort>,
-	zero_retention: bool,
 	provider: providers::RegisteredProvider,
 	mut messages: Vec<ChatMessage>,
 	tx: mpsc::Sender<ProviderEvent>,
 ) {
 	tokio::spawn(async move {
+		let ReplyContext {
+			db,
+			user_id,
+			conversation,
+			zero_retention,
+		} = ctx;
+		let conversation_id = conversation.id;
+
 		let workspace = match workspace_dir(&data_dir, user_id, conversation_id) {
 			Ok(w) => w,
 			Err(e) => {
@@ -341,10 +326,10 @@ fn spawn_reply_loop(
 
 		for round in 0..MAX_TOOL_ROUNDS {
 			let request = ChatRequest {
-				model: model.clone(),
+				model: conversation.model.to_string(),
 				messages: messages.clone(),
 				tools: tools.clone(),
-				effort,
+				effort: conversation.effort,
 				zero_retention,
 			};
 
@@ -397,7 +382,7 @@ fn spawn_reply_loop(
 			}
 
 			// Assistant turn with tool calls must be persisted and replayed,
-			// then each result appended before the next round.
+			// then each result stored and appended before the next round.
 			let calls_json =
 				serde_json::to_string(&round_tool_calls).unwrap_or_else(|_| "[]".to_string());
 			persist_assistant_reply(&db, conversation_id, round, &accumulated, Some(&calls_json));
@@ -409,19 +394,25 @@ fn spawn_reply_loop(
 			});
 
 			for call in &round_tool_calls {
-				let result = chat_tools::execute_tool(call, &workspace);
-				let content = match result {
+				let content = match chat_tools::execute_tool(call, &workspace) {
 					Ok(output) => output,
-					Err(e) => {
-						// errors go back to the model, not to the client
-						format!("tool error: {e}")
-					},
+					// errors go back to the model, not to the client
+					Err(e) => format!("tool error: {e}"),
 				};
 				tracing::debug!(
 					"tool {} on conversation {conversation_id}: {}",
 					call.name,
 					content
 				);
+				if let Err(e) = Message::try_new_tool_response(
+					conversation_id,
+					call.id.clone(),
+					content.clone(),
+				)
+				.and_then(|message| insert_message(&db, &message))
+				{
+					tracing::error!("persist tool result (conversation {conversation_id}): {e}");
+				}
 				messages.push(ChatMessage {
 					role: providers::ChatRole::Tool,
 					content,
@@ -443,41 +434,27 @@ fn spawn_reply_loop(
 // --- Title generation ---
 
 /// Fire-and-forget title generation for an untitled conversation's first
-/// message. Uses the user's compacting model when one is configured, run on
-/// the conversation's provider (its key is the one loaded), else the
-/// conversation's own model — a valid, keyed model by construction. The
-/// generated title is stored and also pushed as a `Title` event on the
-/// message stream, so the client updates the sidebar live; holding the
-/// sender keeps the SSE stream open until this task finishes.
-#[allow(clippy::too_many_arguments)]
+/// message. Uses the compacting model configured for the conversation's
+/// provider when there is one, else the conversation's own model — a valid,
+/// keyed model by construction. The generated title is stored and also pushed
+/// as a `Title` event on the message stream, so the client updates the
+/// sidebar live; holding the sender keeps the SSE stream open until this task
+/// finishes.
 fn spawn_title_generation(
-	db: std::sync::Arc<Database>,
-	user_id: Uuid,
-	conversation_id: ConversationId,
-	provider: String,
-	conversation_model: String,
-	zero_retention: bool,
+	ctx: ReplyContext,
 	first_message: String,
 	notify: mpsc::Sender<ProviderEvent>,
 ) {
 	tokio::spawn(async move {
-		let title = match generate_title(
-			&db,
-			user_id,
-			&provider,
-			&conversation_model,
-			zero_retention,
-			&first_message,
-		)
-		.await
-		{
+		let conversation_id = ctx.conversation.id;
+		let title = match generate_title(&ctx, &first_message).await {
 			Ok(title) => title,
 			Err(e) => {
 				tracing::debug!("title generation (conversation {conversation_id}): {e}");
 				fallback_title(&first_message)
 			},
 		};
-		if let Err(e) = db.execute(
+		if let Err(e) = ctx.db.execute(
 			schemas::CONVERSATIONS_UPDATE_TITLE,
 			vec![DbValue::Text(conversation_id.to_string()), DbValue::Text(title.clone())],
 		) {
@@ -487,32 +464,24 @@ fn spawn_title_generation(
 	});
 }
 
-/// One small non-streaming-shaped request (collected from the stream) asking
-/// the compacting model for a title.
-async fn generate_title(
-	db: &Database,
-	user_id: Uuid,
-	provider: &str,
-	conversation_model: &str,
-	zero_retention: bool,
-	first_message: &str,
-) -> Result<String> {
-	let provider_id = ProviderId::try_new(provider)?;
-	let model = instance_settings::load_compaction_model(db, provider)?
-		.map(|m| m.to_string())
-		.unwrap_or_else(|| conversation_model.to_string());
-	let api_key = provider_keys::load_key(db, user_id, &provider_id)?;
-	let provider = providers::RegisteredProvider::for_id(&provider_id, &api_key)?;
+/// One small request (collected from the stream) asking the compacting model
+/// for a title.
+async fn generate_title(ctx: &ReplyContext, first_message: &str) -> Result<String> {
+	let conversation = &ctx.conversation;
+	let model = instance_settings::load_compaction_model(&ctx.db, &conversation.provider)?
+		.unwrap_or_else(|| conversation.model.clone());
+	let api_key = provider_keys::load_key(&ctx.db, ctx.user_id, &conversation.provider)?;
+	let provider = providers::RegisteredProvider::for_id(&conversation.provider, &api_key)?;
 
 	let request = providers::ChatRequest {
-		model,
+		model: model.to_string(),
 		messages: vec![
-			providers::ChatMessage::system(chat_prompt::TITLE),
+			providers::ChatMessage::system(prompts::TITLE),
 			providers::ChatMessage::user(first_message.chars().take(500).collect::<String>()),
 		],
 		tools: Vec::new(),
 		effort: None,
-		zero_retention,
+		zero_retention: ctx.zero_retention,
 	};
 
 	let mut stream = provider.stream_chat(request).await?;
@@ -581,11 +550,14 @@ fn persist_assistant_reply(
 	if accumulated.trim().is_empty() && tool_calls_json.is_none() {
 		return;
 	}
-	match Message::try_new_assistant_tool_calls(
-		conversation_id,
-		accumulated.to_string(),
-		tool_calls_json.unwrap_or("[]").to_string(),
-	) {
+	let content = accumulated.to_string();
+	let message = match tool_calls_json {
+		Some(json) => {
+			Message::try_new_assistant_tool_calls(conversation_id, content, json.to_string())
+		},
+		None => Message::try_new_text(conversation_id, ChatRole::Assistant, content),
+	};
+	match message {
 		Ok(message) => {
 			if let Err(e) = insert_message(db, &message) {
 				tracing::error!("persist assistant reply (round {round}): {e}");

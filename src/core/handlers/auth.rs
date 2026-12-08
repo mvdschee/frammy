@@ -89,10 +89,6 @@ fn token_hash(token: &str) -> String {
 	hex::encode(Sha256::digest(token.as_bytes()))
 }
 
-fn email_hash(email: &Email) -> String {
-	token_hash(email.as_str())[..16].to_string()
-}
-
 // --- Store parameters ---
 //
 // Email/Name wrap validated values; their Display strings are the stored TEXT.
@@ -250,11 +246,33 @@ pub async fn login(
 	);
 
 	// First run: no account exists — the first login creates the admin
-	// account.
+	// account. The insert is conditional on the table still being empty, so
+	// two concurrent first logins cannot both become admin.
 	if db.count(schemas::USERS_COUNT, vec![])? == 0 {
 		tracing::info!(client_ip = client_ip, "first login: creating admin account");
-		let user = register_account(db, email, password, None, Role::Admin)?;
-		return issue_tokens(db, &user, jwt_secret);
+		let user = User {
+			id: Uuid::new_v4(),
+			email: email.clone(),
+			name: None,
+			password_hash: hash_password(password)?,
+			role: Role::Admin,
+			created_at: Utc::now(),
+		};
+		let inserted = db.execute(
+			schemas::USERS_INSERT_FIRST_ADMIN,
+			vec![
+				DbValue::Text(user.id.to_string()),
+				email_param(&user.email),
+				DbValue::Null,
+				DbValue::Text(user.password_hash.to_string()),
+				DbValue::Text(user.role.to_string()),
+				DbValue::Text(user.created_at.to_rfc3339()),
+			],
+		)?;
+		if inserted == 1 {
+			return issue_tokens(db, &user, jwt_secret);
+		}
+		// Lost the race: fall through and log in as the account that won.
 	}
 
 	let user = stored_user.filter(|_| password_matches).ok_or(Error::InvalidCredentials)?;

@@ -2,22 +2,16 @@
   "version": 1,
   "entries": [
     {
-      "fingerprint": "d719c1174a541b8c0fdf379bee3de703d989e10e9316b5e185cef0acedc5386f",
-      "rule_id": "rs/no-unwrap-in-lib",
-      "file": "src/core/handlers/user_settings.test.rs",
-      "line": 41
-    },
-    {
-      "fingerprint": "6c58d03d4e033e2ff8fdded37503e1a59718874db3340abc08a5872ec586afec",
-      "rule_id": "rs/no-unwrap-in-lib",
-      "file": "src/core/handlers/user_settings.test.rs",
-      "line": 42
-    },
-    {
-      "fingerprint": "3047956ec6371cff9ea9772cfb2903536ddfa750c4742e8daf0fdd22a521247a",
+      "fingerprint": "9038d4641ddaf66e62aee0341aa48d5a5c5936755a4008d19d06439771c18805",
       "rule_id": "rs/no-unwrap-in-lib",
       "file": "src/core/handlers/user_settings.test.rs",
       "line": 43
+    },
+    {
+      "fingerprint": "cb5db97e6903926d3f1f190c0f978bf55957f3467325956f382891e623ba826c",
+      "rule_id": "rs/no-unwrap-in-lib",
+      "file": "src/core/handlers/user_settings.test.rs",
+      "line": 44
     },
     {
       "fingerprint": "04d2c255e563c0f9cb18d8c769b08eeda609108eaa9d8c93c932ba4a1015e98c",

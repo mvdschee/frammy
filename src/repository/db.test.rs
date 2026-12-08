@@ -104,6 +104,38 @@ fn wrong_keyfile_fails_open() -> Result<()> {
 	Ok(())
 }
 
+#[test]
+fn first_admin_insert_only_succeeds_on_an_empty_table() -> Result<()> {
+	let dir = temp_data_dir("first-admin")?;
+	let (db_path, key_path) = temp_paths(&dir)?;
+	let db = Database::open(&db_path, &key_path).unwrap();
+
+	let admin = |id: &str, email: &str| {
+		vec![
+			DbValue::Text(id.to_string()),
+			DbValue::Text(email.to_string()),
+			DbValue::Null,
+			DbValue::Text("hash".to_string()),
+			DbValue::Text("admin".to_string()),
+			DbValue::Text("2026-01-01T00:00:00Z".to_string()),
+		]
+	};
+
+	// The first login creates the admin; a second one inserts nothing.
+	assert_eq!(
+		db.execute(super::super::schemas::USERS_INSERT_FIRST_ADMIN, admin("1", "a@b.co"))?,
+		1
+	);
+	assert_eq!(
+		db.execute(super::super::schemas::USERS_INSERT_FIRST_ADMIN, admin("2", "c@d.co"))?,
+		0
+	);
+	assert_eq!(db.count(super::super::schemas::USERS_COUNT, vec![])?, 1);
+
+	std::fs::remove_dir_all(&dir)?;
+	Ok(())
+}
+
 /// Runs one migration batch the way migrate() does.
 fn run_migration(conn: &rusqlite::Connection, sql: &str, version: usize) -> Result<()> {
 	conn.execute_batch(&format!("BEGIN; {} PRAGMA user_version = {}; COMMIT;", sql, version))?;

@@ -134,22 +134,17 @@ pub type Whitelist = Vec<Email>;
 
 newtype!(
 	/// Validated email address. Construction is the validation: `FromStr`
-	/// rejects malformed addresses, and the custom Deserialize below runs that
-	/// check, so an `Email` in memory is always well-formed.
+	/// rejects malformed addresses and lowercases the result, and the custom
+	/// Deserialize below runs that check, so an `Email` in memory is always
+	/// well-formed.
 	Email(String),
 	derive(Eq, Serialize)
 );
 
-impl Email {
-	/// Case-insensitive comparison with another email.
-	pub fn eq_ignore_ascii_case(&self, other: &Email) -> bool {
-		self.0.eq_ignore_ascii_case(&other.0)
-	}
-}
-
 impl std::str::FromStr for Email {
 	type Err = Error;
 
+	/// Stored lowercased: lookups (login, whitelist) match case-insensitively.
 	fn from_str(s: &str) -> Result<Self> {
 		let Some((local, domain)) = s.split_once('@') else {
 			return Err(Error::Auth("invalid email".to_string()));
@@ -157,7 +152,7 @@ impl std::str::FromStr for Email {
 		if local.is_empty() || !domain.contains('.') || s.contains(' ') {
 			return Err(Error::Auth("invalid email".to_string()));
 		}
-		Ok(Self(s.to_string()))
+		Ok(Self(s.to_lowercase()))
 	}
 }
 

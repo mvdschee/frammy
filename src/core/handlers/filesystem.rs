@@ -92,9 +92,8 @@ pub fn safe_path(base: &str, file_path: &str) -> Result<SafePath> {
 				return Err(Error::FileSystem("Prefix component not allowed".to_string()));
 			},
 			Component::RootDir => {
-				// Treat absolute paths as relative to the base, or reject them.
-				// Here we just ignore root dir to treat "/etc/passwd" as "etc/passwd" relative to base.
-				// Alternatively, return error. Current convention in web often strips leading slash.
+				// a leading slash is stripped: "/etc/passwd" is "etc/passwd",
+				// relative to the base
 			},
 			Component::CurDir => {}, // .
 			Component::ParentDir => {

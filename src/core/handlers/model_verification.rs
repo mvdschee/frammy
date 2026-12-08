@@ -3,26 +3,17 @@ use crate::{
 	core::{
 		handlers::{instance_settings, providers as provider_keys},
 		models::{
-			model_verification::ModelVerification, providers::ProviderId, settings::AllowedModel,
+			model_verification::{ModelVerification, VerificationStatus},
+			providers::ProviderId,
+			settings::AllowedModel,
 		},
 	},
 	repository::{Database, DbValue, schemas},
 	services::providers::{self, ChatRequest, Provider, ProviderEvent},
 };
-use chrono::Utc;
 use futures_util::StreamExt;
 use std::sync::Arc;
 use uuid::Uuid;
-
-/// Stored outcome of one model's test request.
-#[derive(Debug)]
-enum Verdict {
-	Ok,
-	/// The provider answered that no endpoint matches our data policy: the
-	/// model cannot serve zero-retention traffic.
-	ZdrUnsupported,
-	Error(String),
-}
 
 /// Verifies each `model` on `provider` with one minimal chat request, using
 /// the requester's own key and their zero-retention preference, so the result
@@ -41,26 +32,17 @@ pub async fn verify_models(
 		return Ok(results);
 	}
 
-	let zero_retention = instance_settings::provider_zero_retention(&db, provider.as_str())?;
+	let zero_retention = instance_settings::provider_zero_retention(&db, provider)?;
 	let api_key = provider_keys::load_key(&db, user_id, provider)?;
 	let registered = providers::RegisteredProvider::for_id(provider, &api_key)?;
 
 	for model in models {
-		let verdict = verify_one(&registered, model.as_str(), zero_retention).await;
-		tracing::debug!("model verification {provider}/{model}: {verdict:?}");
-
-		let (status, detail) = match &verdict {
-			Verdict::Ok => ("ok", None),
-			Verdict::ZdrUnsupported => ("zdr", None),
-			Verdict::Error(message) => ("error", Some(message.clone())),
-		};
-		let verification = ModelVerification {
-			provider: provider.clone(),
-			model,
-			status: status.to_string(),
-			detail,
-			verified_at: Utc::now().to_rfc3339(),
-		};
+		let verification = verify_one(&registered, provider, model, zero_retention).await;
+		tracing::debug!(
+			"model verification {provider}/{}: {}",
+			verification.model,
+			verification.status.as_str()
+		);
 
 		db.execute(
 			schemas::MODEL_VERIFICATIONS_UPSERT,
@@ -68,7 +50,7 @@ pub async fn verify_models(
 				DbValue::Text(user_id.to_string()),
 				DbValue::Text(provider.to_string()),
 				DbValue::Text(verification.model.to_string()),
-				DbValue::Text(verification.status.clone()),
+				DbValue::Text(verification.status.as_str().to_string()),
 				DbValue::from_option_text(verification.detail.clone()),
 				DbValue::Text(verification.verified_at.clone()),
 			],
@@ -92,12 +74,13 @@ pub fn list_verifications(
 }
 
 /// One test request: a tiny user message, no tools, no effort override. The
-/// stream is collected until its terminal event.
+/// stream is read until its terminal event.
 async fn verify_one(
 	registered: &providers::RegisteredProvider,
-	model: &str,
+	provider: &ProviderId,
+	model: AllowedModel,
 	zero_retention: bool,
-) -> Verdict {
+) -> ModelVerification {
 	let request = ChatRequest {
 		model: model.to_string(),
 		messages: vec![verify_message()],
@@ -108,30 +91,44 @@ async fn verify_one(
 
 	let mut stream = match registered.stream_chat(request).await {
 		Ok(stream) => stream,
-		Err(e) => return Verdict::Error(e.to_string()),
+		Err(e) => {
+			return ModelVerification::new(
+				provider,
+				model,
+				VerificationStatus::Error,
+				Some(e.to_string()),
+			);
+		},
 	};
 
 	while let Some(event) = stream.next().await {
 		match event {
+			ProviderEvent::Done {
+				..
+			} => return ModelVerification::new(provider, model, VerificationStatus::Ok, None),
+			ProviderEvent::Error(message) => {
+				let status = if message.to_lowercase().contains("data policy") {
+					VerificationStatus::ZdrUnsupported
+				} else {
+					VerificationStatus::Error
+				};
+				let detail = (status == VerificationStatus::Error).then_some(message);
+				return ModelVerification::new(provider, model, status, detail);
+			},
 			ProviderEvent::Delta(_)
 			| ProviderEvent::ReasoningDelta(_)
 			| ProviderEvent::ToolDelta(_)
 			| ProviderEvent::Title(_) => {},
-			ProviderEvent::Done {
-				..
-			} => return Verdict::Ok,
-			ProviderEvent::Error(message) => {
-				return if message.to_lowercase().contains("data policy") {
-					Verdict::ZdrUnsupported
-				} else {
-					Verdict::Error(message)
-				};
-			},
 		}
 	}
 
 	// Stream ended without a terminal event: treat as a transport failure.
-	Verdict::Error("provider stream ended without a result".to_string())
+	ModelVerification::new(
+		provider,
+		model,
+		VerificationStatus::Error,
+		Some("provider stream ended without a result".to_string()),
+	)
 }
 
 /// The single user message every verification request sends.

@@ -28,7 +28,7 @@ async fn main() -> Result<()> {
 	let store = store_handler.run()?;
 
 	let cache_handler = HandleCache::new();
-	let cache = cache_handler.run()?;
+	let cache = cache_handler.run();
 
 	let server_handler = HandleServer::new(config, store, cache);
 	server_handler.run().await?;

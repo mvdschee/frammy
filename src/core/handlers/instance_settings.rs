@@ -53,23 +53,23 @@ pub async fn list_models(
 /// Loads the compacting model configured for `provider`, if any. Compaction
 /// and title generation read this so a conversation on one provider is
 /// compacted by that provider's own model.
-pub fn load_compaction_model(db: &Database, provider: &str) -> Result<Option<AllowedModel>> {
+pub fn load_compaction_model(db: &Database, provider: &ProviderId) -> Result<Option<AllowedModel>> {
 	let settings = get_settings(db)?;
 	Ok(settings
 		.providers
 		.iter()
-		.find(|p| p.provider.as_str() == provider)
+		.find(|p| &p.provider == provider)
 		.and_then(|p| p.compaction_model.clone()))
 }
 
 /// Zero-retention preference for `provider`: the stored flag, or `true` (the
 /// default) when the provider is unconfigured. Chat requests route on this.
-pub fn provider_zero_retention(db: &Database, provider: &str) -> Result<bool> {
+pub fn provider_zero_retention(db: &Database, provider: &ProviderId) -> Result<bool> {
 	let settings = get_settings(db)?;
 	Ok(settings
 		.providers
 		.iter()
-		.find(|p| p.provider.as_str() == provider)
+		.find(|p| &p.provider == provider)
 		.map(|p| *p.zero_retention)
 		.unwrap_or(true))
 }

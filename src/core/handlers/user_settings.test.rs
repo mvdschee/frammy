@@ -4,7 +4,9 @@ use crate::{
 	core::{
 		handlers::user_settings,
 		models::{
-			filesystem::SafePath, providers::ProviderId, settings::DefaultModel,
+			filesystem::SafePath,
+			providers::{Effort, ProviderId},
+			settings::{AllowedModel, DefaultModel},
 			user_settings::UserSettings,
 		},
 	},
@@ -39,8 +41,8 @@ fn temp_paths(dir: &std::path::Path) -> Result<(SafePath, SafePath), Error> {
 fn default_model(provider: &str, model: &str) -> DefaultModel {
 	DefaultModel {
 		provider: ProviderId::try_new(provider).unwrap(),
-		model: crate::core::models::settings::AllowedModel::try_new(model).unwrap(),
-		effort: crate::core::models::settings::Effort::try_new("medium").unwrap(),
+		model: AllowedModel::try_new(model).unwrap(),
+		effort: Effort::Medium,
 	}
 }
 

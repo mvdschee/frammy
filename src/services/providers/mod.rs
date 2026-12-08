@@ -1,4 +1,4 @@
-use crate::core::models::providers::{ProviderApiKey, ProviderId};
+use crate::core::models::providers::{Effort, ProviderApiKey, ProviderId};
 use crate::{Error, Result};
 pub use commandcode::CommandCodeProvider;
 use futures_util::stream::BoxStream;
@@ -30,50 +30,6 @@ impl RegisteredProvider {
 pub mod adapters;
 pub mod commandcode;
 pub mod openrouter;
-
-// --- Reasoning effort ---
-
-/// How hard the model should reason (`reasoning.effort` on OpenRouter).
-/// `None` anywhere up the stack means the provider's default.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Effort {
-	Minimal,
-	Low,
-	Medium,
-	High,
-	Xhigh,
-	Max,
-}
-
-impl Effort {
-	pub fn as_str(&self) -> &'static str {
-		match self {
-			Self::Minimal => "minimal",
-			Self::Low => "low",
-			Self::Medium => "medium",
-			Self::High => "high",
-			Self::Xhigh => "xhigh",
-			Self::Max => "max",
-		}
-	}
-}
-
-impl std::str::FromStr for Effort {
-	type Err = Error;
-
-	fn from_str(s: &str) -> Result<Self> {
-		match s {
-			"minimal" => Ok(Self::Minimal),
-			"low" => Ok(Self::Low),
-			"medium" => Ok(Self::Medium),
-			"high" => Ok(Self::High),
-			"xhigh" => Ok(Self::Xhigh),
-			"max" => Ok(Self::Max),
-			other => Err(Error::Chat(format!("invalid effort level: {other}"))),
-		}
-	}
-}
 
 // --- Model listing ---
 

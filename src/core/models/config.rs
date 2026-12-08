@@ -44,12 +44,6 @@ impl From<String> for LogLevel {
 	}
 }
 
-impl std::borrow::Borrow<str> for LogLevel {
-	fn borrow(&self) -> &str {
-		&self.0
-	}
-}
-
 impl AsRef<str> for LogLevel {
 	fn as_ref(&self) -> &str {
 		&self.0
@@ -132,8 +126,8 @@ newtype!(
 
 impl Host {
 	pub fn try_new(s: &str) -> crate::Result<Self> {
-		// must be parseable as an IP or a resolvable hostname; light check here,
-		// the real proof is TcpListener::bind failing at startup
+		// only checked for presence here; the real proof is
+		// TcpListener::bind failing at startup
 		if s.trim().is_empty() {
 			return Err(crate::Error::Config("host must not be empty".to_string()));
 		}

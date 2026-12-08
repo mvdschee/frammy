@@ -1,4 +1,8 @@
-use crate::{Error, Result, core::models::providers::ProviderId, newtype};
+use crate::{
+	Error, Result,
+	core::models::providers::{Effort, ProviderId},
+	newtype,
+};
 use serde::{Deserialize, Serialize};
 
 /// One allowed model id for a provider: trimmed, non-empty. Construction is
@@ -77,41 +81,6 @@ impl TryFrom<&rusqlite::Row<'_>> for InstanceSettingRecord {
 			key: row.get("key")?,
 			value: row.get("value")?,
 		})
-	}
-}
-
-/// Reasoning effort sent with every request: "" (the provider's default) or
-/// one of the known levels. Construction is the validation.
-newtype!(
-	/// A reasoning effort level, e.g. `"medium"`; empty means the provider's default.
-	Effort(String),
-	derive(Serialize)
-);
-
-impl Effort {
-	pub fn try_new(s: &str) -> Result<Self> {
-		let effort = s.trim().to_string();
-		match effort.as_str() {
-			"" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max" => Ok(Self(effort)),
-			other => Err(Error::Config(format!("unknown reasoning effort: {other}"))),
-		}
-	}
-}
-
-impl std::str::FromStr for Effort {
-	type Err = Error;
-
-	fn from_str(s: &str) -> Result<Self> {
-		Self::try_new(s)
-	}
-}
-
-impl<'de> Deserialize<'de> for Effort {
-	fn deserialize<D: serde::Deserializer<'de>>(
-		deserializer: D,
-	) -> std::result::Result<Self, D::Error> {
-		let s = String::deserialize(deserializer)?;
-		Effort::try_new(&s).map_err(serde::de::Error::custom)
 	}
 }
 
