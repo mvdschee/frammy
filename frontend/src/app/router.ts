@@ -5,6 +5,7 @@ import { getSettings } from "@/features/admin/api/settings";
 import { applyServerSettings, useSettings } from "@/shared/config/settings";
 import LoginPage from "@/features/auth/pages/LoginPage.vue";
 import SetupPage from "@/features/auth/pages/SetupPage.vue";
+import SignupPage from "@/features/auth/pages/SignupPage.vue";
 import WelcomePage from "@/features/admin/pages/WelcomePage.vue";
 import AppLayout from "@/shared/layouts/AppLayout.vue";
 import ChatPage from "@/features/chat/pages/ChatPage.vue";
@@ -37,6 +38,7 @@ export const router = createRouter({
     history: createWebHistory(),
     routes: [
         { path: "/login", component: LoginPage },
+        { path: "/signup", component: SignupPage },
         { path: "/setup", component: SetupPage },
         { path: "/welcome", component: WelcomePage },
         // Internal pages render inside the layout shell (sidebar + settings).
@@ -68,7 +70,8 @@ router.beforeEach(async (to) => {
         }
         if (to.path === "/setup") return { path: "/login" };
 
-        return to.path === "/login" ? true : { path: "/login" };
+        // Guests may sign in or — when invited (whitelist) — sign up.
+        return to.path === "/login" || to.path === "/signup" ? true : { path: "/login" };
     }
 
     if (auth.state.value === "checking") {
@@ -77,7 +80,9 @@ router.beforeEach(async (to) => {
     }
 
     // Authed.
-    if (to.path === "/login" || to.path === "/setup") return { path: "/" };
+    if (to.path === "/login" || to.path === "/signup" || to.path === "/setup") {
+        return { path: "/" };
+    }
 
     if (to.path === "/welcome" && !auth.isAdmin.value) return { path: "/" };
 

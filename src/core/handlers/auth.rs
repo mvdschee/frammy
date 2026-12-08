@@ -11,7 +11,7 @@ use argon2::{Argon2, PasswordHasher, PasswordVerifier};
 use chrono::{Duration as ChronoDuration, Utc};
 use jsonwebtoken::{Algorithm, DecodingKey, EncodingKey, Header, Validation, decode, encode};
 use sha2::{Digest, Sha256};
-use std::{sync::OnceLock, time::Duration};
+use std::sync::OnceLock;
 use uuid::Uuid;
 
 // --- Constants ---
@@ -19,35 +19,12 @@ const ACCESS_TOKEN_TTL_SECS: usize = 15 * 60;
 const REFRESH_TOKEN_TTL_DAYS: i64 = 7;
 const RESET_TOKEN_TTL_SECS: u64 = 60 * 60;
 
-const LOGIN_LIMIT: u32 = 5;
-const LOGIN_WINDOW: Duration = Duration::from_secs(60);
-const REGISTER_LIMIT: u32 = 5;
-const REGISTER_WINDOW: Duration = Duration::from_secs(60);
-const FORGOT_LIMIT: u32 = 3;
-const FORGOT_WINDOW: Duration = Duration::from_secs(60 * 60);
-const REFRESH_LIMIT: u32 = 30;
-const REFRESH_WINDOW: Duration = Duration::from_secs(60);
-
 // --- In-memory state ---
 //
-// Single-binary deployment: rate-limit counters and short-lived reset tokens
-// live in the CacheRepository (process memory, no Redis). See
-// repository/cache.rs: `increment` is the fixed-window limiter, `set`/`get` +
-// `delete` the one-time-use token store.
-
-/// Fixed-window rate limit: increments the counter for `key` and errors out
-/// with [`Error::RateLimited`] once `limit` is exceeded within `window`.
-pub(crate) fn rate_limit(
-	cache: &CacheRepository,
-	key: &str,
-	limit: u32,
-	window: Duration,
-) -> Result<()> {
-	if cache.increment(key, window.as_secs())? > u64::from(limit) {
-		return Err(Error::RateLimited);
-	}
-	Ok(())
-}
+// Single-binary deployment: short-lived reset tokens live in the
+// CacheRepository (process memory, no Redis). See repository/cache.rs:
+// `set`/`get` + `delete` are the one-time-use token store. Rate limiting is
+// web-layer policy (services/web/rate_limit.rs), not domain logic.
 
 // --- Reset tokens in the cache ---
 //
@@ -254,19 +231,11 @@ fn register_account(
 /// Audit-logged with the client IP.
 pub async fn login(
 	db: &Database,
-	cache: &CacheRepository,
 	jwt_secret: &JwtSecret,
 	client_ip: &str,
 	email: &Email,
 	password: &Password,
 ) -> Result<SuccessAuthResponse> {
-	rate_limit(
-		cache,
-		&format!("login:{client_ip}:{}", email_hash(email)),
-		LOGIN_LIMIT,
-		LOGIN_WINDOW,
-	)?;
-
 	// Always run Argon2, also for unknown emails, to normalise response
 	// latency and prevent user enumeration.
 	let stored_user =
@@ -298,18 +267,10 @@ pub async fn login(
 /// whitelist entry and log the user in.
 pub async fn register(
 	db: &Database,
-	cache: &CacheRepository,
 	jwt_secret: &JwtSecret,
 	client_ip: &str,
 	payload: UserPayload,
 ) -> Result<SuccessAuthResponse> {
-	rate_limit(
-		cache,
-		&format!("register:{client_ip}:{}", email_hash(&payload.email)),
-		REGISTER_LIMIT,
-		REGISTER_WINDOW,
-	)?;
-
 	// Generic refusal for non-whitelisted emails.
 	if db.count(schemas::WHITELIST_CONTAINS, vec![email_param(&payload.email)])? == 0 {
 		return Err(Error::InvalidCredentials);
@@ -335,13 +296,9 @@ pub async fn logout(db: &Database, refresh_token: &RefreshToken) -> Result<()> {
 /// is consumed on use, whether or not it is still valid.
 pub async fn refresh(
 	db: &Database,
-	cache: &CacheRepository,
 	jwt_secret: &JwtSecret,
-	client_ip: &str,
 	refresh_token: &RefreshToken,
 ) -> Result<SuccessAuthResponse> {
-	rate_limit(cache, &format!("refresh:{client_ip}"), REFRESH_LIMIT, REFRESH_WINDOW)?;
-
 	let old = db
 		.get_record::<RefreshTokenRecord>(
 			schemas::REFRESH_TOKENS_TAKE_BY_HASH,
@@ -363,19 +320,7 @@ pub async fn refresh(
 /// Forgot password: always returns Ok, never reveals whether the email exists.
 /// v1 has no email delivery (spec open question): the reset token is created
 /// in the in-memory cache only. TODO: send the token by email.
-pub async fn forgot_password(
-	db: &Database,
-	cache: &CacheRepository,
-	client_ip: &str,
-	email: &Email,
-) -> Result<()> {
-	rate_limit(
-		cache,
-		&format!("forgot:{client_ip}:{}", email_hash(email)),
-		FORGOT_LIMIT,
-		FORGOT_WINDOW,
-	)?;
-
+pub async fn forgot_password(db: &Database, cache: &CacheRepository, email: &Email) -> Result<()> {
 	if let Some(user) =
 		db.get_record::<User>(schemas::USERS_FIND_BY_EMAIL, vec![email_param(email)])?
 	{
@@ -439,5 +384,14 @@ pub async fn whitelist_list(db: &Database) -> Result<Whitelist> {
 /// Admin: remove a whitelisted email.
 pub async fn whitelist_remove(db: &Database, email: &Email) -> Result<()> {
 	db.execute(schemas::WHITELIST_REMOVE, vec![email_param(email)])?;
+	Ok(())
+}
+
+/// Update the display name of the current user.
+pub async fn update_name(db: &Database, user_id: Uuid, name: &Name) -> Result<()> {
+	db.execute(
+		schemas::USERS_UPDATE_NAME,
+		vec![name_param(Some(name)), DbValue::Text(user_id.to_string())],
+	)?;
 	Ok(())
 }

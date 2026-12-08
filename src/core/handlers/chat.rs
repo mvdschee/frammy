@@ -1,28 +1,22 @@
 use crate::{
 	Error, Result,
 	core::{
-		handlers::{
-			auth::rate_limit, chat_tools, filesystem, provider_settings, providers as provider_keys,
-		},
+		handlers::{chat_tools, filesystem, provider_settings, providers as provider_keys},
 		models::chat::{ChatRole, Conversation, ConversationId, Message},
 		models::config::DataDir,
 		models::filesystem::ConversationPath,
 		models::providers::ProviderId,
 		prompts::chat_prompt,
 	},
-	repository::{CacheRepository, Database, DbValue, schemas},
+	repository::{Database, DbValue, schemas},
 	services::providers::{
 		self, ChatMessage, ChatRequest, Provider, ProviderEvent, ToolCall, ToolDef,
 	},
 };
 use chrono::Utc;
 use futures_util::StreamExt;
-use std::time::Duration;
 use tokio::sync::mpsc;
 use uuid::Uuid;
-
-const SEND_LIMIT: u32 = 20;
-const SEND_WINDOW: Duration = Duration::from_secs(60);
 
 /// Max tool-call rounds per user message, so a looping model cannot spin.
 const MAX_TOOL_ROUNDS: usize = 4;
@@ -244,14 +238,11 @@ pub fn to_chat_message(m: &Message) -> Result<ChatMessage> {
 /// them, so history survives disconnects up to the last completed round.
 pub async fn send_message(
 	db: std::sync::Arc<Database>,
-	cache: std::sync::Arc<CacheRepository>,
 	data_dir: DataDir,
 	user_id: Uuid,
 	conversation_id: ConversationId,
 	payload: SendMessagePayload,
 ) -> Result<providers::ProviderStream> {
-	rate_limit(&cache, &format!("chat-send:{user_id}"), SEND_LIMIT, SEND_WINDOW)?;
-
 	if payload.content.trim().is_empty() {
 		return Err(Error::Chat("message must not be empty".to_string()));
 	}

@@ -13,6 +13,7 @@ use tokio::net::TcpListener;
 
 pub mod handlers;
 pub mod middleware;
+pub mod rate_limit;
 pub mod routes;
 
 /// Concrete dependencies of every route handler. Cloned into the router.

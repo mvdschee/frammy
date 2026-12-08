@@ -1,30 +1,20 @@
 use crate::{
 	Error, Result,
-	core::{
-		handlers::auth::rate_limit,
-		models::providers::{
-			ConfiguredProviders, ProviderApiKey, ProviderId, ProviderKeyRecord, ProviderKeyStatus,
-		},
+	core::models::providers::{
+		ConfiguredProviders, ProviderApiKey, ProviderId, ProviderKeyRecord, ProviderKeyStatus,
 	},
-	repository::{CacheRepository, Database, DbValue, schemas},
+	repository::{Database, DbValue, schemas},
 };
 use chrono::Utc;
-use std::time::Duration;
 use uuid::Uuid;
-
-const KEY_LIMIT: u32 = 10;
-const KEY_WINDOW: Duration = Duration::from_secs(60);
 
 /// Stores (or replaces) the key for `provider`.
 pub fn set_key(
 	db: &Database,
-	cache: &CacheRepository,
 	user_id: Uuid,
 	provider: &ProviderId,
 	api_key: &ProviderApiKey,
 ) -> Result<()> {
-	rate_limit(cache, &format!("provider-keys:{user_id}"), KEY_LIMIT, KEY_WINDOW)?;
-
 	if api_key.trim().is_empty() {
 		return Err(Error::Chat("api key must not be empty".to_string()));
 	}
@@ -69,14 +59,7 @@ pub fn load_key(db: &Database, user_id: Uuid, provider: &ProviderId) -> Result<P
 }
 
 /// Removes the stored key.
-pub fn delete_key(
-	db: &Database,
-	cache: &CacheRepository,
-	user_id: Uuid,
-	provider: &ProviderId,
-) -> Result<()> {
-	rate_limit(cache, &format!("provider-keys:{user_id}"), KEY_LIMIT, KEY_WINDOW)?;
-
+pub fn delete_key(db: &Database, user_id: Uuid, provider: &ProviderId) -> Result<()> {
 	let deleted = db.execute(
 		schemas::PROVIDER_KEYS_DELETE,
 		vec![DbValue::Text(user_id.to_string()), DbValue::Text(provider.to_string())],

@@ -35,11 +35,22 @@ export function useAuth() {
         state.value = "authed";
     }
 
+    /** Whitelist-gated signup: creates the account and logs in. */
+    async function register(email: string, password: string, name?: string): Promise<void> {
+        await authApi.register(email, password, name);
+        me.value = await authApi.me();
+        state.value = "authed";
+    }
+
+    async function updateName(name: string): Promise<void> {
+        me.value = await authApi.updateName(name);
+    }
+
     async function logout(): Promise<void> {
         await authApi.logout().catch(() => undefined);
         me.value = null;
         state.value = "guest";
     }
 
-    return { state, me, isAdmin, init, login, logout };
+    return { state, me, isAdmin, init, login, register, updateName, logout };
 }

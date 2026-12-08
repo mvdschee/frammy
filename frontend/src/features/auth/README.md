@@ -34,6 +34,19 @@ The first account ever created (via login or /setup on an empty DB) is the
 admin; everyone else registers through the whitelist. Role is only in the DB,
 and `/auth/me` reads it there — never trust a role from a JWT claim.
 
+## Signup
+
+`SignupPage` at `/signup` calls `POST /auth/register`: invite-gated
+server-side by the whitelist (non-invited emails are refused generically,
+and a successful signup consumes the invite entry). There is no email
+delivery in v1, so the admin shares the URL out-of-band. The name is
+optional and sent only when non-empty.
+
+`/setup` collects a name too: `login()` creates the admin account nameless,
+so `SetupPage` patches the name via `PATCH /auth/me` right after login.
+`PATCH /auth/me` (`updateName` here) is also the editor behind the name row
+in the settings' Account tab.
+
 ## Login layout
 
 The login page follows the claude.ai split layout: brand + serif headline +

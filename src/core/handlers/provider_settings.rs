@@ -1,24 +1,17 @@
 use crate::{
 	Error, Result,
-	core::{
-		handlers::auth::rate_limit,
-		models::{
-			provider_settings::{
-				AllowedModel, AllowedModelRecord, Enabled, InstanceSettingRecord, ProviderSettings,
-				ProviderSettingsRecord, ZeroRetention,
-			},
-			providers::ProviderId,
-			settings::{Settings, UserSettings},
+	core::models::{
+		provider_settings::{
+			AllowedModel, AllowedModelRecord, Enabled, InstanceSettingRecord, ProviderSettings,
+			ProviderSettingsRecord, ZeroRetention,
 		},
+		providers::ProviderId,
+		settings::{Settings, UserSettings},
 	},
-	repository::{CacheRepository, Database, DbValue, schemas},
+	repository::{Database, DbValue, schemas},
 };
 use chrono::Utc;
-use std::time::Duration;
 use uuid::Uuid;
-
-const KEY_LIMIT: u32 = 10;
-const KEY_WINDOW: Duration = Duration::from_secs(60);
 
 /// The single `instance_settings` row holding the scalar settings JSON.
 const SETTINGS_KEY: &str = "settings";
@@ -72,14 +65,7 @@ pub fn get_settings(db: &Database, user_id: Uuid) -> Result<Settings> {
 /// each allowed-model list is deleted and reinserted, the compacting model
 /// row is upserted or removed, and the scalar part is stored as one JSON
 /// blob (removed when empty).
-pub fn update_settings(
-	db: &Database,
-	cache: &CacheRepository,
-	user_id: Uuid,
-	settings: &Settings,
-) -> Result<()> {
-	rate_limit(cache, &format!("provider-settings:{user_id}"), KEY_LIMIT, KEY_WINDOW)?;
-
+pub fn update_settings(db: &Database, user_id: Uuid, settings: &Settings) -> Result<()> {
 	// DbValue is not Clone, so build the repeated params fresh each time.
 	let user = || DbValue::Text(user_id.to_string());
 	let now = Utc::now().to_rfc3339();

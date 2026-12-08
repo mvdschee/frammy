@@ -3,7 +3,7 @@ use crate::{
 	core::{
 		handlers::auth as core_auth,
 		models::auth::{
-			Claims, Email, Password, RefreshToken, ResetToken, SuccessAuthResponse, User,
+			Claims, Email, Name, Password, RefreshToken, ResetToken, SuccessAuthResponse, User,
 			UserPayload,
 		},
 	},
@@ -41,8 +41,8 @@ pub struct MeResponse {
 
 // --- Request payloads ---
 //
-// Register reuses `UserPayload` from core/models; these three stay here until
-// more routes need them, then they move to core/models.
+// Register reuses `UserPayload` from core/models; these stay here until more
+// routes need them, then they move to core/models.
 
 // no Debug: the payload contains the plaintext password
 #[derive(Clone, Deserialize)]
@@ -66,6 +66,11 @@ pub struct ResetPayload {
 #[derive(Debug, Clone, Deserialize)]
 pub struct WhitelistEmailPayload {
 	pub email: Email,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct NamePayload {
+	pub name: Name,
 }
 
 /// Sets both auth cookies. `http_only` (no JS access) + `SameSite=Strict`.
@@ -101,8 +106,9 @@ fn cleared_cookies(jar: CookieJar) -> CookieJar {
 
 // --- Handlers ---
 // SECURITY: register/login/refresh/forgot/reset are public by design (the
-// rate limits and whitelist gating live inside the core handlers);
-// whitelist_* require the admin middleware (`current_admin`) at the router.
+// whitelist gating lives inside the core handlers, the rate limits in
+// services/web/rate_limit.rs); whitelist_* require the admin middleware
+// (`current_admin`) at the router.
 
 pub async fn register_handler(
 	State(state): State<HttpServerState>,
@@ -113,14 +119,8 @@ pub async fn register_handler(
 ) -> Response {
 	tracing::trace!("POST /api/v1/auth/register");
 
-	match core_auth::register(
-		&state.db,
-		&state.cache,
-		&state.jwt_secret,
-		&client_ip(&headers, &addr),
-		payload,
-	)
-	.await
+	match core_auth::register(&state.db, &state.jwt_secret, &client_ip(&headers, &addr), payload)
+		.await
 	{
 		Ok(res) => (StatusCode::OK, auth_cookies(jar, &res, state.cookie_secure)).into_response(),
 		Err(e) => map_error(e),
@@ -138,7 +138,6 @@ pub async fn login_handler(
 
 	match core_auth::login(
 		&state.db,
-		&state.cache,
 		&state.jwt_secret,
 		&client_ip(&headers, &addr),
 		&payload.email,
@@ -151,12 +150,7 @@ pub async fn login_handler(
 	}
 }
 
-pub async fn refresh_handler(
-	State(state): State<HttpServerState>,
-	jar: CookieJar,
-	ConnectInfo(addr): ConnectInfo<SocketAddr>,
-	headers: HeaderMap,
-) -> Response {
+pub async fn refresh_handler(State(state): State<HttpServerState>, jar: CookieJar) -> Response {
 	tracing::trace!("POST /api/v1/auth/refresh");
 
 	let Some(cookie) = jar.get(REFRESH_COOKIE) else {
@@ -165,9 +159,7 @@ pub async fn refresh_handler(
 
 	match core_auth::refresh(
 		&state.db,
-		&state.cache,
 		&state.jwt_secret,
-		&client_ip(&headers, &addr),
 		&RefreshToken::new(cookie.value().to_string()),
 	)
 	.await
@@ -192,20 +184,11 @@ pub async fn logout_handler(State(state): State<HttpServerState>, jar: CookieJar
 
 pub async fn forgot_password_handler(
 	State(state): State<HttpServerState>,
-	ConnectInfo(addr): ConnectInfo<SocketAddr>,
-	headers: HeaderMap,
 	Json(payload): Json<ForgotPayload>,
 ) -> Response {
 	tracing::trace!("POST /api/v1/auth/forgot-password");
 
-	match core_auth::forgot_password(
-		&state.db,
-		&state.cache,
-		&client_ip(&headers, &addr),
-		&payload.email,
-	)
-	.await
-	{
+	match core_auth::forgot_password(&state.db, &state.cache, &payload.email).await {
 		Ok(()) => StatusCode::OK.into_response(),
 		Err(e) => map_error(e),
 	}
@@ -213,8 +196,6 @@ pub async fn forgot_password_handler(
 
 pub async fn reset_password_handler(
 	State(state): State<HttpServerState>,
-	ConnectInfo(addr): ConnectInfo<SocketAddr>,
-	headers: HeaderMap,
 	Json(payload): Json<ResetPayload>,
 ) -> Response {
 	tracing::trace!("POST /api/v1/auth/reset-password");
@@ -241,6 +222,30 @@ pub async fn me_handler(
 	Extension(claims): Extension<Claims>,
 ) -> Response {
 	tracing::trace!("GET /api/v1/auth/me");
+
+	match core_auth::me(&state.db, claims.sub).await {
+		Ok(user) => Json(MeResponse {
+			email: user.email,
+			name: user.name.map(|n| n.to_string()),
+			role: user.role.to_string(),
+		})
+		.into_response(),
+		Err(e) => map_error(e),
+	}
+}
+
+/// `PATCH /auth/me`: update the display name of the current user. Responds
+/// with the fresh identity, same shape as [`me_handler`].
+pub async fn update_me_handler(
+	State(state): State<HttpServerState>,
+	Extension(claims): Extension<Claims>,
+	Json(payload): Json<NamePayload>,
+) -> Response {
+	tracing::trace!("PATCH /api/v1/auth/me");
+
+	if let Err(e) = core_auth::update_name(&state.db, claims.sub, &payload.name).await {
+		return map_error(e);
+	}
 
 	match core_auth::me(&state.db, claims.sub).await {
 		Ok(user) => Json(MeResponse {

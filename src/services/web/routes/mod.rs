@@ -2,6 +2,7 @@ use crate::services::web::{
 	HttpServerState,
 	handlers::{auth, chat, provider_settings, providers, system},
 	middleware::{admin_only, protected},
+	rate_limit,
 };
 use axum::{
 	Router,
@@ -47,7 +48,9 @@ pub fn auth_routes() -> Router<HttpServerState> {
 
 /// Protected auth routes; rate limits live inside the core handlers.
 pub fn protected_auth_routes() -> Router<HttpServerState> {
-	Router::new().route("/auth/me", get(auth::me_handler))
+	Router::new()
+		.route("/auth/me", get(auth::me_handler))
+		.route("/auth/me", patch(auth::update_me_handler))
 }
 
 /// Admin routes: the whitelist gate that register checks against, and
@@ -70,7 +73,7 @@ pub fn admin_routes() -> Router<HttpServerState> {
 pub fn router(state: &HttpServerState) -> Router<HttpServerState> {
 	let mut router = Router::new()
 		.route("/healthcheck", get(system::healthcheck_handler))
-		.nest("/api/v1", auth_routes())
+		.nest("/api/v1", rate_limit::enforced(auth_routes(), state))
 		.nest("/api/v1", protected(protected_auth_routes(), state))
 		.nest("/api/v1", protected(provider_routes(), state))
 		.nest("/api/v1", protected(chat_routes(), state))

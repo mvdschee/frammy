@@ -9,6 +9,7 @@ pub const USERS_FIND_BY_ID: &str =
 	"SELECT id, email, name, password_hash, role, created_at FROM users WHERE id = ?1";
 pub const USERS_INSERT: &str = "INSERT INTO users (id, email, name, password_hash, role, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)";
 pub const USERS_UPDATE_PASSWORD: &str = "UPDATE users SET password_hash = ?1 WHERE id = ?2";
+pub const USERS_UPDATE_NAME: &str = "UPDATE users SET name = ?1 WHERE id = ?2";
 pub const USERS_COUNT: &str = "SELECT count(*) FROM users";
 pub const USERS_DELETE: &str = "DELETE FROM users WHERE id = ?1";
 

@@ -5,7 +5,7 @@ use crate::{
 		models::auth::{AccessToken, Claims, Role, User},
 	},
 	repository::{CacheRepository, Database, DbValue, schemas},
-	services::web::HttpServerState,
+	services::web::{HttpServerState, rate_limit},
 };
 use axum::{
 	Json, Router,
@@ -207,18 +207,23 @@ pub async fn current_admin(
 	Ok(next.run(req).await)
 }
 
-/// Wraps a router group with the [`current_user`] check.
+/// Wraps a router group with the [`current_user`] check and the rate
+/// limiter: the limiter sits under the auth middleware, so it sees both the
+/// matched path and the caller's claims.
 pub fn protected(
 	router: Router<HttpServerState>,
 	state: &HttpServerState,
 ) -> Router<HttpServerState> {
-	router.layer(middleware::from_fn_with_state(state.clone(), current_user))
+	rate_limit::enforced(router, state)
+		.layer(middleware::from_fn_with_state(state.clone(), current_user))
 }
 
-/// Wraps a router group with the [`current_admin`] check.
+/// Wraps a router group with the [`current_admin`] check and the rate
+/// limiter (see [`protected`] for the ordering).
 pub fn admin_only(
 	router: Router<HttpServerState>,
 	state: &HttpServerState,
 ) -> Router<HttpServerState> {
-	router.layer(middleware::from_fn_with_state(state.clone(), current_admin))
+	rate_limit::enforced(router, state)
+		.layer(middleware::from_fn_with_state(state.clone(), current_admin))
 }

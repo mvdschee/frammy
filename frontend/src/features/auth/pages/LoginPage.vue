@@ -27,6 +27,9 @@
                         <button class="link" type="button" @click="mode = 'forgot'">
                             {{ t("auth.forgot") }}
                         </button>
+                        <button class="link" type="button" @click="router.push('/signup')">
+                            {{ t("auth.signup") }}
+                        </button>
                     </template>
 
                     <template v-else>

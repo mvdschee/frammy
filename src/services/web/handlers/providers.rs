@@ -32,7 +32,6 @@ pub async fn set_key_handler(
 
 	match core_providers::set_key(
 		&state.db,
-		&state.cache,
 		claims.sub,
 		&provider,
 		&ProviderApiKey::new(payload.api_key),
@@ -63,7 +62,7 @@ pub async fn delete_key_handler(
 ) -> Response {
 	tracing::trace!("DELETE /api/v1/providers/{provider}/key");
 
-	match core_providers::delete_key(&state.db, &state.cache, claims.sub, &provider) {
+	match core_providers::delete_key(&state.db, claims.sub, &provider) {
 		Ok(()) => StatusCode::OK.into_response(),
 		Err(e) => map_error(e),
 	}

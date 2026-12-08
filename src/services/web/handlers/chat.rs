@@ -134,7 +134,6 @@ pub async fn send_message_handler(
 
 	match core_chat::send_message(
 		state.db.clone(),
-		state.cache.clone(),
 		(*state.data_dir).clone(),
 		claims.sub,
 		conversation_id,

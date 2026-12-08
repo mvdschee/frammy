@@ -1,23 +1,19 @@
 use crate::{
 	Result,
 	core::{
-		handlers::{auth::rate_limit, provider_settings, providers as provider_keys},
+		handlers::{provider_settings, providers as provider_keys},
 		models::{
 			provider_settings::{AllowedModel, ModelVerification},
 			providers::ProviderId,
 		},
 	},
-	repository::{CacheRepository, Database, DbValue, schemas},
+	repository::{Database, DbValue, schemas},
 	services::providers::{self, ChatRequest, Provider, ProviderEvent},
 };
 use chrono::Utc;
 use futures_util::StreamExt;
 use std::sync::Arc;
-use std::time::Duration;
 use uuid::Uuid;
-
-const VERIFY_LIMIT: u32 = 10;
-const VERIFY_WINDOW: Duration = Duration::from_secs(60);
 
 /// Stored outcome of one model's test request.
 #[derive(Debug)]
@@ -37,13 +33,10 @@ enum Verdict {
 /// of hammering the API concurrently.
 pub async fn verify_models(
 	db: Arc<Database>,
-	cache: Arc<CacheRepository>,
 	user_id: Uuid,
 	provider: &ProviderId,
 	models: Vec<AllowedModel>,
 ) -> Result<Vec<ModelVerification>> {
-	rate_limit(&cache, &format!("model-verify:{user_id}"), VERIFY_LIMIT, VERIFY_WINDOW)?;
-
 	let mut results = Vec::new();
 	if models.is_empty() {
 		return Ok(results);

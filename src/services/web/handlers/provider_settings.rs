@@ -41,7 +41,7 @@ pub async fn update_settings_handler(
 ) -> Response {
 	tracing::trace!("PUT /api/v1/settings");
 
-	match core_settings::update_settings(&state.db, &state.cache, claims.sub, &settings) {
+	match core_settings::update_settings(&state.db, claims.sub, &settings) {
 		Ok(()) => axum::http::StatusCode::OK.into_response(),
 		Err(e) => map_error(e),
 	}
@@ -77,14 +77,8 @@ pub async fn verify_models_handler(
 ) -> Response {
 	tracing::trace!("POST /api/v1/admin/providers/{provider}/verify");
 
-	match core_verification::verify_models(
-		state.db.clone(),
-		state.cache.clone(),
-		claims.sub,
-		&provider,
-		payload.models,
-	)
-	.await
+	match core_verification::verify_models(state.db.clone(), claims.sub, &provider, payload.models)
+		.await
 	{
 		Ok(results) => Json(results).into_response(),
 		Err(e) => map_error(e),

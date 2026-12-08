@@ -47,7 +47,10 @@
         "forgotSent": "Bestaat dat e-mailadres, dan is de herstel-link onderweg.",
         "backToLogin": "Terug naar inloggen",
         "signOut": "Uitloggen",
-        "errorInvalid": "Ongeldig e-mailadres of wachtwoord."
+        "errorInvalid": "Ongeldig e-mailadres of wachtwoord.",
+        "name": "Naam",
+        "signup": "Uitgenodigd? Maak je account aan",
+        "errorSignup": "Kan het account niet aanmaken. Controleer het adres of vraag een nieuwe uitnodiging."
     },
     "setup": {
         "headline": "Frammy instellen",
@@ -55,6 +58,14 @@
         "confirm": "Bevestig wachtwoord",
         "create": "Account aanmaken",
         "errorMismatch": "Wachtwoorden komen niet overeen."
+    },
+    "signup": {
+        "headline": "Maak je account aan",
+        "tagline": "Je bent uitgenodigd voor deze Frammy-instantie.",
+        "confirm": "Bevestig wachtwoord",
+        "create": "Account aanmaken",
+        "errorMismatch": "Wachtwoorden komen niet overeen.",
+        "note": "Registreren werkt alleen voor uitgenodigde e-mailadressen: registratie gebruikt de uitnodiging op."
     },
     "welcome": {
         "title": "Welkom",
@@ -123,6 +134,7 @@
         "failed": "Mislukt",
         "testFailed": "De test kon niet starten.",
         "saveFailed": "Kan de configuratie niet opslaan.",
+        "nameSaveFailed": "Kan de naam niet opslaan. Probeer het opnieuw.",
         "providers": "Providers",
         "whitelist": "Whitelist",
         "whitelistNote": "Uitnodigingen zijn eenmalig: registratie gebruikt de invoer op.",

@@ -21,7 +21,9 @@ left-nav sections (Account, API keys, Admin). The provider configuration form
 lives in `features/admin/settings/ProviderConfigForm.vue` and is used both by this
 welcome flow and by the Admin tab; the form exposes `submit()`, callers
 persist the snapshot. Whitelist UI is in the Admin tab
-(`features/admin/settings/sections/AdminSection.vue`).
+(`features/admin/settings/sections/AdminSection.vue`); the Account tab
+(`sections/AccountSection.vue`) shows identity with the name editable via
+`PATCH /auth/me` — email and role are read-only.
 
 ## Welcome trigger
 

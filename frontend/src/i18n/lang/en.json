@@ -47,7 +47,10 @@
         "forgotSent": "If that email exists, a reset link is on its way.",
         "backToLogin": "Back to sign in",
         "signOut": "Sign out",
-        "errorInvalid": "Invalid email or password."
+        "errorInvalid": "Invalid email or password.",
+        "name": "Name",
+        "signup": "Invited? Create your account",
+        "errorSignup": "Could not create the account. Check the address or ask for a new invite."
     },
     "setup": {
         "headline": "Set up Frammy",
@@ -55,6 +58,14 @@
         "confirm": "Confirm password",
         "create": "Create account",
         "errorMismatch": "Passwords do not match."
+    },
+    "signup": {
+        "headline": "Create your account",
+        "tagline": "You were invited to this Frammy instance.",
+        "confirm": "Confirm password",
+        "create": "Create account",
+        "errorMismatch": "Passwords do not match.",
+        "note": "Signup only works for invited emails: registering uses up the invite."
     },
     "welcome": {
         "title": "Welcome",
@@ -123,6 +134,7 @@
         "failed": "Failed",
         "testFailed": "The test run could not start.",
         "saveFailed": "Could not save the configuration.",
+        "nameSaveFailed": "Could not save the name. Try again.",
         "providers": "Providers",
         "whitelist": "Whitelist",
         "whitelistNote": "Invites are one-time: registering consumes the entry.",

@@ -32,6 +32,22 @@ export async function login(email: string, password: string): Promise<void> {
     });
 }
 
+/** Create the account for a whitelisted email (the invite is consumed) and log in. */
+export async function register(email: string, password: string, name?: string): Promise<void> {
+    await requestVoid("/auth/register", {
+        method: "POST",
+        body: JSON.stringify({ email, password, ...(name ? { name } : {}) }),
+    });
+}
+
+/** Update the display name of the current user; responds with the fresh identity. */
+export async function updateName(name: string): Promise<Me> {
+    return request("/auth/me", {
+        method: "PATCH",
+        body: JSON.stringify({ name }),
+    });
+}
+
 export async function logout(): Promise<void> {
     await requestVoid("/auth/logout", { method: "POST" });
 }

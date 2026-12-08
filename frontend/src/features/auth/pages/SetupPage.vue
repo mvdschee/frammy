@@ -9,6 +9,10 @@
 
                 <form class="card" @submit.prevent="submit">
                     <label class="field">
+                        <span>{{ t("auth.name") }}</span>
+                        <input v-model="name" type="text" autocomplete="name" />
+                    </label>
+                    <label class="field">
                         <span>{{ t("auth.email") }}</span>
                         <input v-model="email" type="email" required autocomplete="email" />
                     </label>
@@ -38,9 +42,10 @@ import { useRouter } from "vue-router";
 import { t } from "@/i18n";
 import { useAuth } from "@/features/auth/composables/useAuth";
 
-const { login } = useAuth();
+const { login, updateName } = useAuth();
 const router = useRouter();
 
+const name = ref("");
 const email = ref("");
 const password = ref("");
 const confirm = ref("");
@@ -58,9 +63,11 @@ async function submit(): Promise<void> {
     error.value = null;
 
     try {
-        // login() creates the admin account on an empty users table; from
-        // here the router guard continues into /welcome.
+        // login() creates the admin account on an empty users table; the
+        // account itself is created nameless, so the name is patched on
+        // right after. From here the router guard continues into /welcome.
         await login(email.value, password.value);
+        if (name.value.trim()) await updateName(name.value.trim());
         await router.push("/");
     } catch {
         error.value = "auth.errorInvalid";
