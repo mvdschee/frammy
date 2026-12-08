@@ -42,8 +42,7 @@ pub async fn verify_models(
 		return Ok(results);
 	}
 
-	let zero_retention =
-		provider_settings::provider_zero_retention(&db, user_id, provider.as_str())?;
+	let zero_retention = provider_settings::provider_zero_retention(&db, provider.as_str())?;
 	let api_key = provider_keys::load_key(&db, user_id, provider)?;
 	let registered = providers::RegisteredProvider::for_id(provider, &api_key)?;
 

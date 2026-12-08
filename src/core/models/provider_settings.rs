@@ -36,14 +36,14 @@ impl<'de> Deserialize<'de> for AllowedModel {
 	}
 }
 
-/// Whether the provider is on for the user. Construction is the validation.
+/// Whether the provider is on for this instance. Construction is the validation.
 newtype!(Enabled(bool), derive(Serialize, Deserialize));
 
 /// Request the provider not retain or train on our data. Default on.
 newtype!(ZeroRetention(bool), derive(Serialize, Deserialize));
 
-/// The user's configuration for one provider: on/off, zero-retention
-/// preference, the models they allow and the compacting model.
+/// The instance configuration for one provider: on/off, zero-retention
+/// preference, the models it allows and the compacting model.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ProviderSettings {
 	pub provider: ProviderId,
@@ -56,7 +56,7 @@ pub struct ProviderSettings {
 	pub compaction_model: Option<AllowedModel>,
 }
 
-/// One `provider_settings` row (without the allowed-models list).
+/// One `provider_config` row (without the allowed-models list).
 #[derive(Debug, Clone)]
 pub struct ProviderSettingsRecord {
 	pub provider: ProviderId,
@@ -81,7 +81,7 @@ impl TryFrom<&rusqlite::Row<'_>> for ProviderSettingsRecord {
 	}
 }
 
-/// One `allowed_models` row.
+/// One `instance_allowed_models` row.
 #[derive(Debug, Clone)]
 pub struct AllowedModelRecord {
 	pub provider: ProviderId,
@@ -99,7 +99,7 @@ impl TryFrom<&rusqlite::Row<'_>> for AllowedModelRecord {
 	}
 }
 
-/// One `instance_settings` row: a scalar per-user choice.
+/// One `instance_kv` row: a scalar instance-wide choice.
 #[derive(Debug, Clone)]
 pub struct InstanceSettingRecord {
 	pub key: String,

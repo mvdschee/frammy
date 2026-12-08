@@ -51,29 +51,26 @@ pub const PROVIDER_KEYS_DELETE: &str =
 pub const PROVIDER_KEYS_LIST_PROVIDERS: &str =
 	"SELECT provider FROM provider_keys WHERE user_id = ?1";
 
-// --- PROVIDER SETTINGS ---
-// Which providers a user enabled, zero-retention preference, the allowed
-// models per provider and the per-provider compacting model.
-pub const PROVIDER_SETTINGS_UPSERT: &str = "INSERT INTO provider_settings (user_id, provider, enabled, zero_retention, compaction_model, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6) ON CONFLICT (user_id, provider) DO UPDATE SET enabled = excluded.enabled, zero_retention = excluded.zero_retention, compaction_model = excluded.compaction_model, updated_at = excluded.updated_at";
-pub const PROVIDER_SETTINGS_LIST: &str = "SELECT provider, enabled, zero_retention, compaction_model, updated_at FROM provider_settings WHERE user_id = ?1";
-pub const ALLOWED_MODELS_REPLACE_FOR_PROVIDER: &str =
-	"DELETE FROM allowed_models WHERE user_id = ?1 AND provider = ?2";
+// --- PROVIDER CONFIG ---
+// Instance-wide provider configuration (admin-writable): which providers are
+// enabled, the zero-retention preference, the allowed models per provider and
+// the per-provider compacting model.
+pub const PROVIDER_CONFIG_UPSERT: &str = "INSERT INTO provider_config (provider, enabled, zero_retention, compaction_model, updated_at) VALUES (?1, ?2, ?3, ?4, ?5) ON CONFLICT (provider) DO UPDATE SET enabled = excluded.enabled, zero_retention = excluded.zero_retention, compaction_model = excluded.compaction_model, updated_at = excluded.updated_at";
+pub const PROVIDER_CONFIG_LIST: &str =
+	"SELECT provider, enabled, zero_retention, compaction_model, updated_at FROM provider_config";
 pub const ALLOWED_MODELS_INSERT: &str =
-	"INSERT INTO allowed_models (user_id, provider, model) VALUES (?1, ?2, ?3)";
-pub const ALLOWED_MODELS_LIST: &str =
-	"SELECT provider, model FROM allowed_models WHERE user_id = ?1";
+	"INSERT INTO instance_allowed_models (provider, model) VALUES (?1, ?2)";
+pub const ALLOWED_MODELS_LIST: &str = "SELECT provider, model FROM instance_allowed_models";
 pub const ALLOWED_MODELS_DELETE_FOR_PROVIDER: &str =
-	"DELETE FROM allowed_models WHERE user_id = ?1 AND provider = ?2";
+	"DELETE FROM instance_allowed_models WHERE provider = ?1";
 
 // --- MODEL VERIFICATIONS ---
 // Result of the admin's per-model verification request.
 pub const MODEL_VERIFICATIONS_UPSERT: &str = "INSERT INTO model_verifications (user_id, provider, model, status, detail, verified_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6) ON CONFLICT (user_id, provider, model) DO UPDATE SET status = excluded.status, detail = excluded.detail, verified_at = excluded.verified_at";
 pub const MODEL_VERIFICATIONS_LIST_BY_PROVIDER: &str = "SELECT provider, model, status, detail, verified_at FROM model_verifications WHERE user_id = ?1 AND provider = ?2";
 
-// --- INSTANCE SETTINGS ---
-// Scalar per-user choices (e.g. the compacting model) as key/value rows.
-pub const INSTANCE_SETTINGS_UPSERT: &str = "INSERT INTO instance_settings (user_id, key, value) VALUES (?1, ?2, ?3) ON CONFLICT (user_id, key) DO UPDATE SET value = excluded.value";
-pub const INSTANCE_SETTINGS_DELETE: &str =
-	"DELETE FROM instance_settings WHERE user_id = ?1 AND key = ?2";
-pub const INSTANCE_SETTINGS_LIST: &str =
-	"SELECT key, value FROM instance_settings WHERE user_id = ?1";
+// --- INSTANCE KV ---
+// Scalar instance-wide choices as key/value rows (the settings JSON blob).
+pub const INSTANCE_KV_UPSERT: &str = "INSERT INTO instance_kv (key, value) VALUES (?1, ?2) ON CONFLICT (key) DO UPDATE SET value = excluded.value";
+pub const INSTANCE_KV_DELETE: &str = "DELETE FROM instance_kv WHERE key = ?1";
+pub const INSTANCE_KV_LIST: &str = "SELECT key, value FROM instance_kv";

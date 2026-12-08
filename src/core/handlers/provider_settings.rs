@@ -11,9 +11,8 @@ use crate::{
 	repository::{Database, DbValue, schemas},
 };
 use chrono::Utc;
-use uuid::Uuid;
 
-/// The single `instance_settings` row holding the scalar settings JSON.
+/// The single `instance_kv` row holding the scalar settings JSON.
 const SETTINGS_KEY: &str = "settings";
 
 /// Parses the stored settings blob. Only reached with a value this server
@@ -22,14 +21,13 @@ fn parse_user_settings(json: &str) -> Result<UserSettings> {
 	serde_json::from_str(json).map_err(|e| Error::Database(format!("invalid stored settings: {e}")))
 }
 
-/// Reads the whole per-user settings document: the provider configuration
-/// (settings rows with each provider's compacting model, joined with their
+/// Reads the whole instance settings document: the provider configuration
+/// (config rows with each provider's compacting model, joined with their
 /// allowed-model lists) plus the scalar settings blob.
-pub fn get_settings(db: &Database, user_id: Uuid) -> Result<Settings> {
+pub fn get_settings(db: &Database) -> Result<Settings> {
 	let records: Vec<ProviderSettingsRecord> =
-		db.get_records(schemas::PROVIDER_SETTINGS_LIST, vec![DbValue::Text(user_id.to_string())])?;
-	let models: Vec<AllowedModelRecord> =
-		db.get_records(schemas::ALLOWED_MODELS_LIST, vec![DbValue::Text(user_id.to_string())])?;
+		db.get_records(schemas::PROVIDER_CONFIG_LIST, vec![])?;
+	let models: Vec<AllowedModelRecord> = db.get_records(schemas::ALLOWED_MODELS_LIST, vec![])?;
 
 	let mut providers = records
 		.into_iter()
@@ -48,8 +46,7 @@ pub fn get_settings(db: &Database, user_id: Uuid) -> Result<Settings> {
 		}
 	}
 
-	let rows: Vec<InstanceSettingRecord> =
-		db.get_records(schemas::INSTANCE_SETTINGS_LIST, vec![DbValue::Text(user_id.to_string())])?;
+	let rows: Vec<InstanceSettingRecord> = db.get_records(schemas::INSTANCE_KV_LIST, vec![])?;
 	let user = match rows.into_iter().find(|r| r.key == SETTINGS_KEY) {
 		Some(row) => parse_user_settings(&row.value)?,
 		None => UserSettings::default(),
@@ -61,20 +58,17 @@ pub fn get_settings(db: &Database, user_id: Uuid) -> Result<Settings> {
 	})
 }
 
-/// Full replace of the user's settings document. Provider rows are upserted,
+/// Full replace of the instance settings document. Provider rows are upserted,
 /// each allowed-model list is deleted and reinserted, the compacting model
 /// row is upserted or removed, and the scalar part is stored as one JSON
-/// blob (removed when empty).
-pub fn update_settings(db: &Database, user_id: Uuid, settings: &Settings) -> Result<()> {
-	// DbValue is not Clone, so build the repeated params fresh each time.
-	let user = || DbValue::Text(user_id.to_string());
+/// blob (removed when empty). Admin-only: the router gates the PUT.
+pub fn update_settings(db: &Database, settings: &Settings) -> Result<()> {
 	let now = Utc::now().to_rfc3339();
 
 	for provider in &settings.providers {
 		db.execute(
-			schemas::PROVIDER_SETTINGS_UPSERT,
+			schemas::PROVIDER_CONFIG_UPSERT,
 			vec![
-				user(),
 				DbValue::Text(provider.provider.to_string()),
 				DbValue::Integer(i64::from(*provider.enabled)),
 				DbValue::Integer(i64::from(*provider.zero_retention)),
@@ -85,26 +79,26 @@ pub fn update_settings(db: &Database, user_id: Uuid, settings: &Settings) -> Res
 			],
 		)?;
 
-		let provider_id = || DbValue::Text(provider.provider.to_string());
-		db.execute(schemas::ALLOWED_MODELS_REPLACE_FOR_PROVIDER, vec![user(), provider_id()])?;
+		let provider_id = DbValue::Text(provider.provider.to_string());
+		db.execute(schemas::ALLOWED_MODELS_DELETE_FOR_PROVIDER, vec![provider_id])?;
 		for model in &provider.models {
 			db.execute(
 				schemas::ALLOWED_MODELS_INSERT,
-				vec![user(), provider_id(), DbValue::Text(model.to_string())],
+				vec![
+					DbValue::Text(provider.provider.to_string()),
+					DbValue::Text(model.to_string()),
+				],
 			)?;
 		}
 	}
 
-	db.execute(
-		schemas::INSTANCE_SETTINGS_DELETE,
-		vec![user(), DbValue::Text(SETTINGS_KEY.to_string())],
-	)?;
+	db.execute(schemas::INSTANCE_KV_DELETE, vec![DbValue::Text(SETTINGS_KEY.to_string())])?;
 	if !settings.user.is_empty() {
 		let json = serde_json::to_string(&settings.user)
 			.map_err(|e| Error::Database(format!("serialize settings: {e}")))?;
 		db.execute(
-			schemas::INSTANCE_SETTINGS_UPSERT,
-			vec![user(), DbValue::Text(SETTINGS_KEY.to_string()), DbValue::Text(json)],
+			schemas::INSTANCE_KV_UPSERT,
+			vec![DbValue::Text(SETTINGS_KEY.to_string()), DbValue::Text(json)],
 		)?;
 	}
 
@@ -121,31 +115,20 @@ pub async fn list_models(
 /// Loads the compacting model configured for `provider`, if any. Compaction
 /// and title generation read this so a conversation on one provider is
 /// compacted by that provider's own model.
-pub fn load_compaction_model(
-	db: &Database,
-	user_id: Uuid,
-	provider: &str,
-) -> Result<Option<AllowedModel>> {
+pub fn load_compaction_model(db: &Database, provider: &str) -> Result<Option<AllowedModel>> {
 	let records: Vec<ProviderSettingsRecord> =
-		db.get_records(schemas::PROVIDER_SETTINGS_LIST, vec![DbValue::Text(user_id.to_string())])?;
+		db.get_records(schemas::PROVIDER_CONFIG_LIST, vec![])?;
 	Ok(records
 		.iter()
 		.find(|r| r.provider.as_str() == provider)
 		.and_then(|r| r.compaction_model.clone()))
 }
 
-/// True when `provider` is enabled for the user. Chat creation checks this.
-pub fn provider_enabled(db: &Database, user_id: Uuid, provider: &str) -> Result<bool> {
-	let records: Vec<ProviderSettingsRecord> =
-		db.get_records(schemas::PROVIDER_SETTINGS_LIST, vec![DbValue::Text(user_id.to_string())])?;
-	Ok(records.iter().any(|r| r.provider.as_str() == provider && *r.enabled))
-}
-
 /// Zero-retention preference for `provider`: the stored flag, or `true` (the
 /// default) when no row exists yet. Chat requests route on this.
-pub fn provider_zero_retention(db: &Database, user_id: Uuid, provider: &str) -> Result<bool> {
+pub fn provider_zero_retention(db: &Database, provider: &str) -> Result<bool> {
 	let records: Vec<ProviderSettingsRecord> =
-		db.get_records(schemas::PROVIDER_SETTINGS_LIST, vec![DbValue::Text(user_id.to_string())])?;
+		db.get_records(schemas::PROVIDER_CONFIG_LIST, vec![])?;
 	Ok(records
 		.iter()
 		.find(|r| r.provider.as_str() == provider)

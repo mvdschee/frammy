@@ -17,31 +17,29 @@ use axum::{
 	response::{IntoResponse, Response},
 };
 
-/// GET /api/v1/settings — the user's whole settings document: the provider
+/// GET /api/v1/settings — the whole instance settings document: the provider
 /// configuration (enabled flags, zero retention, allowed models, compacting
-/// model) plus the default model settings.
-pub async fn get_settings_handler(
-	State(state): State<HttpServerState>,
-	Extension(claims): Extension<Claims>,
-) -> Response {
+/// model) plus the default model settings. Same for every user; writes are
+/// admin-only (see the admin routes).
+pub async fn get_settings_handler(State(state): State<HttpServerState>) -> Response {
 	tracing::trace!("GET /api/v1/settings");
 
-	match core_settings::get_settings(&state.db, claims.sub) {
+	match core_settings::get_settings(&state.db) {
 		Ok(settings) => Json(settings).into_response(),
 		Err(e) => map_error(e),
 	}
 }
 
-/// PUT /api/v1/settings — full replace of the user's settings document
-/// (provider configuration and default model settings).
+/// PUT /api/v1/settings — full replace of the instance settings document
+/// (provider configuration and default model settings). Admin-only via the
+/// admin route group.
 pub async fn update_settings_handler(
 	State(state): State<HttpServerState>,
-	Extension(claims): Extension<Claims>,
 	Json(settings): Json<Settings>,
 ) -> Response {
 	tracing::trace!("PUT /api/v1/settings");
 
-	match core_settings::update_settings(&state.db, claims.sub, &settings) {
+	match core_settings::update_settings(&state.db, &settings) {
 		Ok(()) => axum::http::StatusCode::OK.into_response(),
 		Err(e) => map_error(e),
 	}

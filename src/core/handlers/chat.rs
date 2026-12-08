@@ -268,8 +268,7 @@ pub async fn send_message(
 		history.iter().map(to_chat_message).collect::<Result<Vec<_>>>()?;
 
 	let (tx, rx) = mpsc::channel::<ProviderEvent>(32);
-	let zero_retention =
-		provider_settings::provider_zero_retention(&db, user_id, &conversation.provider)?;
+	let zero_retention = provider_settings::provider_zero_retention(&db, &conversation.provider)?;
 
 	spawn_reply_loop(
 		db.clone(),
@@ -501,7 +500,7 @@ async fn generate_title(
 	first_message: &str,
 ) -> Result<String> {
 	let provider_id = ProviderId::try_new(provider)?;
-	let model = provider_settings::load_compaction_model(db, user_id, provider)?
+	let model = provider_settings::load_compaction_model(db, provider)?
 		.map(|m| m.to_string())
 		.unwrap_or_else(|| conversation_model.to_string());
 	let api_key = provider_keys::load_key(db, user_id, &provider_id)?;

@@ -18,7 +18,6 @@ pub fn provider_routes() -> Router<HttpServerState> {
 		.route("/providers/{provider}/key", put(providers::set_key_handler))
 		.route("/providers/{provider}/key", delete(providers::delete_key_handler))
 		.route("/settings", get(provider_settings::get_settings_handler))
-		.route("/settings", put(provider_settings::update_settings_handler))
 		.route("/providers/{provider}/models", get(provider_settings::list_models_handler))
 }
 
@@ -53,10 +52,12 @@ pub fn protected_auth_routes() -> Router<HttpServerState> {
 		.route("/auth/me", patch(auth::update_me_handler))
 }
 
-/// Admin routes: the whitelist gate that register checks against, and
-/// per-model verification of allowed providers.
+/// Admin routes: the whitelist gate that register checks against, the
+/// instance provider configuration and per-model verification of allowed
+/// providers.
 pub fn admin_routes() -> Router<HttpServerState> {
 	Router::new()
+		.route("/settings", put(provider_settings::update_settings_handler))
 		.route("/admin/whitelist", post(auth::whitelist_invite_handler))
 		.route("/admin/whitelist", get(auth::whitelist_list_handler))
 		.route("/admin/whitelist", delete(auth::whitelist_remove_handler))
