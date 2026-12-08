@@ -18,6 +18,17 @@ guest. `useAuth.init()` probes it once at app start; on 401 it tries
 `refresh()` once before declaring `state === "guest"`. A probe (null on 401)
 instead of a throwing call, because "not logged in" is a normal state here.
 
+## Keeping the session alive
+
+The access cookie dies after 15 min, so a tab left alone would come back to
+401s. `useAuth.ensureSession()` is the gate: it re-verifies (rotate via
+`refresh()`, then probe `/me`) whenever the last check is older than 10 min —
+comfortably inside the TTL. It runs from the router guard before every
+navigation, and `startSessionWatch()` (installed in `app/plugins.ts`) triggers
+it on `visibilitychange`, window focus, and a 10 min interval while the tab is
+visible. A session confirmed dead outside the guard (watcher path) hard-
+redirects to `/login`; on the guard path the guest redirect handles it.
+
 ## First-run flow
 
 `GET /auth/state` is a public probe returning `{first_run: bool}` (true while

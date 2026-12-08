@@ -60,6 +60,11 @@ async function isFirstRun(): Promise<boolean> {
 router.beforeEach(async (to) => {
     const auth = useAuth();
 
+    // Resolves init on first use; afterwards re-verifies a session gone stale
+    // (access cookie expired while nobody was looking), so the state below is
+    // always current.
+    await auth.ensureSession();
+
     if (auth.state.value === "guest") {
         welcomeDismissed = false;
 
@@ -72,11 +77,6 @@ router.beforeEach(async (to) => {
 
         // Guests may sign in or — when invited (whitelist) — sign up.
         return to.path === "/login" || to.path === "/signup" ? true : { path: "/login" };
-    }
-
-    if (auth.state.value === "checking") {
-        await auth.init();
-        return to.fullPath; // re-run the guard with the session known
     }
 
     // Authed.
