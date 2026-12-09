@@ -1,9 +1,11 @@
 // Rate limiting is transport policy, not domain logic: it lives here in the
 // web layer and the core handlers stay pure (no cache, no limits). Every
-// limited endpoint is listed once in `rule_for`; the `enforce` middleware is
-// installed once per route group (`enforced` here + `protected`/`admin_only`
-// in middleware.rs) and runs after routing — so it sees the matched path —
-// and inside the auth middleware, so it sees the caller's claims.
+// limited endpoint is listed once in `rule_for`; anything unlisted falls
+// back to `Minimal`, so a new endpoint is never unlimited by omission. The
+// `enforce` middleware is installed once per route group (`enforced` here +
+// `protected`/`admin_only` in middleware.rs) and runs after routing — so it
+// sees the matched path — and inside the auth middleware, so it sees the
+// caller's claims.
 use crate::{
 	Error,
 	core::models::auth::Claims,
@@ -19,70 +21,79 @@ use std::{
 	time::Duration,
 };
 
-/// Severity-tiered rate-limit presets, one per abuse surface. The comment on
-/// each variant names the endpoints that use it and why the preset fits.
+/// Severity-tiered rate-limit presets, tightest to loosest — one per volume
+/// class. The comment on each variant names the endpoints that use it and
+/// why the preset fits.
 pub(crate) enum Limit {
-	/// Public credential endpoints (login, register, reset_password): abuse
-	/// is brute force or credential stuffing. 5/min.
+	/// Public endpoint with essentially zero legitimate volume:
+	/// forgot_password hands out no email in v1, so traffic is spam or
+	/// probing. 3/hour.
 	Critical,
-	/// Public endpoint with zero legitimate volume: forgot_password hands
-	/// out no email in v1, so traffic is spam or probing. 3/hour.
+	/// Public credential endpoints (login, register, reset_password), where
+	/// abuse is brute force or credential stuffing, and authenticated reads
+	/// that leave the building on every call (the live provider model list:
+	/// one external HTTP request + key lookup per hit, which pickers can
+	/// fire repeatedly). 5/min.
 	High,
-	/// Public endpoint clients call automatically (refresh on access-token
-	/// expiry, logout, the first-run probe): must never throttle normal use.
-	/// 30/min.
+	/// Occasional authenticated writes and admin actions: display name,
+	/// provider keys, settings, whitelist management and model verification.
+	/// 10/min.
 	Medium,
 	/// Interactive authenticated writes: chat sends and conversation CRUD.
 	/// 20/min.
 	Low,
-	/// Occasional authenticated writes and admin actions: display name,
-	/// provider keys, settings, the live provider model list (an external
-	/// call), whitelist management and model verification. 10/min.
+	/// Public endpoints clients call automatically (refresh on access-token
+	/// expiry, logout, the first-run probe): must never throttle normal use.
+	/// 30/min. Also the fallback for endpoints not in the rule table, so
+	/// nothing ships unlimited by omission.
 	Minimal,
 }
 
 impl Limit {
 	const fn preset(self) -> (u32, Duration) {
 		match self {
-			Limit::Critical => (5, Duration::from_secs(60)),
-			Limit::High => (3, Duration::from_secs(60 * 60)),
-			Limit::Medium => (30, Duration::from_secs(60)),
+			Limit::Critical => (3, Duration::from_secs(60 * 60)),
+			Limit::High => (5, Duration::from_secs(60)),
+			Limit::Medium => (10, Duration::from_secs(60)),
 			Limit::Low => (20, Duration::from_secs(60)),
-			Limit::Minimal => (10, Duration::from_secs(60)),
+			Limit::Minimal => (30, Duration::from_secs(60)),
 		}
 	}
 }
 
 /// The rule table: every limited endpoint as (method, path pattern) → level.
-/// Paths are matched without the `/api/v1` prefix; endpoints not listed are
-/// unlimited.
-fn rule_for(method: &str, path: &str) -> Option<Limit> {
+/// Paths are matched without the `/api/v1` prefix; anything unlisted falls
+/// back to [`Limit::Minimal`].
+fn rule_for(method: &str, path: &str) -> Limit {
 	match (method, path) {
-		// Public auth surface: credential brute force and stuffing.
-		("POST", "/auth/login") | ("POST", "/auth/register") | ("POST", "/auth/reset-password") => {
-			Some(Limit::Critical)
-		},
-		// Public with zero legitimate volume (no email delivery in v1).
-		("POST", "/auth/forgot-password") => Some(Limit::High),
+		// Public with essentially zero legitimate volume (no email delivery
+		// in v1).
+		("POST", "/auth/forgot-password") => Limit::Critical,
+		// Public credential brute force and stuffing, plus authenticated
+		// reads that do an external call per hit; pickers can fire those
+		// repeatedly.
+		("POST", "/auth/login")
+		| ("POST", "/auth/register")
+		| ("POST", "/auth/reset-password")
+		| ("GET", "/providers/{provider}/models") => Limit::High,
 		// Public but client-automated (rotation on access-token expiry,
 		// leaving the app, the first-run probe on every page load).
 		("POST", "/auth/refresh") | ("POST", "/auth/logout") | ("GET", "/auth/state") => {
-			Some(Limit::Medium)
+			Limit::Minimal
 		},
+		// Interactive authenticated writes.
+		("POST", "/conversations")
+		| ("PATCH" | "DELETE", "/conversations/{id}")
+		| ("POST", "/conversations/{id}/messages")
+		| ("POST", "/conversations/{id}/attachments") => Limit::Low,
 		// Occasional authenticated writes and admin actions.
 		("PATCH", "/auth/me")
 		| ("PUT" | "DELETE", "/providers/{provider}/key")
 		| ("PUT", "/settings")
 		| ("GET" | "PUT", "/user/settings")
-		| ("GET", "/providers/{provider}/models")
 		| ("POST" | "DELETE", "/admin/whitelist")
-		| ("POST", "/admin/providers/{provider}/verify") => Some(Limit::Minimal),
-		// Interactive authenticated writes.
-		("POST", "/conversations")
-		| ("PATCH" | "DELETE", "/conversations/{id}")
-		| ("POST", "/conversations/{id}/messages")
-		| ("POST", "/conversations/{id}/attachments") => Some(Limit::Low),
-		_ => None,
+		| ("POST", "/admin/providers/{provider}/verify") => Limit::Medium,
+		_ => Limit::Minimal,
 	}
 }
 
@@ -98,23 +109,24 @@ pub fn enforced(
 
 /// The limiter middleware: looks the endpoint up in `rule_for` and counts
 /// one fixed-window hit per caller — the authenticated user when claims are
-/// present, the client IP for public routes. Unlisted endpoints pass through.
+/// present, the client IP for public routes. Requests without a matched
+/// path pass through.
 pub async fn enforce(State(state): State<HttpServerState>, req: Request, next: Next) -> Response {
 	let method = req.method().as_str().to_owned();
-	let path = req
+	let Some(path) = req
 		.extensions()
 		.get::<MatchedPath>()
-		.map(|p| p.as_str().trim_start_matches("/api/v1").to_owned());
-
-	let Some(level) = path.as_deref().and_then(|p| rule_for(&method, p)) else {
+		.map(|p| p.as_str().trim_start_matches("/api/v1").to_owned())
+	else {
 		return next.run(req).await;
 	};
+	let level = rule_for(&method, &path);
 
 	let identity = match req.extensions().get::<Claims>() {
 		Some(claims) => format!("user:{}", claims.sub),
 		None => format!("ip:{}", request_ip(&state, &req)),
 	};
-	let key = format!("limit:{method}:{}:{identity}", path.unwrap_or_default());
+	let key = format!("limit:{method}:{path}:{identity}");
 	let (limit, window) = level.preset();
 
 	match state.cache.increment(&key, window.as_secs()) {

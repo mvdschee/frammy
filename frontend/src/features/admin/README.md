@@ -37,4 +37,7 @@ again.
 
 - Key payload is `{api_key}` (not `key`); the key value is never returned —
   `GET /providers/keys` gives `[{provider, set}]` presence only.
+- Model listing (`GET /providers/{provider}/models`) is public for most
+  providers; Runware's needs the caller's stored key, so its picker only
+  fills in after the key is saved.
 - Whitelist invites are one-time: `register` consumes the entry.

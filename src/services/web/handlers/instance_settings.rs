@@ -1,6 +1,8 @@
 use crate::{
 	core::{
-		handlers::{instance_settings as core_settings, model_verification as core_verification},
+		handlers::{
+			instance_settings as core_settings, model_verification as core_verification, providers,
+		},
 		models::{
 			auth::Claims,
 			model_verification::ModelVerification,
@@ -44,13 +46,18 @@ pub async fn update_settings_handler(
 	}
 }
 
-/// GET /api/v1/providers/{provider}/models — live model list from the provider.
+/// GET /api/v1/providers/{provider}/models — live model list from the
+/// provider. The caller's stored key is passed along for providers whose
+/// listing is not public (Runware); the key value never leaves this call.
 pub async fn list_models_handler(
+	State(state): State<HttpServerState>,
+	Extension(claims): Extension<Claims>,
 	axum::extract::Path(provider): axum::extract::Path<ProviderId>,
 ) -> Response {
 	tracing::trace!("GET /api/v1/providers/{provider}/models");
 
-	match core_settings::list_models(&provider).await {
+	let api_key = providers::load_key(&state.db, claims.sub, &provider).ok();
+	match core_settings::list_models(&provider, api_key.as_ref()).await {
 		Ok(models) => Json(models).into_response(),
 		Err(e) => map_error(e),
 	}

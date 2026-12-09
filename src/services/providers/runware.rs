@@ -1,0 +1,48 @@
+use super::adapters::OpenAiAdapter;
+use crate::{Result, core::models::providers::ProviderApiKey, services::providers as p};
+
+const BASE_URL: &str = "https://api.runware.ai/v1";
+
+/// Lists the models Runware offers on its OpenAI-compatible endpoint.
+/// `/models` needs the account key (unlike the other providers' public
+/// listings), so the request carries the user's key. Only `id` is
+/// guaranteed; `name` falls back to the id.
+pub async fn list_models(api_key: &ProviderApiKey) -> Result<Vec<p::ModelInfo>> {
+	OpenAiAdapter::new(BASE_URL, &**api_key).with_model_parser(parse_model).list_models().await
+}
+
+fn parse_model(m: &serde_json::Value) -> Option<p::ModelInfo> {
+	let id = m["id"].as_str()?;
+	Some(p::ModelInfo {
+		id: id.to_string(),
+		name: m["name"].as_str().unwrap_or(id).to_string(),
+		context_length: m["context_length"].as_u64(),
+		pricing: None,
+	})
+}
+
+pub struct RunwareProvider {
+	inner: OpenAiAdapter,
+}
+
+impl RunwareProvider {
+	/// `api_key` comes from the user's encrypted store, never from config.
+	/// Zero retention: Runware's OpenAI-compatible endpoint has no documented
+	/// ZDR switch, so the preference cannot be enforced and the request is
+	/// sent as-is.
+	pub fn new(api_key: &str) -> Self {
+		Self {
+			inner: OpenAiAdapter::new(BASE_URL, api_key),
+		}
+	}
+}
+
+impl p::Provider for RunwareProvider {
+	async fn stream_chat(&self, request: p::ChatRequest) -> Result<p::ProviderStream> {
+		self.inner.stream_chat(request).await
+	}
+}
+
+#[cfg(test)]
+#[path = "runware.test.rs"]
+mod tests;

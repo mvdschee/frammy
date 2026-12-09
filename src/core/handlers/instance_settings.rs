@@ -43,11 +43,13 @@ pub fn update_settings(db: &Database, settings: &InstanceSettings) -> Result<()>
 	Ok(())
 }
 
-/// Live model list from the provider. Needs no stored key.
+/// Live model list from the provider. The user's key is passed when stored;
+/// providers whose listing is not public (Runware) require it.
 pub async fn list_models(
 	provider: &ProviderId,
+	api_key: Option<&crate::core::models::providers::ProviderApiKey>,
 ) -> Result<Vec<crate::services::providers::ModelInfo>> {
-	crate::services::providers::list_models(provider).await
+	crate::services::providers::list_models(provider, api_key).await
 }
 
 /// Loads the compacting model configured for `provider`, if any. Compaction

@@ -3,6 +3,7 @@ use crate::{Error, Result};
 pub use commandcode::CommandCodeProvider;
 use futures_util::stream::BoxStream;
 pub use openrouter::OpenRouterProvider;
+pub use runware::RunwareProvider;
 use serde_json::Value;
 use std::future::Future;
 
@@ -15,6 +16,7 @@ use std::future::Future;
 pub enum RegisteredProvider {
 	CommandCode(CommandCodeProvider),
 	OpenRouter(OpenRouterProvider),
+	Runware(RunwareProvider),
 }
 
 impl RegisteredProvider {
@@ -23,6 +25,7 @@ impl RegisteredProvider {
 		match id.as_str() {
 			"commandcode" => Ok(Self::CommandCode(CommandCodeProvider::new(api_key))),
 			"openrouter" => Ok(Self::OpenRouter(OpenRouterProvider::new(api_key))),
+			"runware" => Ok(Self::Runware(RunwareProvider::new(api_key))),
 			other => Err(Error::NotFound(format!("unknown or unconfigured provider `{other}`"))),
 		}
 	}
@@ -31,6 +34,7 @@ impl RegisteredProvider {
 pub mod adapters;
 pub mod commandcode;
 pub mod openrouter;
+pub mod runware;
 
 // --- Model listing ---
 
@@ -53,11 +57,21 @@ pub struct ModelPricing {
 	pub cache_write: Option<f64>,
 }
 
-/// Lists the models `id`'s provider currently offers. Needs no API key.
-pub async fn list_models(id: &ProviderId) -> Result<Vec<ModelInfo>> {
+/// Lists the models `id`'s provider currently offers. The listing is public
+/// for most providers; Runware's needs the user's key, passed when stored.
+pub async fn list_models(
+	id: &ProviderId,
+	api_key: Option<&ProviderApiKey>,
+) -> Result<Vec<ModelInfo>> {
 	match id.as_str() {
 		"commandcode" => commandcode::list_models().await,
 		"openrouter" => openrouter::list_models().await,
+		"runware" => {
+			runware::list_models(api_key.ok_or_else(|| {
+				Error::NotFound(format!("no api key configured for provider {id}"))
+			})?)
+			.await
+		},
 		other => Err(Error::NotFound(format!("unknown or unconfigured provider `{other}`"))),
 	}
 }
@@ -213,6 +227,7 @@ impl Provider for RegisteredProvider {
 		match self {
 			Self::CommandCode(p) => p.stream_chat(request).await,
 			Self::OpenRouter(p) => p.stream_chat(request).await,
+			Self::Runware(p) => p.stream_chat(request).await,
 		}
 	}
 }
