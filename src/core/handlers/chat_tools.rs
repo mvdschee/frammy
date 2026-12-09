@@ -2,9 +2,15 @@ use crate::{
 	Error, Result,
 	core::{
 		handlers::filesystem,
-		models::filesystem::{ConversationPath, SafePath},
+		models::{
+			chat::MediaType,
+			filesystem::{ConversationPath, SafePath},
+		},
 	},
-	services::providers::{ToolCall, ToolDef},
+	services::{
+		image_processing,
+		providers::{ToolCall, ToolDef},
+	},
 };
 use serde_json::Value;
 use std::fs;
@@ -13,6 +19,22 @@ use std::fs;
 const READ_MAX_BYTES: usize = 64 * 1024;
 const WRITE_MAX_BYTES: usize = 256 * 1024;
 const LIST_MAX_ENTRIES: usize = 200;
+/// Cap on the image bytes `view_image` will hand to the model; comfortably
+/// above the post-processing attachment maximum.
+const IMAGE_MAX_BYTES: usize = 5 * 1024 * 1024;
+
+/// What one tool produced for the model: text, or text plus an image the
+/// model should see (a multimodal tool result).
+pub enum ToolOutput {
+	Text(String),
+	Image {
+		media_type: MediaType,
+		data: Vec<u8>,
+		/// Persisted text describing the image, kept in history when the
+		/// image itself is not replayed.
+		note: String,
+	},
+}
 
 /// Tools offered to the model, in a stable order. Every path tool is scoped
 /// to the session workspace.
@@ -81,12 +103,30 @@ pub fn registered_tools(_workspace: &ConversationPath) -> Vec<ToolDef> {
 				"additionalProperties": false
 			}),
 		},
+		ToolDef {
+			name: "view_image".to_string(),
+			description: "Loads an image from the workspace so you can see it. Use it for \
+			              images under attachments/ (files a user attached), e.g. after older \
+			              messages dropped out of context or when you need to look again."
+				.to_string(),
+			parameters: serde_json::json!({
+				"type": "object",
+				"properties": {
+					"path": {
+						"type": "string",
+						"description": "Image file path relative to the workspace root."
+					}
+				},
+				"required": ["path"],
+				"additionalProperties": false
+			}),
+		},
 	]
 }
 
 /// Executes one tool call inside `workspace`.
-/// Returns the tool output (or a tool error) as text for the model.
-pub fn execute_tool(call: &ToolCall, workspace: &ConversationPath) -> Result<String> {
+/// Returns the tool output (or a tool error) for the model.
+pub fn execute_tool(call: &ToolCall, workspace: &ConversationPath) -> Result<ToolOutput> {
 	let args = if call.arguments_json.trim().is_empty() {
 		Value::Object(serde_json::Map::new())
 	} else {
@@ -95,12 +135,16 @@ pub fn execute_tool(call: &ToolCall, workspace: &ConversationPath) -> Result<Str
 	};
 
 	match call.name.as_str() {
-		"get_current_time" => get_current_time(),
-		"list_files" => list_files(workspace, arg_path(&args, "path")?.as_deref()),
-		"read_file" => read_file(workspace, require_path(&args, "path")?),
+		"get_current_time" => get_current_time().map(ToolOutput::Text),
+		"list_files" => {
+			list_files(workspace, arg_path(&args, "path")?.as_deref()).map(ToolOutput::Text)
+		},
+		"read_file" => read_file(workspace, require_path(&args, "path")?).map(ToolOutput::Text),
 		"write_file" => {
 			write_file(workspace, require_path(&args, "path")?, &require_str(&args, "content")?)
+				.map(ToolOutput::Text)
 		},
+		"view_image" => view_image(workspace, require_path(&args, "path")?),
 		other => Err(Error::Chat(format!("unknown tool {other}"))),
 	}
 }
@@ -214,4 +258,34 @@ fn write_file(workspace: &ConversationPath, relative: String, content: &str) -> 
 		.map_err(|e| Error::Chat(format!("cannot write {relative}: {e}")))?;
 
 	Ok(format!("wrote {relative} ({} bytes)", content.len()))
+}
+
+/// Reads an image file from the workspace and returns it as an image part
+/// the model can see. Only bytes that sniff to a known media type are
+/// accepted; text files should go through `read_file`.
+fn view_image(workspace: &ConversationPath, relative: String) -> Result<ToolOutput> {
+	let path = resolve_in_workspace(workspace, &relative)?;
+
+	if !filesystem::check_path_exists(&path) {
+		return Err(Error::Chat(format!("{relative} does not exist")));
+	}
+
+	let bytes = filesystem::read_file(&path)
+		.map_err(|e| Error::Chat(format!("cannot read {relative}: {e}")))?;
+
+	if bytes.len() > IMAGE_MAX_BYTES {
+		return Err(Error::Chat(format!(
+			"{relative} is {} bytes, over the {IMAGE_MAX_BYTES}-byte image limit",
+			bytes.len()
+		)));
+	}
+
+	let media_type = image_processing::sniff(&bytes)
+		.ok_or_else(|| Error::Chat(format!("{relative} is not an image file")))?;
+
+	Ok(ToolOutput::Image {
+		media_type,
+		note: format!("image loaded: {relative} ({})", media_type.as_str()),
+		data: bytes,
+	})
 }

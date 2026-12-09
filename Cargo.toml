@@ -23,15 +23,15 @@ unused = { level = "allow", priority = -1 }
 tokio = { version = "1.54.1", features = ["macros", "rt-multi-thread"] }
 
 # Json
-serde = { version = "1.0.229", features = ["derive"] }
-serde_json = "1.0.154"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
 
 # Logging
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 
-# HTTP server (services/web)
-axum = { version = "0.8.9", features = ["macros"] }
+# HTTP server (services/web); multipart: attachment upload route
+axum = { version = "0.8.9", features = ["macros", "multipart"] }
 axum-extra = { version = "0.12.6", features = ["cookie"] }
 tower = { version = "0.5.3", features = ["util"] }
 tower-http = { version = "0.7.1", features = ["cors", "fs", "set-header"] }
@@ -42,7 +42,7 @@ time = "0.3.55"
 rusqlite = { version = "0.43.0", features = [
    "bundled-sqlcipher-vendored-openssl",
 ] }
-getrandom = { version = "0.4.3", features = ["sys_rng"] }
+getrandom = { version = "0.4.4", features = ["sys_rng"] }
 
 # Stream combinators (providers/, SSE)
 futures-util = "0.3.34"
@@ -64,6 +64,8 @@ jsonwebtoken = { version = "12.0.0", features = ["rust_crypto"] }
 reqwest = { version = "0.13.5", features = ["stream", "json"] }
 # Image data-URI encoding
 base64 = "0.23.1"
+# Attachment preprocessing: decode, EXIF orientation, resize, JPEG re-encode
+image = "0.25.10"
 
 # Prototypes (prototypes/)
 openrouter-rs = { version = "0.27.0", features = ["reqwest"] }

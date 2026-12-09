@@ -1,10 +1,10 @@
 use crate::{
 	core::{
 		handlers::chat::{
-			self as core_chat, CreateConversationPayload, ReplyEvent, SendMessagePayload,
-			UpdateConversationPayload,
+			CreateConversationPayload, ReplyEvent, SendMessagePayload, UpdateConversationPayload,
 		},
-		models::{auth::Claims, chat::ConversationId},
+		handlers::{attachments, chat as core_chat},
+		models::{auth::Claims, chat::AttachmentId, chat::ConversationId},
 	},
 	services::{
 		providers::ProviderEvent,
@@ -13,14 +13,15 @@ use crate::{
 };
 use axum::{
 	Extension, Json,
-	extract::{Path, State},
-	http::StatusCode,
+	extract::{DefaultBodyLimit, Multipart, Path, State},
+	http::{StatusCode, header},
 	response::{
 		IntoResponse, Response,
 		sse::{Event, KeepAlive, Sse},
 	},
 };
 use futures_util::{Stream, StreamExt};
+use serde::Serialize;
 use serde_json::{Value, json};
 use std::convert::Infallible;
 
@@ -143,6 +144,91 @@ pub async fn send_message_handler(
 	.await
 	{
 		Ok(stream) => as_sse(stream).into_response(),
+		Err(e) => map_error(e),
+	}
+}
+
+// --- Attachment handlers ---
+
+#[derive(Serialize)]
+struct UploadedAttachment {
+	id: AttachmentId,
+	size: u64,
+}
+
+/// Multipart upload of one or more images. Each field is preprocessed
+/// (EXIF fix, downscale, JPEG re-encode) and stored in the conversation's
+/// workspace; the response carries the ids the send payload later references.
+pub async fn upload_attachment_handler(
+	State(state): State<HttpServerState>,
+	Extension(claims): Extension<Claims>,
+	Path(conversation_id): Path<ConversationId>,
+	mut multipart: Multipart,
+) -> Response {
+	tracing::trace!("POST /api/v1/conversations/{conversation_id}/attachments");
+
+	let mut uploaded: Vec<UploadedAttachment> = Vec::new();
+	while let Some(field) = match multipart.next_field().await {
+		Ok(field) => field,
+		Err(e) => {
+			return (StatusCode::BAD_REQUEST, error_body(&format!("invalid upload: {e}")))
+				.into_response();
+		},
+	} {
+		let bytes = match field.bytes().await {
+			Ok(bytes) => bytes,
+			Err(e) => {
+				return (StatusCode::BAD_REQUEST, error_body(&format!("invalid upload: {e}")))
+					.into_response();
+			},
+		};
+
+		match attachments::upload_attachment(
+			&state.db,
+			&state.data_dir,
+			claims.sub,
+			conversation_id,
+			bytes.into(),
+		)
+		.await
+		{
+			Ok(saved) => uploaded.push(UploadedAttachment {
+				id: saved.id,
+				size: saved.size,
+			}),
+			Err(e) => return map_error(e),
+		}
+	}
+
+	if uploaded.is_empty() {
+		return (StatusCode::BAD_REQUEST, error_body("no file in upload")).into_response();
+	}
+	Json(uploaded).into_response()
+}
+
+fn error_body(message: &str) -> Json<Value> {
+	Json(json!({ "error": message }))
+}
+
+/// Serves one stored attachment's bytes; another user's id reads as 404 (no
+/// existence leak). Responses are private-cacheable: immutable content keyed
+/// by an unguessable id.
+pub async fn get_attachment_handler(
+	State(state): State<HttpServerState>,
+	Extension(claims): Extension<Claims>,
+	Path(id): Path<AttachmentId>,
+) -> Response {
+	tracing::trace!("GET /api/v1/attachments/{id}");
+
+	match attachments::load_attachment(&state.db, &state.data_dir, claims.sub, id) {
+		Ok(content) => (
+			[
+				(header::CONTENT_TYPE, content.media_type.as_str().to_string()),
+				(header::CACHE_CONTROL, "private, max-age=86400".to_string()),
+			],
+			content.bytes,
+		)
+			.into_response(),
 		Err(e) => map_error(e),
 	}
 }

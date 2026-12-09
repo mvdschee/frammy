@@ -3,6 +3,7 @@ use crate::{
 	core::{
 		handlers::{instance_settings, providers as provider_keys},
 		models::{
+			auth::UserId,
 			model_verification::{ModelVerification, VerificationStatus},
 			providers::ProviderId,
 			settings::AllowedModel,
@@ -13,7 +14,6 @@ use crate::{
 };
 use futures_util::StreamExt;
 use std::sync::Arc;
-use uuid::Uuid;
 
 /// Verifies each `model` on `provider` with one minimal chat request, using
 /// the requester's own key and their zero-retention preference, so the result
@@ -23,7 +23,7 @@ use uuid::Uuid;
 /// of hammering the API concurrently.
 pub async fn verify_models(
 	db: Arc<Database>,
-	user_id: Uuid,
+	user_id: UserId,
 	provider: &ProviderId,
 	models: Vec<AllowedModel>,
 ) -> Result<Vec<ModelVerification>> {
@@ -64,7 +64,7 @@ pub async fn verify_models(
 /// Stored results for a provider, as last verified.
 pub fn list_verifications(
 	db: &Database,
-	user_id: Uuid,
+	user_id: UserId,
 	provider: &ProviderId,
 ) -> Result<Vec<ModelVerification>> {
 	db.get_records(

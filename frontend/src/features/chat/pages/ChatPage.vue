@@ -1,5 +1,5 @@
 <template>
-    <div class="chat-page">
+    <div class="chat-page" @dragover.prevent @drop.prevent="onDrop">
         <!-- Empty state: greeting + first message, no conversation yet -->
         <main v-if="!activeId" class="hero">
             <Horizon class="hero-horizon" :depth="0.55">
@@ -74,12 +74,19 @@ const {
     create,
     send,
     updateModel,
+    attach,
 } = useChat();
 const { provider, model, effort } = useSettings();
 
 const lastContent = ref("");
 
 const { me } = useAuth();
+
+// Dropping files anywhere on the chat page attaches them to the draft.
+function onDrop(event: DragEvent): void {
+    const files = Array.from(event.dataTransfer?.files ?? []);
+    if (files.length) attach(files);
+}
 
 const threadEl = ref<HTMLElement | null>(null);
 const composerEl = ref<HTMLElement | null>(null);

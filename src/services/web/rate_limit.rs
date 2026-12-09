@@ -80,7 +80,8 @@ fn rule_for(method: &str, path: &str) -> Option<Limit> {
 		// Interactive authenticated writes.
 		("POST", "/conversations")
 		| ("PATCH" | "DELETE", "/conversations/{id}")
-		| ("POST", "/conversations/{id}/messages") => Some(Limit::Low),
+		| ("POST", "/conversations/{id}/messages")
+		| ("POST", "/conversations/{id}/attachments") => Some(Limit::Low),
 		_ => None,
 	}
 }

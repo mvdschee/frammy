@@ -182,10 +182,17 @@ fn parse_standard_model(m: &Value) -> Option<p::ModelInfo> {
 
 fn message_body(m: &p::ChatMessage) -> Result<Value> {
 	Ok(match m.role {
-		p::ChatRole::System => json!({ "role": "system", "content": m.content }),
-		p::ChatRole::User => json!({ "role": "user", "content": m.content }),
+		p::ChatRole::System => json!({ "role": "system", "content": m.content.text()? }),
+		p::ChatRole::User => match &m.content {
+			p::ChatContent::Text(text) => json!({ "role": "user", "content": text }),
+			p::ChatContent::Multimodal(parts) => json!({
+				"role": "user",
+				// OpenAI multimodal shape; every compatible provider accepts it
+				"content": parts.iter().map(content_part_body).collect::<Vec<_>>(),
+			}),
+		},
 		p::ChatRole::Assistant => {
-			let mut v = json!({ "role": "assistant", "content": m.content });
+			let mut v = json!({ "role": "assistant", "content": m.content.text()? });
 			if !m.tool_calls.is_empty() {
 				v["tool_calls"] = json!(
 					m.tool_calls
@@ -205,9 +212,31 @@ fn message_body(m: &p::ChatMessage) -> Result<Value> {
 			"tool_call_id": m.tool_call_id.as_deref().ok_or_else(|| {
 				Error::Provider("tool message without tool_call_id".to_string())
 			})?,
-			"content": m.content,
+			// text-only results stay a string (accepted everywhere); image
+			// results (view_image) become a part array, which routers map to
+			// the underlying provider's image-in-tool-result shape
+			"content": match &m.content {
+				p::ChatContent::Text(text) => json!(text),
+				p::ChatContent::Multimodal(parts) => {
+					json!(parts.iter().map(content_part_body).collect::<Vec<_>>())
+				},
+			},
 		}),
 	})
+}
+
+/// One multimodal content part on the wire.
+fn content_part_body(part: &p::ChatPart) -> Value {
+	match part {
+		p::ChatPart::Text(text) => json!({ "type": "text", "text": text }),
+		p::ChatPart::Image {
+			media_type,
+			data,
+		} => json!({
+			"type": "image_url",
+			"image_url": { "url": format!("data:{media_type};base64,{data}") },
+		}),
+	}
 }
 
 impl p::Provider for OpenAiAdapter {

@@ -1,24 +1,37 @@
 use crate::{
 	Error, Result,
 	core::{
-		handlers::{chat_tools, filesystem, instance_settings, providers as provider_keys},
-		models::chat::{ChatRole, Conversation, ConversationId, Message},
-		models::config::DataDir,
-		models::filesystem::ConversationPath,
-		models::providers::{Effort, ProviderId},
-		models::settings::AllowedModel,
+		handlers::{
+			attachments, chat_tools, filesystem, instance_settings, providers as provider_keys,
+		},
+		models::{
+			auth::UserId,
+			chat::{
+				AttachmentId, ChatMessageId, ChatRole, Conversation, ConversationId, Message,
+				MessageAttachment,
+			},
+			config::DataDir,
+			filesystem::ConversationPath,
+			providers::{Effort, ProviderId},
+			settings::AllowedModel,
+		},
 		prompts,
 	},
 	repository::{Database, DbValue, schemas},
-	services::providers::{
-		self, ChatMessage, ChatRequest, Provider, ProviderEvent, ToolCall, ToolDef,
+	services::{
+		image_processing,
+		providers::{
+			self, ChatContent, ChatMessage, ChatPart, ChatRequest, Provider, ProviderEvent,
+			ToolCall, ToolDef,
+		},
 	},
 };
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD as BASE64;
 use chrono::Utc;
 use futures_util::StreamExt;
 use tokio::sync::mpsc;
 use tokio_stream::wrappers::ReceiverStream;
-use uuid::Uuid;
 
 /// Max tool-call rounds per user message, so a looping model cannot spin.
 const MAX_TOOL_ROUNDS: usize = 4;
@@ -58,13 +71,20 @@ pub struct UpdateConversationPayload {
 #[derive(Debug, Clone, serde::Deserialize)]
 pub struct SendMessagePayload {
 	pub content: String,
+	/// Uploaded images (by their upload id) riding along this message.
+	pub attachments: Option<Vec<AttachmentInput>>,
+}
+
+#[derive(Debug, Clone, serde::Deserialize)]
+pub struct AttachmentInput {
+	pub id: String,
 }
 
 // --- Conversation CRUD ---
 
 pub fn create_conversation(
 	db: &Database,
-	user_id: Uuid,
+	user_id: UserId,
 	payload: CreateConversationPayload,
 ) -> Result<Conversation> {
 	let conversation = Conversation::try_new(
@@ -91,15 +111,15 @@ pub fn create_conversation(
 	Ok(conversation)
 }
 
-pub fn list_conversations(db: &Database, user_id: Uuid) -> Result<Vec<Conversation>> {
+pub fn list_conversations(db: &Database, user_id: UserId) -> Result<Vec<Conversation>> {
 	db.get_records(schemas::CONVERSATIONS_LIST_BY_USER, vec![DbValue::Text(user_id.to_string())])
 }
 
 /// Loads a conversation with the ownership check: another user's conversation
 /// reads as not found (no existence leak).
-fn load_owned_conversation(
+pub(crate) fn load_owned_conversation(
 	db: &Database,
-	user_id: Uuid,
+	user_id: UserId,
 	conversation_id: ConversationId,
 ) -> Result<Conversation> {
 	let conversation: Option<Conversation> = db.get_record(
@@ -115,20 +135,22 @@ fn load_owned_conversation(
 
 pub fn get_messages(
 	db: &Database,
-	user_id: Uuid,
+	user_id: UserId,
 	conversation_id: ConversationId,
 ) -> Result<Vec<Message>> {
 	load_owned_conversation(db, user_id, conversation_id)?;
 
-	db.get_records(
+	let mut messages: Vec<Message> = db.get_records(
 		schemas::MESSAGES_LIST_BY_CONVERSATION,
 		vec![DbValue::Text(conversation_id.to_string())],
-	)
+	)?;
+	attach_rows(db, conversation_id, &mut messages)?;
+	Ok(messages)
 }
 
 pub fn update_conversation(
 	db: &Database,
-	user_id: Uuid,
+	user_id: UserId,
 	conversation_id: ConversationId,
 	payload: UpdateConversationPayload,
 ) -> Result<Conversation> {
@@ -168,7 +190,7 @@ pub fn update_conversation(
 
 pub fn delete_conversation(
 	db: &Database,
-	user_id: Uuid,
+	user_id: UserId,
 	conversation_id: ConversationId,
 ) -> Result<()> {
 	load_owned_conversation(db, user_id, conversation_id)?;
@@ -207,13 +229,20 @@ fn insert_message(db: &Database, message: &Message) -> Result<()> {
 }
 
 /// Storage row → provider-facing message. Tool calls stay the raw JSON string
-/// the model produced.
-pub fn to_chat_message(m: &Message) -> Result<ChatMessage> {
+/// the model produced. Attached images are read off disk and base64'd here, at
+/// send time — message content itself stays text.
+pub fn to_chat_message(m: &Message, data_dir: &DataDir, user_id: UserId) -> Result<ChatMessage> {
 	let tool_calls = match m.tool_calls_json.as_deref() {
 		None => Vec::new(),
 		Some(json) => serde_json::from_str::<Vec<ToolCall>>(json).map_err(|e| {
 			Error::Database(format!("corrupt tool_calls_json in message {}: {e}", m.id))
 		})?,
+	};
+
+	let content = if m.role == ChatRole::User && !m.attachments.is_empty() {
+		ChatContent::Multimodal(user_multimodal_parts(m, data_dir, user_id)?)
+	} else {
+		ChatContent::Text(m.content.clone())
 	};
 
 	Ok(ChatMessage {
@@ -223,10 +252,106 @@ pub fn to_chat_message(m: &Message) -> Result<ChatMessage> {
 			ChatRole::Assistant => providers::ChatRole::Assistant,
 			ChatRole::Tool => providers::ChatRole::Tool,
 		},
-		content: m.content.clone(),
+		content,
 		tool_call_id: m.tool_call_id.clone(),
 		tool_calls,
 	})
+}
+
+/// Text part first, then one base64 image part per attachment.
+fn user_multimodal_parts(
+	m: &Message,
+	data_dir: &DataDir,
+	user_id: UserId,
+) -> Result<Vec<ChatPart>> {
+	let mut parts = vec![ChatPart::Text(m.content.clone())];
+
+	for attachment in &m.attachments {
+		let content = attachments::read_stored(data_dir, attachment)
+			.map_err(|e| Error::Database(format!("load attachment {}: {e}", attachment.id)))?;
+		parts.push(ChatPart::Image {
+			media_type: content.media_type.as_str().to_string(),
+			data: BASE64.encode(&content.bytes),
+		});
+	}
+
+	Ok(parts)
+}
+
+/// Fills `Message.attachments` in from the message_attachments table; row
+/// decoding starts every message with an empty list.
+fn attach_rows(
+	db: &Database,
+	conversation_id: ConversationId,
+	messages: &mut [Message],
+) -> Result<()> {
+	let rows: Vec<MessageAttachment> = db.get_records(
+		schemas::ATTACHMENTS_LIST_BY_CONVERSATION,
+		vec![DbValue::Text(conversation_id.to_string())],
+	)?;
+	let mut by_message: std::collections::HashMap<ChatMessageId, Vec<MessageAttachment>> =
+		std::collections::HashMap::new();
+	for row in rows {
+		by_message.entry(row.message_id).or_default().push(row);
+	}
+	for message in messages {
+		message.attachments = by_message.remove(&message.id).unwrap_or_default();
+	}
+	Ok(())
+}
+
+/// Links the payload's uploaded files to the just-inserted message: verifies
+/// each upload exists on disk, then records a row per attachment.
+fn insert_attachment_rows(
+	db: &Database,
+	data_dir: &DataDir,
+	message: &Message,
+	user_id: UserId,
+	conversation_id: ConversationId,
+	inputs: Option<Vec<AttachmentInput>>,
+) -> Result<()> {
+	let inputs = match inputs {
+		Some(inputs) if !inputs.is_empty() => inputs,
+		_ => return Ok(()),
+	};
+	if inputs.len() > attachments::MAX_ATTACHMENTS {
+		return Err(Error::Chat(format!(
+			"at most {} attachments per message",
+			attachments::MAX_ATTACHMENTS
+		)));
+	}
+
+	for input in inputs {
+		let id = AttachmentId::parse(&input.id)
+			.map_err(|_| Error::Chat(format!("invalid attachment id: {}", input.id)))?;
+
+		// Uploaded earlier via POST .../attachments: this confirms it exists,
+		// learns its media type and gives the file its final name.
+		let (size, media_type) =
+			attachments::finalize_pending(data_dir, user_id, conversation_id, id).map_err(|e| {
+				match e {
+					Error::NotFound(_) => {
+						// a missing file means the client sent a fabricated or stale id
+						Error::Chat(format!("attachment {} is not uploaded", input.id))
+					},
+					other => other,
+				}
+			})?;
+
+		db.execute(
+			schemas::ATTACHMENTS_INSERT,
+			vec![
+				DbValue::Text(message.id.to_string()),
+				DbValue::Text(id.to_string()),
+				DbValue::Text(user_id.to_string()),
+				DbValue::Text(conversation_id.to_string()),
+				DbValue::Integer(size as i64),
+				DbValue::Text(Utc::now().to_rfc3339()),
+				DbValue::Text(media_type.as_str().to_string()),
+			],
+		)?;
+	}
+	Ok(())
 }
 
 // --- Message send + tool-call loop ---
@@ -235,7 +360,7 @@ pub fn to_chat_message(m: &Message) -> Result<ChatMessage> {
 #[derive(Clone)]
 struct ReplyContext {
 	db: std::sync::Arc<Database>,
-	user_id: Uuid,
+	user_id: UserId,
 	conversation: Conversation,
 	zero_retention: bool,
 }
@@ -250,11 +375,11 @@ struct ReplyContext {
 pub async fn send_message(
 	db: std::sync::Arc<Database>,
 	data_dir: DataDir,
-	user_id: Uuid,
+	user_id: UserId,
 	conversation_id: ConversationId,
 	payload: SendMessagePayload,
 ) -> Result<ReceiverStream<ReplyEvent>> {
-	if payload.content.trim().is_empty() {
+	if payload.content.trim().is_empty() && payload.attachments.as_ref().is_none_or(Vec::is_empty) {
 		return Err(Error::Chat("message must not be empty".to_string()));
 	}
 
@@ -266,13 +391,25 @@ pub async fn send_message(
 	let user_message =
 		Message::try_new_text(conversation.id, ChatRole::User, payload.content.clone())?;
 	insert_message(&db, &user_message)?;
+	insert_attachment_rows(
+		&db,
+		&data_dir,
+		&user_message,
+		user_id,
+		conversation.id,
+		payload.attachments,
+	)?;
 
 	let history: Vec<Message> = db.get_records(
 		schemas::MESSAGES_LIST_BY_CONVERSATION,
 		vec![DbValue::Text(conversation.id.to_string())],
 	)?;
-	let mut messages: Vec<ChatMessage> =
-		history.iter().map(to_chat_message).collect::<Result<Vec<_>>>()?;
+	let mut history = history;
+	attach_rows(&db, conversation.id, &mut history)?;
+	let mut messages: Vec<ChatMessage> = history
+		.iter()
+		.map(|m| to_chat_message(m, &data_dir, user_id))
+		.collect::<Result<Vec<_>>>()?;
 
 	let (tx, rx) = mpsc::channel::<ReplyEvent>(32);
 	let ctx = ReplyContext {
@@ -395,28 +532,43 @@ fn spawn_reply_loop(
 			persist_assistant_reply(&db, conversation_id, round, &accumulated, Some(&calls_json));
 			messages.push(ChatMessage {
 				role: providers::ChatRole::Assistant,
-				content: std::mem::take(&mut accumulated),
+				content: ChatContent::Text(std::mem::take(&mut accumulated)),
 				tool_call_id: None,
 				tool_calls: round_tool_calls.clone(),
 			});
 
 			for call in &round_tool_calls {
-				let content = match chat_tools::execute_tool(call, &workspace) {
+				let output = match chat_tools::execute_tool(call, &workspace) {
 					Ok(output) => output,
 					// errors go back to the model, not to the client
-					Err(e) => format!("tool error: {e}"),
+					Err(e) => chat_tools::ToolOutput::Text(format!("tool error: {e}")),
 				};
-				tracing::debug!(
-					"tool {} on conversation {conversation_id}: {}",
-					call.name,
-					content
-				);
-				if let Err(e) = Message::try_new_tool_response(
-					conversation_id,
-					call.id.clone(),
-					content.clone(),
-				)
-				.and_then(|message| insert_message(&db, &message))
+				// The stored text: image results persist their note, not the
+				// bytes — the model re-views the file through the tool when
+				// it needs the image again.
+				let (stored, content) = match &output {
+					chat_tools::ToolOutput::Text(text) => {
+						(text.clone(), ChatContent::Text(text.clone()))
+					},
+					chat_tools::ToolOutput::Image {
+						media_type,
+						data,
+						note,
+					} => (
+						note.clone(),
+						ChatContent::Multimodal(vec![
+							ChatPart::Text(note.clone()),
+							ChatPart::Image {
+								media_type: media_type.as_str().to_string(),
+								data: BASE64.encode(data),
+							},
+						]),
+					),
+				};
+				tracing::debug!("tool {} on conversation {conversation_id}: {stored}", call.name);
+				if let Err(e) =
+					Message::try_new_tool_response(conversation_id, call.id.clone(), stored.clone())
+						.and_then(|message| insert_message(&db, &message))
 				{
 					tracing::error!("persist tool result (conversation {conversation_id}): {e}");
 				}
@@ -540,7 +692,7 @@ fn fallback_title(first_message: &str) -> String {
 /// Every tool is scoped to it.
 fn workspace_dir(
 	data_dir: &DataDir,
-	user_id: Uuid,
+	user_id: UserId,
 	conversation_id: ConversationId,
 ) -> Result<ConversationPath> {
 	filesystem::safe_path(data_dir.as_str(), &format!("{user_id}/workspaces/{conversation_id}"))

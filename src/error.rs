@@ -65,6 +65,12 @@ pub enum Error {
 	#[error("chat error: {0}")]
 	Chat(String),
 
+	/// Attachment image preprocessing failure. Client: generic 500 — the
+	/// upload flow passes such files through untouched, so this only fires on
+	/// unexpected internal conditions.
+	#[error("image error: {0}")]
+	Image(String),
+
 	/// Requested resource does not exist or belongs to another user. Client:
 	/// 404 with the reason.
 	#[error("not found: {0}")]

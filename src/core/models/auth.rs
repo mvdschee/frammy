@@ -1,18 +1,27 @@
 use crate::{
 	Error, Result,
 	config::{JWT_SECRET_MIN_LEN, PASSWORD_MIN_LEN},
-	newtype, safe_newtype,
+	id_newtype, newtype, safe_newtype,
 };
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-// --- ID aliases ---
-// IDs are plain UUIDs, not newtypes. The type alias makes intent visible
-// without adding a wrapper type for every ID.
+// --- IDs ---
+// Distinct newtypes over Uuid (see `id_newtype!`): the compiler rejects an id
+// used where a different id kind is expected. They deref to Uuid and
+// serialize as their string.
 
-pub type UserId = Uuid;
-pub type RefreshTokenId = Uuid;
+id_newtype!(
+	/// One user's id, as stored on users/refresh_tokens rows and as the JWT
+	/// `sub` claim.
+	UserId
+);
+
+id_newtype!(
+	/// One refresh token's row id.
+	RefreshTokenId
+);
 
 // --- Secret types ---
 //
@@ -206,7 +215,7 @@ pub struct User {
 // crate requires Clone + Send + Sync + 'static).
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Claims {
-	pub sub: Uuid,
+	pub sub: UserId,
 	pub email: Email,
 	pub name: Option<Name>,
 	pub exp: usize,
@@ -246,7 +255,7 @@ impl TryFrom<&rusqlite::Row<'_>> for User {
 		let name: Option<String> = row.get("name")?;
 
 		Ok(User {
-			id: row_uuid(row, "id")?,
+			id: row_uuid(row, "id")?.into(),
 			email: row.get::<_, String>("email")?.parse()?,
 			name: match name {
 				Some(n) => Some(Name::try_new(&n)?),
@@ -264,8 +273,8 @@ impl TryFrom<&rusqlite::Row<'_>> for RefreshTokenRecord {
 
 	fn try_from(row: &rusqlite::Row<'_>) -> Result<Self> {
 		Ok(RefreshTokenRecord {
-			id: row_uuid(row, "id")?,
-			user_id: row_uuid(row, "user_id")?,
+			id: row_uuid(row, "id")?.into(),
+			user_id: row_uuid(row, "user_id")?.into(),
 			token_hash: TokenHash::new(row.get("token_hash")?),
 			expires_at: row_datetime(row, "expires_at")?,
 			created_at: row_datetime(row, "created_at")?,

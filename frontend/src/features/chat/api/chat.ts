@@ -20,6 +20,18 @@ export interface Message {
     tool_call_id: string | null;
     tool_calls_json: string | null;
     created_at: string;
+    attachments: MessageAttachment[];
+}
+
+export interface MessageAttachment {
+    id: string;
+    size: number;
+    created_at: string;
+}
+
+export interface UploadedAttachment {
+    id: string;
+    size: number;
 }
 
 export interface ToolCall {
@@ -69,6 +81,8 @@ export type StreamEvent = DeltaEvent | ReasoningEvent | ToolDeltaEvent | DoneEve
 
 import { request, requestVoid } from "@/shared/utils";
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 export function listConversations(): Promise<Conversation[]> {
     return request("/conversations");
 }
@@ -98,20 +112,50 @@ export function getMessages(conversationId: string): Promise<Message[]> {
     return request(`/conversations/${conversationId}/messages`);
 }
 
+// Uploads one image for the next message. Plain fetch (not request()): the
+// JSON Content-Type it forces would break the multipart boundary.
+export async function uploadAttachment(conversationId: string, file: File): Promise<UploadedAttachment> {
+    // The id is interpolated into the fetch URL, so only a backend-issued UUIDv4
+    // may pass — that format check is the allowlist for the outbound path.
+    if (!UUID_RE.test(conversationId)) {
+        throw new Error("API attachments: invalid conversation id");
+    }
+    const form = new FormData();
+    form.append("file", file);
+    // foxguard: ignore[js/no-ssrf]
+    const res = await fetch(`/api/v1/conversations/${conversationId}/attachments`, {
+        method: "POST",
+        credentials: "same-origin",
+        body: form,
+    });
+    if (!res.ok) {
+        throw new Error(`API attachments: ${res.status}`);
+    }
+    const uploaded = (await res.json()) as UploadedAttachment[];
+    return uploaded[0];
+}
+
 // Sends a message and yields the SSE stream as parsed events. Uses POST +
 // fetch because EventSource cannot POST.
 export async function sendMessageStream(
     conversationId: string,
     content: string,
+    attachmentIds: string[],
     onEvent: (event: StreamEvent) => void,
 ): Promise<void> {
+    if (!UUID_RE.test(conversationId)) {
+        throw new Error("API attachments: invalid conversation id");
+    }
     // foxguard: ignore[js/no-ssrf]
     // same-origin POST to the app's own message endpoint; the response is SSE
     const res = await fetch(`/api/v1/conversations/${conversationId}/messages`, {
         method: "POST",
         credentials: "same-origin",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ content }),
+        body: JSON.stringify({
+            content,
+            attachments: attachmentIds.map((id) => ({ id })),
+        }),
     });
 
     if (!res.ok || !res.body) {

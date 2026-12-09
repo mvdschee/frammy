@@ -2,8 +2,8 @@ use crate::{
 	Error, Result,
 	core::models::auth::{
 		AccessToken, Claims, Email, JwtSecret, Name, Password, PasswordHash, RefreshToken,
-		RefreshTokenRecord, ResetToken, Role, SuccessAuthResponse, TokenHash, User, UserPayload,
-		Whitelist,
+		RefreshTokenId, RefreshTokenRecord, ResetToken, Role, SuccessAuthResponse, TokenHash, User,
+		UserId, UserPayload, Whitelist,
 	},
 	repository::{CacheRepository, Database, DbValue, schemas},
 };
@@ -34,7 +34,7 @@ const RESET_TOKEN_TTL_SECS: u64 = 60 * 60;
 // The stored user id is the only field read downstream; the token itself is
 // never stored, only its hash.
 
-fn insert_reset_token(cache: &CacheRepository, user_id: Uuid) -> Result<String> {
+fn insert_reset_token(cache: &CacheRepository, user_id: UserId) -> Result<String> {
 	let token = Uuid::new_v4().to_string();
 	cache.set(
 		&format!("reset:{}", token_hash(&token)),
@@ -45,12 +45,12 @@ fn insert_reset_token(cache: &CacheRepository, user_id: Uuid) -> Result<String> 
 }
 
 /// One-time use: the token is consumed whether or not it is still valid.
-fn take_reset_token(cache: &CacheRepository, token: &str) -> Result<Option<Uuid>> {
+fn take_reset_token(cache: &CacheRepository, token: &str) -> Result<Option<UserId>> {
 	let key = format!("reset:{}", token_hash(token));
 	let user_id = cache.get(&key)?;
 	cache.delete(&key)?;
 	match user_id {
-		Some(id) => Ok(Uuid::parse_str(&id).ok()),
+		Some(id) => Ok(UserId::parse(&id).ok()),
 		None => Ok(None),
 	}
 }
@@ -137,7 +137,7 @@ pub fn verify_access_token(token: &AccessToken, jwt_secret: &JwtSecret) -> Resul
 
 /// `GET /auth/me` core: fetch the user for a verified token subject. Errors
 /// with [`Error::InvalidToken`] when the account no longer exists.
-pub async fn me(db: &Database, user_id: Uuid) -> Result<User> {
+pub async fn me(db: &Database, user_id: UserId) -> Result<User> {
 	db.get_record::<User>(schemas::USERS_FIND_BY_ID, vec![DbValue::Text(user_id.to_string())])?
 		.ok_or(Error::InvalidToken)
 }
@@ -149,10 +149,10 @@ pub async fn first_run(db: &Database) -> Result<bool> {
 
 // --- Refresh tokens (opaque UUID, SHA-256 hashed in the store, one-time-use) ---
 
-fn create_refresh_token(db: &Database, user_id: Uuid) -> Result<RefreshToken> {
+fn create_refresh_token(db: &Database, user_id: UserId) -> Result<RefreshToken> {
 	let token = Uuid::new_v4().to_string();
 	let record = RefreshTokenRecord {
-		id: Uuid::new_v4(),
+		id: RefreshTokenId::new(),
 		user_id,
 		token_hash: TokenHash::new(token_hash(&token)),
 		expires_at: Utc::now() + ChronoDuration::days(REFRESH_TOKEN_TTL_DAYS),
@@ -173,7 +173,7 @@ fn create_refresh_token(db: &Database, user_id: Uuid) -> Result<RefreshToken> {
 	Ok(RefreshToken::new(token))
 }
 
-fn revoke_user_sessions(db: &Database, user_id: Uuid) -> Result<()> {
+fn revoke_user_sessions(db: &Database, user_id: UserId) -> Result<()> {
 	db.execute(schemas::REFRESH_TOKENS_DELETE_BY_USER, vec![DbValue::Text(user_id.to_string())])?;
 	Ok(())
 }
@@ -200,7 +200,7 @@ fn register_account(
 	}
 
 	let user = User {
-		id: Uuid::new_v4(),
+		id: UserId::new(),
 		email: email.clone(),
 		name,
 		password_hash: hash_password(password)?,
@@ -253,7 +253,7 @@ pub async fn login(
 	if db.count(schemas::USERS_COUNT, vec![])? == 0 {
 		tracing::info!(client_ip = client_ip, "first login: creating admin account");
 		let user = User {
-			id: Uuid::new_v4(),
+			id: UserId::new(),
 			email: email.clone(),
 			name: None,
 			password_hash: hash_password(password)?,
@@ -408,7 +408,7 @@ pub async fn whitelist_remove(db: &Database, email: &Email) -> Result<()> {
 }
 
 /// Update the display name of the current user.
-pub async fn update_name(db: &Database, user_id: Uuid, name: &Name) -> Result<()> {
+pub async fn update_name(db: &Database, user_id: UserId, name: &Name) -> Result<()> {
 	db.execute(
 		schemas::USERS_UPDATE_NAME,
 		vec![name_param(Some(name)), DbValue::Text(user_id.to_string())],

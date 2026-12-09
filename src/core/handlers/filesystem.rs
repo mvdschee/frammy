@@ -60,6 +60,24 @@ pub fn check_path_exists(path: &SafePath) -> bool {
 	Path::new(path.as_str()).exists()
 }
 
+/// Moves a file to a new name in the same filesystem. Permissions and
+/// content are preserved.
+pub fn rename(from: &SafePath, to: &SafePath) -> Result<()> {
+	// foxguard: ignore[rs/no-path-traversal]
+	// both validated with SafePath
+	fs::rename(from.as_str(), to.as_str())
+		.map_err(|e| Error::FileSystem(format!("Failed to rename {}: {}", from.as_str(), e)))
+}
+
+/// The size of an existing file, in bytes.
+pub fn file_size(path: &SafePath) -> Result<u64> {
+	// foxguard: ignore[rs/no-path-traversal]
+	// validated with SafePath
+	fs::metadata(path.as_str())
+		.map(|m| m.len())
+		.map_err(|e| Error::FileSystem(format!("Failed to stat {}: {e}", path)))
+}
+
 /// The parent directory of `path`, exactly one level up. `None` for a root
 /// path. The caller is responsible for the result still being confined to
 /// its base directory (inputs normally come from `safe_path`).

@@ -1,5 +1,13 @@
 <template>
     <form class="composer" @submit.prevent="submit">
+        <ul v-if="pendingAttachments.length" class="attachments">
+            <li v-for="(pending, index) in pendingAttachments" :key="pending.url">
+                <img :src="pending.url" alt="" />
+                <button type="button" class="remove" :aria-label="t('chat.attachRemove')" @click="removePending(index)">
+                    ✕
+                </button>
+            </li>
+        </ul>
         <textarea
             ref="area"
             v-model="draft"
@@ -9,13 +17,31 @@
             @input="resize"
             @keydown.enter.exact.prevent="submit"
         />
+        <p v-if="attachmentError" class="attach-error" role="alert">{{ t(attachmentError) }}</p>
         <div class="row">
             <div class="slot">
                 <slot name="left" />
+                <button type="button" class="add" :aria-label="t('chat.attachImage')" @click="picker?.click()">
+                    <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+                        <path
+                            d="M12 5v14M5 12h14"
+                            fill="none"
+                            stroke="currentColor"
+                            stroke-width="2"
+                            stroke-linecap="round"
+                        />
+                    </svg>
+                </button>
+                <input ref="picker" type="file" accept="image/*" multiple hidden @change="onPicked" />
             </div>
             <div class="slot">
                 <slot name="right" />
-                <button v-if="draft.trim() !== '' || busy" type="submit" class="send" :disabled="busy">
+                <button
+                    v-if="draft.trim() !== '' || pendingAttachments.length || busy"
+                    type="submit"
+                    class="send"
+                    :disabled="busy"
+                >
                     {{ busy ? t("chat.sending") : "↑" }}
                 </button>
             </div>
@@ -26,12 +52,16 @@
 <script lang="ts" setup>
 import { nextTick, ref, watch } from "vue";
 import { t } from "@/i18n";
+import { useChat } from "@/features/chat/composables/useChat";
 
 const props = defineProps<{ busy: boolean }>();
 const emit = defineEmits<{ send: [content: string] }>();
 
+const { pendingAttachments, attachmentError, attach, removePending } = useChat();
+
 const draft = ref("");
 const area = ref<HTMLTextAreaElement | null>(null);
+const picker = ref<HTMLInputElement | null>(null);
 
 // The textarea grows with its content, up to a cap; past the cap it scrolls.
 function resize(): void {
@@ -43,9 +73,16 @@ function resize(): void {
 
 watch(draft, () => nextTick(resize));
 
+function onPicked(): void {
+    const files = Array.from(picker.value?.files ?? []);
+    if (files.length) attach(files);
+    if (picker.value) picker.value.value = "";
+}
+
 function submit(): void {
     const content = draft.value.trim();
-    if (!content || props.busy) return;
+    // An image-only message is valid: text may be empty while files wait.
+    if ((!content && !pendingAttachments.value.length) || props.busy) return;
     emit("send", content);
     draft.value = "";
 }
@@ -88,6 +125,51 @@ function submit(): void {
         }
     }
 
+    .attachments {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.4rem;
+        margin: 0 0 0.5rem;
+        padding: 0;
+        list-style: none;
+
+        li {
+            position: relative;
+            width: 4rem;
+            height: 4rem;
+        }
+
+        img {
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+            border-radius: 0.6rem;
+            display: block;
+        }
+
+        .remove {
+            position: absolute;
+            top: -0.35rem;
+            right: -0.35rem;
+            width: 1.25rem;
+            height: 1.25rem;
+            padding: 0;
+            border: none;
+            border-radius: 999px;
+            background: var(--action, #383547);
+            color: var(--text);
+            font-size: 0.7rem;
+            line-height: 1;
+            cursor: pointer;
+        }
+    }
+
+    .attach-error {
+        color: var(--danger, #d16969);
+        font-size: 0.8rem;
+        margin: 0.35rem 0 0;
+    }
+
     .row {
         display: flex;
         align-items: center;
@@ -102,6 +184,25 @@ function submit(): void {
         align-items: center;
         gap: 0.25rem;
         min-width: 0;
+    }
+
+    .add {
+        flex-shrink: 0;
+        display: grid;
+        place-items: center;
+        width: 2.25rem;
+        height: 2.25rem;
+        padding: 0;
+        border: none;
+        border-radius: 50%;
+        background: none;
+        color: var(--muted);
+        cursor: pointer;
+
+        &:hover {
+            color: var(--text);
+            background: var(--action, #383547);
+        }
     }
 
     .send {

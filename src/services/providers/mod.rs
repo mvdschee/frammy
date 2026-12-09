@@ -74,12 +74,45 @@ pub enum ChatRole {
 	Tool,
 }
 
+/// Message content: plain text, or text plus images (user turns and
+/// `view_image` tool results).
+#[derive(Debug, Clone)]
+pub enum ChatContent {
+	Text(String),
+	Multimodal(Vec<ChatPart>),
+}
+
+impl ChatContent {
+	/// The text of a `Text` content. System and assistant messages must always
+	/// be `Text`; `Multimodal` there is a bug, so callers unwrap with
+	/// `text()`.
+	pub fn text(&self) -> Result<&String> {
+		match self {
+			Self::Text(text) => Ok(text),
+			Self::Multimodal(_) => Err(Error::Provider(
+				"multimodal content is only valid on user messages and tool results".to_string(),
+			)),
+		}
+	}
+}
+
+/// One part of a multimodal message. `data` is base64 without the `data:`
+/// prefix.
+#[derive(Debug, Clone)]
+pub enum ChatPart {
+	Text(String),
+	Image {
+		media_type: String,
+		data: String,
+	},
+}
+
 /// One message in the conversation, already flattened from storage.
 #[derive(Debug, Clone)]
 pub struct ChatMessage {
 	pub role: ChatRole,
 	/// Text content; empty string when the message is only tool calls.
-	pub content: String,
+	pub content: ChatContent,
 	/// For `Tool` messages: the id of the tool call this answers.
 	pub tool_call_id: Option<String>,
 	/// For `Assistant` messages: the tool calls the model requested.
@@ -90,7 +123,7 @@ impl ChatMessage {
 	pub fn system(content: impl Into<String>) -> Self {
 		Self {
 			role: ChatRole::System,
-			content: content.into(),
+			content: ChatContent::Text(content.into()),
 			tool_call_id: None,
 			tool_calls: Vec::new(),
 		}
@@ -99,7 +132,7 @@ impl ChatMessage {
 	pub fn user(content: impl Into<String>) -> Self {
 		Self {
 			role: ChatRole::User,
-			content: content.into(),
+			content: ChatContent::Text(content.into()),
 			tool_call_id: None,
 			tool_calls: Vec::new(),
 		}

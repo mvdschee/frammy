@@ -4,6 +4,7 @@ use crate::{
 	core::{
 		handlers::user_settings,
 		models::{
+			auth::UserId,
 			filesystem::SafePath,
 			providers::{Effort, ProviderId},
 			settings::{AllowedModel, DefaultModel},
@@ -13,7 +14,6 @@ use crate::{
 	repository::Database,
 };
 use std::path::PathBuf;
-use uuid::Uuid;
 
 /// a unique temp dir per test, so keyfiles never collide
 fn temp_data_dir(name: &str) -> Result<PathBuf, Error> {
@@ -52,7 +52,7 @@ fn reads_the_default_document_when_nothing_is_stored() -> Result<(), Error> {
 	let (db_path, key_path) = temp_paths(&dir)?;
 	let db = Database::open(&db_path, &key_path).unwrap();
 
-	assert_eq!(user_settings::get_user_settings(&db, Uuid::new_v4())?, UserSettings::default());
+	assert_eq!(user_settings::get_user_settings(&db, UserId::new())?, UserSettings::default());
 	Ok(())
 }
 
@@ -61,7 +61,7 @@ fn round_trips_pick_and_dismissal_per_account() -> Result<(), Error> {
 	let dir = temp_data_dir("roundtrip")?;
 	let (db_path, key_path) = temp_paths(&dir)?;
 	let db = Database::open(&db_path, &key_path).unwrap();
-	let user = Uuid::new_v4();
+	let user = UserId::new();
 
 	// A pick survives; another account still has the default document.
 	let doc = UserSettings {
@@ -70,7 +70,7 @@ fn round_trips_pick_and_dismissal_per_account() -> Result<(), Error> {
 	};
 	user_settings::update_user_settings(&db, user, &doc)?;
 	assert_eq!(user_settings::get_user_settings(&db, user)?, doc);
-	assert_eq!(user_settings::get_user_settings(&db, Uuid::new_v4())?, UserSettings::default());
+	assert_eq!(user_settings::get_user_settings(&db, UserId::new())?, UserSettings::default());
 
 	// A dismissal survives on the same document, without a pick.
 	let dismissed = UserSettings {
@@ -87,7 +87,7 @@ fn all_default_documents_are_removed_not_stored() -> Result<(), Error> {
 	let dir = temp_data_dir("empty-delete")?;
 	let (db_path, key_path) = temp_paths(&dir)?;
 	let db = Database::open(&db_path, &key_path).unwrap();
-	let user = Uuid::new_v4();
+	let user = UserId::new();
 
 	user_settings::update_user_settings(
 		&db,

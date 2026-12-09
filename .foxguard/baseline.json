@@ -14,6 +14,36 @@
       "line": 44
     },
     {
+      "fingerprint": "3ea30e776779d53e626564163d771bcc49eb53039d42ef9bfb9130f6281251c6",
+      "rule_id": "rs/no-unwrap-in-lib",
+      "file": "src/services/image_processing.test.rs",
+      "line": 12
+    },
+    {
+      "fingerprint": "d4f55c2941450c05f908c0df2db7506c67588513cef59d9a5bada0d36277ecf7",
+      "rule_id": "rs/no-unwrap-in-lib",
+      "file": "src/services/image_processing.test.rs",
+      "line": 22
+    },
+    {
+      "fingerprint": "bc6fd030b8b4590567725eca520965cdf8beb5811637e164fd4144837776f003",
+      "rule_id": "rs/no-unwrap-in-lib",
+      "file": "src/services/image_processing.test.rs",
+      "line": 32
+    },
+    {
+      "fingerprint": "12c764119375f09ba0d2cd02229684f69bd4597072aaff6beb1351d717b44582",
+      "rule_id": "rs/no-unwrap-in-lib",
+      "file": "src/services/image_processing.test.rs",
+      "line": 39
+    },
+    {
+      "fingerprint": "ec6acc2df9dc5006d33777c0b248d71da543411016d1bb7f2ccd49351ce18bfb",
+      "rule_id": "rs/no-unwrap-in-lib",
+      "file": "src/services/image_processing.test.rs",
+      "line": 39
+    },
+    {
       "fingerprint": "04d2c255e563c0f9cb18d8c769b08eeda609108eaa9d8c93c932ba4a1015e98c",
       "rule_id": "rs/no-unwrap-in-lib",
       "file": "src/services/providers/adapters.test.rs",

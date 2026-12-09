@@ -1,3 +1,4 @@
+use crate::core::handlers::attachments as attachments_core;
 use crate::services::web::{
 	HttpServerState,
 	handlers::{auth, chat, instance_settings, providers, system, user_settings},
@@ -6,6 +7,7 @@ use crate::services::web::{
 };
 use axum::{
 	Router,
+	extract::DefaultBodyLimit,
 	routing::{delete, get, patch, post, put},
 };
 use tower_http::services::{ServeDir, ServeFile};
@@ -29,7 +31,8 @@ pub fn user_routes() -> Router<HttpServerState> {
 		.route("/user/settings", put(user_settings::update_user_settings_handler))
 }
 
-/// Protected chat routes: conversations and their streamed messages.
+/// Protected chat routes: conversations and their streamed messages, plus
+/// attachment upload and serving.
 pub fn chat_routes() -> Router<HttpServerState> {
 	Router::new()
 		.route("/conversations", post(chat::create_conversation_handler))
@@ -38,6 +41,12 @@ pub fn chat_routes() -> Router<HttpServerState> {
 		.route("/conversations/{id}", delete(chat::delete_conversation_handler))
 		.route("/conversations/{id}/messages", get(chat::get_messages_handler))
 		.route("/conversations/{id}/messages", post(chat::send_message_handler))
+		.route(
+			"/conversations/{id}/attachments",
+			post(chat::upload_attachment_handler)
+				.layer(DefaultBodyLimit::max(attachments_core::UPLOAD_BODY_LIMIT)),
+		)
+		.route("/attachments/{id}", get(chat::get_attachment_handler))
 }
 
 /// Public auth routes: register is the only non-admin route that creates an

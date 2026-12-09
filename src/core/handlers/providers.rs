@@ -1,17 +1,19 @@
 use crate::{
 	Error, Result,
-	core::models::providers::{
-		ConfiguredProviders, ProviderApiKey, ProviderId, ProviderKeyRecord, ProviderKeyStatus,
+	core::models::{
+		auth::UserId,
+		providers::{
+			ConfiguredProviders, ProviderApiKey, ProviderId, ProviderKeyRecord, ProviderKeyStatus,
+		},
 	},
 	repository::{Database, DbValue, schemas},
 };
 use chrono::Utc;
-use uuid::Uuid;
 
 /// Stores (or replaces) the key for `provider`.
 pub fn set_key(
 	db: &Database,
-	user_id: Uuid,
+	user_id: UserId,
 	provider: &ProviderId,
 	api_key: &ProviderApiKey,
 ) -> Result<()> {
@@ -32,7 +34,7 @@ pub fn set_key(
 }
 
 /// Presence-only status: `[{"provider": "openrouter", "set": true}, ...]`.
-pub fn key_status(db: &Database, user_id: Uuid) -> Result<Vec<ProviderKeyStatus>> {
+pub fn key_status(db: &Database, user_id: UserId) -> Result<Vec<ProviderKeyStatus>> {
 	let configured: ConfiguredProviders = db.get_records(
 		schemas::PROVIDER_KEYS_LIST_PROVIDERS,
 		vec![DbValue::Text(user_id.to_string())],
@@ -47,7 +49,7 @@ pub fn key_status(db: &Database, user_id: Uuid) -> Result<Vec<ProviderKeyStatus>
 }
 
 /// Loads the stored key for the provider, or errors if none.
-pub fn load_key(db: &Database, user_id: Uuid, provider: &ProviderId) -> Result<ProviderApiKey> {
+pub fn load_key(db: &Database, user_id: UserId, provider: &ProviderId) -> Result<ProviderApiKey> {
 	let record: Option<ProviderKeyRecord> = db.get_record(
 		schemas::PROVIDER_KEYS_FIND,
 		vec![DbValue::Text(user_id.to_string()), DbValue::Text(provider.to_string())],
@@ -59,7 +61,7 @@ pub fn load_key(db: &Database, user_id: Uuid, provider: &ProviderId) -> Result<P
 }
 
 /// Removes the stored key.
-pub fn delete_key(db: &Database, user_id: Uuid, provider: &ProviderId) -> Result<()> {
+pub fn delete_key(db: &Database, user_id: UserId, provider: &ProviderId) -> Result<()> {
 	let deleted = db.execute(
 		schemas::PROVIDER_KEYS_DELETE,
 		vec![DbValue::Text(user_id.to_string()), DbValue::Text(provider.to_string())],

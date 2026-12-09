@@ -235,6 +235,50 @@ async fn data_line_without_a_space_is_parsed() {
 	);
 }
 
+#[test]
+fn multimodal_user_message_emits_openai_content_parts() {
+	let m = p::ChatMessage {
+		role: p::ChatRole::User,
+		content: p::ChatContent::Multimodal(vec![
+			p::ChatPart::Text("look at this".to_string()),
+			p::ChatPart::Image {
+				media_type: "image/jpeg".to_string(),
+				data: "QUJD".to_string(),
+			},
+		]),
+		tool_call_id: None,
+		tool_calls: Vec::new(),
+	};
+
+	let body = super::message_body(&m).expect("user body");
+
+	assert_eq!(
+		body,
+		serde_json::json!({
+			"role": "user",
+			"content": [
+				{ "type": "text", "text": "look at this" },
+				{
+					"type": "image_url",
+					"image_url": { "url": "data:image/jpeg;base64,QUJD" },
+				},
+			],
+		})
+	);
+}
+
+#[test]
+fn multimodal_content_on_a_non_user_message_is_an_error() {
+	let m = p::ChatMessage {
+		role: p::ChatRole::Assistant,
+		content: p::ChatContent::Multimodal(vec![p::ChatPart::Text("x".to_string())]),
+		tool_call_id: None,
+		tool_calls: Vec::new(),
+	};
+
+	assert!(super::message_body(&m).is_err());
+}
+
 #[tokio::test]
 async fn list_models_parses_the_standard_shape() {
 	let base_url = spawn_mock(concat!(
@@ -261,4 +305,29 @@ async fn list_models_parses_the_standard_shape() {
 			},
 		]
 	);
+}
+
+#[tokio::test]
+async fn view_image_tool_result_serializes_as_content_parts() {
+	let tool_message = p::ChatMessage {
+		role: p::ChatRole::Tool,
+		content: p::ChatContent::Multimodal(vec![
+			p::ChatPart::Text("image loaded: attachments/x.jpg (image/jpeg)".to_string()),
+			p::ChatPart::Image {
+				media_type: "image/jpeg".to_string(),
+				data: "aGVsbG8".to_string(),
+			},
+		]),
+		tool_call_id: Some("call_1".to_string()),
+		tool_calls: Vec::new(),
+	};
+
+	let body = super::message_body(&tool_message).expect("tool message serializes");
+	assert_eq!(body["role"], "tool");
+	assert_eq!(body["tool_call_id"], "call_1");
+	let parts = body["content"].as_array().expect("part array");
+	assert_eq!(parts[0]["type"], "text");
+	assert_eq!(parts[0]["text"], "image loaded: attachments/x.jpg (image/jpeg)");
+	assert_eq!(parts[1]["type"], "image_url");
+	assert_eq!(parts[1]["image_url"]["url"], "data:image/jpeg;base64,aGVsbG8");
 }

@@ -7,7 +7,20 @@ import {
     listConversations,
     sendMessageStream,
     updateConversation,
+    uploadAttachment,
 } from "@/features/chat/api/chat";
+
+// Client-side limits, mirroring the server's (core/handlers/attachments.rs).
+export const MAX_ATTACHMENTS = 4;
+export const MAX_ATTACHMENT_BYTES = 5 * 1024 * 1024;
+
+// A file attached to the draft but not yet sent. `url` is a local object URL
+// for the thumbnail; the upload happens at send time (the hero composer has
+// no conversation to upload into before the first message).
+export interface PendingAttachment {
+    file: File;
+    url: string;
+}
 
 // Live state of the streaming reply while it builds. Cleared once the
 // terminal `done`/`error` event arrives and persisted history is reloaded.
@@ -31,6 +44,9 @@ const error = ref<string | null>(null);
 // Provider's own message from a stream `error` event, shown under the
 // generic banner so the user can act on it (e.g. an unsupported effort).
 const errorDetail = ref<string | null>(null);
+// Files chosen (or dropped) but not yet sent; they upload with the next send.
+const pendingAttachments = ref<PendingAttachment[]>([]);
+const attachmentError = ref<string | null>(null);
 
 const activeConversation = computed(() => conversations.value.find((c) => c.id === activeId.value) ?? null);
 
@@ -39,6 +55,41 @@ function newChat(): void {
 }
 
 export function useChat() {
+    // Adds files to the pending strip, with the same guards the server enforces:
+    // images only, ≤ 5 MB each, ≤ 4 per message. Rejected files surface a
+    // single error message; accepted ones keep a local object URL for the
+    // thumbnail.
+    function attach(files: File[]): void {
+        attachmentError.value = null;
+        for (const file of files) {
+            if (!file.type.startsWith("image/")) {
+                attachmentError.value = "chat.attachNotImage";
+                continue;
+            }
+            if (file.size > MAX_ATTACHMENT_BYTES) {
+                attachmentError.value = "chat.attachTooLarge";
+                continue;
+            }
+            if (pendingAttachments.value.length >= MAX_ATTACHMENTS) {
+                attachmentError.value = "chat.attachLimit";
+                break;
+            }
+            pendingAttachments.value.push({ file, url: URL.createObjectURL(file) });
+        }
+    }
+
+    function removePending(index: number): void {
+        const [removed] = pendingAttachments.value.splice(index, 1);
+        if (removed) URL.revokeObjectURL(removed.url);
+        attachmentError.value = null;
+    }
+
+    function clearPending(): void {
+        for (const pending of pendingAttachments.value) URL.revokeObjectURL(pending.url);
+        pendingAttachments.value = [];
+        attachmentError.value = null;
+    }
+
     async function loadConversations(): Promise<void> {
         error.value = null;
         errorDetail.value = null;
@@ -143,11 +194,30 @@ export function useChat() {
                 tool_call_id: null,
                 tool_calls_json: null,
                 created_at: new Date().toISOString(),
+                attachments: [],
             },
         ];
 
+        // Upload the pending images first; on failure they stay pending so
+        // the user can retry.
+        let attachmentIds: string[] = [];
+        if (pendingAttachments.value.length > 0) {
+            try {
+                attachmentIds = await Promise.all(
+                    pendingAttachments.value.map((pending) =>
+                        uploadAttachment(conversationId, pending.file).then((u) => u.id),
+                    ),
+                );
+            } catch {
+                error.value = "chat.attachFailed";
+                stream.value = { active: false, text: "", reasoning: "", toolRunning: false, toolCalls: [] };
+                return;
+            }
+        }
+        clearPending();
+
         try {
-            await sendMessageStream(conversationId, content, (event) => {
+            await sendMessageStream(conversationId, content, attachmentIds, (event) => {
                 handleEvent(event);
             });
         } catch {
@@ -179,12 +249,16 @@ export function useChat() {
         stream,
         error,
         errorDetail,
+        pendingAttachments,
+        attachmentError,
         loadConversations,
         select,
         create,
         remove,
         rename,
         updateModel,
+        attach,
+        removePending,
         send,
         newChat,
     };

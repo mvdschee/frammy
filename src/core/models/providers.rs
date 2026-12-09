@@ -1,6 +1,6 @@
 use crate::{
 	Error, Result,
-	core::models::auth::{row_datetime, row_uuid},
+	core::models::auth::{UserId, row_datetime, row_uuid},
 	newtype, safe_newtype,
 };
 use chrono::{DateTime, Utc};
@@ -36,7 +36,7 @@ pub struct ProviderKeyStatus {
 
 /// One stored key row (internal; never serialized to the wire).
 pub struct ProviderKeyRecord {
-	pub user_id: uuid::Uuid,
+	pub user_id: UserId,
 	pub provider: ProviderId,
 	pub api_key: ProviderApiKey,
 	pub updated_at: DateTime<Utc>,
@@ -47,7 +47,7 @@ impl TryFrom<&rusqlite::Row<'_>> for ProviderKeyRecord {
 
 	fn try_from(row: &rusqlite::Row<'_>) -> Result<Self> {
 		Ok(ProviderKeyRecord {
-			user_id: row_uuid(row, "user_id")?,
+			user_id: row_uuid(row, "user_id")?.into(),
 			provider: ProviderId::try_new(&row.get::<_, String>("provider")?)?,
 			api_key: ProviderApiKey::new(row.get("api_key")?),
 			updated_at: row_datetime(row, "updated_at")?,

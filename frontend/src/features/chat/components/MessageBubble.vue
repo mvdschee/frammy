@@ -1,10 +1,13 @@
 <template>
     <li class="bubble" :class="role">
         <ToolIndicator :running="false" :calls="toolCalls" />
-        <p v-if="role === 'user'" class="content">{{ message.content }}</p>
+        <p v-if="role === 'user' && message.content" class="content">{{ message.content }}</p>
         <!-- markdown is sanitized in renderMarkdown -->
         <!-- eslint-disable-next-line vue/no-v-html -->
-        <div v-else class="content prose" v-html="rendered" @click="onContentClick" />
+        <div v-else-if="role !== 'user'" class="content prose" v-html="rendered" @click="onContentClick" />
+        <div v-if="message.attachments.length" class="attachments">
+            <AttachmentImage v-for="attachment in message.attachments" :key="attachment.id" :id="attachment.id" />
+        </div>
     </li>
 </template>
 
@@ -12,6 +15,7 @@
 import { computed } from "vue";
 import type { Message, ToolCall } from "@/features/chat/api/chat";
 import { renderMarkdown } from "../lib/markdown";
+import AttachmentImage from "./AttachmentImage.vue";
 import ToolIndicator from "./ToolIndicator.vue";
 
 const props = defineProps<{ message: Message }>();
@@ -75,6 +79,21 @@ function onContentClick(event: MouseEvent) {
 .content {
     margin: 0;
     overflow-wrap: anywhere;
+}
+
+.attachments {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem;
+    margin-top: 0.4rem;
+
+    img {
+        max-width: 14rem;
+        max-height: 14rem;
+        object-fit: cover;
+        border-radius: 0.6rem;
+        display: block;
+    }
 }
 
 .user .content {

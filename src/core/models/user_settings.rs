@@ -1,4 +1,10 @@
-use crate::{Error, Result, core::models::auth::row_uuid, core::models::settings::DefaultModel};
+use crate::{
+	Error, Result,
+	core::models::{
+		auth::{UserId, row_uuid},
+		settings::DefaultModel,
+	},
+};
 use serde::{Deserialize, Serialize};
 
 /// The per-user settings document: one JSON blob in `user_kv` (key
@@ -25,7 +31,7 @@ impl UserSettings {
 /// One `user_kv` row: a scalar per-user choice.
 #[derive(Debug, Clone)]
 pub struct UserSettingRecord {
-	pub user_id: uuid::Uuid,
+	pub user_id: UserId,
 	pub key: String,
 	pub value: String,
 }
@@ -35,7 +41,7 @@ impl TryFrom<&rusqlite::Row<'_>> for UserSettingRecord {
 
 	fn try_from(row: &rusqlite::Row<'_>) -> Result<Self> {
 		Ok(UserSettingRecord {
-			user_id: row_uuid(row, "user_id")?,
+			user_id: row_uuid(row, "user_id")?.into(),
 			key: row.get("key")?,
 			value: row.get("value")?,
 		})

@@ -1,7 +1,7 @@
 use crate::{
 	Error, Result,
 	core::models::{
-		auth::{row_datetime, row_uuid},
+		auth::{UserId, row_datetime, row_uuid},
 		providers::{Effort, ProviderId},
 		settings::AllowedModel,
 	},
@@ -10,10 +10,78 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-// --- ID aliases ---
+// --- IDs ---
+// Distinct newtypes over Uuid (see `id_newtype!`): the compiler rejects an id
+// used where a different id kind is expected. They deref to Uuid and
+// serialize as their string.
 
-pub type ConversationId = Uuid;
-pub type ChatMessageId = Uuid;
+crate::id_newtype!(
+	/// One conversation's id.
+	ConversationId
+);
+
+crate::id_newtype!(
+	/// One message's row id.
+	ChatMessageId
+);
+
+crate::id_newtype!(
+	/// One attachment's id; also the base of the stored file's name under the
+	/// conversation's workspace attachments dir.
+	AttachmentId
+);
+
+/// The media types an attachment may carry: the formats the upload pipeline
+/// can produce or pass through, and that browsers render and the models
+/// accept. Anything else is not stored. Byte-sniffing lives in
+/// `services/image_processing`; this enum is the stored/wire form.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum MediaType {
+	Jpeg,
+	Png,
+	Gif,
+	Webp,
+	Bmp,
+	Tiff,
+}
+
+impl MediaType {
+	pub fn as_str(&self) -> &'static str {
+		match self {
+			Self::Jpeg => "image/jpeg",
+			Self::Png => "image/png",
+			Self::Gif => "image/gif",
+			Self::Webp => "image/webp",
+			Self::Bmp => "image/bmp",
+			Self::Tiff => "image/tiff",
+		}
+	}
+
+	/// Canonical file-name extension, used for the stored attachment file.
+	pub fn ext(&self) -> &'static str {
+		match self {
+			Self::Jpeg => "jpg",
+			Self::Png => "png",
+			Self::Gif => "gif",
+			Self::Webp => "webp",
+			Self::Bmp => "bmp",
+			Self::Tiff => "tiff",
+		}
+	}
+
+	/// Parses the stored `media_type` column text (the `as_str` form).
+	pub fn parse(s: &str) -> Option<Self> {
+		match s {
+			"image/jpeg" => Some(Self::Jpeg),
+			"image/png" => Some(Self::Png),
+			"image/gif" => Some(Self::Gif),
+			"image/webp" => Some(Self::Webp),
+			"image/bmp" => Some(Self::Bmp),
+			"image/tiff" => Some(Self::Tiff),
+			_ => None,
+		}
+	}
+}
 
 // --- Role ---
 
@@ -59,7 +127,7 @@ impl std::str::FromStr for ChatRole {
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Conversation {
 	pub id: ConversationId,
-	pub user_id: Uuid,
+	pub user_id: UserId,
 	pub title: Option<String>,
 	pub provider: ProviderId,
 	pub model: AllowedModel,
@@ -71,7 +139,9 @@ pub struct Conversation {
 
 /// One stored message. `tool_calls_json` (assistant) and `tool_call_id` (tool)
 /// carry the tool-call round-trip; see providers::ChatMessage for the
-/// provider-facing shape.
+/// provider-facing shape. `attachments` is filled in by the query layer
+/// (handlers attach rows from the message_attachments table); row decoding
+/// starts it empty.
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Message {
 	pub id: ChatMessageId,
@@ -81,13 +151,50 @@ pub struct Message {
 	pub tool_call_id: Option<String>,
 	pub tool_calls_json: Option<String>,
 	pub created_at: DateTime<Utc>,
+	#[serde(default)]
+	pub attachments: Vec<MessageAttachment>,
+}
+
+/// One image attached to a message. `id` is also the stored file's name
+/// (with the media type's extension) in the conversation's workspace;
+/// `size` is the stored byte count.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct MessageAttachment {
+	pub message_id: ChatMessageId,
+	pub id: AttachmentId,
+	pub user_id: UserId,
+	pub conversation_id: ConversationId,
+	pub size: u64,
+	pub media_type: MediaType,
+	pub created_at: DateTime<Utc>,
+}
+
+impl MessageAttachment {
+	pub fn try_new(
+		message_id: ChatMessageId,
+		id: AttachmentId,
+		user_id: UserId,
+		conversation_id: ConversationId,
+		size: u64,
+		media_type: MediaType,
+	) -> Result<Self> {
+		Ok(Self {
+			message_id,
+			id,
+			user_id,
+			conversation_id,
+			size,
+			media_type,
+			created_at: Utc::now(),
+		})
+	}
 }
 
 // --- Construction (validation lives here, not in handlers) ---
 
 impl Conversation {
 	pub fn try_new(
-		user_id: Uuid,
+		user_id: UserId,
 		title: Option<String>,
 		provider: ProviderId,
 		model: AllowedModel,
@@ -102,7 +209,7 @@ impl Conversation {
 		let now = Utc::now();
 
 		Ok(Self {
-			id: Uuid::new_v4(),
+			id: ConversationId::new(),
 			user_id,
 			title,
 			provider,
@@ -170,13 +277,14 @@ impl Message {
 		}
 
 		Ok(Self {
-			id: Uuid::new_v4(),
+			id: ChatMessageId::new(),
 			conversation_id,
 			role,
 			content,
 			tool_call_id,
 			tool_calls_json,
 			created_at: Utc::now(),
+			attachments: Vec::new(),
 		})
 	}
 }
@@ -190,8 +298,8 @@ impl TryFrom<&rusqlite::Row<'_>> for Conversation {
 
 	fn try_from(row: &rusqlite::Row<'_>) -> Result<Self> {
 		Ok(Conversation {
-			id: row_uuid(row, "id")?,
-			user_id: row_uuid(row, "user_id")?,
+			id: row_uuid(row, "id")?.into(),
+			user_id: row_uuid(row, "user_id")?.into(),
 			title: row.get("title")?,
 			provider: ProviderId::try_new(&row.get::<_, String>("provider")?)?,
 			model: AllowedModel::try_new(&row.get::<_, String>("model")?)?,
@@ -207,12 +315,32 @@ impl TryFrom<&rusqlite::Row<'_>> for Message {
 
 	fn try_from(row: &rusqlite::Row<'_>) -> Result<Self> {
 		Ok(Message {
-			id: row_uuid(row, "id")?,
-			conversation_id: row_uuid(row, "conversation_id")?,
+			id: row_uuid(row, "id")?.into(),
+			conversation_id: row_uuid(row, "conversation_id")?.into(),
 			role: row.get::<_, String>("role")?.parse()?,
 			content: row.get("content")?,
 			tool_call_id: row.get("tool_call_id")?,
 			tool_calls_json: row.get("tool_calls_json")?,
+			created_at: row_datetime(row, "created_at")?,
+			attachments: Vec::new(),
+		})
+	}
+}
+
+impl TryFrom<&rusqlite::Row<'_>> for MessageAttachment {
+	type Error = Error;
+
+	fn try_from(row: &rusqlite::Row<'_>) -> Result<Self> {
+		let size: i64 = row.get("size")?;
+		Ok(MessageAttachment {
+			message_id: row_uuid(row, "message_id")?.into(),
+			id: row_uuid(row, "id")?.into(),
+			user_id: row_uuid(row, "user_id")?.into(),
+			conversation_id: row_uuid(row, "conversation_id")?.into(),
+			size: size.max(0) as u64,
+			media_type: MediaType::parse(&row.get::<_, String>("media_type")?).ok_or_else(
+				|| Error::Database("invalid media_type in attachment row".to_string()),
+			)?,
 			created_at: row_datetime(row, "created_at")?,
 		})
 	}
