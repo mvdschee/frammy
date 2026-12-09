@@ -1,0 +1,27 @@
+@use "variables";
+
+// ===============================================================
+//  MIXINS
+// ===============================================================
+@mixin break-long-word() {
+    @media all and (max-width: variables.$m) {
+        overflow-wrap: break-word;
+        word-wrap: break-word;
+        word-break: break-all;
+        word-break: break-word;
+        hyphens: auto;
+    }
+}
+
+@mixin max-width() {
+    margin: 0 auto;
+    max-width: variables.$max-width;
+}
+
+@mixin content-width() {
+    margin: 0 auto;
+    max-width: variables.$content-width * 1.2;
+}
+
+@mixin font-family() {
+}

@@ -9,6 +9,15 @@ export default defineConfig({
             "@": fileURLToPath(new URL("./src", import.meta.url)),
         },
     },
+    css: {
+        preprocessorOptions: {
+            scss: {
+                // Every SCSS block (SFC styles and global sheets) gets the
+                // shared variables/mixins; write `variables.$m` etc. directly.
+                additionalData: `@use "@/app/scss/variables" as variables;\n@use "@/app/scss/mixins" as mixins;\n`,
+            },
+        },
+    },
     server: {
         proxy: {
             "/api": {

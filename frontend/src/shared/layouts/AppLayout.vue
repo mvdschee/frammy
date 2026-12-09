@@ -103,13 +103,14 @@ onUnmounted(() => {
     background: rgb(0 0 0 / 0.45);
 }
 
-@media (max-width: 760px) {
+@media all and (max-width: variables.$m) {
     .menu-toggle {
         display: grid;
     }
 }
 
-@media (min-width: 761px) {
+// Just above the mobile boundary, so exactly $m still counts as mobile
+@media all and (min-width: variables.$m + 0.02px) {
     .scrim {
         display: none;
     }

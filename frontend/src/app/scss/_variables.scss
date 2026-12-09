@@ -1,0 +1,43 @@
+// ===============================================================
+//  VARIABLES
+// ===============================================================
+
+$transparent: rgba(0, 0, 0, 0);
+
+// Typography
+$base-font-mobile: 50%;
+$base-font-tablet: 52.5%;
+$base-font-laptop: 62.5%; // 1rem = ~10px
+$base-font-desktop: 76.5%;
+
+$font-base: sans-serif;
+$font-head: $font-base;
+
+$font-s: 1.4rem;
+$font: 1.8rem;
+$font-m: 2rem;
+$font-l: 2.4rem;
+$font-xl: 3rem;
+$font-xxl: 4.8rem;
+$font-title: 5.5rem;
+
+// Spacing
+$spacing: 2.4rem; // 2.4rem = ~24px
+
+// width / height caps
+$content-width: 67rem;
+$max-width: $content-width * 1.92;
+
+$radius: 1rem;
+
+// Breakpoints
+$s: 576px;
+$m: 768px;
+$l: 992px;
+$xl: 1200px;
+$max: 1670px;
+$desktop: 1920px;
+
+// Animations
+$gom: cubic-bezier(0.7, 0.06, 0.42, 0.99);
+$slide: cubic-bezier(0.165, 0.84, 0.44, 1);

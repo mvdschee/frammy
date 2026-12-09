@@ -174,7 +174,7 @@ async function requestForgot(email: string): Promise<void> {
         }
 
         // 16px on phones: iOS Safari zooms the viewport on focus otherwise
-        @media (max-width: 639px) {
+        @media all and (max-width: variables.$s) {
             font-size: 1rem;
         }
     }
@@ -267,13 +267,13 @@ async function requestForgot(email: string): Promise<void> {
     max-width: 26rem;
 }
 
-@media (max-width: 60rem) {
+@media all and (max-width: variables.$xl) {
     .pane.right {
         display: none;
     }
 }
 
-@media (max-width: 40rem) {
+@media all and (max-width: variables.$s) {
     .pane.left {
         padding: 1.4rem 1.2rem;
     }

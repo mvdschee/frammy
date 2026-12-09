@@ -256,7 +256,7 @@ function close(): void {
 }
 
 // Narrow screens: full-height sheet, nav becomes a horizontal tab row
-@media (max-width: 640px) {
+@media all and (max-width: variables.$s) {
     .overlay {
         padding: 0;
     }

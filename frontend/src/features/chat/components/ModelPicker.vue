@@ -78,6 +78,7 @@
 <script lang="ts" setup>
 import { computed, onMounted, onUnmounted, ref } from "vue";
 import { saveUserSettings, useSettings } from "@/shared/config/settings";
+import { BREAKPOINTS } from "@/shared/config/breakpoints";
 import type { ModelSettings } from "@/shared/config/settings";
 import { t } from "@/i18n";
 import { getSettings, type SettingsDto } from "@/features/admin/api/settings";
@@ -144,7 +145,7 @@ const effortOpen = ref(false);
 
 function toggleEffort(): void {
     const touch = window.matchMedia("(hover: none)").matches;
-    const narrow = window.matchMedia("(max-width: 56rem)").matches;
+    const narrow = window.matchMedia(`(max-width: ${BREAKPOINTS.l}px)`).matches;
     if (!touch && !narrow) return;
     effortOpen.value = !effortOpen.value;
 }
@@ -374,7 +375,7 @@ onUnmounted(() => {
 
     // Touch devices and narrow windows: a sideways flyout lands off-viewport there,
     // so the submenu becomes an inline accordion under the effort row instead.
-    @media (hover: none), (max-width: 56rem) {
+    @media (hover: none), (max-width: variables.$l) {
         .effort-host {
             flex-wrap: wrap;
             cursor: pointer;

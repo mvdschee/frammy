@@ -161,7 +161,7 @@ async function save(): Promise<void> {
         }
 
         // 16px on phones: iOS Safari zooms the viewport on focus otherwise
-        @media (max-width: 639px) {
+        @media all and (max-width: variables.$s) {
             font-size: 1rem;
         }
     }

@@ -232,7 +232,7 @@ onUnmounted(() => {
     overflow: hidden;
 
     // Off-canvas drawer on narrow screens, toggled by the shell
-    @media (max-width: 760px) {
+    @media all and (max-width: variables.$m) {
         position: fixed;
         inset-block: 0;
         left: 0;

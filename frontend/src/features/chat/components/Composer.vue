@@ -62,6 +62,10 @@ function submit(): void {
         border-color: color-mix(in oklab, var(--accent) 45%, var(--border));
     }
 
+    @media all and (max-width: variables.$m) {
+        padding: 0.55rem;
+    }
+
     textarea {
         display: block;
         width: 100%;

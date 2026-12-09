@@ -569,7 +569,7 @@ defineExpose({ submit });
     }
 
     // Meta drops under the name on narrow screens
-    @media (max-width: 640px) {
+    @media all and (max-width: variables.$s) {
         flex-wrap: wrap;
         row-gap: 0.1rem;
 
@@ -719,7 +719,7 @@ defineExpose({ submit });
     }
 
     // Model rows reflow to two lines instead of overflowing on phones
-    @media (max-width: 640px) {
+    @media all and (max-width: variables.$s) {
         label {
             flex-wrap: wrap;
             row-gap: 0.2rem;
@@ -766,7 +766,7 @@ defineExpose({ submit });
     grid-template-columns: 1fr 1fr;
     gap: 0.8rem;
 
-    @media (max-width: 640px) {
+    @media all and (max-width: variables.$s) {
         grid-template-columns: 1fr;
     }
 }
@@ -800,7 +800,7 @@ defineExpose({ submit });
         }
 
         // 16px on phones: iOS Safari zooms the viewport on focus otherwise
-        @media (max-width: 639px) {
+        @media all and (max-width: variables.$s) {
             font-size: 1rem;
         }
     }

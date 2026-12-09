@@ -156,7 +156,7 @@ onMounted(loadConversations);
     padding: 0 1rem;
 
     // Small windows: centered again, but clear of the notch and home indicator.
-    @media (max-width: 760px) {
+    @media all and (max-width: variables.$m) {
         padding-top: env(safe-area-inset-top, 0px);
         padding-bottom: calc(0.75rem + min(env(safe-area-inset-bottom, 0px), 1rem));
     }
@@ -168,7 +168,7 @@ onMounted(loadConversations);
     font-size: 2.2rem;
     margin-bottom: 1.6rem;
 
-    @media (max-width: 30rem) {
+    @media all and (max-width: variables.$s) {
         font-size: 1.8rem;
     }
 }
@@ -209,7 +209,7 @@ onMounted(loadConversations);
     // Narrow screens: clear the fixed drawer toggle, title centered with it.
     // Safe-area buffer on top: viewport-fit=cover puts the page under the
     // notch (browser and PWA alike), so the title needs to sit below it.
-    @media (max-width: 760px) {
+    @media all and (max-width: variables.$m) {
         align-items: center;
         min-height: 4.25rem;
         padding: 0.75rem 1rem;
@@ -291,7 +291,7 @@ onMounted(loadConversations);
     margin-top: 0.3rem;
 
     // Narrow screens: picker row first, disclaimer underneath at full width
-    @media (max-width: 30rem) {
+    @media all and (max-width: variables.$s) {
         flex-wrap: wrap;
         flex-direction: row-reverse;
         row-gap: 0.15rem;

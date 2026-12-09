@@ -178,13 +178,13 @@ async function removeEntry(entry: string): Promise<void> {
         }
 
         // 16px on phones: iOS Safari zooms the viewport on focus otherwise
-        @media (max-width: 639px) {
+        @media all and (max-width: variables.$s) {
             font-size: 1rem;
         }
     }
 
     // Input gets a full row, the button drops below on phones
-    @media (max-width: 639px) {
+    @media all and (max-width: variables.$s) {
         flex-wrap: wrap;
 
         input {
