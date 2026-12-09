@@ -17,6 +17,8 @@ export interface Message {
     conversation_id: string;
     role: "system" | "user" | "assistant" | "tool";
     content: string;
+    // Thinking text streamed before an assistant reply (empty otherwise).
+    reasoning: string;
     tool_call_id: string | null;
     tool_calls_json: string | null;
     created_at: string;
@@ -52,9 +54,11 @@ export interface ReasoningEvent {
     text: string;
 }
 
+// A tool call as assembled so far: the name is complete from its first
+// fragment, the arguments may still be an incomplete JSON string.
 export interface ToolDeltaEvent {
     type: "tool_delta";
-    value: unknown;
+    tool_call: ToolCall;
 }
 
 export interface DoneEvent {

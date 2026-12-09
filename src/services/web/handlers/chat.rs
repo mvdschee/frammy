@@ -103,8 +103,8 @@ fn sse_event(event: ReplyEvent) -> Result<Event, Infallible> {
 		ReplyEvent::Provider(ProviderEvent::ReasoningDelta(text)) => {
 			json!({ "type": "reasoning", "text": text })
 		},
-		ReplyEvent::Provider(ProviderEvent::ToolDelta(value)) => {
-			json!({ "type": "tool_delta", "value": value })
+		ReplyEvent::Provider(ProviderEvent::ToolDelta(call)) => {
+			json!({ "type": "tool_delta", "tool_call": call })
 		},
 		ReplyEvent::Provider(ProviderEvent::Done {
 			tool_calls,

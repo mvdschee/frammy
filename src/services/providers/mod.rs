@@ -180,12 +180,12 @@ pub enum ProviderEvent {
 	/// DeepSeek-R1). The chat UI can render it separately from `Delta`; the
 	/// tool loop ignores it. Not persisted in v1.
 	ReasoningDelta(String),
-	/// Tool-related delta, shape depends on the provider/source API. For chat
-	/// streams these are partial tool-call fragments; the assembled calls are
-	/// guaranteed in the terminal `Done`. The chat UI uses this to show
-	/// "calling <tool>…" while arguments still stream in; the tool loop itself
-	/// only consumes `Done`.
-	ToolDelta(Value),
+	/// A tool-call fragment merged into its call: the call's id, name and
+	/// arguments as assembled at this point (the arguments may be an
+	/// incomplete JSON string). The chat UI shows the name while the call
+	/// streams in; the assembled calls are guaranteed in the terminal `Done`
+	/// and are the only thing the tool loop consumes.
+	ToolDelta(ToolCall),
 	/// Terminal: round finished; tool calls are empty for a plain reply.
 	Done {
 		tool_calls: Vec<ToolCall>,

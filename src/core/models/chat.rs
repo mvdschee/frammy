@@ -139,15 +139,18 @@ pub struct Conversation {
 
 /// One stored message. `tool_calls_json` (assistant) and `tool_call_id` (tool)
 /// carry the tool-call round-trip; see providers::ChatMessage for the
-/// provider-facing shape. `attachments` is filled in by the query layer
-/// (handlers attach rows from the message_attachments table); row decoding
-/// starts it empty.
+/// provider-facing shape. `reasoning` (assistant) keeps the thinking text
+/// streamed before the reply, so the client can show it after the fact.
+/// `attachments` is filled in by the query layer (handlers attach rows from
+/// the message_attachments table); row decoding starts it empty.
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Message {
 	pub id: ChatMessageId,
 	pub conversation_id: ConversationId,
 	pub role: ChatRole,
 	pub content: String,
+	#[serde(default)]
+	pub reasoning: String,
 	pub tool_call_id: Option<String>,
 	pub tool_calls_json: Option<String>,
 	pub created_at: DateTime<Utc>,
@@ -228,7 +231,16 @@ impl Message {
 		role: ChatRole,
 		content: String,
 	) -> Result<Self> {
-		Self::try_new(conversation_id, role, content, None, None)
+		Self::try_new(conversation_id, role, content, String::new(), None, None)
+	}
+
+	/// Assistant message with the reasoning (thinking) text that preceded it.
+	pub fn try_new_assistant(
+		conversation_id: ConversationId,
+		content: String,
+		reasoning: String,
+	) -> Result<Self> {
+		Self::try_new(conversation_id, ChatRole::Assistant, content, reasoning, None, None)
 	}
 
 	/// Assistant message that requests tool calls; `tool_calls_json` is the
@@ -236,9 +248,17 @@ impl Message {
 	pub fn try_new_assistant_tool_calls(
 		conversation_id: ConversationId,
 		content: String,
+		reasoning: String,
 		tool_calls_json: String,
 	) -> Result<Self> {
-		Self::try_new(conversation_id, ChatRole::Assistant, content, None, Some(tool_calls_json))
+		Self::try_new(
+			conversation_id,
+			ChatRole::Assistant,
+			content,
+			reasoning,
+			None,
+			Some(tool_calls_json),
+		)
 	}
 
 	/// Tool result message answering the call with `tool_call_id`.
@@ -247,13 +267,21 @@ impl Message {
 		tool_call_id: String,
 		content: String,
 	) -> Result<Self> {
-		Self::try_new(conversation_id, ChatRole::Tool, content, Some(tool_call_id), None)
+		Self::try_new(
+			conversation_id,
+			ChatRole::Tool,
+			content,
+			String::new(),
+			Some(tool_call_id),
+			None,
+		)
 	}
 
 	fn try_new(
 		conversation_id: ConversationId,
 		role: ChatRole,
 		content: String,
+		reasoning: String,
 		tool_call_id: Option<String>,
 		tool_calls_json: Option<String>,
 	) -> Result<Self> {
@@ -281,6 +309,7 @@ impl Message {
 			conversation_id,
 			role,
 			content,
+			reasoning,
 			tool_call_id,
 			tool_calls_json,
 			created_at: Utc::now(),
@@ -319,6 +348,7 @@ impl TryFrom<&rusqlite::Row<'_>> for Message {
 			conversation_id: row_uuid(row, "conversation_id")?.into(),
 			role: row.get::<_, String>("role")?.parse()?,
 			content: row.get("content")?,
+			reasoning: row.get("reasoning")?,
 			tool_call_id: row.get("tool_call_id")?,
 			tool_calls_json: row.get("tool_calls_json")?,
 			created_at: row_datetime(row, "created_at")?,

@@ -1,5 +1,6 @@
 <template>
     <div class="chat-page" @dragover.prevent @drop.prevent="onDrop">
+        <Lightbox />
         <!-- Empty state: greeting + first message, no conversation yet -->
         <main v-if="!activeId" class="hero">
             <Horizon class="hero-horizon" :depth="0.55">
@@ -20,17 +21,13 @@
                 <span class="title">{{ activeConversation?.title || activeConversation?.model }}</span>
             </header>
 
-            <div class="scroll">
+            <div ref="scrollEl" class="scroll" @scroll.passive="onScroll">
                 <div class="thread-inner">
-                    <MessageList :messages="messages" />
+                    <MessageList :messages="messages" :live="stream.rounds" />
 
-                    <div v-if="stream.active" class="stream">
-                        <ReasoningBlock v-if="stream.reasoning" :text="stream.reasoning" />
-                        <ToolIndicator :running="stream.toolRunning" :calls="stream.toolCalls" />
-                        <p v-if="stream.text" class="stream-text">{{ stream.text }}</p>
-                    </div>
-
-                    <p v-else-if="messages.length === 0" class="empty">{{ t("chat.emptyConversation") }}</p>
+                    <p v-if="messages.length === 0 && stream.rounds.length === 0" class="empty">
+                        {{ t("chat.emptyConversation") }}
+                    </p>
                 </div>
             </div>
 
@@ -55,9 +52,8 @@ import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import ModelPicker from "@/features/chat/components/ModelPicker.vue";
 import { useSettings } from "@/shared/config/settings";
 import Composer from "../components/Composer.vue";
+import Lightbox from "../components/Lightbox.vue";
 import MessageList from "../components/MessageList.vue";
-import ReasoningBlock from "../components/ReasoningBlock.vue";
-import ToolIndicator from "../components/ToolIndicator.vue";
 import { useChat } from "@/features/chat/composables/useChat";
 import { useAuth } from "@/features/auth/composables/useAuth";
 import Horizon from "@/shared/components/Horizon.vue";
@@ -105,6 +101,42 @@ watch(composerEl, (el) => {
 });
 
 onUnmounted(() => composerRO?.disconnect());
+
+// Auto-scroll: the view follows new stream content (reasoning, deltas, tool
+// calls) while the user is near the bottom; scrolling up pauses it, and a
+// new send resumes following.
+const scrollEl = ref<HTMLElement | null>(null);
+const nearBottom = ref(true);
+
+function onScroll(): void {
+    const el = scrollEl.value;
+    if (!el) return;
+    nearBottom.value = el.scrollHeight - el.scrollTop - el.clientHeight < 120;
+}
+
+watch(
+    () => [
+        messages.value.length,
+        stream.value.rounds.map((round) => [round.text.length, round.reasoning.length, round.toolCalls.length]),
+    ],
+    () => {
+        const el = scrollEl.value;
+        if (!el || !nearBottom.value) return;
+        el.scrollTop = el.scrollHeight;
+    },
+    { flush: "post" },
+);
+
+// A new send always resumes the follow.
+watch(
+    () => stream.value.active,
+    (active) => {
+        if (!active) return;
+        nearBottom.value = true;
+        const el = scrollEl.value;
+        if (el) el.scrollTop = el.scrollHeight;
+    },
+);
 
 const greeting = computed(() => {
     const hour = new Date().getHours();
@@ -239,15 +271,6 @@ onMounted(loadConversations);
     padding: 1.6rem 1rem;
     // Reserve the overlaying composer's height so the last message can scroll clear of it
     padding-bottom: calc(var(--composer-h, 10rem) + 2.4rem);
-}
-
-.stream {
-    margin: 0.6rem 0;
-}
-
-.stream-text {
-    margin: 0.2rem 0;
-    white-space: pre-wrap;
 }
 
 .empty {

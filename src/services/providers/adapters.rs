@@ -417,6 +417,21 @@ struct PartialCall {
 	arguments: String,
 }
 
+impl PartialCall {
+	/// The call as assembled so far, for the UI's running-tool state.
+	fn snapshot(&self, index: usize) -> p::ToolCall {
+		p::ToolCall {
+			id: if self.id.is_empty() {
+				format!("call_{index}")
+			} else {
+				self.id.clone()
+			},
+			name: self.name.clone(),
+			arguments_json: self.arguments.clone(),
+		}
+	}
+}
+
 impl ParseState {
 	fn fragment(&mut self, index: usize) -> &mut PartialCall {
 		if index >= self.calls.len() {
@@ -425,27 +440,37 @@ impl ParseState {
 		self.calls[index].get_or_insert_with(PartialCall::default)
 	}
 
+	/// Merges one streamed tool-call fragment into its slot (the first chunk
+	/// carries id + name, later chunks append argument fragments) and returns
+	/// the call as assembled so far.
+	fn absorb(&mut self, tc: &Value) -> p::ToolCall {
+		let index = tc["index"].as_u64().unwrap_or_default() as usize;
+		let entry = self.fragment(index);
+		if let Some(id) = tc["id"].as_str() {
+			entry.id = id.to_string();
+		}
+		if let Some(name) = tc["function"]["name"].as_str() {
+			entry.name.push_str(name);
+		}
+		if let Some(args) = tc["function"]["arguments"].as_str() {
+			entry.arguments.push_str(args);
+		}
+		entry.snapshot(index)
+	}
+
 	fn assemble(&mut self) -> Vec<p::ToolCall> {
 		self.calls
 			.iter()
 			.enumerate()
 			.filter_map(|(index, call)| {
 				let c = call.as_ref()?;
-				Some(p::ToolCall {
-					id: if c.id.is_empty() {
-						format!("call_{index}")
-					} else {
-						c.id.clone()
-					},
-					name: c.name.clone(),
-					// Providers normally stream at least "{}"; empty would
-					// break the tool executor's JSON parse.
-					arguments_json: if c.arguments.is_empty() {
-						"{}".to_string()
-					} else {
-						c.arguments.clone()
-					},
-				})
+				let mut call = c.snapshot(index);
+				// Providers normally stream at least "{}"; empty would
+				// break the tool executor's JSON parse.
+				if call.arguments_json.is_empty() {
+					call.arguments_json = "{}".to_string();
+				}
+				Some(call)
 			})
 			.collect()
 	}
@@ -480,20 +505,9 @@ fn map_frame(v: &Value, state: &mut ParseState) -> Vec<p::ProviderEvent> {
 	// append argument fragments; merge by index.
 	if let Some(parts) = delta["tool_calls"].as_array() {
 		for tc in parts {
-			let index = tc["index"].as_u64().unwrap_or_default() as usize;
-			let entry = state.fragment(index);
-			if let Some(id) = tc["id"].as_str() {
-				entry.id = id.to_string();
-			}
-			if let Some(name) = tc["function"]["name"].as_str() {
-				entry.name.push_str(name);
-			}
-			if let Some(args) = tc["function"]["arguments"].as_str() {
-				entry.arguments.push_str(args);
-			}
-			// Raw fragment for the UI ("calling <tool>…" state); the tool loop
-			// only consumes the assembled calls in `Done`.
-			events.push(p::ProviderEvent::ToolDelta(tc.clone()));
+			// The call so far goes to the UI (running-tool state); the tool
+			// loop only consumes the assembled calls in `Done`.
+			events.push(p::ProviderEvent::ToolDelta(state.absorb(tc)));
 		}
 	}
 

@@ -26,6 +26,7 @@ const MIGRATIONS: &[&str] = &[
 	include_str!("../../migrations/0010_settings_one_blob.sql"),
 	include_str!("../../migrations/0011_message_attachments.sql"),
 	include_str!("../../migrations/0012_message_attachments_media_type.sql"),
+	include_str!("../../migrations/0013_message_reasoning.sql"),
 ];
 
 pub enum DbValue {

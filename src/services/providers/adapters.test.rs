@@ -107,6 +107,52 @@ async fn streams_deltas_and_assembles_tool_calls() {
 }
 
 #[tokio::test]
+async fn tool_deltas_carry_the_call_as_assembled_so_far() {
+	let base_url = spawn_mock(concat!(
+		"HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n",
+		"data: {\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_1\",\"type\":\"function\",\"function\":{\"name\":\"get_current_time\",\"arguments\":\"\"}}]}}]}\n\n",
+		"data: {\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"arguments\":\"{\\\"tz\\\"\"}}]}}]}\n\n",
+		"data: {\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"arguments\":\":1}\"}}]}}]}\n\n",
+		"data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"tool_calls\"}]}\n\n",
+		"data: [DONE]\n\n",
+	));
+
+	let stream =
+		p::Provider::stream_chat(&provider_for(base_url), request()).await.expect("stream starts");
+	let deltas = collect(stream)
+		.await
+		.into_iter()
+		.filter_map(|e| match e {
+			p::ProviderEvent::ToolDelta(call) => Some(call),
+			_ => None,
+		})
+		.collect::<Vec<_>>();
+
+	// The name is known from the first fragment; the arguments grow with
+	// each one up to the final value.
+	assert_eq!(
+		deltas,
+		vec![
+			p::ToolCall {
+				id: "call_1".to_string(),
+				name: "get_current_time".to_string(),
+				arguments_json: String::new(),
+			},
+			p::ToolCall {
+				id: "call_1".to_string(),
+				name: "get_current_time".to_string(),
+				arguments_json: "{\"tz\"".to_string(),
+			},
+			p::ToolCall {
+				id: "call_1".to_string(),
+				name: "get_current_time".to_string(),
+				arguments_json: "{\"tz\":1}".to_string(),
+			},
+		]
+	);
+}
+
+#[tokio::test]
 async fn error_frame_is_terminal() {
 	let base_url = spawn_mock(concat!(
 		"HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n",

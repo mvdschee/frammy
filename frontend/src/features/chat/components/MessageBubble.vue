@@ -1,6 +1,7 @@
 <template>
     <li class="bubble" :class="role">
-        <ToolIndicator :running="false" :calls="toolCalls" />
+        <ReasoningBlock v-if="role !== 'user' && message.reasoning" :text="message.reasoning" :live="live" />
+        <ToolIndicator :running="toolRunning ?? false" :running-name="runningToolName ?? null" :calls="toolCalls" />
         <p v-if="role === 'user' && message.content" class="content">{{ message.content }}</p>
         <!-- markdown is sanitized in renderMarkdown -->
         <!-- eslint-disable-next-line vue/no-v-html -->
@@ -8,17 +9,31 @@
         <div v-if="message.attachments.length" class="attachments">
             <AttachmentImage v-for="attachment in message.attachments" :key="attachment.id" :id="attachment.id" />
         </div>
+        <span v-if="live && !toolRunning" class="working" role="status" :aria-label="t('chat.working')">
+            <i />
+            <i />
+            <i />
+        </span>
     </li>
 </template>
 
 <script lang="ts" setup>
 import { computed } from "vue";
 import type { Message, ToolCall } from "@/features/chat/api/chat";
+import { t } from "@/i18n";
 import { renderMarkdown } from "../lib/markdown";
 import AttachmentImage from "./AttachmentImage.vue";
+import ReasoningBlock from "./ReasoningBlock.vue";
 import ToolIndicator from "./ToolIndicator.vue";
 
-const props = defineProps<{ message: Message }>();
+// A persisted message, or a round of the streaming reply (`live`, with a
+// possibly running tool) rendered ahead of the history it is about to join.
+const props = defineProps<{
+    message: Message;
+    live?: boolean;
+    toolRunning?: boolean;
+    runningToolName?: string | null;
+}>();
 
 const role = computed(() => (props.message.role === "user" ? "user" : "assistant"));
 const rendered = computed(() => renderMarkdown(props.message.content));
@@ -86,13 +101,43 @@ function onContentClick(event: MouseEvent) {
     flex-wrap: wrap;
     gap: 0.4rem;
     margin-top: 0.4rem;
+}
 
-    img {
-        max-width: 14rem;
-        max-height: 14rem;
-        object-fit: cover;
-        border-radius: 0.6rem;
-        display: block;
+// Signals that the reply is still streaming while nothing else on screen
+// is moving (waiting for the first token or for a tool call to come in).
+.working {
+    display: inline-flex;
+    gap: 0.3rem;
+    margin-top: 0.4rem;
+
+    i {
+        width: 0.35rem;
+        height: 0.35rem;
+        border-radius: 50%;
+        background: var(--accent);
+        animation: working 1.2s ease-in-out infinite;
+
+        &:nth-child(2) {
+            animation-delay: 0.15s;
+        }
+
+        &:nth-child(3) {
+            animation-delay: 0.3s;
+        }
+    }
+}
+
+@keyframes working {
+    30% {
+        opacity: 1;
+        transform: translateY(-0.15rem);
+    }
+
+    0%,
+    60%,
+    100% {
+        opacity: 0.25;
+        transform: translateY(0);
     }
 }
 

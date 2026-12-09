@@ -213,6 +213,7 @@ fn insert_message(db: &Database, message: &Message) -> Result<()> {
 			DbValue::Text(message.conversation_id.to_string()),
 			DbValue::Text(message.role.as_str().to_string()),
 			DbValue::Text(message.content.clone()),
+			DbValue::Text(message.reasoning.clone()),
 			DbValue::from_option_text(message.tool_call_id.clone()),
 			DbValue::from_option_text(message.tool_calls_json.clone()),
 			DbValue::Text(message.created_at.to_rfc3339()),
@@ -467,6 +468,7 @@ fn spawn_reply_loop(
 		}
 		let tools = chat_tools::registered_tools(&workspace);
 		let mut accumulated = String::new();
+		let mut accumulated_reasoning = String::new();
 
 		for round in 0..MAX_TOOL_ROUNDS {
 			let request = ChatRequest {
@@ -489,12 +491,15 @@ fn spawn_reply_loop(
 			let mut round_tool_calls: Vec<ToolCall> = Vec::new();
 			while let Some(event) = stream.next().await {
 				match event {
-					ProviderEvent::Delta(delta) => accumulated.push_str(&delta),
-					ProviderEvent::ToolDelta(value) => {
-						let _ =
-							tx.send(ReplyEvent::Provider(ProviderEvent::ToolDelta(value))).await;
+					ProviderEvent::Delta(delta) => {
+						accumulated.push_str(&delta);
+						let _ = tx.send(ReplyEvent::Provider(ProviderEvent::Delta(delta))).await;
+					},
+					ProviderEvent::ToolDelta(call) => {
+						let _ = tx.send(ReplyEvent::Provider(ProviderEvent::ToolDelta(call))).await;
 					},
 					ProviderEvent::ReasoningDelta(text) => {
+						accumulated_reasoning.push_str(&text);
 						let _ = tx
 							.send(ReplyEvent::Provider(ProviderEvent::ReasoningDelta(text)))
 							.await;
@@ -507,7 +512,14 @@ fn spawn_reply_loop(
 						tracing::error!(
 							"provider stream error (conversation {conversation_id}): {message}"
 						);
-						persist_assistant_reply(&db, conversation_id, round, &accumulated, None);
+						persist_assistant_reply(
+							&db,
+							conversation_id,
+							round,
+							&accumulated,
+							&accumulated_reasoning,
+							None,
+						);
 						let _ = tx.send(reply_error(&message)).await;
 						return;
 					},
@@ -515,7 +527,14 @@ fn spawn_reply_loop(
 			}
 
 			if round_tool_calls.is_empty() {
-				persist_assistant_reply(&db, conversation_id, round, &accumulated, None);
+				persist_assistant_reply(
+					&db,
+					conversation_id,
+					round,
+					&accumulated,
+					&accumulated_reasoning,
+					None,
+				);
 				let _ = tx
 					.send(ReplyEvent::Provider(ProviderEvent::Done {
 						tool_calls: Vec::new(),
@@ -529,13 +548,21 @@ fn spawn_reply_loop(
 			// then each result stored and appended before the next round.
 			let calls_json =
 				serde_json::to_string(&round_tool_calls).unwrap_or_else(|_| "[]".to_string());
-			persist_assistant_reply(&db, conversation_id, round, &accumulated, Some(&calls_json));
+			persist_assistant_reply(
+				&db,
+				conversation_id,
+				round,
+				&accumulated,
+				&accumulated_reasoning,
+				Some(&calls_json),
+			);
 			messages.push(ChatMessage {
 				role: providers::ChatRole::Assistant,
 				content: ChatContent::Text(std::mem::take(&mut accumulated)),
 				tool_call_id: None,
 				tool_calls: round_tool_calls.clone(),
 			});
+			accumulated_reasoning.clear();
 
 			for call in &round_tool_calls {
 				let output = match chat_tools::execute_tool(call, &workspace) {
@@ -708,17 +735,21 @@ fn persist_assistant_reply(
 	conversation_id: ConversationId,
 	round: usize,
 	accumulated: &str,
+	reasoning: &str,
 	tool_calls_json: Option<&str>,
 ) {
-	if accumulated.trim().is_empty() && tool_calls_json.is_none() {
+	if accumulated.trim().is_empty() && reasoning.trim().is_empty() && tool_calls_json.is_none() {
 		return;
 	}
 	let content = accumulated.to_string();
 	let message = match tool_calls_json {
-		Some(json) => {
-			Message::try_new_assistant_tool_calls(conversation_id, content, json.to_string())
-		},
-		None => Message::try_new_text(conversation_id, ChatRole::Assistant, content),
+		Some(json) => Message::try_new_assistant_tool_calls(
+			conversation_id,
+			content,
+			reasoning.to_string(),
+			json.to_string(),
+		),
+		None => Message::try_new_assistant(conversation_id, content, reasoning.to_string()),
 	};
 	match message {
 		Ok(message) => {

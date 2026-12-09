@@ -41,8 +41,8 @@ pub const CONVERSATIONS_TOUCH: &str = "UPDATE conversations SET updated_at = ?2 
 pub const CONVERSATIONS_DELETE: &str = "DELETE FROM conversations WHERE id = ?1";
 
 // --- MESSAGES ---
-pub const MESSAGES_INSERT: &str = "INSERT INTO messages (id, conversation_id, role, content, tool_call_id, tool_calls_json, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)";
-pub const MESSAGES_LIST_BY_CONVERSATION: &str = "SELECT id, conversation_id, role, content, tool_call_id, tool_calls_json, created_at FROM messages WHERE conversation_id = ?1 ORDER BY created_at, rowid";
+pub const MESSAGES_INSERT: &str = "INSERT INTO messages (id, conversation_id, role, content, reasoning, tool_call_id, tool_calls_json, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)";
+pub const MESSAGES_LIST_BY_CONVERSATION: &str = "SELECT id, conversation_id, role, content, reasoning, tool_call_id, tool_calls_json, created_at FROM messages WHERE conversation_id = ?1 ORDER BY created_at, rowid";
 pub const MESSAGES_DELETE_BY_CONVERSATION: &str = "DELETE FROM messages WHERE conversation_id = ?1";
 
 // --- MESSAGE ATTACHMENTS ---

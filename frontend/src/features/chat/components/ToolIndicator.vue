@@ -3,12 +3,15 @@
         <button class="summary" type="button" @click="expanded = !expanded">
             <span v-if="running" class="pulse" />
             <span class="label">
-                {{ running ? t("chat.usingTool") : t("chat.usedTools").replace("{n}", String(calls.length)) }}
+                <template v-if="running">{{
+                    runningName ? t("chat.runningTool").replace("{name}", runningName) : t("chat.usingTool")
+                }}</template>
+                <template v-else>{{ t("chat.usedTools").replace("{n}", String(calls.length)) }}</template>
             </span>
             <span v-if="!running" class="chevron" :class="{ open: expanded }">▾</span>
         </button>
 
-        <ul v-if="running || expanded" class="calls">
+        <ul v-if="calls.length > 0 && (running || expanded)" class="calls">
             <li v-for="(call, i) in calls" :key="call.id" class="call">
                 <button class="row" type="button" @click="toggle(i)">
                     <span class="done-dot" />
@@ -16,12 +19,6 @@
                     <span class="chevron" :class="{ open: openRows.has(i) }">›</span>
                 </button>
                 <pre v-if="openRows.has(i)" class="args">{{ formatArgs(call) }}</pre>
-            </li>
-            <li v-if="running" class="call">
-                <div class="row static">
-                    <span class="active-dot" />
-                    <span class="name">{{ t("chat.toolRunning") }}</span>
-                </div>
             </li>
         </ul>
     </div>
@@ -32,7 +29,7 @@ import { ref, watch } from "vue";
 import type { ToolCall } from "@/features/chat/api/chat";
 import { t } from "@/i18n";
 
-const props = defineProps<{ running: boolean; calls: ToolCall[] }>();
+const props = defineProps<{ running: boolean; runningName: string | null; calls: ToolCall[] }>();
 
 const expanded = ref(false);
 const openRows = ref(new Set<number>());
@@ -93,8 +90,7 @@ function formatArgs(call: ToolCall): string {
 }
 
 .pulse,
-.done-dot,
-.active-dot {
+.done-dot {
     width: 0.45rem;
     height: 0.45rem;
     border-radius: 50%;
@@ -102,11 +98,6 @@ function formatArgs(call: ToolCall): string {
 }
 
 .pulse {
-    background: var(--accent);
-    animation: pulse 1s ease-in-out infinite;
-}
-
-.active-dot {
     background: var(--accent);
     animation: pulse 1s ease-in-out infinite;
 }
@@ -148,10 +139,6 @@ function formatArgs(call: ToolCall): string {
     cursor: pointer;
     padding: 0.45rem 0.7rem;
     text-align: left;
-
-    &.static {
-        cursor: default;
-    }
 
     .name {
         flex: 1;
