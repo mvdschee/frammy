@@ -1,5 +1,5 @@
 <template>
-    <div class="layout">
+    <div class="layout" :style="{ height: `calc(100dvh - ${kbInset}px)` }">
         <button ref="menuToggle" class="menu-toggle" :aria-label="t('app.menu')" @click="sidebarOpen = true">
             <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
                 <path d="M3 6h18M3 12h18M3 18h18" />
@@ -18,7 +18,7 @@
 </template>
 
 <script lang="ts" setup>
-import { nextTick, ref } from "vue";
+import { nextTick, onMounted, onUnmounted, ref } from "vue";
 import { t } from "@/i18n";
 import SettingsModal from "@/features/admin/settings/SettingsModal.vue";
 import Sidebar from "./Sidebar.vue";
@@ -35,6 +35,29 @@ function closeDrawer(): void {
     sidebarOpen.value = false;
     void nextTick(() => menuToggle.value?.focus());
 }
+
+// iOS keeps the 100dvh shell full height when the keyboard opens and only
+// scrolls the visual viewport, leaving the composer behind the keyboard.
+// Shrinking the shell by the covered amount pins it right above the keyboard.
+const kbInset = ref(0);
+
+function onVisualViewport(): void {
+    const vv = window.visualViewport;
+    const el = document.activeElement;
+    const typing = el instanceof HTMLElement && (el.tagName === "TEXTAREA" || el.tagName === "INPUT");
+    const hidden = vv ? window.innerHeight - Math.round(vv.offsetTop + vv.height) : 0;
+    kbInset.value = typing && hidden > 120 ? hidden : 0;
+}
+
+onMounted(() => {
+    window.visualViewport?.addEventListener("resize", onVisualViewport);
+    window.visualViewport?.addEventListener("scroll", onVisualViewport);
+});
+
+onUnmounted(() => {
+    window.visualViewport?.removeEventListener("resize", onVisualViewport);
+    window.visualViewport?.removeEventListener("scroll", onVisualViewport);
+});
 </script>
 
 <style lang="scss" scoped>
@@ -56,7 +79,8 @@ function closeDrawer(): void {
 
 .menu-toggle {
     position: fixed;
-    top: max(0.75rem, env(safe-area-inset-top, 0px));
+    // Matches the topbar's safe-area buffer so the button sits on its row
+    top: calc(1.25rem + env(safe-area-inset-top, 0px));
     left: max(0.75rem, env(safe-area-inset-left, 0px));
     z-index: 50;
     display: none;

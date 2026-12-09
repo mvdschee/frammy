@@ -15,7 +15,7 @@
         </main>
 
         <!-- Active chat: top bar, messages, bottom composer -->
-        <main v-else class="thread">
+        <main v-else ref="threadEl" class="thread">
             <header class="topbar">
                 <span class="title">{{ activeConversation?.title || activeConversation?.model }}</span>
             </header>
@@ -34,7 +34,7 @@
                 </div>
             </div>
 
-            <div class="composer-wrap">
+            <div ref="composerEl" class="composer-wrap">
                 <p v-if="error" role="alert" class="error">
                     {{ t(error) }}
                     <span v-if="errorDetail" class="error-detail">{{ errorDetail }}</span>
@@ -51,7 +51,7 @@
 </template>
 
 <script lang="ts" setup>
-import { computed, onMounted, ref } from "vue";
+import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import ModelPicker from "@/features/chat/components/ModelPicker.vue";
 import { useSettings } from "@/shared/config/settings";
 import Composer from "../components/Composer.vue";
@@ -80,6 +80,24 @@ const { provider, model, effort } = useSettings();
 const lastContent = ref("");
 
 const { me } = useAuth();
+
+const threadEl = ref<HTMLElement | null>(null);
+const composerEl = ref<HTMLElement | null>(null);
+let composerRO: ResizeObserver | null = null;
+
+// The composer overlays the list, so the list keeps the composer's height
+// as bottom padding and the last message can scroll clear of it.
+watch(composerEl, (el) => {
+    composerRO?.disconnect();
+    composerRO = null;
+    if (!el || !threadEl.value) return;
+    const sync = () => threadEl.value?.style.setProperty("--composer-h", `${el.offsetHeight}px`);
+    composerRO = new ResizeObserver(sync);
+    composerRO.observe(el);
+    sync();
+});
+
+onUnmounted(() => composerRO?.disconnect());
 
 const greeting = computed(() => {
     const hour = new Date().getHours();
@@ -137,8 +155,9 @@ onMounted(loadConversations);
     justify-content: center;
     padding: 0 1rem;
 
-    // Small windows: keep the composer clear of the home indicator.
+    // Small windows: centered again, but clear of the notch and home indicator.
     @media (max-width: 760px) {
+        padding-top: env(safe-area-inset-top, 0px);
         padding-bottom: calc(0.75rem + min(env(safe-area-inset-bottom, 0px), 1rem));
     }
 }
@@ -155,6 +174,7 @@ onMounted(loadConversations);
 }
 
 .thread {
+    position: relative;
     flex: 1;
     display: flex;
     flex-direction: column;
@@ -186,24 +206,32 @@ onMounted(loadConversations);
         white-space: nowrap;
     }
 
-    // Narrow screens: clear the fixed drawer toggle, title centered with it
+    // Narrow screens: clear the fixed drawer toggle, title centered with it.
+    // Safe-area buffer on top: viewport-fit=cover puts the page under the
+    // notch (browser and PWA alike), so the title needs to sit below it.
     @media (max-width: 760px) {
         align-items: center;
         min-height: 4.25rem;
         padding: 0.75rem 1rem;
         padding-left: 4.25rem;
+        padding-top: calc(1.25rem + env(safe-area-inset-top, 0px));
     }
 }
 
 .scroll {
     flex: 1;
     overflow-y: auto;
+    // Rubber-band inside the list only: chaining drags the fixed shell under
+    // the Safari toolbar, which shows the blurred toolbar region on top.
+    overscroll-behavior: contain;
 }
 
 .thread-inner {
     max-width: 52rem;
     margin: 0 auto;
     padding: 1.6rem 1rem;
+    // Reserve the overlaying composer's height so the last message can scroll clear of it
+    padding-bottom: calc(var(--composer-h, 10rem) + 2.4rem);
 }
 
 .stream {
@@ -219,11 +247,31 @@ onMounted(loadConversations);
     color: var(--muted);
 }
 
-.composer-wrap {
+// The thread composer floats over the list: the list scrolls underneath it,
+// a soft blur fades it out behind, and the solid background at the bottom
+// keeps the disclaimer and picker readable.
+.thread .composer-wrap {
+    position: absolute;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    z-index: 5;
     max-width: 52rem;
-    width: 100%;
     margin: 0 auto;
     padding: 0 1rem calc(0.5rem + min(env(safe-area-inset-bottom, 0px), 1rem));
+
+    &::before {
+        content: "";
+        position: absolute;
+        inset: 0;
+        z-index: -1;
+        background: linear-gradient(to bottom, transparent, var(--bg) 40%);
+        backdrop-filter: blur(6px);
+        -webkit-backdrop-filter: blur(6px);
+        mask-image: linear-gradient(to bottom, transparent, black 40%);
+        -webkit-mask-image: linear-gradient(to bottom, transparent, black 40%);
+        pointer-events: none;
+    }
 }
 
 :deep(.horizon-content) {
