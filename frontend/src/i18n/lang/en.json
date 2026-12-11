@@ -21,6 +21,7 @@
         "download": "Download",
         "sending": "Sending…",
         "stop": "Stop",
+        "jumpToLatest": "Jump to latest",
         "reconnecting": "Reconnecting…",
         "thinking": "Thinking...",
         "working": "Working",

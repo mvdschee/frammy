@@ -21,7 +21,13 @@
                 <span class="title">{{ activeConversation?.title || activeConversation?.model }}</span>
             </header>
 
-            <div ref="scrollEl" class="scroll" @scroll.passive="onScroll">
+            <div
+                ref="scrollEl"
+                class="scroll"
+                @scroll.passive="onScroll"
+                @wheel.passive="pauseFollow"
+                @touchstart.passive="pauseFollow"
+            >
                 <div class="thread-inner">
                     <MessageList :messages="messages" :live="stream.rounds" />
 
@@ -30,6 +36,25 @@
                     </p>
                 </div>
             </div>
+
+            <Transition name="jump">
+                <button v-if="!nearBottom" class="jump-down" :aria-label="t('chat.jumpToLatest')" @click="jumpDown">
+                    <svg
+                        xmlns="http://www.w3.org/2000/svg"
+                        width="16"
+                        height="16"
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        stroke-width="2"
+                        stroke-linecap="round"
+                        stroke-linejoin="round"
+                        aria-hidden="true"
+                    >
+                        <path d="m6 9 6 6 6-6" />
+                    </svg>
+                </button>
+            </Transition>
 
             <div ref="composerEl" class="composer-wrap">
                 <p v-if="stream.reconnecting" class="reconnecting">{{ t("chat.reconnecting") }}</p>
@@ -129,15 +154,29 @@ watch(composerEl, (el) => {
 onUnmounted(() => composerRO?.disconnect());
 
 // Auto-scroll: the view follows new stream content (reasoning, deltas, tool
-// calls) while the user is near the bottom; scrolling up pauses it, and a
-// new send resumes following.
+// calls) until the user signals intent — any touch or wheel pauses it
+// immediately, because on touch devices the near-bottom window fits inside a
+// single thumb-flick and the incoming deltas would win that race. Scrolling
+// back down to the bottom, the jump button, or a new send resumes following.
 const scrollEl = ref<HTMLElement | null>(null);
 const nearBottom = ref(true);
+const follow = ref(true);
 
 function onScroll(): void {
     const el = scrollEl.value;
     if (!el) return;
     nearBottom.value = el.scrollHeight - el.scrollTop - el.clientHeight < 120;
+    if (nearBottom.value) follow.value = true;
+}
+
+function pauseFollow(): void {
+    follow.value = false;
+}
+
+function jumpDown(): void {
+    const el = scrollEl.value;
+    if (!el) return;
+    el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
 }
 
 watch(
@@ -147,7 +186,7 @@ watch(
     ],
     () => {
         const el = scrollEl.value;
-        if (!el || !nearBottom.value) return;
+        if (!el || !follow.value) return;
         el.scrollTop = el.scrollHeight;
     },
     { flush: "post" },
@@ -158,6 +197,7 @@ watch(
     () => stream.value.active,
     (active) => {
         if (!active) return;
+        follow.value = true;
         nearBottom.value = true;
         const el = scrollEl.value;
         if (el) el.scrollTop = el.scrollHeight;
@@ -289,6 +329,43 @@ onMounted(loadConversations);
     // Rubber-band inside the list only: chaining drags the fixed shell under
     // the Safari toolbar, which shows the blurred toolbar region on top.
     overscroll-behavior: contain;
+}
+
+// Jump-to-latest pill, centered just above the floating composer: shows
+// while the user has scrolled away from the bottom during a stream.
+.jump-down {
+    position: absolute;
+    bottom: calc(var(--composer-h, 10rem) + 0.75rem);
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 6;
+    display: grid;
+    place-items: center;
+    width: 2.4rem;
+    height: 2.4rem;
+    border: 1px solid var(--border);
+    border-radius: 50%;
+    background: var(--bg);
+    color: var(--muted);
+    cursor: pointer;
+    box-shadow: 0 2px 10px rgb(0 0 0 / 0.15);
+
+    &:hover {
+        color: var(--text);
+    }
+}
+
+.jump-enter-active,
+.jump-leave-active {
+    transition:
+        opacity 0.15s ease,
+        transform 0.15s ease;
+}
+
+.jump-enter-from,
+.jump-leave-to {
+    opacity: 0;
+    transform: translateX(-50%) translateY(0.4rem);
 }
 
 .thread-inner {
