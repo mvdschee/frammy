@@ -60,18 +60,31 @@ in the settings' Account tab.
 
 ## Login layout
 
-The login page follows the claude.ai split layout: brand + serif headline +
-form card on the left, inset rounded photo panel on the right (hidden under
-60rem). The photo is `frontend/public/login.jpg`; without it a dark gradient
-shows. Note the primary button is light (`--text` on `--bg`), matching that
-design, unlike the accent-filled buttons elsewhere.
+The auth pages follow the claude.ai split layout: brand + form card on the
+left, inset rounded panel on the right (hidden under `variables.$xl`). The
+login panel is a Horizon glow rising from the bottom edge with the copy in
+the dark sky above it; signup and setup still use the photo
+(`frontend/public/login.jpg`, dark gradient fallback). The primary button is
+light (`--text` on `--bg`) across these pages, matching that design, unlike
+the accent-filled buttons elsewhere.
+
+## Password reset
+
+The login card has a "forgot" mode: `POST /auth/forgot-password` creates a
+one-time reset token; unknown emails get the same empty 200 (no
+account-existence leak). With no email delivery in v1 the token is logged on
+the host, so a self-hosted admin hands it to the user out-of-band.
+`POST /auth/reset-password` consumes the token, sets the new password and
+revokes all sessions. Both endpoints are rate-limited with the other
+credential routes (`services/web/rate_limit.rs`).
 
 ## Routing
 
-The guard in `src/app/router` (app-level composition) redirects guests to
+The guard in `src/app/router.ts` (app-level composition) redirects guests to
 `/login` and uses this composable's `init()` (idempotent) before deciding.
-After login the page pushes `/`; the guard sends admins without provider keys
-to `/welcome`.
+After login the page pushes `/`; the guard sends admins to `/welcome` until
+the instance has a default model (or they dismissed the welcome form on this
+account).
 
 ## Errors
 

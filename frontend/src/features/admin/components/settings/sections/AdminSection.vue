@@ -30,8 +30,8 @@ import { t } from "@/i18n";
 import { applyInstanceSettings, loadUserSettings, useSettings } from "@/shared/config/settings";
 import * as adminApi from "@/features/admin/api/admin";
 import { updateSettings } from "@/features/admin/api/settings";
-import ProviderConfigForm from "@/features/admin/settings/ProviderConfigForm.vue";
-import type { ProviderConfigSnapshot } from "@/features/admin/settings/ProviderConfigForm";
+import ProviderConfigForm from "@/features/admin/components/settings/ProviderConfigForm.vue";
+import type { ProviderConfigSnapshot } from "@/features/admin/components/settings/ProviderConfigForm";
 
 const { effort, provider } = useSettings();
 

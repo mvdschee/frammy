@@ -47,9 +47,9 @@
 import { nextTick, onUnmounted, ref, watch } from "vue";
 import { t } from "@/i18n";
 import { useAuth } from "@/features/auth/composables/useAuth";
-import AccountSection from "@/features/admin/settings/sections/AccountSection.vue";
-import ApiKeysSection from "@/features/admin/settings/sections/ApiKeysSection.vue";
-import AdminSection from "@/features/admin/settings/sections/AdminSection.vue";
+import AccountSection from "@/features/admin/components/settings/sections/AccountSection.vue";
+import ApiKeysSection from "@/features/admin/components/settings/sections/ApiKeysSection.vue";
+import AdminSection from "@/features/admin/components/settings/sections/AdminSection.vue";
 
 // Large settings surface with a left nav of sections, Claude-style. Sections
 // mount on selection (fresh data each time); the admin tab is role-gated.

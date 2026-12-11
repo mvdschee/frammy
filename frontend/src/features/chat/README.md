@@ -1,0 +1,60 @@
+# chat feature
+
+The chat surface: hero (no conversation) → thread, the streaming client, and
+message rendering. Backend: `src/services/web/handlers/chat.rs` (conversations,
+messages, SSE) and `src/services/web/handlers/attachments.rs` (uploads).
+
+## State: `useChat` is the whole model
+
+`composables/useChat.ts` keeps module-level refs (conversations, activeId,
+messages, stream, error) so the sidebar and ChatPage work on the same
+instance — the `useSettings` pattern. ChatPage is view-only on top of it.
+
+## The send pipeline
+
+`send()` is one sequence, each step chosen deliberately:
+
+1. Optimistic user bubble is appended (local id) so the UI never waits.
+2. Pending attachments upload first; on failure they stay pending for retry
+   and the send aborts. On success their ids go onto the optimistic bubble,
+   so images render through the normal cached path while the reply streams.
+3. `sendMessageStream` POSTs and parses SSE by hand (EventSource cannot
+   POST). Events: `delta`, `reasoning`, `tool_delta`, `done`, `error`,
+   `title`.
+4. After the stream, `drained()` waits for the typewriter to finish, then a
+   refetch replaces the live bubbles with persisted history — the server
+   persists as it goes, so GET is the source of truth. A refetch of the list
+   picks up server-generated titles (a `title` event also updates the
+   sidebar live).
+
+## Rounds and the typewriter
+
+A reply is `StreamRound[]`: reasoning, tool calls, text, in the order they
+streamed. `done` closes a round; text/tool activity after it opens the next
+(a late `title` does not). Providers often deliver everything in one or two
+deltas, so deltas queue into a typewriter budget (90–360 frames, ~1.5–6 s)
+and drain on rAF; `flushPending()` dumps the queue on error paths and
+navigation.
+
+## Attachments
+
+Images only, ≤ 5 MB, ≤ 4 per message — the client mirrors
+`src/core/handlers/attachments.rs`; changing one means checking the other.
+Upload is multipart via plain fetch (the JSON content-type `request` forces
+would break the boundary). Rendered images fetch through
+`lib/attachments.ts`, a bounded object-URL cache (last ~20) so re-renders
+don't re-download. The lightbox (`lib/lightbox.ts` + `Lightbox.vue`) is one
+shared fullscreen viewer with download; filenames derive from the blob type.
+
+## Markdown
+
+`lib/markdown.ts` renders assistant content: marked → highlight.js (core
+build, languages registered explicitly) → DOMPurify. Keep sanitization last;
+never render raw provider output.
+
+## Model switching
+
+`ModelPicker` changes the model/effort of a conversation between messages
+(`updateConversation` PATCH; `effort: null` clears to the provider default —
+the "double option" in `api/chat.ts`). New conversations start on the
+account's server-stored pick (`shared/config/settings.ts`).
