@@ -40,7 +40,16 @@ export const router = createRouter({
         { path: "/setup", component: SetupPage },
         { path: "/welcome", component: WelcomePage },
         // Internal pages render inside the layout shell (sidebar + settings).
-        { path: "/", component: AppLayout, children: [{ path: "", component: ChatPage }] },
+        // The active conversation lives in the URL: /chat/:id deep-links a
+        // chat and a refresh reopens it (and picks up its live stream).
+        {
+            path: "/",
+            component: AppLayout,
+            children: [
+                { path: "", component: ChatPage },
+                { path: "chat/:id", component: ChatPage },
+            ],
+        },
     ],
 });
 

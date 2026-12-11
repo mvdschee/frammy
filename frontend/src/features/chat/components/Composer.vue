@@ -36,13 +36,15 @@
             </div>
             <div class="slot">
                 <slot name="right" />
-                <button
-                    v-if="draft.trim() !== '' || pendingAttachments.length || busy"
-                    type="submit"
-                    class="send"
-                    :disabled="busy"
-                >
-                    {{ busy ? t("chat.sending") : "↑" }}
+                <!-- While a reply streams, the send button becomes stop: it
+                     halts generation server-side; partial output persists. -->
+                <button v-if="busy" type="button" class="send stop" :aria-label="t('chat.stop')" @click="onStop">
+                    <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true">
+                        <rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor" />
+                    </svg>
+                </button>
+                <button v-else-if="draft.trim() !== '' || pendingAttachments.length" type="submit" class="send">
+                    ↑
                 </button>
             </div>
         </div>
@@ -57,7 +59,11 @@ import { useChat } from "@/features/chat/composables/useChat";
 const props = defineProps<{ busy: boolean }>();
 const emit = defineEmits<{ send: [content: string] }>();
 
-const { pendingAttachments, attachmentError, attach, removePending } = useChat();
+const { pendingAttachments, attachmentError, attach, removePending, stop } = useChat();
+
+function onStop(): void {
+    void stop();
+}
 
 const draft = ref("");
 const area = ref<HTMLTextAreaElement | null>(null);

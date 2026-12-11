@@ -13,6 +13,9 @@ export function attachmentUrl(id: string): Promise<string> {
             const objectUrl = URL.createObjectURL(await res.blob());
             return objectUrl;
         });
+        // A failed fetch must not stay cached (it would poison the id for the
+        // whole session): drop it so the next render retries.
+        url.catch(() => cache.delete(id));
         cache.set(id, url);
         if (cache.size > MAX_CACHED) {
             const oldest = cache.keys().next().value;

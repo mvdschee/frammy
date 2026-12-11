@@ -79,11 +79,25 @@ export interface TitleEvent {
     title: string;
 }
 
-export type StreamEvent = DeltaEvent | ReasoningEvent | ToolDeltaEvent | DoneEvent | ErrorEvent | TitleEvent;
+// The subscriber fell too far behind the server's buffer; the connection
+// closes and the client falls back to the persisted history.
+export interface ResetEvent {
+    type: "reset";
+}
+
+export type StreamEvent =
+    | DeltaEvent
+    | ReasoningEvent
+    | ToolDeltaEvent
+    | DoneEvent
+    | ErrorEvent
+    | TitleEvent
+    | ResetEvent;
 
 // --- REST ---
 
-import { request, requestVoid } from "@/shared/utils";
+import { request, requestVoid, ApiError } from "@/shared/utils";
+import { fetchAuthed } from "@/features/chat/api/stream";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -126,67 +140,13 @@ export async function uploadAttachment(conversationId: string, file: File): Prom
     }
     const form = new FormData();
     form.append("file", file);
-    // foxguard: ignore[js/no-ssrf]
-    const res = await fetch(`/api/v1/conversations/${conversationId}/attachments`, {
+    const res = await fetchAuthed(`/api/v1/conversations/${conversationId}/attachments`, {
         method: "POST",
-        credentials: "same-origin",
         body: form,
     });
     if (!res.ok) {
-        throw new Error(`API attachments: ${res.status}`);
+        throw new ApiError(`conversations/${conversationId}/attachments`, res.status);
     }
     const uploaded = (await res.json()) as UploadedAttachment[];
     return uploaded[0];
-}
-
-// Sends a message and yields the SSE stream as parsed events. Uses POST +
-// fetch because EventSource cannot POST.
-export async function sendMessageStream(
-    conversationId: string,
-    content: string,
-    attachmentIds: string[],
-    onEvent: (event: StreamEvent) => void,
-): Promise<void> {
-    if (!UUID_RE.test(conversationId)) {
-        throw new Error("API attachments: invalid conversation id");
-    }
-    // foxguard: ignore[js/no-ssrf]
-    // same-origin POST to the app's own message endpoint; the response is SSE
-    const res = await fetch(`/api/v1/conversations/${conversationId}/messages`, {
-        method: "POST",
-        credentials: "same-origin",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-            content,
-            attachments: attachmentIds.map((id) => ({ id })),
-        }),
-    });
-
-    if (!res.ok || !res.body) {
-        throw new Error(`API messages: ${res.status}`);
-    }
-
-    const reader = res.body.getReader();
-    const decoder = new TextDecoder();
-    let buffer = "";
-
-    // SSE frames are separated by a blank line; one `data:` line per event.
-    for (;;) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        buffer += decoder.decode(value, { stream: true });
-
-        let sep = buffer.indexOf("\n\n");
-        while (sep !== -1) {
-            const frame = buffer.slice(0, sep);
-            buffer = buffer.slice(sep + 2);
-            sep = buffer.indexOf("\n\n");
-
-            for (const line of frame.split("\n")) {
-                if (!line.startsWith("data:")) continue;
-                const data = line.slice(5).trim();
-                if (data) onEvent(JSON.parse(data) as StreamEvent);
-            }
-        }
-    }
 }

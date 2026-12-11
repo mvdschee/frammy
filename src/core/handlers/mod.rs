@@ -6,4 +6,5 @@ pub mod filesystem;
 pub mod instance_settings;
 pub mod model_verification;
 pub mod providers;
+pub mod stream_hub;
 pub mod user_settings;

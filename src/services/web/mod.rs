@@ -1,8 +1,11 @@
 use crate::{
 	Result,
-	core::models::{
-		auth::JwtSecret,
-		config::{AssetsDir, DataDir, Host, Port, TrustProxy},
+	core::{
+		handlers::stream_hub::StreamRegistry,
+		models::{
+			auth::JwtSecret,
+			config::{AssetsDir, DataDir, Host, Port, TrustProxy},
+		},
 	},
 	repository::{CacheRepository, Database},
 };
@@ -36,6 +39,9 @@ pub struct HttpServerState {
 	/// Directory with the built SPA; served as the router fallback when it
 	/// exists on disk (routes/mod.rs), otherwise the server stays API-only.
 	pub assets_dir: AssetsDir,
+	/// Live reply runs by conversation: the hub a send streams from and a
+	/// reconnecting client re-attaches to (handlers/chat.rs).
+	pub streams: Arc<StreamRegistry>,
 }
 
 /// Where the server binds.

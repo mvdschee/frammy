@@ -1,4 +1,5 @@
 use crate::{
+	Error,
 	core::{
 		handlers::chat::{
 			CreateConversationPayload, ReplyEvent, SendMessagePayload, UpdateConversationPayload,
@@ -13,17 +14,18 @@ use crate::{
 };
 use axum::{
 	Extension, Json,
-	extract::{DefaultBodyLimit, Multipart, Path, State},
+	extract::{DefaultBodyLimit, Multipart, Path, Query, State},
 	http::{StatusCode, header},
 	response::{
 		IntoResponse, Response,
 		sse::{Event, KeepAlive, Sse},
 	},
 };
-use futures_util::{Stream, StreamExt};
+use futures_util::StreamExt;
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::convert::Infallible;
+use std::time::Duration;
 
 // --- Conversation handlers ---
 
@@ -92,10 +94,11 @@ pub async fn delete_conversation_handler(
 	}
 }
 
-// --- Message + streaming handler ---
+// --- Message + streaming handlers ---
 
-/// One [`ReplyEvent`] as JSON for the SSE wire.
-fn sse_event(event: ReplyEvent) -> Result<Event, Infallible> {
+/// One [`ReplyEvent`] as JSON for the SSE wire, tagged with its sequence
+/// number (the `id:` line) so the client can resume past it.
+fn sse_event((seq, event): (u64, ReplyEvent)) -> Result<Event, Infallible> {
 	let json: Value = match event {
 		ReplyEvent::Provider(ProviderEvent::Delta(text)) => {
 			json!({ "type": "delta", "text": text })
@@ -116,12 +119,15 @@ fn sse_event(event: ReplyEvent) -> Result<Event, Infallible> {
 			json!({ "type": "error", "message": message })
 		},
 		ReplyEvent::Title(title) => json!({ "type": "title", "title": title }),
+		ReplyEvent::Reset => json!({ "type": "reset" }),
 	};
-	Ok(Event::default().data(serde_json::to_string(&json).unwrap_or_else(|_| "{}".to_string())))
+	Ok(Event::default()
+		.id(seq.to_string())
+		.data(serde_json::to_string(&json).unwrap_or_else(|_| "{}".to_string())))
 }
 
 fn as_sse(
-	stream: impl Stream<Item = ReplyEvent> + Send + 'static,
+	stream: impl futures_util::Stream<Item = (u64, ReplyEvent)> + Send + 'static,
 ) -> Sse<impl futures_util::Stream<Item = Result<Event, Infallible>>> {
 	Sse::new(stream.map(sse_event).boxed()).keep_alive(KeepAlive::default())
 }
@@ -140,13 +146,88 @@ pub async fn send_message_handler(
 		claims.sub,
 		conversation_id,
 		payload,
+		&state.streams,
 	)
 	.await
 	{
-		Ok(stream) => as_sse(stream).into_response(),
+		// The run starts at sequence 0 for the sending client: the hub has
+		// buffered anything the reply loop emitted meanwhile.
+		Ok(hub) => as_sse(hub.stream_from(None)).into_response(),
 		Err(e) => map_error(e),
 	}
 }
+
+#[derive(serde::Deserialize)]
+pub struct StreamQuery {
+	/// The last sequence number the client saw; events past it are replayed.
+	/// Absent: the whole run is replayed (a client with no state, e.g. after
+	/// a page refresh).
+	pub after: Option<u64>,
+}
+
+/// Attaches to the conversation's live reply run, if one exists: replays
+/// everything past `after`, then follows live. The run outlives any client
+/// disconnect, so this is how a refresh (or another tab) picks the in-flight
+/// reply back up. No run reads as not found; the client falls back to the
+/// persisted history.
+pub async fn stream_handler(
+	State(state): State<HttpServerState>,
+	Extension(claims): Extension<Claims>,
+	Path(conversation_id): Path<ConversationId>,
+	Query(query): Query<StreamQuery>,
+) -> Response {
+	tracing::trace!("GET /api/v1/conversations/{conversation_id}/stream");
+
+	let Some(hub) = state.streams.get(conversation_id) else {
+		return map_error(Error::NotFound("no active stream".to_string()));
+	};
+	// Another user's run reads as no run at all (no existence leak).
+	if hub.user_id != claims.sub {
+		return map_error(Error::NotFound("no active stream".to_string()));
+	}
+	// A client with no state has nothing to gain from a completed run: the
+	// persisted history already holds it. Without this, a refresh after the
+	// reply finished would replay the whole reply again (runs stay
+	// reconnectable for a while). A reconnect *with* a resume point keeps
+	// working: it only replays the tail past what the client saw.
+	if hub.is_completed() && query.after.is_none() {
+		return map_error(Error::NotFound("no active stream".to_string()));
+	}
+	as_sse(hub.stream_from(query.after)).into_response()
+}
+
+/// Asks the current run to stop generating; partial output is persisted like
+/// a completed round. Waits briefly for the run to wind down, so the client's
+/// history refetch right after sees the persisted partial.
+pub async fn stop_stream_handler(
+	State(state): State<HttpServerState>,
+	Extension(claims): Extension<Claims>,
+	Path(conversation_id): Path<ConversationId>,
+) -> Response {
+	tracing::trace!("POST /api/v1/conversations/{conversation_id}/stream/stop");
+
+	let Some(hub) = state.streams.get(conversation_id) else {
+		// Nothing running: stopping is idempotent.
+		return StatusCode::ACCEPTED.into_response();
+	};
+	if hub.user_id != claims.sub {
+		return map_error(Error::NotFound("no active stream".to_string()));
+	}
+	hub.cancel();
+	for _ in 0..STOP_SETTLE_CHECKS {
+		if hub.is_completed() {
+			break;
+		}
+		tokio::time::sleep(STOP_SETTLE_INTERVAL).await;
+	}
+	StatusCode::ACCEPTED.into_response()
+}
+
+/// How long [`stop_stream_handler`] waits for the cancelled run to persist
+/// its partial output before giving up on the wait (the response is 202
+/// either way; the run still winds down).
+const STOP_SETTLE_CHECKS: usize = 50;
+const STOP_SETTLE_INTERVAL: Duration = Duration::from_millis(100);
 
 // --- Attachment handlers ---
 

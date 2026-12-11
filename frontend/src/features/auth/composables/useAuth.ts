@@ -97,6 +97,21 @@ export function useAuth() {
     }
 
     /**
+     * Recovery after a 401 on a data call: rotate the access cookie and
+     * re-verify. True means the caller may retry the request once; a false
+     * return leaves the session confirmed dead (verify navigates to /login).
+     */
+    async function recover(): Promise<boolean> {
+        if (state.value === "guest") return false;
+        try {
+            await verify();
+        } catch {
+            return false; // server unreachable: let the caller surface its own error
+        }
+        return state.value === "authed";
+    }
+
+    /**
      * Keepalive for the long-lived-tab problem: re-verify whenever the tab is
      * seen again after being away, and every STALE_MS while it stays open.
      * Background tabs throttle timers, so the interval also fires shortly
@@ -121,5 +136,5 @@ export function useAuth() {
         state.value = "guest";
     }
 
-    return { state, me, isAdmin, init, ensureSession, startSessionWatch, login, register, updateName, logout };
+    return { state, me, isAdmin, init, ensureSession, startSessionWatch, recover, login, register, updateName, logout };
 }

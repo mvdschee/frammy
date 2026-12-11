@@ -32,6 +32,7 @@
             </div>
 
             <div ref="composerEl" class="composer-wrap">
+                <p v-if="stream.reconnecting" class="reconnecting">{{ t("chat.reconnecting") }}</p>
                 <p v-if="error" role="alert" class="error">
                     {{ t(error) }}
                     <span v-if="errorDetail" class="error-detail">{{ errorDetail }}</span>
@@ -49,6 +50,7 @@
 
 <script lang="ts" setup>
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
+import { useRoute, useRouter } from "vue-router";
 import ModelPicker from "@/features/chat/components/ModelPicker.vue";
 import { useSettings } from "@/shared/config/settings";
 import Composer from "../components/Composer.vue";
@@ -68,11 +70,35 @@ const {
     errorDetail,
     loadConversations,
     create,
+    select,
+    newChat,
     send,
     updateModel,
     attach,
 } = useChat();
 const { provider, model, effort } = useSettings();
+
+// The active conversation lives in the URL (/chat/:id): a refresh or a
+// shared link reopens the same chat, and the deep link picks the in-flight
+// reply back up through attach-on-open.
+const route = useRoute();
+const router = useRouter();
+
+watch(
+    () => route.params.id,
+    (id) => {
+        if (typeof id === "string" && id && id !== activeId.value) void select(id);
+        else if (!id && activeId.value) newChat();
+    },
+    { immediate: true },
+);
+
+// Sidebar picks and new conversations change activeId directly; keep the
+// URL in step so refreshes land in the same place.
+watch(activeId, (id) => {
+    const target = id ? `/chat/${id}` : "/";
+    if (route.path !== target) void router.replace(target);
+});
 
 const lastContent = ref("");
 
@@ -343,6 +369,12 @@ onMounted(loadConversations);
     margin: 0;
     min-width: 0;
     width: fit-content;
+}
+
+.reconnecting {
+    color: var(--muted);
+    font-size: 0.8rem;
+    margin: 0 0 0.4rem;
 }
 
 .error {

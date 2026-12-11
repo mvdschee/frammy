@@ -3,6 +3,7 @@ use crate::{
 	config::DIR_PERMISSION,
 	core::{
 		handlers::filesystem::{check_path_exists, create_dir},
+		handlers::stream_hub::StreamRegistry,
 		models::config::{Config, DataDir, LogLevel, StoreDbPath, StoreKeyPath},
 	},
 	repository::{CacheRepository, Database},
@@ -123,6 +124,7 @@ impl HandleServer {
 			cookie_secure: all_https,
 			trust_proxy: self.config.trust_proxy.clone(),
 			assets_dir: self.config.assets_dir.clone(),
+			streams: Arc::new(StreamRegistry::default()),
 		};
 
 		let server = HttpServer::new(

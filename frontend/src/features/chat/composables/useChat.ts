@@ -1,14 +1,22 @@
 import { computed, ref } from "vue";
+import { ApiError } from "@/shared/utils";
 import type { Conversation, Message, MessageAttachment, StreamEvent, ToolCall } from "@/features/chat/api/chat";
 import {
     createConversation,
     deleteConversation,
     getMessages,
     listConversations,
-    sendMessageStream,
     updateConversation,
     uploadAttachment,
 } from "@/features/chat/api/chat";
+import {
+    SSE_STALL_MS,
+    StreamResetError,
+    connectStream,
+    openStream,
+    readSse,
+    stopStream,
+} from "@/features/chat/api/stream";
 
 // Client-side limits, mirroring the server's (core/handlers/attachments.rs).
 export const MAX_ATTACHMENTS = 4;
@@ -40,9 +48,11 @@ export interface StreamRound {
 
 // Live state of the streaming reply while it builds. Cleared once the
 // terminal `done`/`error` event arrived, the typewriter caught up and
-// persisted history replaced the live bubbles.
+// persisted history replaced the live bubbles. `reconnecting` marks a
+// dropped connection working its way back onto the server-side run.
 export interface StreamState {
     active: boolean;
+    reconnecting: boolean;
     rounds: StreamRound[];
 }
 
@@ -51,7 +61,7 @@ function newRound(): StreamRound {
 }
 
 function idleStream(): StreamState {
-    return { active: false, rounds: [] };
+    return { active: false, reconnecting: false, rounds: [] };
 }
 
 // Shared app state: the sidebar (layout feature) and the chat page both work
@@ -68,6 +78,99 @@ const errorDetail = ref<string | null>(null);
 // Files chosen (or dropped) but not yet sent; they upload with the next send.
 const pendingAttachments = ref<PendingAttachment[]>([]);
 const attachmentError = ref<string | null>(null);
+
+// The reply loop runs server-side (stream hub): a run survives refreshes,
+// tab switches and disconnects, and any client re-attaches with the last
+// seen sequence number. `stopController` aborts the local connection of the
+// loop currently in view; `streamConversation` marks whose stream state is
+// live, so a switch mid-run cannot clobber the other conversation's view.
+const RECONNECT_DELAYS_MS = [1000, 2000, 4000, 4000];
+let stopController: AbortController | null = null;
+let streamConversation: string | null = null;
+
+function sleep(ms: number): Promise<void> {
+    return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/**
+ * Drives one SSE response to completion, feeding events into handleEvent.
+ * On a dropped or stalled connection (watchdog) it re-attaches to the
+ * server-side run from the last seen sequence number, on a backoff ladder —
+ * the reply keeps producing there no matter what the client does. A 404 or
+ * a `reset` ends the loop quietly: no replayable run exists and the
+ * persisted history is the truth.
+ */
+async function streamLoop(conversationId: string, res: Response, signal: AbortSignal): Promise<void> {
+    let lastSeq: number | null = null;
+    let attempt = 0;
+    for (;;) {
+        let failure: unknown = null;
+        try {
+            if (res.status === 404) return;
+            if (!res.ok || !res.body) {
+                throw new ApiError(`conversations/${conversationId}/stream`, res.status);
+            }
+            await readSse(
+                res.body,
+                (event, seq) => {
+                    if (seq !== null) lastSeq = seq;
+                    handleEvent(event);
+                },
+                SSE_STALL_MS,
+                signal,
+            );
+            return;
+        } catch (e) {
+            if (signal.aborted) return; // stop() or a switch: the caller refetches history
+            if (e instanceof StreamResetError) return; // fell behind: server closed the stream
+            failure = e;
+        }
+        if (attempt >= RECONNECT_DELAYS_MS.length) throw failure;
+        stream.value.reconnecting = true;
+        await sleep(RECONNECT_DELAYS_MS[attempt]);
+        stream.value.reconnecting = false;
+        attempt++;
+        res = await connectStream(conversationId, lastSeq).catch(() => new Response(null, { status: 503 }));
+    }
+}
+
+/**
+ * Attaches to a live run for `conversationId`, if any, and follows it to
+ * completion — how a refresh (or another tab's send) picks the in-flight
+ * reply back up. Everything stays quiet when no run exists.
+ */
+async function followActiveStream(conversationId: string): Promise<void> {
+    if (stream.value.active) return;
+    let res: Response;
+    try {
+        res = await connectStream(conversationId, null);
+    } catch {
+        return; // a quiet probe must not invent errors
+    }
+    if (res.status === 404 || !res.ok || !res.body) return;
+    if (activeId.value !== conversationId || stream.value.active) return;
+    streamConversation = conversationId;
+    stopController = new AbortController();
+    stream.value = { active: true, reconnecting: false, rounds: [] };
+    try {
+        await streamLoop(conversationId, res, stopController.signal);
+    } catch {
+        if (activeId.value === conversationId) error.value = "chat.streamFailed";
+    } finally {
+        if (streamConversation === conversationId) {
+            await drained();
+            if (activeId.value === conversationId) {
+                try {
+                    messages.value = await getMessages(conversationId);
+                } catch {
+                    error.value = "chat.loadMessagesFailed";
+                }
+            }
+            streamConversation = null;
+            stream.value = idleStream();
+        }
+    }
+}
 
 // --- Typewriter pacing ---
 // Providers often return the whole reply in one or two deltas; unpaced, the
@@ -154,7 +257,64 @@ function drained(): Promise<void> {
 
 const activeConversation = computed(() => conversations.value.find((c) => c.id === activeId.value) ?? null);
 
+// Feeds one stream event into the live rounds. Module-level: only touches
+// shared state. Text or a tool call after a round's `done` (or into an empty
+// round list, e.g. a replay right after a refresh) opens a new round; a late
+// `title` event does not. Whatever was still queued belongs to the round
+// that produced it, so it is typed out there first.
+function handleEvent(event: StreamEvent): void {
+    const startsRound = event.type === "delta" || event.type === "reasoning" || event.type === "tool_delta";
+    const current = lastRound();
+    if (startsRound && (!current || current.done)) {
+        flushPending();
+        stream.value.rounds.push(newRound());
+    }
+    switch (event.type) {
+        case "delta":
+            queue("text", event.text);
+            break;
+        case "reasoning":
+            queue("reasoning", event.text);
+            break;
+        case "tool_delta":
+            lastRound().toolRunning = true;
+            if (event.tool_call.name) lastRound().runningToolName = event.tool_call.name;
+            break;
+        case "done": {
+            // The round finished: its calls move from "running" to the
+            // settled list. With calls, the tool runs next and a new round
+            // follows; without, this is the end of the reply. With no round
+            // at all (nothing streamed before the terminal event) there is
+            // nothing to settle.
+            const round = lastRound();
+            if (round && !round.done) {
+                round.toolCalls = event.tool_calls;
+                round.done = true;
+            }
+            break;
+        }
+        case "error":
+            // Show what arrived before the banner; nothing more will come.
+            flushPending();
+            error.value = "chat.streamFailed";
+            errorDetail.value = event.message;
+            break;
+        case "title":
+            // Sidebar updates live when the server generates a title
+            // for an untitled conversation.
+            conversations.value = conversations.value.map((c) =>
+                c.id === activeId.value ? { ...c, title: event.title } : c,
+            );
+            break;
+        case "reset":
+            // Handled by streamLoop (falls back to history); nothing to render.
+            break;
+    }
+}
+
 function newChat(): void {
+    // The run keeps going server-side; reopening the chat follows it.
+    stopController?.abort();
     activeId.value = null;
 }
 
@@ -206,6 +366,9 @@ export function useChat() {
 
     async function select(id: string): Promise<void> {
         activeId.value = id;
+        // The previous conversation's stream loop stops quietly; its run
+        // keeps going server-side and is followed again on the way back.
+        stopController?.abort();
         flushPending();
         stream.value = idleStream();
         try {
@@ -213,6 +376,9 @@ export function useChat() {
         } catch {
             error.value = "chat.loadMessagesFailed";
         }
+        // A run may be live for this conversation (another tab sent, or this
+        // tab refreshed mid-reply): attach quietly and follow it.
+        void followActiveStream(id);
     }
 
     async function create(provider: string, model: string, effort: string): Promise<void> {
@@ -229,6 +395,11 @@ export function useChat() {
     }
 
     async function remove(id: string): Promise<void> {
+        if (activeId.value === id) {
+            // Don't leave a server-side run writing into a deleted conversation.
+            stopController?.abort();
+            await stopStream(id).catch(() => undefined);
+        }
         await deleteConversation(id);
         conversations.value = conversations.value.filter((c) => c.id !== id);
         if (activeId.value === id) {
@@ -252,58 +423,15 @@ export function useChat() {
         conversations.value = conversations.value.map((c) => (c.id === id ? updated : c));
     }
 
-    function handleEvent(event: StreamEvent): void {
-        // Text or a tool call after a round's `done` opens the next round (a
-        // late `title` event does not). Whatever was still queued belongs to
-        // the round that produced it, so it is typed out there first.
-        const startsRound = event.type === "delta" || event.type === "reasoning" || event.type === "tool_delta";
-        if (startsRound && lastRound().done) {
-            flushPending();
-            stream.value.rounds.push(newRound());
-        }
-        switch (event.type) {
-            case "delta":
-                queue("text", event.text);
-                break;
-            case "reasoning":
-                queue("reasoning", event.text);
-                break;
-            case "tool_delta":
-                lastRound().toolRunning = true;
-                if (event.tool_call.name) lastRound().runningToolName = event.tool_call.name;
-                break;
-            case "done": {
-                // The round finished: its calls move from "running" to the
-                // settled list. With calls, the tool runs next and a new
-                // round follows; without, this is the end of the reply.
-                const round = lastRound();
-                round.toolCalls = event.tool_calls;
-                round.done = true;
-                break;
-            }
-            case "error":
-                // Show what arrived before the banner; nothing more will come.
-                flushPending();
-                error.value = "chat.streamFailed";
-                errorDetail.value = event.message;
-                break;
-            case "title":
-                // Sidebar updates live when the server generates a title
-                // for an untitled conversation.
-                conversations.value = conversations.value.map((c) =>
-                    c.id === activeId.value ? { ...c, title: event.title } : c,
-                );
-                break;
-        }
-    }
-
     async function send(content: string): Promise<void> {
         const conversationId = activeId.value;
         if (!conversationId || stream.value.active) return;
 
         error.value = null;
         errorDetail.value = null;
-        stream.value = { active: true, rounds: [newRound()] };
+        streamConversation = conversationId;
+        stopController = new AbortController();
+        stream.value = { active: true, reconnecting: false, rounds: [newRound()] };
         // The bubble shown while the uploads and stream run; its attachments
         // are filled in below so the images never disappear from the chat.
         const optimistic: Message = {
@@ -331,14 +459,19 @@ export function useChat() {
                 // The ids are stored already, so the optimistic bubble renders
                 // the images through the normal (cached) attachment path while
                 // the reply streams — and the refetch reuses the same cache.
+                // The bubble must be swapped in immutably: `optimistic` is the
+                // raw object behind the reactive array, so assigning to it
+                // would not trigger a re-render and the images would only
+                // appear after the stream ends.
                 const now = new Date().toISOString();
-                optimistic.attachments = uploaded.map((u): MessageAttachment => ({
+                const attachments: MessageAttachment[] = uploaded.map((u) => ({
                     id: u.id,
                     size: u.size,
                     created_at: now,
                 }));
-            } catch {
-                error.value = "chat.attachFailed";
+                messages.value = messages.value.map((m) => (m.id === optimistic.id ? { ...m, attachments } : m));
+            } catch (e) {
+                error.value = e instanceof ApiError && e.status === 429 ? "chat.rateLimited" : "chat.attachFailed";
                 stream.value = idleStream();
                 return;
             }
@@ -346,23 +479,34 @@ export function useChat() {
         clearPending();
 
         try {
-            await sendMessageStream(conversationId, content, attachmentIds, (event) => {
-                handleEvent(event);
-            });
-        } catch {
-            error.value = "chat.streamFailed";
+            // The response is the reply's SSE; streamLoop re-attaches to the
+            // server-side run if the connection drops or stalls.
+            const res = await openStream(conversationId, content, attachmentIds);
+            await streamLoop(conversationId, res, stopController.signal);
+        } catch (e) {
+            if (activeId.value === conversationId) {
+                error.value = e instanceof ApiError && e.status === 429 ? "chat.rateLimited" : "chat.streamFailed";
+            }
         } finally {
             // Let the typewriter finish before swapping in the persisted
             // history, which renders through these same bubbles.
             await drained();
             // The server persists the assistant reply (and tool messages) as
             // it goes, so the round-trip through GET is the source of truth.
-            try {
-                messages.value = await getMessages(conversationId);
-            } catch {
-                error.value = "chat.loadMessagesFailed";
+            // Only when the user is still looking at this conversation — a
+            // switch mid-stream must not clobber the other chat's view (its
+            // run is followed there through attach-on-open).
+            if (activeId.value === conversationId) {
+                try {
+                    messages.value = await getMessages(conversationId);
+                } catch {
+                    error.value = "chat.loadMessagesFailed";
+                }
             }
-            stream.value = idleStream();
+            if (streamConversation === conversationId) {
+                streamConversation = null;
+                stream.value = idleStream();
+            }
             // The server may have generated a title from the first message;
             // the round-trip through the list picks it up.
             try {
@@ -371,6 +515,14 @@ export function useChat() {
                 error.value = "chat.loadConversationsFailed";
             }
         }
+    }
+
+    /** Stops the current run server-side; partial output persists. */
+    async function stop(): Promise<void> {
+        const conversationId = activeId.value;
+        if (!conversationId || !stream.value.active) return;
+        stopController?.abort();
+        await stopStream(conversationId).catch(() => undefined);
     }
 
     return {
@@ -392,6 +544,7 @@ export function useChat() {
         attach,
         removePending,
         send,
+        stop,
         newChat,
     };
 }

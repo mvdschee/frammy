@@ -86,6 +86,12 @@ fn rule_for(method: &str, path: &str) -> Limit {
 		| ("PATCH" | "DELETE", "/conversations/{id}")
 		| ("POST", "/conversations/{id}/messages")
 		| ("POST", "/conversations/{id}/attachments") => Limit::Low,
+		// The stream attach is a long-lived read (one per conversation open
+		// or reconnect), and stop is a rare click — both must never throttle
+		// normal use.
+		("GET", "/conversations/{id}/stream") | ("POST", "/conversations/{id}/stream/stop") => {
+			Limit::Minimal
+		},
 		// Occasional authenticated writes and admin actions.
 		("PATCH", "/auth/me")
 		| ("PUT" | "DELETE", "/providers/{provider}/key")

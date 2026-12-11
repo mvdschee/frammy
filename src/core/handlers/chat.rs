@@ -30,8 +30,11 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use chrono::Utc;
 use futures_util::StreamExt;
-use tokio::sync::mpsc;
-use tokio_stream::wrappers::ReceiverStream;
+use std::sync::Arc;
+
+use super::stream_hub::{
+	HubStream, REPLY_LOOP_AND_TITLE_FINISHERS, REPLY_LOOP_FINISHERS, StreamRegistry,
+};
 
 /// Max tool-call rounds per user message, so a looping model cannot spin.
 const MAX_TOOL_ROUNDS: usize = 4;
@@ -45,6 +48,9 @@ const TITLE_MAX_CHARS: usize = 60;
 pub enum ReplyEvent {
 	Provider(ProviderEvent),
 	Title(String),
+	/// The subscriber fell too far behind the run's buffer; the stream ends
+	/// and the client falls back to the persisted history.
+	Reset,
 }
 
 // --- Request payloads ---
@@ -366,20 +372,24 @@ struct ReplyContext {
 	zero_retention: bool,
 }
 
-/// Sends a user message and returns the reply stream.
+/// Sends a user message and returns the conversation's stream hub: the run
+/// the reply is emitted into.
 ///
-/// The stream emits, in order: deltas (possibly across several rounds),
-/// tool-call activity, and exactly one terminal `Done`/`Error`. Persistence
-/// happens inside the stream: the user message is stored before streaming
-/// starts, the assistant reply and each tool result as the loop completes
-/// them, so history survives disconnects up to the last completed round.
+/// Events can be consumed through [`HubStream::stream_from`], by the sending
+/// client or any reconnecting one, in order: deltas (possibly across several
+/// rounds), tool-call activity, and exactly one terminal `Done`/`Error`.
+/// Persistence happens inside the run: the user message is stored before
+/// streaming starts, the assistant reply and each tool result as the loop
+/// completes them, so history survives disconnects up to the last completed
+/// round. The run outlives its first consumer — a disconnect never stops it.
 pub async fn send_message(
 	db: std::sync::Arc<Database>,
 	data_dir: DataDir,
 	user_id: UserId,
 	conversation_id: ConversationId,
 	payload: SendMessagePayload,
-) -> Result<ReceiverStream<ReplyEvent>> {
+	registry: &StreamRegistry,
+) -> Result<Arc<HubStream>> {
 	if payload.content.trim().is_empty() && payload.attachments.as_ref().is_none_or(Vec::is_empty) {
 		return Err(Error::Chat("message must not be empty".to_string()));
 	}
@@ -412,7 +422,16 @@ pub async fn send_message(
 		.map(|m| to_chat_message(m, &data_dir, user_id))
 		.collect::<Result<Vec<_>>>()?;
 
-	let (tx, rx) = mpsc::channel::<ReplyEvent>(32);
+	let untitled = conversation.title.as_deref().is_none_or(|t| t.trim().is_empty());
+	let hub = registry.start(
+		conversation_id,
+		user_id,
+		if untitled {
+			REPLY_LOOP_AND_TITLE_FINISHERS
+		} else {
+			REPLY_LOOP_FINISHERS
+		},
+	);
 	let ctx = ReplyContext {
 		zero_retention: instance_settings::provider_zero_retention(&db, &conversation.provider)?,
 		db,
@@ -420,15 +439,15 @@ pub async fn send_message(
 		conversation,
 	};
 
-	spawn_reply_loop(ctx.clone(), data_dir, provider, messages, tx.clone());
+	spawn_reply_loop(ctx.clone(), data_dir, provider, messages, Arc::clone(&hub));
 
 	// No title yet: generate one from the first message with the compacting
 	// model, falling back to a truncated message. Fire-and-forget.
-	if ctx.conversation.title.as_deref().is_none_or(|t| t.trim().is_empty()) {
-		spawn_title_generation(ctx, payload.content, tx);
+	if untitled {
+		spawn_title_generation(ctx, payload.content, Arc::clone(&hub));
 	}
 
-	Ok(ReceiverStream::new(rx))
+	Ok(hub)
 }
 
 /// Runs the reply loop off the request stack: `send_message` returns the
@@ -441,7 +460,7 @@ fn spawn_reply_loop(
 	data_dir: DataDir,
 	provider: providers::RegisteredProvider,
 	mut messages: Vec<ChatMessage>,
-	tx: mpsc::Sender<ReplyEvent>,
+	hub: Arc<HubStream>,
 ) {
 	tokio::spawn(async move {
 		let ReplyContext {
@@ -451,19 +470,20 @@ fn spawn_reply_loop(
 			zero_retention,
 		} = ctx;
 		let conversation_id = conversation.id;
-		let tx = &tx;
 
 		let workspace = match workspace_dir(&data_dir, user_id, conversation_id) {
 			Ok(w) => w,
 			Err(e) => {
 				tracing::error!("workspace path for conversation {conversation_id}: {e}");
-				let _ = tx.send(reply_error("workspace could not be prepared")).await;
+				hub.emit(reply_error("workspace could not be prepared"));
+				hub.finish_one();
 				return;
 			},
 		};
 		if let Err(e) = ensure_workspace(&workspace) {
 			tracing::error!("workspace setup for conversation {conversation_id}: {e}");
-			let _ = tx.send(reply_error("workspace could not be prepared")).await;
+			hub.emit(reply_error("workspace could not be prepared"));
+			hub.finish_one();
 			return;
 		}
 		let tools = chat_tools::registered_tools(&workspace);
@@ -471,6 +491,25 @@ fn spawn_reply_loop(
 		let mut accumulated_reasoning = String::new();
 
 		for round in 0..MAX_TOOL_ROUNDS {
+			// A stop request ends the run between rounds: what the model
+			// produced so far is persisted, like a completed round.
+			if hub.is_cancelled() {
+				persist_assistant_reply(
+					&db,
+					conversation_id,
+					round,
+					&accumulated,
+					&accumulated_reasoning,
+					None,
+				);
+				hub.emit(ReplyEvent::Provider(ProviderEvent::Done {
+					tool_calls: Vec::new(),
+					finish_reason: Some("stop".to_string()),
+				}));
+				hub.finish_one();
+				return;
+			}
+
 			let request = ChatRequest {
 				model: conversation.model.to_string(),
 				messages: messages.clone(),
@@ -483,26 +522,30 @@ fn spawn_reply_loop(
 				Ok(s) => s,
 				Err(e) => {
 					tracing::error!("provider stream start (conversation {conversation_id}): {e}");
-					let _ = tx.send(reply_error(&e.to_string())).await;
+					hub.emit(reply_error(&e.to_string()));
+					hub.finish_one();
 					return;
 				},
 			};
 
 			let mut round_tool_calls: Vec<ToolCall> = Vec::new();
+			let mut cancelled = false;
 			while let Some(event) = stream.next().await {
+				if hub.is_cancelled() {
+					cancelled = true;
+					break;
+				}
 				match event {
 					ProviderEvent::Delta(delta) => {
 						accumulated.push_str(&delta);
-						let _ = tx.send(ReplyEvent::Provider(ProviderEvent::Delta(delta))).await;
+						hub.emit(ReplyEvent::Provider(ProviderEvent::Delta(delta)));
 					},
 					ProviderEvent::ToolDelta(call) => {
-						let _ = tx.send(ReplyEvent::Provider(ProviderEvent::ToolDelta(call))).await;
+						hub.emit(ReplyEvent::Provider(ProviderEvent::ToolDelta(call)));
 					},
 					ProviderEvent::ReasoningDelta(text) => {
 						accumulated_reasoning.push_str(&text);
-						let _ = tx
-							.send(ReplyEvent::Provider(ProviderEvent::ReasoningDelta(text)))
-							.await;
+						hub.emit(ReplyEvent::Provider(ProviderEvent::ReasoningDelta(text)));
 					},
 					ProviderEvent::Done {
 						tool_calls,
@@ -520,10 +563,31 @@ fn spawn_reply_loop(
 							&accumulated_reasoning,
 							None,
 						);
-						let _ = tx.send(reply_error(&message)).await;
+						hub.emit(reply_error(&message));
+						hub.finish_one();
 						return;
 					},
 				}
+			}
+
+			if cancelled {
+				// Stop mid-round: the partial text persists so history
+				// matches what the client saw, and the terminal Done closes
+				// the run cleanly.
+				persist_assistant_reply(
+					&db,
+					conversation_id,
+					round,
+					&accumulated,
+					&accumulated_reasoning,
+					None,
+				);
+				hub.emit(ReplyEvent::Provider(ProviderEvent::Done {
+					tool_calls: Vec::new(),
+					finish_reason: Some("stop".to_string()),
+				}));
+				hub.finish_one();
+				return;
 			}
 
 			if round_tool_calls.is_empty() {
@@ -535,12 +599,11 @@ fn spawn_reply_loop(
 					&accumulated_reasoning,
 					None,
 				);
-				let _ = tx
-					.send(ReplyEvent::Provider(ProviderEvent::Done {
-						tool_calls: Vec::new(),
-						finish_reason: Some("stop".to_string()),
-					}))
-					.await;
+				hub.emit(ReplyEvent::Provider(ProviderEvent::Done {
+					tool_calls: Vec::new(),
+					finish_reason: Some("stop".to_string()),
+				}));
+				hub.finish_one();
 				return;
 			}
 
@@ -609,9 +672,8 @@ fn spawn_reply_loop(
 		}
 
 		tracing::warn!("tool loop hit {MAX_TOOL_ROUNDS} rounds (conversation {conversation_id})");
-		let _ = tx
-			.send(reply_error("the model kept requesting tools and the round limit was reached"))
-			.await;
+		hub.emit(reply_error("the model kept requesting tools and the round limit was reached"));
+		hub.finish_one();
 	});
 }
 
@@ -627,14 +689,10 @@ fn reply_error(message: &str) -> ReplyEvent {
 /// message. Uses the compacting model configured for the conversation's
 /// provider when there is one, else the conversation's own model — a valid,
 /// keyed model by construction. The generated title is stored and also pushed
-/// as a `Title` event on the message stream, so the client updates the
-/// sidebar live; holding the sender keeps the SSE stream open until this task
-/// finishes.
-fn spawn_title_generation(
-	ctx: ReplyContext,
-	first_message: String,
-	notify: mpsc::Sender<ReplyEvent>,
-) {
+/// as a `Title` event into the run's hub, so the client updates the sidebar
+/// live; the run only completes once this task has finished, so reconnecting
+/// clients still receive the title event.
+fn spawn_title_generation(ctx: ReplyContext, first_message: String, hub: Arc<HubStream>) {
 	tokio::spawn(async move {
 		let conversation_id = ctx.conversation.id;
 		let title = match generate_title(&ctx, &first_message).await {
@@ -650,7 +708,8 @@ fn spawn_title_generation(
 		) {
 			tracing::error!("store title (conversation {conversation_id}): {e}");
 		}
-		let _ = notify.send(ReplyEvent::Title(title)).await;
+		hub.emit(ReplyEvent::Title(title));
+		hub.finish_one();
 	});
 }
 

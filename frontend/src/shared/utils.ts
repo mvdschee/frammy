@@ -1,6 +1,16 @@
 // Cross-feature helpers. Per the UI guide: if two features need it, it lives
 // here.
 
+/** A failed API call that carries the HTTP status, so callers can act on it (401, 429, …). */
+export class ApiError extends Error {
+    readonly status: number;
+
+    constructor(path: string, status: number) {
+        super(`API ${path}: ${status}`);
+        this.status = status;
+    }
+}
+
 /** Same-origin JSON request against `/api/v1`; throws on non-OK. */
 export async function request<T>(path: string, init?: RequestInit): Promise<T> {
     // foxguard: ignore[js/no-ssrf]
@@ -11,7 +21,7 @@ export async function request<T>(path: string, init?: RequestInit): Promise<T> {
         headers: { "Content-Type": "application/json", ...init?.headers },
     });
     if (!res.ok) {
-        throw new Error(`API ${path}: ${res.status}`);
+        throw new ApiError(path, res.status);
     }
     return (await res.json()) as T;
 }
@@ -26,6 +36,6 @@ export async function requestVoid(path: string, init?: RequestInit): Promise<voi
         headers: { "Content-Type": "application/json", ...init?.headers },
     });
     if (!res.ok) {
-        throw new Error(`API ${path}: ${res.status}`);
+        throw new ApiError(path, res.status);
     }
 }
