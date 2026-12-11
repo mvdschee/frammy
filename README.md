@@ -2,6 +2,8 @@
 
 The selfhosted AI workspace, chat with your agents, create designs, refine writing, and more. With your own models from any provider*. No lock-in and build in the open.
 
+<p align="center"><img src="frammy.png" alt="" /></p>
+
 ## Status
 
 Frammy is under development. The goal right now is a product that works, with the main features in place. Design and polish come later. We add what we need first and make it look good after.
