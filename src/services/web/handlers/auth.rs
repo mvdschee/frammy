@@ -2,12 +2,13 @@ use crate::{
 	core::{
 		handlers::auth as core_auth,
 		models::auth::{
-			Claims, Email, Name, Password, RefreshToken, ResetToken, SuccessAuthResponse,
-			UserPayload,
+			AccessToken, Claims, Email, Name, Password, RefreshToken, ResetToken,
+			SuccessAuthResponse, UserPayload,
 		},
 	},
 	services::web::{
 		HttpServerState,
+		extractors::AppJson,
 		middleware::{error_json, map_error},
 	},
 };
@@ -113,7 +114,7 @@ pub async fn register_handler(
 	jar: CookieJar,
 	ConnectInfo(addr): ConnectInfo<SocketAddr>,
 	headers: HeaderMap,
-	Json(payload): Json<UserPayload>,
+	AppJson(payload): AppJson<UserPayload>,
 ) -> Response {
 	tracing::trace!("POST /api/v1/auth/register");
 
@@ -135,7 +136,7 @@ pub async fn login_handler(
 	jar: CookieJar,
 	ConnectInfo(addr): ConnectInfo<SocketAddr>,
 	headers: HeaderMap,
-	Json(payload): Json<LoginPayload>,
+	AppJson(payload): AppJson<LoginPayload>,
 ) -> Response {
 	tracing::trace!("POST /api/v1/auth/login");
 
@@ -175,11 +176,19 @@ pub async fn refresh_handler(State(state): State<HttpServerState>, jar: CookieJa
 pub async fn logout_handler(State(state): State<HttpServerState>, jar: CookieJar) -> Response {
 	tracing::trace!("POST /api/v1/auth/logout");
 
-	let Some(cookie) = jar.get(REFRESH_COOKIE) else {
-		return (StatusCode::OK, cleared_cookies(jar)).into_response();
-	};
+	let access_token = jar.get(JWT_COOKIE).map(|c| AccessToken::new(c.value().to_string()));
+	let refresh_token = jar.get(REFRESH_COOKIE).map(|c| RefreshToken::new(c.value().to_string()));
 
-	match core_auth::logout(&state.db, &RefreshToken::new(cookie.value().to_string())).await {
+	let logout = core_auth::logout(
+		&state.db,
+		&state.cache,
+		&state.jwt_secret,
+		access_token.as_ref(),
+		refresh_token.as_ref(),
+	)
+	.await;
+
+	match logout {
 		Ok(()) => (StatusCode::OK, cleared_cookies(jar)).into_response(),
 		Err(e) => map_error(e),
 	}
@@ -187,7 +196,7 @@ pub async fn logout_handler(State(state): State<HttpServerState>, jar: CookieJar
 
 pub async fn forgot_password_handler(
 	State(state): State<HttpServerState>,
-	Json(payload): Json<ForgotPayload>,
+	AppJson(payload): AppJson<ForgotPayload>,
 ) -> Response {
 	tracing::trace!("POST /api/v1/auth/forgot-password");
 
@@ -199,7 +208,7 @@ pub async fn forgot_password_handler(
 
 pub async fn reset_password_handler(
 	State(state): State<HttpServerState>,
-	Json(payload): Json<ResetPayload>,
+	AppJson(payload): AppJson<ResetPayload>,
 ) -> Response {
 	tracing::trace!("POST /api/v1/auth/reset-password");
 
@@ -242,7 +251,7 @@ pub async fn me_handler(
 pub async fn update_me_handler(
 	State(state): State<HttpServerState>,
 	Extension(claims): Extension<Claims>,
-	Json(payload): Json<NamePayload>,
+	AppJson(payload): AppJson<NamePayload>,
 ) -> Response {
 	tracing::trace!("PATCH /api/v1/auth/me");
 
@@ -270,7 +279,7 @@ pub async fn state_handler(State(state): State<HttpServerState>) -> Response {
 
 pub async fn whitelist_invite_handler(
 	State(state): State<HttpServerState>,
-	Json(payload): Json<WhitelistEmailPayload>,
+	AppJson(payload): AppJson<WhitelistEmailPayload>,
 ) -> Response {
 	tracing::trace!("POST /api/v1/admin/whitelist");
 
@@ -291,7 +300,7 @@ pub async fn whitelist_list_handler(State(state): State<HttpServerState>) -> Res
 
 pub async fn whitelist_remove_handler(
 	State(state): State<HttpServerState>,
-	Json(payload): Json<WhitelistEmailPayload>,
+	AppJson(payload): AppJson<WhitelistEmailPayload>,
 ) -> Response {
 	tracing::trace!("DELETE /api/v1/admin/whitelist");
 

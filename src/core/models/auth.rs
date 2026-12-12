@@ -23,6 +23,13 @@ id_newtype!(
 	RefreshTokenId
 );
 
+id_newtype!(
+	/// One access token's id, the JWT `jti` claim: denylisted on logout so the
+	/// revoked token gets 401 instead of living out its TTL (see
+	/// `core::handlers::auth::logout`).
+	JwtId
+);
+
 // --- Secret types ---
 //
 // Newtypes over opaque strings via [`safe_newtype`]: no Debug/Display, so
@@ -220,6 +227,10 @@ pub struct Claims {
 	pub name: Option<Name>,
 	pub exp: usize,
 	pub iat: usize,
+	/// Per-token id (the JWT `jti` claim), denylisted on logout so a replayed
+	/// access token gets 401 instead of living out its TTL (see
+	/// `core::handlers::auth::logout`).
+	pub jti: JwtId,
 }
 
 #[derive(Clone, Serialize, Deserialize)]

@@ -10,6 +10,10 @@ use crate::{
 };
 use chrono::Utc;
 
+#[cfg(test)]
+#[path = "providers.test.rs"]
+mod tests;
+
 /// Stores (or replaces) the key for `provider`.
 pub fn set_key(
 	db: &Database,

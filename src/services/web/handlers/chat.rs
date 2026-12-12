@@ -9,7 +9,7 @@ use crate::{
 	},
 	services::{
 		providers::ProviderEvent,
-		web::{HttpServerState, middleware::map_error},
+		web::{HttpServerState, extractors::AppJson, middleware::map_error},
 	},
 };
 use axum::{
@@ -32,7 +32,7 @@ use std::time::Duration;
 pub async fn create_conversation_handler(
 	State(state): State<HttpServerState>,
 	Extension(claims): Extension<Claims>,
-	Json(payload): Json<CreateConversationPayload>,
+	AppJson(payload): AppJson<CreateConversationPayload>,
 ) -> Response {
 	tracing::trace!("POST /api/v1/conversations");
 
@@ -71,7 +71,7 @@ pub async fn update_conversation_handler(
 	State(state): State<HttpServerState>,
 	Extension(claims): Extension<Claims>,
 	Path(conversation_id): Path<ConversationId>,
-	Json(payload): Json<UpdateConversationPayload>,
+	AppJson(payload): AppJson<UpdateConversationPayload>,
 ) -> Response {
 	tracing::trace!("PATCH /api/v1/conversations/{conversation_id}");
 
@@ -136,7 +136,7 @@ pub async fn send_message_handler(
 	State(state): State<HttpServerState>,
 	Extension(claims): Extension<Claims>,
 	Path(conversation_id): Path<ConversationId>,
-	Json(payload): Json<SendMessagePayload>,
+	AppJson(payload): AppJson<SendMessagePayload>,
 ) -> Response {
 	tracing::trace!("POST /api/v1/conversations/{conversation_id}/messages");
 

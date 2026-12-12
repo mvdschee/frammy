@@ -144,10 +144,12 @@ newtype!(
 );
 
 newtype!(
-	/// Whether the server runs behind a trusted reverse proxy that reports the
-	/// client in `X-Real-IP` / `X-Forwarded-For`. Off by default: a client can
-	/// send those headers itself, so a directly exposed server must use the
-	/// socket address or rate limits and audit logs can be spoofed.
+	/// Whether the server runs behind a trusted reverse proxy that reports
+	/// the client in `CF-Connecting-IP` / `X-Forwarded-For` (see
+	/// `middleware.rs::trusted_client_ip`; client-supplied leftmost entries
+	/// are ignored, so fake header rotation cannot bypass the rate limiter).
+	/// Off by default: a directly exposed server must use the socket address
+	/// or rate limits and audit logs can be spoofed.
 	TrustProxy(bool)
 );
 

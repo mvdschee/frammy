@@ -22,6 +22,10 @@ use std::{
 };
 use tower_http::cors::{AllowOrigin, CorsLayer};
 
+#[cfg(test)]
+#[path = "middleware.test.rs"]
+mod tests;
+
 // --- Error envelope ---
 
 pub fn error_json(message: &str) -> Json<Value> {
@@ -117,12 +121,11 @@ pub fn cors_layer(allowed_origins: Arc<Vec<String>>) -> CorsLayer {
 
 impl HttpServerState {
 	/// Client IP for rate limiting and the audit log: the socket address,
-	/// unless `TRUST_PROXY` is on and a reverse proxy reported the client in
-	/// `X-Real-IP` or `X-Forwarded-For` (leftmost). Reported values must parse
-	/// as an IP, so garbage never reaches a cache key or a log line.
+	/// unless `TRUST_PROXY` is on and a reverse proxy reported the client.
+	/// See [`trusted_client_ip`] for which reported value is trusted and why.
 	pub fn client_ip(&self, headers: &HeaderMap, addr: &SocketAddr) -> String {
 		if *self.trust_proxy
-			&& let Some(ip) = forwarded_ips(headers).find_map(|ip| ip.trim().parse::<IpAddr>().ok())
+			&& let Some(ip) = trusted_client_ip(headers)
 		{
 			return ip.to_string();
 		}
@@ -130,27 +133,45 @@ impl HttpServerState {
 	}
 }
 
-/// The addresses a reverse proxy reports, in order of preference.
-fn forwarded_ips(headers: &HeaderMap) -> impl Iterator<Item = &str> {
-	let real_ip = headers.get("X-Real-IP").into_iter().filter_map(|v| v.to_str().ok());
-	let forwarded = headers
-		.get("X-Forwarded-For")
-		.into_iter()
-		.filter_map(|v| v.to_str().ok())
-		.flat_map(|v| v.split(','));
-	real_ip.chain(forwarded)
+/// The client as the trusted reverse proxy reports it, never as the raw
+/// request claims it. `CF-Connecting-IP` wins: the edge proxy overwrites it,
+/// so a client cannot spoof it. Otherwise the *rightmost* `X-Forwarded-For`
+/// entry is taken — the trusted proxy appends the real client IP last, while
+/// client-supplied entries sit leftmost. Trusting the leftmost entry would
+/// let a client rotate fake header values and bypass the rate limiter's IP
+/// key entirely. Values must parse as an IP, so garbage never reaches a
+/// cache key or a log line.
+fn trusted_client_ip(headers: &HeaderMap) -> Option<IpAddr> {
+	headers
+		.get("CF-Connecting-IP")
+		.and_then(|v| v.to_str().ok())
+		.and_then(|v| v.trim().parse::<IpAddr>().ok())
+		.or_else(|| {
+			headers
+				.get_all("X-Forwarded-For")
+				.iter()
+				.rev()
+				.filter_map(|v| v.to_str().ok())
+				.flat_map(|v| v.rsplit(','))
+				.find_map(|part| part.trim().parse::<IpAddr>().ok())
+		})
 }
 
 // --- Auth middleware ---
 
-/// Verifies the `jwt_token` cookie and returns its claims.
+/// Verifies the `jwt_token` cookie and returns its claims. Tokens denylisted
+/// by logout (their `jti`, see `core::handlers::auth::logout`) are rejected.
 fn verify_cookie(state: &HttpServerState, jar: &CookieJar) -> Result<Claims, Response> {
 	let Some(token) = jar.get(JWT_COOKIE).map(|c| AccessToken::new(c.value().to_string())) else {
 		return Err(auth_failure(StatusCode::UNAUTHORIZED));
 	};
 
 	match verify_access_token(&token, &state.jwt_secret) {
-		Ok(claims) => Ok(claims),
+		Ok(claims) => match state.cache.get(&format!("deny:{}", claims.jti)) {
+			Ok(Some(_)) => Err(auth_failure(StatusCode::UNAUTHORIZED)),
+			Ok(None) => Ok(claims),
+			Err(other) => Err(internal_error("token denylist lookup", &other)),
+		},
 		Err(Error::InvalidToken | Error::Jwt(_)) => Err(auth_failure(StatusCode::UNAUTHORIZED)),
 		Err(other) => Err(internal_error("token verification", &other)),
 	}

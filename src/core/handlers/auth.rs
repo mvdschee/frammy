@@ -1,7 +1,7 @@
 use crate::{
 	Error, Result,
 	core::models::auth::{
-		AccessToken, Claims, Email, JwtSecret, Name, Password, PasswordHash, RefreshToken,
+		AccessToken, Claims, Email, JwtId, JwtSecret, Name, Password, PasswordHash, RefreshToken,
 		RefreshTokenId, RefreshTokenRecord, ResetToken, Role, SuccessAuthResponse, TokenHash, User,
 		UserId, UserPayload, Whitelist,
 	},
@@ -115,6 +115,7 @@ fn create_access_token(user: &User, jwt_secret: &JwtSecret) -> Result<AccessToke
 		name: user.name.clone(),
 		exp: now + ACCESS_TOKEN_TTL_SECS,
 		iat: now,
+		jti: JwtId::new(),
 	};
 	let key =
 		EncodingKey::from_secret(jwt_secret.as_bytes()).map_err(|e| Error::Auth(e.to_string()))?;
@@ -305,10 +306,35 @@ pub async fn register(
 	issue_tokens(db, &user, jwt_secret)
 }
 
-/// Logout: revoke the session server-side (refresh token deleted).
-/// Idempotent: an unknown token still returns Ok.
-pub async fn logout(db: &Database, refresh_token: &RefreshToken) -> Result<()> {
-	db.execute(schemas::REFRESH_TOKENS_DELETE, vec![DbValue::Text(token_hash(refresh_token))])?;
+/// Logout: revoke the session server-side — the refresh token is deleted and
+/// the access token's `jti` goes on a denylist for its remaining lifetime, so
+/// a replayed `jwt_token` gets 401 instead of living out its 15-minute TTL.
+/// Idempotent: unknown/absent tokens still return Ok.
+///
+/// The denylist lives in the process-local cache (like reset tokens), so a
+/// restart drops it — the residual window it closes is 15 minutes anyway.
+pub async fn logout(
+	db: &Database,
+	cache: &CacheRepository,
+	jwt_secret: &JwtSecret,
+	access_token: Option<&AccessToken>,
+	refresh_token: Option<&RefreshToken>,
+) -> Result<()> {
+	if let Some(refresh_token) = refresh_token {
+		db.execute(schemas::REFRESH_TOKENS_DELETE, vec![DbValue::Text(token_hash(refresh_token))])?;
+	}
+
+	// Expired/invalid tokens need no denylist entry; a valid one is denied for
+	// only its remaining lifetime, so the map stays small.
+	if let Some(access_token) = access_token
+		&& let Ok(claims) = verify_access_token(access_token, jwt_secret)
+	{
+		let remaining = claims.exp.saturating_sub(Utc::now().timestamp() as usize) as u64;
+		if remaining > 0 {
+			cache.set(&format!("deny:{}", claims.jti), "1", remaining)?;
+		}
+	}
+
 	Ok(())
 }
 

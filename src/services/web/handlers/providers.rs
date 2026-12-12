@@ -6,7 +6,7 @@ use crate::{
 			providers::{ProviderApiKey, ProviderId},
 		},
 	},
-	services::web::{HttpServerState, middleware::map_error},
+	services::web::{HttpServerState, extractors::AppJson, middleware::map_error},
 };
 use axum::{
 	Extension, Json,
@@ -26,7 +26,7 @@ pub async fn set_key_handler(
 	State(state): State<HttpServerState>,
 	Extension(claims): Extension<Claims>,
 	axum::extract::Path(provider): axum::extract::Path<ProviderId>,
-	Json(payload): Json<ProviderKeyPayload>,
+	AppJson(payload): AppJson<ProviderKeyPayload>,
 ) -> Response {
 	tracing::trace!("PUT /api/v1/providers/{provider}/key");
 

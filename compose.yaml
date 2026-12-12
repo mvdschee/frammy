@@ -8,8 +8,11 @@ services:
       # https:// origin the auth cookies are served with the Secure flag.
       - ALLOWED_ORIGINS=http://localhost:8080
       # Set this to true when a reverse proxy sits in front of frammy: the
-      # visitor's IP is then read from the proxy's headers (rate limiting,
-      # logs). Leave it out when the port is reachable directly.
+      # visitor's IP is then read from CF-Connecting-IP or the rightmost
+      # X-Forwarded-For entry (rate limiting, logs). The proxy must set those
+      # headers itself; frammy ignores client-supplied leftmost entries so
+      # fake header rotation cannot bypass the rate limiter. Leave it out
+      # when the port is reachable directly.
       # - TRUST_PROXY=true
     volumes:
       - frammy-data:/app/data

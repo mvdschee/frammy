@@ -13,6 +13,7 @@ use crate::{
 };
 use axum::{
 	extract::{ConnectInfo, MatchedPath, Request, State},
+	http::HeaderValue,
 	middleware::Next,
 	response::Response,
 };
@@ -136,10 +137,22 @@ pub async fn enforce(State(state): State<HttpServerState>, req: Request, next: N
 	let (limit, window) = level.preset();
 
 	match state.cache.increment(&key, window.as_secs()) {
-		Ok(count) if count <= u64::from(limit) => next.run(req).await,
-		Ok(_) => map_error(Error::RateLimited),
+		Ok((count, secs_left)) if count <= u64::from(limit) => next.run(req).await,
+		// The limiter is a fixed window: the counter expiry doubles as the
+		// earliest moment a rejected request can go through again.
+		Ok((_, secs_left)) => rate_limited_response(secs_left),
 		Err(e) => map_error(e),
 	}
+}
+
+/// 429 with the window's remaining seconds as `Retry-After`, so well-behaved
+/// clients can self-throttle instead of polling.
+fn rate_limited_response(secs_left: u64) -> Response {
+	let mut res = map_error(Error::RateLimited);
+	if let Ok(value) = HeaderValue::try_from(secs_left.to_string()) {
+		res.headers_mut().insert("Retry-After", value);
+	}
+	res
 }
 
 /// [`HttpServerState::client_ip`] for a whole request: the socket address

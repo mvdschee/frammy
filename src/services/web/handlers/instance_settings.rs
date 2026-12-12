@@ -10,7 +10,7 @@ use crate::{
 			settings::{AllowedModel, InstanceSettings},
 		},
 	},
-	services::web::{HttpServerState, middleware::map_error},
+	services::web::{HttpServerState, extractors::AppJson, middleware::map_error},
 };
 use axum::{
 	Extension, Json,
@@ -36,7 +36,7 @@ pub async fn get_settings_handler(State(state): State<HttpServerState>) -> Respo
 /// admin route group.
 pub async fn update_settings_handler(
 	State(state): State<HttpServerState>,
-	Json(settings): Json<InstanceSettings>,
+	AppJson(settings): AppJson<InstanceSettings>,
 ) -> Response {
 	tracing::trace!("PUT /api/v1/settings");
 
@@ -77,7 +77,7 @@ pub async fn verify_models_handler(
 	State(state): State<HttpServerState>,
 	Extension(claims): Extension<Claims>,
 	axum::extract::Path(provider): axum::extract::Path<ProviderId>,
-	Json(payload): Json<VerifyModelsPayload>,
+	AppJson(payload): AppJson<VerifyModelsPayload>,
 ) -> Response {
 	tracing::trace!("POST /api/v1/admin/providers/{provider}/verify");
 

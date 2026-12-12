@@ -49,8 +49,9 @@ impl CacheRepository {
 	}
 
 	/// Increments a counter and sets its TTL on first creation, as one lock
-	/// round-trip.
-	pub fn increment(&self, key: &str, expiry_secs: u64) -> Result<u64> {
+	/// round-trip. Returns the new count and the seconds left until the
+	/// counter expires (rate limiting turns the latter into `Retry-After`).
+	pub fn increment(&self, key: &str, expiry_secs: u64) -> Result<(u64, u64)> {
 		let mut inner = self.inner.lock().map_err(|_| Error::LockPoisoned)?;
 		self.sweep(&mut inner);
 
@@ -64,10 +65,11 @@ impl CacheRepository {
 				None => 1,
 			};
 
+		let now = Instant::now();
 		let expires_at = inner
 			.get(key)
 			.map(|e| e.expires_at)
-			.unwrap_or_else(|| Instant::now() + Duration::from_secs(expiry_secs));
+			.unwrap_or_else(|| now + Duration::from_secs(expiry_secs));
 
 		inner.insert(
 			key.to_string(),
@@ -77,7 +79,7 @@ impl CacheRepository {
 			},
 		);
 
-		Ok(count)
+		Ok((count, expires_at.saturating_duration_since(now).as_secs()))
 	}
 
 	// drops expired entries; the map only ever holds small live values (cap the

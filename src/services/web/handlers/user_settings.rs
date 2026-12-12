@@ -3,7 +3,7 @@ use crate::{
 		handlers::user_settings as core_settings,
 		models::{auth::Claims, user_settings::UserSettings},
 	},
-	services::web::{HttpServerState, middleware::map_error},
+	services::web::{HttpServerState, extractors::AppJson, middleware::map_error},
 };
 use axum::{
 	Extension, Json,
@@ -33,7 +33,7 @@ pub async fn get_user_settings_handler(
 pub async fn update_user_settings_handler(
 	State(state): State<HttpServerState>,
 	Extension(claims): Extension<Claims>,
-	Json(settings): Json<UserSettings>,
+	AppJson(settings): AppJson<UserSettings>,
 ) -> Response {
 	tracing::trace!("PUT /api/v1/user/settings");
 

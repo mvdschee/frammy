@@ -13,10 +13,15 @@ use axum::{Router, middleware as axum_middleware};
 use std::{net::SocketAddr, sync::Arc};
 use tokio::net::TcpListener;
 
+pub mod extractors;
 pub mod handlers;
 pub mod middleware;
 pub mod rate_limit;
 pub mod routes;
+
+#[cfg(test)]
+#[path = "mod.test.rs"]
+mod tests;
 
 /// Concrete dependencies of every route handler. Cloned into the router.
 #[derive(Clone)]
@@ -34,7 +39,10 @@ pub struct HttpServerState {
 	/// computes it; behind a reverse proxy we can't see TLS from the request).
 	pub cookie_secure: bool,
 	/// Whether a trusted reverse proxy reports the client IP; see
-	/// [`HttpServerState::client_ip`] in `middleware.rs`.
+	/// [`HttpServerState::client_ip`] and [`trusted_client_ip`] in
+	/// `middleware.rs` — the proxy must overwrite/append these headers itself
+	/// (CF-Connecting-IP, or appending the real client IP to X-Forwarded-For),
+	/// so clients cannot rotate fake values past the rate limiter.
 	pub trust_proxy: TrustProxy,
 	/// Directory with the built SPA; served as the router fallback when it
 	/// exists on disk (routes/mod.rs), otherwise the server stays API-only.
