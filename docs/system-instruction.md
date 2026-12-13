@@ -27,7 +27,7 @@ changing the instruction applies to new sends immediately, not to old
 conversations' stored text. None or blank means the base prompt alone.
 
 The editor lives in the settings modal (Personalisation section,
-`PersonalisationSection.vue`). The user types preferences straight into the
+`InstructionsSection.vue`). The user types preferences straight into the
 instruction and saves with the Save button (`PUT /user/settings`, same
 full-replace as the rest of the document).
 

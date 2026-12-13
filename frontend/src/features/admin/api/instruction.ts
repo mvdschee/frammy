@@ -32,7 +32,7 @@ export interface ApplyPayload {
 
 // Asks the model to revise the instruction from the memory files; the reply
 // comes back as a line diff for review.
-export function gatherInstruction(): Promise<GatherResponseDto> {
+export async function gatherInstruction(): Promise<GatherResponseDto> {
     return request("/user/instruction/gather", { method: "POST" });
 }
 

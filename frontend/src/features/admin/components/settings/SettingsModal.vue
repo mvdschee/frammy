@@ -3,6 +3,12 @@
         <Transition name="modal">
             <div v-if="open" class="overlay" @click.self="close">
                 <div class="panel" role="dialog" aria-modal="true" tabindex="-1" :aria-label="t('page.settings')">
+                    <!-- Full-panel takeover layer: a section can teleport a
+                         deeper view here (the memory browser), covering nav
+                         and header. Empty means hidden. Rendered first so
+                         teleports from the sections below always find it. -->
+                    <div id="settings-layer" class="layer"></div>
+
                     <header class="head">
                         <h2 class="title">{{ t("page.settings") }}</h2>
                         <button class="close" :aria-label="t('page.close')" @click="close">
@@ -60,7 +66,7 @@ import ApiKeysSection from "@/features/admin/components/settings/sections/ApiKey
 import AdminSection from "@/features/admin/components/settings/sections/AdminSection.vue";
 import PersonalisationSection from "@/features/admin/components/settings/sections/PersonalisationSection.vue";
 
-// Large settings surface with a left nav of sections, Claude-style. Sections
+// Large settings surface with a left nav of sections. Sections
 // mount on selection (fresh data each time); the admin tab is role-gated.
 // The dialog traps keyboard focus and restores it to the trigger on close.
 const open = defineModel<boolean>("open", { default: false });
@@ -138,6 +144,7 @@ function close(): void {
 }
 
 .panel {
+    position: relative;
     width: 56rem;
     max-width: 100%;
     height: 85vh;
@@ -202,6 +209,19 @@ function close(): void {
     min-height: 0;
     display: flex;
     border-top: 1px solid var(--border);
+}
+
+.layer {
+    position: absolute;
+    inset: 0;
+    z-index: 2;
+    background: var(--raised);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+
+    &:empty {
+        display: none;
+    }
 }
 
 .nav {

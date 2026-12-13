@@ -1,0 +1,54 @@
+// ===============================================================
+//  BUTTONS
+// ===============================================================
+
+// The standard button. Use class="btn" with a variant: btn-primary (the
+// committing action: save, apply, send), btn-secondary (the everyday
+// action: edit, gather), btn-tertiary (quiet inline links: cancel, remove).
+// Size, radius and disabled state live on the base so every standard
+// button stays consistent from this one file.
+.btn {
+    font: inherit;
+    color: var(--text);
+    border: none;
+    border-radius: 0.4rem;
+    padding: 0.55rem 0.9rem;
+    cursor: pointer;
+
+    &:disabled {
+        opacity: 0.6;
+        cursor: default;
+    }
+}
+
+.btn-primary {
+    background: var(--accent);
+
+    &:active:not(:disabled) {
+        background: color-mix(in oklab, var(--accent) 80%, black);
+    }
+}
+
+.btn-secondary {
+    background: var(--raised);
+    border: 1px solid var(--border);
+
+    &:hover:not(:disabled) {
+        background: var(--hover);
+    }
+
+    &:active:not(:disabled) {
+        background: var(--border);
+    }
+}
+
+.btn-tertiary {
+    background: none;
+    color: var(--muted);
+    padding: 0;
+    text-decoration: underline;
+
+    &:hover:not(:disabled) {
+        color: var(--text);
+    }
+}

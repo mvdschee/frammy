@@ -6,12 +6,16 @@
                 <dt>{{ t("settings.name") }}</dt>
                 <dd v-if="!editing">
                     {{ me.name ?? "—" }}
-                    <button class="edit" type="button" @click="startEdit">{{ t("page.editKey") }}</button>
+                    <button class="btn btn-tertiary edit" type="button" @click="startEdit">
+                        {{ t("page.editKey") }}
+                    </button>
                 </dd>
                 <dd v-else class="editor">
                     <input v-model="draft" type="text" :placeholder="t('settings.name')" @keyup.enter="save" />
-                    <button class="save" type="button" :disabled="busy" @click="save">{{ t("page.saveKey") }}</button>
-                    <button class="cancel" type="button" :disabled="busy" @click="cancelEdit">
+                    <button class="btn btn-primary" type="button" :disabled="busy" @click="save">
+                        {{ t("page.saveKey") }}
+                    </button>
+                    <button class="btn btn-tertiary cancel" type="button" :disabled="busy" @click="cancelEdit">
                         {{ t("page.cancel") }}
                     </button>
                 </dd>
@@ -113,32 +117,7 @@ async function save(): Promise<void> {
 
 .edit,
 .cancel {
-    border: none;
-    background: none;
-    color: var(--muted);
-    font: inherit;
-    font-size: 0.85rem;
-    cursor: pointer;
-    text-decoration: underline;
-    padding: 0;
     margin-left: 0.6rem;
-}
-
-.save {
-    background: var(--text);
-    color: var(--bg);
-    border: none;
-    padding: 0.35rem 0.7rem;
-    font: inherit;
-    font-size: 0.85rem;
-    font-weight: 600;
-    cursor: pointer;
-    border-radius: 0.4rem;
-
-    &:disabled {
-        opacity: 0.6;
-        cursor: default;
-    }
 }
 
 .editor {

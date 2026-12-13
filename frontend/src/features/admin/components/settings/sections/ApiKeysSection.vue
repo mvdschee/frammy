@@ -14,8 +14,8 @@
                 <template v-if="isSet(option.id) && editing !== option.id">
                     <div class="row">
                         <span class="masked">••••••••</span>
-                        <button class="secondary" @click="startEdit(option.id)">{{ t("page.editKey") }}</button>
-                        <button class="ghost" :disabled="busy[option.id]" @click="remove(option.id)">
+                        <button class="btn btn-secondary" @click="startEdit(option.id)">{{ t("page.editKey") }}</button>
+                        <button class="btn btn-tertiary" :disabled="busy[option.id]" @click="remove(option.id)">
                             {{ t("page.removeKey") }}
                         </button>
                     </div>
@@ -33,13 +33,13 @@
                             @keyup.escape="cancelEdit(option.id)"
                         />
                         <button
-                            class="primary"
+                            class="btn btn-primary"
                             :disabled="busy[option.id] || !keys[option.id]"
                             @click="save(option.id)"
                         >
                             {{ t("page.saveKey") }}
                         </button>
-                        <button v-if="editing === option.id" class="ghost" @click="cancelEdit(option.id)">
+                        <button v-if="editing === option.id" class="btn btn-tertiary" @click="cancelEdit(option.id)">
                             {{ t("page.cancel") }}
                         </button>
                     </div>
@@ -196,52 +196,6 @@ async function remove(provider: string): Promise<void> {
             border-color: var(--accent);
         }
     }
-}
-
-.primary {
-    background: var(--accent);
-    border: none;
-    color: var(--text);
-    padding: 0.55rem 0.9rem;
-    border-radius: 0.4rem;
-    font: inherit;
-    cursor: pointer;
-
-    &:active:not(:disabled) {
-        background: color-mix(in oklab, var(--accent) 80%, black);
-    }
-
-    &:disabled {
-        opacity: 0.6;
-        cursor: default;
-    }
-}
-
-.secondary {
-    background: var(--raised);
-    border: 1px solid var(--border);
-    color: var(--text);
-    padding: 0.55rem 0.9rem;
-    border-radius: 0.4rem;
-    font: inherit;
-    cursor: pointer;
-
-    &:hover {
-        background: var(--hover);
-    }
-
-    &:active {
-        background: var(--border);
-    }
-}
-
-.ghost {
-    border: none;
-    background: none;
-    color: var(--muted);
-    font: inherit;
-    cursor: pointer;
-    text-decoration: underline;
 }
 
 .note {

@@ -4,19 +4,23 @@
         <ProviderConfigForm ref="form" />
         <p v-if="saveError" role="alert" class="hint error">{{ saveError }}</p>
         <div class="actions">
-            <button class="primary" :disabled="saving" @click="save">{{ t("settings.save") }}</button>
+            <button class="btn btn-primary" :disabled="saving" @click="save">{{ t("settings.save") }}</button>
         </div>
 
         <h3 class="block-title whitelist-title">{{ t("settings.whitelist") }}</h3>
         <p class="hint">{{ t("settings.whitelistNote") }}</p>
         <form class="invite" @submit.prevent="invite">
             <input v-model="email" type="email" :placeholder="t('settings.invitePlaceholder')" autocomplete="off" />
-            <button type="submit" class="secondary" :disabled="busy || !email">{{ t("settings.invite") }}</button>
+            <button type="submit" class="btn btn-secondary" :disabled="busy || !email">
+                {{ t("settings.invite") }}
+            </button>
         </form>
         <ul class="whitelist">
             <li v-for="entry in whitelist" :key="entry">
                 <span class="email">{{ entry }}</span>
-                <button class="ghost" :disabled="busy" @click="removeEntry(entry)">{{ t("page.removeKey") }}</button>
+                <button class="btn btn-tertiary" :disabled="busy" @click="removeEntry(entry)">
+                    {{ t("page.removeKey") }}
+                </button>
             </li>
             <li v-if="whitelist.length === 0" class="hint">{{ t("settings.whitelistEmpty") }}</li>
         </ul>
@@ -31,7 +35,7 @@ import { applyInstanceSettings, loadUserSettings, useSettings } from "@/shared/c
 import * as adminApi from "@/features/admin/api/admin";
 import { updateSettings } from "@/features/admin/api/settings";
 import ProviderConfigForm from "@/features/admin/components/settings/ProviderConfigForm.vue";
-import type { ProviderConfigSnapshot } from "@/features/admin/components/settings/ProviderConfigForm";
+import type { ProviderConfigSnapshot } from "@/features/admin/components/settings/ProviderConfigForm.vue";
 
 const { effort, provider } = useSettings();
 
@@ -65,7 +69,7 @@ async function save(): Promise<void> {
         snapshot.providers.find((p) => p.provider === provider.value && p.default_model) ??
         snapshot.providers.find((p) => p.default_model);
     const defaultModel = seeded?.default_model
-        ? { provider: seeded.provider, model: seeded.default_model, effort: effort.value }
+        ? { provider: seeded.provider, model: seeded.default_model, effort: effort.value || null }
         : null;
     try {
         await updateSettings({
@@ -125,40 +129,6 @@ async function removeEntry(entry: string): Promise<void> {
     margin-top: 0.4rem;
 }
 
-.primary {
-    background: var(--accent);
-    border: none;
-    color: var(--text);
-    padding: 0.55rem 0.9rem;
-    border-radius: 0.4rem;
-    font: inherit;
-    cursor: pointer;
-
-    &:disabled {
-        opacity: 0.6;
-        cursor: default;
-    }
-}
-
-.secondary {
-    background: var(--raised);
-    border: 1px solid var(--border);
-    color: var(--text);
-    padding: 0.55rem 0.9rem;
-    border-radius: 0.4rem;
-    font: inherit;
-    cursor: pointer;
-
-    &:hover {
-        background: var(--hover);
-    }
-
-    &:disabled {
-        opacity: 0.6;
-        cursor: default;
-    }
-}
-
 .invite {
     display: flex;
     gap: 0.5rem;
@@ -210,22 +180,6 @@ async function removeEntry(entry: string): Promise<void> {
         .email {
             overflow-wrap: anywhere;
         }
-    }
-}
-
-.ghost {
-    border: none;
-    background: none;
-    color: var(--muted);
-    font: inherit;
-    font-size: 0.8rem;
-    cursor: pointer;
-    text-decoration: underline;
-    flex-shrink: 0;
-
-    &:disabled {
-        cursor: default;
-        opacity: 0.6;
     }
 }
 

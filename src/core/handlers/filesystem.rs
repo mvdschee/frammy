@@ -55,6 +55,26 @@ pub fn read_file(file_path: &SafePath) -> Result<Vec<u8>> {
 	Ok(file)
 }
 
+/// Writes a file under `base` at a validated relative path: the path is
+/// normalized and confined to `base` via `safe_path`, missing parent
+/// directories are created, and the content is written with the standard
+/// file permission. Returns the confined absolute path.
+pub fn write_file_under(base: &str, relative_path: &str, content: &[u8]) -> Result<SafePath> {
+	// foxguard: ignore[rs/no-path-traversal]
+	// validated with safe_path (normalize + confine to base) before any
+	// filesystem access; the parent is only ever `base` itself or a
+	// subdirectory of it
+	let full = safe_path(base, relative_path)?;
+	let parent =
+		parent_dir(&full).ok_or_else(|| Error::FileSystem(format!("{full} has no parent")))?;
+
+	if !check_path_exists(&parent) {
+		create_dir(&parent)?;
+	}
+	write_file(&full, content)?;
+	Ok(full)
+}
+
 /// Reads bytes for serving to a client: rejects symlinks (an escape hatch out
 /// of a confined directory) and everything that is not a regular file (a FIFO
 /// would block the read, a device node could flood it), and checks `max_bytes`

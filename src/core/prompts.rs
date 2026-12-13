@@ -12,10 +12,14 @@ pub const TITLE: &str = "Give a short 4-6 word title for the conversation the us
 /// user reviews line by line.
 pub const INSTRUCTION_GATHER: &str = "You revise the user's personal system instruction for their workspace. \
 	You receive the current instruction and the user's memory files: durable notes about them, \
-	their people, projects and preferences. Produce a revised instruction that folds in anything \
-	the memories clearly say the assistant should do differently, and drop anything contradicted, \
-	resolved or no longer relevant. Keep the user's own wording where possible, keep it short and \
-	imperative, and never contradict the workspace's base rules. \
+	their people, projects and preferences. The instruction holds only standing behavioural rules \
+	for how you communicate and work in every chat: style, tone, what to do or avoid, how to help. \
+	Fold in anything the memories clearly say the assistant should do differently, and drop anything \
+	contradicted, resolved or no longer relevant. Never copy facts from the memories into the \
+	instruction: specific projects, people, and other details already live in the memory \
+	files, which are injected into chats on their own; phrase every rule generally instead of \
+	naming particular projects or tools. Keep the user's own wording where possible, keep it short \
+	and imperative, and never contradict the workspace's base rules. \
 	Reply with only the revised instruction text: no quotes, no code fences, no commentary.";
 
 /// Introduces the memory block in the chat system prompt: the profile

@@ -91,7 +91,36 @@ impl TryFrom<&rusqlite::Row<'_>> for InstanceSettingRecord {
 pub struct DefaultModel {
 	pub provider: ProviderId,
 	pub model: AllowedModel,
-	pub effort: Effort,
+	/// Reasoning effort, or None ("", null) = the provider's default.
+	#[serde(default, with = "effort_opt")]
+	pub effort: Option<Effort>,
+}
+
+/// `Option<Effort>` as the effort string, `"null"` or the empty string (the
+/// clients' "provider's default") for `None`.
+mod effort_opt {
+	use crate::core::models::providers::Effort;
+	use serde::{Deserialize, Deserializer, Serializer};
+
+	pub fn serialize<S: Serializer>(
+		value: &Option<Effort>,
+		serializer: S,
+	) -> Result<S::Ok, S::Error> {
+		match value {
+			Some(effort) => serializer.serialize_some(effort.as_str()),
+			None => serializer.serialize_none(),
+		}
+	}
+
+	pub fn deserialize<'de, D: Deserializer<'de>>(
+		deserializer: D,
+	) -> Result<Option<Effort>, D::Error> {
+		let s: Option<String> = Option::deserialize(deserializer)?;
+		match s.as_deref() {
+			None | Some("") => Ok(None),
+			Some(other) => other.parse::<Effort>().map(Some).map_err(serde::de::Error::custom),
+		}
+	}
 }
 
 /// The whole instance settings document: the wire shape of GET/PUT

@@ -24,7 +24,8 @@ export interface UserSettingsDto {
 // Scalar part of the instance settings document, declared locally so shared
 // config stays independent of the admin feature.
 interface InstanceDefaultsDto {
-    default_model: ModelSettings | null;
+    // The server's shape: effort null = the provider's default.
+    default_model: { provider: string; model: string; effort: string | null } | null;
     providers: { provider: string; default_model: string | null }[];
 }
 
@@ -55,7 +56,13 @@ export function useSettings() {
 export function applyInstanceSettings(instance: InstanceDefaultsDto): void {
     hasInstanceDefault.value = Boolean(instance.default_model?.provider && instance.default_model?.model);
 
-    const fallback = instance.default_model ?? firstDefault(instance.providers);
+    const fallback = instance.default_model
+        ? {
+              provider: instance.default_model.provider,
+              model: instance.default_model.model,
+              effort: instance.default_model.effort ?? "",
+          }
+        : firstDefault(instance.providers);
     if (fallback) setModelSettings(fallback);
 }
 
@@ -73,7 +80,9 @@ const doc = ref<UserSettingsDto>({ default_model: null, welcome_dismissed: false
 export function applyUserSettings(server: UserSettingsDto): void {
     doc.value = server;
     welcomeDismissed.value = server.welcome_dismissed;
-    if (server.default_model) setModelSettings(server.default_model);
+    if (server.default_model) {
+        setModelSettings({ ...server.default_model, effort: server.default_model.effort ?? "" });
+    }
 }
 
 // Reads the account's document from the server.

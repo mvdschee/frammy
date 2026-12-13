@@ -32,6 +32,8 @@ pub fn user_routes() -> Router<HttpServerState> {
 		.route("/user/settings", get(user_settings::get_user_settings_handler))
 		.route("/user/settings", put(user_settings::update_user_settings_handler))
 		.route("/user/memories", get(memories::list_memories_handler))
+		.route("/user/memories/import", post(memories::import_memories_handler))
+		.route("/user/memories/export", get(memories::export_memories_handler))
 		.route("/user/memories/{*path}", put(memories::save_memory_handler))
 		.route("/user/memories/{*path}", delete(memories::delete_memory_handler))
 		.route("/user/instruction/gather", post(instruction::gather_instruction_handler))

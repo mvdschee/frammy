@@ -22,8 +22,8 @@ export interface ProviderSettingsDto {
 export interface DefaultModelDto {
     provider: string;
     model: string;
-    // Reasoning effort; "" = the provider's default.
-    effort: string;
+    // Reasoning effort; null = the provider's default.
+    effort: string | null;
 }
 
 export interface SettingsDto {

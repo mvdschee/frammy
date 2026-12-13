@@ -1,5 +1,5 @@
 use crate::newtype;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 newtype!(
 /// Relative path of one memory file under the account's memories root
@@ -21,4 +21,27 @@ pub struct MemoryFile {
 	pub path: MemoryPath,
 	pub content: String,
 	pub updated_at: chrono::DateTime<chrono::Utc>,
+}
+
+/// One memory file offered to a bulk import: the client-side path (often from
+/// another assistant's export) plus markdown content. The importer maps the
+/// path into the tree's taxonomy before writing.
+#[derive(Debug, Clone, Deserialize)]
+pub struct ImportedFile {
+	pub path: String,
+	pub content: String,
+}
+
+/// One file the bulk import left out, and why.
+#[derive(Debug, Clone, Serialize)]
+pub struct ImportSkipped {
+	pub path: String,
+	pub reason: String,
+}
+
+/// Outcome of a bulk import: what landed, and what was skipped with reasons.
+#[derive(Debug, Clone, Serialize)]
+pub struct ImportReport {
+	pub imported: Vec<MemoryFile>,
+	pub skipped: Vec<ImportSkipped>,
 }

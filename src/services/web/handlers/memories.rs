@@ -1,14 +1,17 @@
 use crate::{
 	core::{
 		handlers::memories as core_memories,
-		models::{auth::Claims, memories::MemoryFile},
+		models::{
+			auth::Claims,
+			memories::{ImportedFile, MemoryFile},
+		},
 	},
 	services::web::{HttpServerState, extractors::AppJson, middleware::map_error},
 };
 use axum::{
 	Extension, Json,
 	extract::{Path, State},
-	http::StatusCode,
+	http::{StatusCode, header},
 	response::{IntoResponse, Response},
 };
 use serde::Deserialize;
@@ -63,6 +66,51 @@ pub async fn delete_memory_handler(
 		.and_then(|root| core_memories::delete_memory_file(&root, &path))
 	{
 		Ok(()) => StatusCode::OK.into_response(),
+		Err(e) => map_error(e),
+	}
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ImportMemoriesPayload {
+	pub files: Vec<ImportedFile>,
+}
+
+/// POST /api/v1/user/memories/import — bulk import from another AI
+/// provider's export: the client sends the picked markdown files, the
+/// importer maps each path into the memory tree and writes what fits.
+pub async fn import_memories_handler(
+	State(state): State<HttpServerState>,
+	Extension(claims): Extension<Claims>,
+	AppJson(payload): AppJson<ImportMemoriesPayload>,
+) -> Response {
+	tracing::trace!("POST /api/v1/user/memories/import ({} files)", payload.files.len());
+
+	match core_memories::memories_dir(&state.data_dir, claims.sub)
+		.and_then(|root| core_memories::import_memory_files(&root, &payload.files))
+	{
+		Ok(report) => Json(report).into_response(),
+		Err(e) => map_error(e),
+	}
+}
+
+/// GET /api/v1/user/memories/export — the memory tree as a zip of markdown
+/// files, served as an attachment download.
+pub async fn export_memories_handler(
+	State(state): State<HttpServerState>,
+	Extension(claims): Extension<Claims>,
+) -> Response {
+	tracing::trace!("GET /api/v1/user/memories/export");
+
+	match core_memories::memories_dir(&state.data_dir, claims.sub)
+		.and_then(|root| core_memories::export_memory_zip(&root))
+	{
+		Ok(bytes) => {
+			let headers = [
+				(header::CONTENT_TYPE, "application/zip"),
+				(header::CONTENT_DISPOSITION, "attachment; filename=\"memories.zip\""),
+			];
+			(headers, bytes).into_response()
+		},
 		Err(e) => map_error(e),
 	}
 }

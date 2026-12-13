@@ -96,12 +96,15 @@ fn rule_for(method: &str, path: &str) -> Limit {
 		// Shared workspace files: fired per file card (render or download) —
 		// a handful per reply, so interactive use stays far under the cap.
 		("GET", "/conversations/{id}/files/{*path}") => Limit::Minimal,
+		// The memory export is a local zip build per click — local IO only.
+		("GET", "/user/memories/export") => Limit::Critical,
 		// Occasional authenticated writes and admin actions.
 		("PATCH", "/auth/me")
 		| ("PUT" | "DELETE", "/providers/{provider}/key")
 		| ("PUT", "/settings")
 		| ("GET" | "PUT", "/user/settings")
 		| ("GET" | "PUT" | "DELETE", "/user/memories/{*path}")
+		| ("POST", "/user/memories/import")
 		| ("POST", "/user/instruction/apply")
 		| ("POST" | "DELETE", "/admin/whitelist")
 		| ("POST", "/admin/providers/{provider}/verify") => Limit::Medium,

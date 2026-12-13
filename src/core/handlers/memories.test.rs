@@ -2,7 +2,7 @@ use crate::{
 	Error,
 	core::{
 		handlers::memories,
-		models::{auth::UserId, filesystem::SafePath},
+		models::{auth::UserId, filesystem::SafePath, memories::ImportedFile},
 	},
 };
 use std::path::PathBuf;
@@ -155,5 +155,138 @@ fn the_index_block_lists_paths_with_frontmatter_descriptions() -> Result<(), Err
 	let index = memories::index_block(&root)?;
 	assert!(index.contains("- people/jane.md — A colleague"));
 	assert!(index.ends_with("- topics/cooking.md"));
+	Ok(())
+}
+
+// --- import ---
+
+fn imported(path: &str, content: &str) -> ImportedFile {
+	ImportedFile {
+		path: path.to_string(),
+		content: content.to_string(),
+	}
+}
+
+#[test]
+fn import_maps_foreign_paths_into_the_taxonomy() -> Result<(), Error> {
+	let (_, root) = temp_root("import-map")?;
+
+	let report = memories::import_memory_files(
+		&root,
+		&[
+			// a foreign export's shape: case-odd folders, unknown groups
+			imported("Profile.md", "self description"),
+			imported("People/Jane.md", "colleague"),
+			imported("Work/notes.md", "job notes"),
+			imported("loose.md", "no folder at all"),
+			imported("people\\windows-style.md", "backslash path"),
+		],
+	)?;
+
+	assert_eq!(report.imported.len(), 5);
+	assert_eq!(report.skipped.len(), 0);
+
+	let files = memories::list_memory_files(&root)?;
+	let paths: Vec<&str> = files.iter().map(|f| f.path.as_str()).collect();
+	assert!(paths.contains(&"profile.md"));
+	assert!(paths.contains(&"people/Jane.md"));
+	assert!(paths.contains(&"topics/Work/notes.md"));
+	assert!(paths.contains(&"topics/loose.md"));
+	assert!(paths.contains(&"people/windows-style.md"));
+	Ok(())
+}
+
+#[test]
+fn import_skips_unusable_files_without_failing_the_batch() -> Result<(), Error> {
+	let (_, root) = temp_root("import-skip")?;
+
+	let report = memories::import_memory_files(
+		&root,
+		&[
+			imported("notes.txt", "not markdown"),
+			imported(".hidden.md", "dot file"),
+			imported("a/b/c/d/e.md", "too deep"),
+			imported("", "empty path"),
+			imported("good.md", "lands under topics/"),
+		],
+	)?;
+
+	assert_eq!(report.imported.len(), 1);
+	assert_eq!(report.imported[0].path.as_str(), "topics/good.md");
+	assert_eq!(report.skipped.len(), 4);
+	Ok(())
+}
+
+#[test]
+fn import_enforces_the_tree_caps() -> Result<(), Error> {
+	let (_, root) = temp_root("import-caps")?;
+
+	let mut files = Vec::new();
+	for i in 0..(memories::MAX_FILES + 10) {
+		files.push(imported(&format!("bulk{i}.md"), &format!("- note {i}")));
+	}
+	let report = memories::import_memory_files(&root, &files)?;
+	assert_eq!(report.imported.len(), memories::MAX_FILES);
+	assert_eq!(report.skipped.len(), 10);
+
+	// the per-file cap: one oversized file is skipped, the rest land (a
+	// fresh tree, so the file-count cap is out of the picture)
+	let (_, fresh) = temp_root("import-file-cap")?;
+	let mut sizes = vec![imported("big.md", &"x".repeat(memories::FILE_MAX_BYTES + 1))];
+	sizes.push(imported("small.md", "fits"));
+	let report = memories::import_memory_files(&fresh, &sizes)?;
+	assert_eq!(report.imported.len(), 1);
+	assert_eq!(report.imported[0].path.as_str(), "topics/small.md");
+	assert_eq!(report.skipped[0].path, "big.md");
+	Ok(())
+}
+
+#[test]
+fn import_overwrites_existing_paths_without_duplicates() -> Result<(), Error> {
+	let (_, root) = temp_root("import-overwrite")?;
+
+	memories::write_memory_file(&root, "people/jane.md", "old content")?;
+	let report =
+		memories::import_memory_files(&root, &[imported("people/jane.md", "new content")])?;
+
+	assert_eq!(report.imported.len(), 1);
+	let files = memories::list_memory_files(&root)?;
+	assert_eq!(files.len(), 1);
+	assert_eq!(files[0].content, "new content");
+	Ok(())
+}
+
+// --- export ---
+
+#[test]
+fn export_zips_one_entry_per_memory_file() -> Result<(), Error> {
+	let (_, root) = temp_root("export")?;
+
+	memories::write_memory_file(&root, "profile.md", "self description")?;
+	memories::write_memory_file(&root, "people/jane.md", "colleague")?;
+
+	let bytes = memories::export_memory_zip(&root)?;
+	assert!(bytes.starts_with(&[0x50, 0x4B]), "zip magic bytes");
+
+	// the archive parses and holds exactly the two files' contents
+	let mut reader = zip::ZipArchive::new(std::io::Cursor::new(&bytes))
+		.map_err(|e| Error::FileSystem(format!("test archive unreadable: {e}")))?;
+	assert_eq!(reader.len(), 2);
+
+	let mut entry = reader.by_name("profile.md").unwrap();
+	let mut content = String::new();
+	std::io::Read::read_to_string(&mut entry, &mut content)
+		.map_err(|e| Error::FileSystem(format!("test entry not UTF-8: {e}")))?;
+	assert_eq!(content, "self description");
+	Ok(())
+}
+
+#[test]
+fn export_of_an_empty_tree_is_a_valid_empty_archive() -> Result<(), Error> {
+	let (_, root) = temp_root("export-empty")?;
+	let bytes = memories::export_memory_zip(&root)?;
+	let reader = zip::ZipArchive::new(std::io::Cursor::new(&bytes))
+		.map_err(|e| Error::FileSystem(format!("test archive unreadable: {e}")))?;
+	assert_eq!(reader.len(), 0);
 	Ok(())
 }

@@ -1,7 +1,7 @@
 // Types and endpoints for the account's memory files: a markdown tree the
 // chat agent writes (save_memory tool) and the account edits here. Backend:
 // src/services/web/handlers/memories.rs.
-import { request, requestVoid } from "@/shared/utils";
+import { ApiError, request, requestVoid } from "@/shared/utils";
 
 // --- Wire shapes (mirror the core models) ---
 
@@ -30,4 +30,40 @@ export async function deleteMemory(path: string): Promise<void> {
     await requestVoid(`/user/memories/${path.split("/").map(encodeURIComponent).join("/")}`, {
         method: "DELETE",
     });
+}
+
+// --- Import / export ---
+
+// One file the import left out, and why.
+export interface ImportSkippedDto {
+    path: string;
+    reason: string;
+}
+
+// The import's outcome: what landed, what was skipped. Backend: the core
+// ImportReport (path/content/updated_at per file).
+export interface ImportReportDto {
+    imported: MemoryFileDto[];
+    skipped: ImportSkippedDto[];
+}
+
+// Bulk-imports markdown files picked on the client (another AI provider's
+// export). The server maps each path into the memory tree and reports skips.
+export function importMemories(files: { path: string; content: string }[]): Promise<ImportReportDto> {
+    return request("/user/memories/import", {
+        method: "POST",
+        body: JSON.stringify({ files }),
+    });
+}
+
+// Downloads the memory tree as a zip of markdown files. Blob response, so a
+// plain fetch instead of `request` (which force-parses JSON).
+export async function exportMemories(): Promise<Blob> {
+    // foxguard: ignore[js/no-ssrf]
+    // browser API client; same-origin `/api/v1` with session cookies
+    const res = await fetch("/api/v1/user/memories/export", { credentials: "same-origin" });
+    if (!res.ok) {
+        throw new ApiError("/user/memories/export", res.status);
+    }
+    return await res.blob();
 }

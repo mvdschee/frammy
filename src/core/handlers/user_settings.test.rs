@@ -42,7 +42,7 @@ fn default_model(provider: &str, model: &str) -> DefaultModel {
 	DefaultModel {
 		provider: ProviderId::try_new(provider).unwrap(),
 		model: AllowedModel::try_new(model).unwrap(),
-		effort: Effort::Medium,
+		effort: Some(Effort::Medium),
 	}
 }
 
@@ -102,6 +102,23 @@ fn all_default_documents_are_removed_not_stored() -> Result<(), Error> {
 	// Reverting to the default removes the row instead of storing `{}`.
 	user_settings::update_user_settings(&db, user, &UserSettings::default())?;
 	assert_eq!(user_settings::get_user_settings(&db, user)?, UserSettings::default());
+	Ok(())
+}
+
+#[test]
+fn empty_effort_means_the_providers_default() -> Result<(), Error> {
+	// The clients send effort "" or null for "the provider's default"; both
+	// parse as None and re-serialize as null.
+	let doc: UserSettings = serde_json::from_str(
+		r#"{"default_model":{"provider":"commandcode","model":"claude-sonnet-4-6","effort":""}}"#,
+	)
+	.unwrap();
+	let pick = doc.default_model.clone().unwrap();
+	assert_eq!(pick.provider.as_str(), "commandcode");
+	assert!(pick.effort.is_none());
+
+	let round: UserSettings = serde_json::from_str(&serde_json::to_string(&doc).unwrap()).unwrap();
+	assert_eq!(round, doc);
 	Ok(())
 }
 

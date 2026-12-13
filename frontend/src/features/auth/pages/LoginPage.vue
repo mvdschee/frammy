@@ -234,7 +234,7 @@ async function requestForgot(email: string): Promise<void> {
     margin: 0;
 }
 
-/* Horizon panel, inset with rounded corners like the claude.ai login.
+/* Horizon panel, inset with rounded corners.
    The glow rises from the bottom edge; the copy sits in the dark sky above it. */
 .pane.right {
     width: 46%;

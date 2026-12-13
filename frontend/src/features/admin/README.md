@@ -20,7 +20,7 @@ wording "keys are personal".
 
 ## Shared settings surface
 
-The settings modal (`features/admin/components/settings/`) is the big Claude-style surface with
+The settings modal (`features/admin/components/settings/`) is the big settings surface with
 left-nav sections (Account, API keys, Admin). The provider configuration form
 lives in `features/admin/components/settings/ProviderConfigForm.vue` and is used both by this
 welcome flow and by the Admin tab; the form exposes `submit()`, callers

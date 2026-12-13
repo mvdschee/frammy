@@ -1,17 +1,19 @@
 use crate::{
 	Error, Result,
+	config::FILE_PERMISSION,
 	core::{
 		handlers::filesystem,
 		models::{
 			auth::UserId,
 			config::DataDir,
 			filesystem::SafePath,
-			memories::{MemoryFile, MemoryPath},
+			memories::{ImportReport, ImportSkipped, ImportedFile, MemoryFile, MemoryPath},
 		},
 	},
 };
 use chrono::Utc;
-use std::fs;
+use std::{fs, io::Write as _};
+use zip::{CompressionMethod, ZipWriter, write::SimpleFileOptions};
 
 /// Bounds keeping one account's memory tree small enough to inject into a
 /// chat prompt and return in one list response.
@@ -185,13 +187,7 @@ pub fn write_memory_file(root: &SafePath, raw_path: &str, content: &str) -> Resu
 		}
 	}
 
-	let full = full_path(root, &path)?;
-	let parent = filesystem::parent_dir(&full)
-		.ok_or_else(|| Error::Chat("memory path has no parent".to_string()))?;
-	if !filesystem::check_path_exists(&parent) {
-		filesystem::create_dir(&parent)?;
-	}
-	filesystem::write_file(&full, content.as_bytes())?;
+	filesystem::write_file_under(root.as_str(), path.as_str(), content.as_bytes())?;
 
 	Ok(MemoryFile {
 		path,
@@ -220,6 +216,142 @@ pub fn delete_memory_file(root: &SafePath, raw_path: &str) -> Result<()> {
 		let _ = fs::remove_dir(parent.as_str());
 	}
 	Ok(())
+}
+
+/// Maps an import's client-side path into the tree's taxonomy. Paths from a
+/// foreign export rarely follow the tree's rules, so: `profile.md` (any case)
+/// stays put, a first folder matching the taxonomy is kept (lowercased),
+/// everything else lands under `topics/`. Dot segments are treated as junk
+/// from the source tree, not as hidden files. `None` for anything that would
+/// still not validate (non-`.md`, over-deep).
+fn map_import_path(raw: &str) -> Option<MemoryPath> {
+	let normalized = raw.replace('\\', "/");
+	let trimmed = normalized.trim_matches('/');
+	if trimmed.is_empty() {
+		return None;
+	}
+
+	let mut parts: Vec<String> = trimmed
+		.split('/')
+		.filter(|part| !part.is_empty() && !part.starts_with('.'))
+		.map(str::to_string)
+		.collect();
+	if parts.is_empty() {
+		return None;
+	}
+
+	let first = parts[0].to_ascii_lowercase();
+	let mapped = if parts.len() == 1 && first == "profile.md" {
+		first
+	} else if FOLDERS.contains(&first.as_str()) {
+		parts[0] = first;
+		parts.join("/")
+	} else {
+		// an unknown top folder keeps its shape, but under topics/
+		let mut mapped = vec!["topics".to_string()];
+		mapped.append(&mut parts);
+		mapped.join("/")
+	};
+
+	validate_memory_path(&mapped).ok()
+}
+
+/// Bulk import: maps each offered file into the taxonomy, then writes what
+/// fits. A bad path or a cap violation skips that one file (reported, not
+/// fatal); a filesystem error aborts the whole batch. Caps are checked
+/// against one snapshot of the tree plus what this batch already wrote — an
+/// overwrite of an existing path is charged its full size again, so the
+/// byte check is conservative.
+pub fn import_memory_files(root: &SafePath, files: &[ImportedFile]) -> Result<ImportReport> {
+	let existing = list_memory_files(root)?;
+
+	let mut known: std::collections::HashSet<String> =
+		existing.iter().map(|file| file.path.as_str().to_string()).collect();
+
+	let mut file_count = existing.len();
+	let mut total_bytes: usize = existing.iter().map(|file| file.content.len()).sum();
+
+	let mut imported = Vec::new();
+	let mut skipped = Vec::new();
+
+	for file in files {
+		let skip = |reason: String| ImportSkipped {
+			path: file.path.clone(),
+			reason,
+		};
+
+		let Some(memory_path) = map_import_path(&file.path) else {
+			skipped.push(skip("not a memory file path".to_string()));
+			continue;
+		};
+		if file.content.len() > FILE_MAX_BYTES {
+			skipped.push(skip(format!("over the {FILE_MAX_BYTES}-byte file limit")));
+			continue;
+		}
+
+		let is_new = !known.contains(memory_path.as_str());
+		if is_new {
+			if file_count >= MAX_FILES {
+				skipped.push(skip(format!("at most {MAX_FILES} memory files")));
+				continue;
+			}
+			if total_bytes + file.content.len() > TOTAL_MAX_BYTES {
+				skipped.push(skip(format!(
+					"memories together must not exceed {TOTAL_MAX_BYTES} bytes"
+				)));
+				continue;
+			}
+		}
+
+		// every write goes through filesystem::write_file_under: the mapped
+		// path is validated, normalized and confined to the root via
+		// safe_path, and parent directories are created there
+		filesystem::write_file_under(root.as_str(), memory_path.as_str(), file.content.as_bytes())?;
+
+		known.insert(memory_path.as_str().to_string());
+		if is_new {
+			file_count += 1;
+		}
+		total_bytes += file.content.len();
+		imported.push(MemoryFile {
+			path: memory_path,
+			content: file.content.clone(),
+			updated_at: Utc::now(),
+		});
+	}
+
+	Ok(ImportReport {
+		imported,
+		skipped,
+	})
+}
+
+/// The memory tree as a zip archive: one deflate entry per file, no
+/// directory entries, 0600 permissions. An empty tree yields a valid empty
+/// archive.
+pub fn export_memory_zip(root: &SafePath) -> Result<Vec<u8>> {
+	let files = list_memory_files(root)?;
+
+	let mut buf = std::io::Cursor::new(Vec::new());
+	{
+		let mut writer = ZipWriter::new(&mut buf);
+		let options = SimpleFileOptions::default()
+			.compression_method(CompressionMethod::Deflated)
+			.unix_permissions(FILE_PERMISSION);
+		for file in files {
+			writer.start_file(file.path.as_str().to_string(), options).map_err(|e| {
+				Error::FileSystem(format!("Failed to build the memory export: {e}"))
+			})?;
+			writer.write_all(file.content.as_bytes()).map_err(|e| {
+				Error::FileSystem(format!("Failed to build the memory export: {e}"))
+			})?;
+		}
+		writer
+			.finish()
+			.map_err(|e| Error::FileSystem(format!("Failed to build the memory export: {e}")))?;
+	}
+
+	Ok(buf.into_inner())
 }
 
 /// The memory files rendered as prompt sections (`### people/jane.md` plus

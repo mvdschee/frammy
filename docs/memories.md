@@ -47,13 +47,20 @@ Both sides:
   the format and tells the agent to update or correct an existing memory
   instead of duplicating it.
 - **The account**, in the settings modal's Personalisation section
-  (`PersonalisationSection.vue`): files grouped by folder, click to edit in
-  place, save, delete, and add new ones. The backend routes:
+  (`PersonalisationSection.vue` → `InstructionsSection.vue` +
+  `MemorySection.vue`): the Memory area navigates one level deeper from the
+  settings rows — the list view shows the tree grouped by folder, clicking a
+  file opens the editor view. Files can be edited or deleted here, but not
+  hand-created: they are written by the agent or by imports. The backend
+  routes:
 
   - `GET /user/memories` — all files with content, one fetch.
   - `PUT /user/memories/{*path}` — create or update.
   - `DELETE /user/memories/{*path}` — delete (empty parent directories are
     pruned).
+  - `POST /user/memories/import` — bulk import (rate limit `Medium`).
+  - `GET /user/memories/export` — the tree as a zip download (rate limit
+    `Minimal`).
 
 Core logic is in `src/core/handlers/memories.rs`, shared by the HTTP layer,
 the gather flow and the chat prompt.
@@ -72,6 +79,40 @@ the gather flow and the chat prompt.
   compacting model (`### path` sections, capped at 32 KiB) so the proposed
   instruction reflects everything the memories say. It is a one-off per
   click, so the full content is affordable there.
+
+## Import and export
+
+The settings UI's Memory area has an **Import memory** row (bring memories
+over from another AI provider) and an **Export memory** row (zip download).
+No other assistant is ever named in the copy.
+
+**Import**: the browser picks a folder (`webkitdirectory`); the client sends
+only `.md` files as `POST /user/memories/import` —
+`{ files: [{ path, content }] }`. The client strips the picked folder's name
+from `webkitRelativePath` (unless the folder is itself a taxonomy folder),
+filters oversized files against the per-file cap, and forwards the server's
+skips. The server (`import_memory_files`) maps each path into the taxonomy:
+
+- `profile.md` (any case) stays `profile.md`.
+- A first segment matching `people/`, `projects/`, `topics/` or `areas/` is
+  kept (lowercased); the rest of the path is preserved.
+- Anything else lands under `topics/<original path>`.
+
+Each file is skipped (reported, not fatal) when the mapped path would not
+validate (non-`.md`, dot segment, depth > 4) or breaks a cap. The batch
+aborts only on filesystem errors. Overwrites of existing paths are allowed
+(re-importing is idempotent); caps are checked against one snapshot of the
+tree plus what the batch already wrote, with overwrites charged their full
+size — a conservative byte check. Every write — single file or import — goes
+through `filesystem::write_file_under`: the path is validated, normalized
+and confined to the memories root via `safe_path`, and parent directories
+are created there.
+
+**Export**: `GET /user/memories/export` returns
+`application/zip` (`memories.zip`) with one deflate entry per memory file,
+relative path as name, no directory entries. Built by `export_memory_zip`
+(the `zip` crate, deflate feature only); an empty tree yields a valid empty
+archive.
 
 ## Caps
 

@@ -60,7 +60,7 @@ in the settings' Account tab.
 
 ## Login layout
 
-The auth pages follow the claude.ai split layout: brand + form card on the
+The auth pages follow a split layout: brand + form card on the
 left, inset rounded panel on the right (hidden under `variables.$xl`). The
 login panel is a Horizon glow rising from the bottom edge with the copy in
 the dark sky above it; signup and setup still use the photo

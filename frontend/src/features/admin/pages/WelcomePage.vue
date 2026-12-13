@@ -50,7 +50,7 @@ async function enter(): Promise<void> {
         snapshot.providers.find((p) => p.provider === provider.value && p.default_model) ??
         snapshot.providers.find((p) => p.default_model);
     const defaultModel = seeded?.default_model
-        ? { provider: seeded.provider, model: seeded.default_model, effort: effort.value }
+        ? { provider: seeded.provider, model: seeded.default_model, effort: effort.value || null }
         : null;
 
     try {
