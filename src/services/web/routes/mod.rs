@@ -41,6 +41,8 @@ pub fn chat_routes() -> Router<HttpServerState> {
 		.route("/conversations/{id}", delete(chat::delete_conversation_handler))
 		.route("/conversations/{id}/messages", get(chat::get_messages_handler))
 		.route("/conversations/{id}/messages", post(chat::send_message_handler))
+		// Workspace files shared into the chat by the `share_file` tool.
+		.route("/conversations/{id}/files/{*path}", get(chat::get_workspace_file_handler))
 		// Reconnect to a conversation's live reply run (SSE), and stop it.
 		.route("/conversations/{id}/stream", get(chat::stream_handler))
 		.route("/conversations/{id}/stream/stop", post(chat::stop_stream_handler))

@@ -2,7 +2,9 @@ use crate::{
 	Error, Result,
 	core::{
 		handlers::{
-			attachments, chat_tools, filesystem, instance_settings, providers as provider_keys,
+			attachments, chat_tools,
+			filesystem::{self, sanitize_filename},
+			instance_settings, providers as provider_keys,
 		},
 		models::{
 			auth::UserId,
@@ -421,6 +423,7 @@ pub async fn send_message(
 		.iter()
 		.map(|m| to_chat_message(m, &data_dir, user_id))
 		.collect::<Result<Vec<_>>>()?;
+	messages.insert(0, ChatMessage::system(prompts::SYSTEM));
 
 	let untitled = conversation.title.as_deref().is_none_or(|t| t.trim().is_empty());
 	let hub = registry.start(
@@ -775,14 +778,54 @@ fn fallback_title(first_message: &str) -> String {
 }
 
 /// Per-conversation tool workspace: `{data_dir}/{user}/workspaces/{conversation}`.
-/// Every tool is scoped to it.
-fn workspace_dir(
+/// Every tool is scoped to it; the workspace-file route shares it.
+pub(crate) fn workspace_dir(
 	data_dir: &DataDir,
 	user_id: UserId,
 	conversation_id: ConversationId,
 ) -> Result<ConversationPath> {
 	filesystem::safe_path(data_dir.as_str(), &format!("{user_id}/workspaces/{conversation_id}"))
 		.map(ConversationPath::from)
+}
+
+/// A workspace file ready to serve to its owner.
+pub struct WorkspaceFile {
+	pub bytes: Vec<u8>,
+	pub media_type: String,
+	pub filename: String,
+}
+
+/// Loads one workspace file for serving to its owner. Ownership first
+/// (another user's conversation reads as not found), then the raw URL path is
+/// validated into a `RelativePath`, confined under the workspace by
+/// `safe_path`, and read through `read_regular_file` (symlinks and
+/// non-regular files rejected, size checked before reading). Every failure
+/// reads as not found, so the endpoint cannot leak what exists.
+pub fn load_workspace_file(
+	db: &Database,
+	data_dir: &DataDir,
+	user_id: UserId,
+	conversation_id: ConversationId,
+	raw_path: &str,
+) -> Result<WorkspaceFile> {
+	let not_found = || Error::NotFound("file not found".to_string());
+
+	load_owned_conversation(db, user_id, conversation_id)?;
+	let workspace = workspace_dir(data_dir, user_id, conversation_id)?;
+
+	let relative = filesystem::validate_relative(raw_path).map_err(|_| not_found())?;
+	let path =
+		filesystem::safe_path(workspace.as_str(), relative.as_str()).map_err(|_| not_found())?;
+
+	let bytes = filesystem::read_regular_file(&path, chat_tools::SHARE_MAX_BYTES as u64)
+		.map_err(|_| not_found())?;
+
+	let name = relative.as_str();
+	Ok(WorkspaceFile {
+		media_type: filesystem::sniff_media_type(&bytes, name),
+		filename: sanitize_filename(name.rsplit('/').next().unwrap_or(name)),
+		bytes,
+	})
 }
 
 fn ensure_workspace(path: &ConversationPath) -> Result<()> {

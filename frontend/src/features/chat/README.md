@@ -38,8 +38,13 @@ navigation.
 
 ## Attachments
 
-Images only, ≤ 5 MB, ≤ 4 per message — the client mirrors
+Images only, ≤ 25 MB, ≤ 4 per message — the client mirrors
 `src/core/handlers/attachments.rs`; changing one means checking the other.
+Workspace files the model creates are shared into the chat by the
+`share_file` tool (`core/handlers/chat_tools.rs`), whose void result the
+model never echoes; `FileCard.vue` renders each card from the tool call
+(path + conversation), images inline, anything else click-to-download via
+`GET /conversations/{id}/files/{path}`.
 Upload is multipart via plain fetch (the JSON content-type `request` forces
 would break the boundary). Rendered images fetch through
 `lib/attachments.ts`, a bounded object-URL cache (last ~20) so re-renders

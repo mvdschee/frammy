@@ -16,10 +16,10 @@ use crate::{
 /// Per-message attachment limits, mirrored by the composer's client-side
 /// guards.
 pub const MAX_ATTACHMENTS: usize = 4;
-pub const MAX_ATTACHMENT_BYTES: usize = 5 * 1024 * 1024;
+pub const MAX_ATTACHMENT_BYTES: usize = 25 * 1024 * 1024;
 /// Upload route body limit (a request carries one file plus multipart
 /// overhead); comfortably above the per-file cap.
-pub const UPLOAD_BODY_LIMIT: usize = 10 * 1024 * 1024;
+pub const UPLOAD_BODY_LIMIT: usize = 30 * 1024 * 1024;
 
 /// One uploaded attachment, stored on disk in the conversation's workspace.
 pub struct SavedAttachment {

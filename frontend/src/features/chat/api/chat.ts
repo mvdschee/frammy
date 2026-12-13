@@ -126,8 +126,11 @@ export function updateConversation(
     return request(`/conversations/${id}`, { method: "PATCH", body: JSON.stringify(payload) });
 }
 
-export function getMessages(conversationId: string): Promise<Message[]> {
-    return request(`/conversations/${conversationId}/messages`);
+export async function getMessages(conversationId: string): Promise<Message[]> {
+    const all = await request<Message[]>(`/conversations/${conversationId}/messages`);
+    // Tool results are represented by the assistant's tool-call row (and file
+    // cards); they never render as their own bubbles.
+    return all.filter((m) => m.role !== "tool");
 }
 
 // Uploads one image for the next message. Plain fetch (not request()): the

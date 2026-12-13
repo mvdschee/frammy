@@ -1,6 +1,6 @@
 <template>
     <ol class="messages">
-        <MessageBubble v-for="m in messages" :key="m.id" :message="m" />
+        <MessageBubble v-for="m in messages" :key="m.id" :message="m" :conversation-id="conversationId" />
         <!-- The streaming reply renders through the same bubbles as the history
              it becomes, so replacing it with persisted messages when the stream
              ends restyles and moves nothing. -->
@@ -8,6 +8,7 @@
             v-for="(round, i) in live"
             :key="`live-${i}`"
             :message="asMessage(round, i)"
+            :conversation-id="conversationId"
             :live="!round.done"
             :tool-running="round.toolRunning"
             :running-tool-name="round.runningToolName"
@@ -20,7 +21,7 @@ import type { Message } from "@/features/chat/api/chat";
 import type { StreamRound } from "../composables/useChat";
 import MessageBubble from "./MessageBubble.vue";
 
-defineProps<{ messages: Message[]; live?: StreamRound[] }>();
+defineProps<{ messages: Message[]; conversationId: string; live?: StreamRound[] }>();
 
 // A streaming round in the persisted message shape.
 function asMessage(round: StreamRound, index: number): Message {

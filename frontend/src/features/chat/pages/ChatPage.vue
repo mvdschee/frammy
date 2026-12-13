@@ -29,7 +29,7 @@
                 @touchstart.passive="pauseFollow"
             >
                 <div class="thread-inner">
-                    <MessageList :messages="messages" :live="stream.rounds" />
+                    <MessageList :messages="messages" :conversation-id="activeId ?? ''" :live="stream.rounds" />
 
                     <p v-if="messages.length === 0 && stream.rounds.length === 0" class="empty">
                         {{ t("chat.emptyConversation") }}

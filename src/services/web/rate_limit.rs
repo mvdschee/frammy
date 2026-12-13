@@ -93,6 +93,9 @@ fn rule_for(method: &str, path: &str) -> Limit {
 		("GET", "/conversations/{id}/stream") | ("POST", "/conversations/{id}/stream/stop") => {
 			Limit::Minimal
 		},
+		// Shared workspace files: fired per file card (render or download) —
+		// a handful per reply, so interactive use stays far under the cap.
+		("GET", "/conversations/{id}/files/{*path}") => Limit::Minimal,
 		// Occasional authenticated writes and admin actions.
 		("PATCH", "/auth/me")
 		| ("PUT" | "DELETE", "/providers/{provider}/key")

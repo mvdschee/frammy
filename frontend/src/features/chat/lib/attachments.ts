@@ -24,3 +24,19 @@ export function attachmentUrl(id: string): Promise<string> {
     }
     return url;
 }
+
+// Downloads one file-card target: workspace files the model shared via
+// `share_file`, served by the app's own workspace-file endpoint (cookie auth).
+export async function downloadFile(url: string, name: string): Promise<void> {
+    // foxguard: ignore[js/no-ssrf]
+    const res = await fetch(url, { credentials: "same-origin" });
+    if (!res.ok) throw new Error(`API ${url}: ${res.status}`);
+    const objectUrl = URL.createObjectURL(await res.blob());
+    const anchor = document.createElement("a");
+    anchor.href = objectUrl;
+    anchor.download = name;
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+    URL.revokeObjectURL(objectUrl);
+}

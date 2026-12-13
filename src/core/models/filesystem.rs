@@ -40,3 +40,33 @@ impl From<ConversationPath> for SafePath {
 		path.0
 	}
 }
+
+// --- RELATIVE PATH ---
+// Workspace-relative path from the model (or a URL), validated and
+// normalized through `filesystem::validate_relative`; safe to join with any
+// base directory without further checks. An empty path is the base itself.
+newtype!(
+/// Validated workspace-relative path. Constructed through
+/// `filesystem::validate_relative` (normalized, no traversal), so it is
+/// safe to resolve against any base.
+   RelativePath(SafePath));
+
+impl From<SafePath> for RelativePath {
+	fn from(path: SafePath) -> Self {
+		RelativePath(path)
+	}
+}
+
+/// Unwraps back to the `SafePath` for filesystem handlers.
+impl AsRef<SafePath> for RelativePath {
+	fn as_ref(&self) -> &SafePath {
+		&self.0
+	}
+}
+
+impl RelativePath {
+	/// The base directory itself (empty normalized path).
+	pub fn root() -> Self {
+		RelativePath(SafePath::from(String::new()))
+	}
+}

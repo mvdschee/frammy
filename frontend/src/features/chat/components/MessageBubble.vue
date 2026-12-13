@@ -1,11 +1,18 @@
 <template>
     <li class="bubble" :class="role">
         <ReasoningBlock v-if="role !== 'user' && message.reasoning" :text="message.reasoning" :live="live" />
-        <ToolIndicator :running="toolRunning ?? false" :running-name="runningToolName ?? null" :calls="toolCalls" />
+        <ToolIndicator
+            :running="toolRunning ?? false"
+            :running-name="runningToolName ?? null"
+            :calls="indicatorCalls"
+        />
         <p v-if="role === 'user' && message.content" class="content">{{ message.content }}</p>
         <!-- markdown is sanitized in renderMarkdown -->
         <!-- eslint-disable-next-line vue/no-v-html -->
         <div v-else-if="role !== 'user'" class="content prose" v-html="rendered" @click="onContentClick" />
+        <div v-if="sharedFiles.length" class="shared-files">
+            <FileCard v-for="file in sharedFiles" :key="file.id" :conversation-id="conversationId" :path="file.path" />
+        </div>
         <div v-if="message.attachments.length" class="attachments">
             <AttachmentImage v-for="attachment in message.attachments" :key="attachment.id" :id="attachment.id" />
         </div>
@@ -23,6 +30,7 @@ import type { Message, ToolCall } from "@/features/chat/api/chat";
 import { t } from "@/i18n";
 import { renderMarkdown } from "../lib/markdown";
 import AttachmentImage from "./AttachmentImage.vue";
+import FileCard from "./FileCard.vue";
 import ReasoningBlock from "./ReasoningBlock.vue";
 import ToolIndicator from "./ToolIndicator.vue";
 
@@ -30,6 +38,7 @@ import ToolIndicator from "./ToolIndicator.vue";
 // possibly running tool) rendered ahead of the history it is about to join.
 const props = defineProps<{
     message: Message;
+    conversationId: string;
     live?: boolean;
     toolRunning?: boolean;
     runningToolName?: string | null;
@@ -46,6 +55,21 @@ const toolCalls = computed<ToolCall[]>(() => {
         return [];
     }
 });
+
+// share_file cards render as first-class file cards, not tool rows.
+const indicatorCalls = computed(() => toolCalls.value.filter((call) => call.name !== "share_file"));
+
+const sharedFiles = computed(() =>
+    toolCalls.value.flatMap((call) => {
+        if (call.name !== "share_file") return [];
+        try {
+            const path = (JSON.parse(call.arguments_json) as { path?: string }).path;
+            return path ? [{ id: call.id, path }] : [];
+        } catch {
+            return [];
+        }
+    }),
+);
 
 const checkIcon =
     `<svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none"` +
@@ -99,6 +123,13 @@ function onContentClick(event: MouseEvent) {
 .attachments {
     display: flex;
     flex-wrap: wrap;
+    gap: 0.4rem;
+    margin-top: 0.4rem;
+}
+
+.shared-files {
+    display: flex;
+    flex-direction: column;
     gap: 0.4rem;
     margin-top: 0.4rem;
 }

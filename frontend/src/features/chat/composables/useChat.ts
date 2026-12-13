@@ -20,7 +20,7 @@ import {
 
 // Client-side limits, mirroring the server's (core/handlers/attachments.rs).
 export const MAX_ATTACHMENTS = 4;
-export const MAX_ATTACHMENT_BYTES = 5 * 1024 * 1024;
+export const MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024;
 
 // A file attached to the draft but not yet sent. `url` is a local object URL
 // for the thumbnail; the upload happens at send time (the hero composer has

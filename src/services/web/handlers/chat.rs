@@ -313,3 +313,48 @@ pub async fn get_attachment_handler(
 		Err(e) => map_error(e),
 	}
 }
+
+/// Serves one workspace file that the `share_file` tool surfaced in the chat.
+/// All domain work — ownership, path validation and confinement, the
+/// regular-file read and the media-type sniff — lives in
+/// `core_chat::load_workspace_file`, which reads every failure as 404. This
+/// handler only maps the result onto HTTP: images render inline, everything
+/// else downloads — SVG stays an attachment so direct navigation cannot
+/// execute it.
+pub async fn get_workspace_file_handler(
+	State(state): State<HttpServerState>,
+	Extension(claims): Extension<Claims>,
+	Path((conversation_id, raw_path)): Path<(ConversationId, String)>,
+) -> Response {
+	tracing::trace!("GET /api/v1/conversations/{conversation_id}/files/{raw_path}");
+
+	match core_chat::load_workspace_file(
+		&state.db,
+		&state.data_dir,
+		claims.sub,
+		conversation_id,
+		&raw_path,
+	) {
+		Ok(file) => {
+			let disposition =
+				if file.media_type.starts_with("image/") && file.media_type != "image/svg+xml" {
+					"inline"
+				} else {
+					"attachment"
+				};
+			(
+				[
+					(header::CONTENT_TYPE, file.media_type),
+					(
+						header::CONTENT_DISPOSITION,
+						format!("{disposition}; filename=\"{}\"", file.filename),
+					),
+					(header::CACHE_CONTROL, "private, max-age=86400".to_string()),
+				],
+				file.bytes,
+			)
+				.into_response()
+		},
+		Err(e) => map_error(e),
+	}
+}

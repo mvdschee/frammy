@@ -4,7 +4,7 @@ use crate::{
 		handlers::filesystem,
 		models::{
 			chat::MediaType,
-			filesystem::{ConversationPath, SafePath},
+			filesystem::{ConversationPath, RelativePath, SafePath},
 		},
 	},
 	services::{
@@ -22,6 +22,9 @@ const LIST_MAX_ENTRIES: usize = 200;
 /// Cap on the image bytes `view_image` will hand to the model; comfortably
 /// above the post-processing attachment maximum.
 const IMAGE_MAX_BYTES: usize = 5 * 1024 * 1024;
+/// Cap on the bytes `share_file` will share and the workspace-file route
+/// will serve; matches the upload attachment maximum.
+pub(crate) const SHARE_MAX_BYTES: usize = 25 * 1024 * 1024;
 
 /// What one tool produced for the model: text, or text plus an image the
 /// model should see (a multimodal tool result).
@@ -51,9 +54,7 @@ pub fn registered_tools(_workspace: &ConversationPath) -> Vec<ToolDef> {
 		},
 		ToolDef {
 			name: "list_files".to_string(),
-			description: "Lists files and directories in the workspace, recursively. \
-			              Paths are relative to the workspace root."
-				.to_string(),
+			description: "Lists workspace files and directories recursively.".to_string(),
 			parameters: serde_json::json!({
 				"type": "object",
 				"properties": {
@@ -67,9 +68,7 @@ pub fn registered_tools(_workspace: &ConversationPath) -> Vec<ToolDef> {
 		},
 		ToolDef {
 			name: "read_file".to_string(),
-			description: "Reads a text file from the workspace (UTF-8, max 64 KiB). \
-			              Paths are relative to the workspace root."
-				.to_string(),
+			description: "Reads a UTF-8 text file from the workspace (max 64 KiB).".to_string(),
 			parameters: serde_json::json!({
 				"type": "object",
 				"properties": {
@@ -84,8 +83,8 @@ pub fn registered_tools(_workspace: &ConversationPath) -> Vec<ToolDef> {
 		},
 		ToolDef {
 			name: "write_file".to_string(),
-			description: "Creates or overwrites a text file in the workspace (max 256 KiB). \
-			              Paths are relative to the workspace root; parent directories are created."
+			description: "Creates or overwrites a UTF-8 text file in the workspace (max 256 KiB), \
+			              creating parent directories."
 				.to_string(),
 			parameters: serde_json::json!({
 				"type": "object",
@@ -105,9 +104,8 @@ pub fn registered_tools(_workspace: &ConversationPath) -> Vec<ToolDef> {
 		},
 		ToolDef {
 			name: "view_image".to_string(),
-			description: "Loads an image from the workspace so you can see it. Use it for \
-			              images under attachments/ (files a user attached), e.g. after older \
-			              messages dropped out of context or when you need to look again."
+			description: "Loads a workspace image (e.g. a user attachment) so you can see it \
+			              again after it left your context."
 				.to_string(),
 			parameters: serde_json::json!({
 				"type": "object",
@@ -115,6 +113,22 @@ pub fn registered_tools(_workspace: &ConversationPath) -> Vec<ToolDef> {
 					"path": {
 						"type": "string",
 						"description": "Image file path relative to the workspace root."
+					}
+				},
+				"required": ["path"],
+				"additionalProperties": false
+			}),
+		},
+		ToolDef {
+			name: "share_file".to_string(),
+			description: "Gives a workspace file to the user in the chat as a file card."
+				.to_string(),
+			parameters: serde_json::json!({
+				"type": "object",
+				"properties": {
+					"path": {
+						"type": "string",
+						"description": "File path relative to the workspace root."
 					}
 				},
 				"required": ["path"],
@@ -136,15 +150,14 @@ pub fn execute_tool(call: &ToolCall, workspace: &ConversationPath) -> Result<Too
 
 	match call.name.as_str() {
 		"get_current_time" => get_current_time().map(ToolOutput::Text),
-		"list_files" => {
-			list_files(workspace, arg_path(&args, "path")?.as_deref()).map(ToolOutput::Text)
-		},
-		"read_file" => read_file(workspace, require_path(&args, "path")?).map(ToolOutput::Text),
+		"list_files" => list_files(workspace, arg_relative(&args, "path")?).map(ToolOutput::Text),
+		"read_file" => read_file(workspace, require_relative(&args, "path")?).map(ToolOutput::Text),
 		"write_file" => {
-			write_file(workspace, require_path(&args, "path")?, &require_str(&args, "content")?)
+			write_file(workspace, require_relative(&args, "path")?, &require_str(&args, "content")?)
 				.map(ToolOutput::Text)
 		},
-		"view_image" => view_image(workspace, require_path(&args, "path")?),
+		"view_image" => view_image(workspace, require_relative(&args, "path")?),
+		"share_file" => share_file(workspace, require_relative(&args, "path")?),
 		other => Err(Error::Chat(format!("unknown tool {other}"))),
 	}
 }
@@ -163,6 +176,21 @@ fn require_path(args: &Value, key: &str) -> Result<String> {
 	arg_path(args, key)?.ok_or_else(|| Error::Chat(format!("missing tool argument {key}")))
 }
 
+/// Parses a model-supplied relative path argument and validates it into a
+/// `RelativePath` — the confinement point for path arguments.
+fn arg_relative(args: &Value, key: &str) -> Result<Option<RelativePath>> {
+	match arg_path(args, key)? {
+		None => Ok(None),
+		Some(raw) => filesystem::validate_relative(&raw)
+			.map(Some)
+			.map_err(|e| Error::Chat(format!("tool argument {key}: {e}"))),
+	}
+}
+
+fn require_relative(args: &Value, key: &str) -> Result<RelativePath> {
+	arg_relative(args, key)?.ok_or_else(|| Error::Chat(format!("missing tool argument {key}")))
+}
+
 fn require_str(args: &Value, key: &str) -> Result<String> {
 	require_path(args, key)
 }
@@ -173,20 +201,21 @@ fn get_current_time() -> Result<String> {
 	Ok(chrono::Utc::now().to_rfc3339())
 }
 
-/// Resolves a model-supplied relative path against the workspace. This is the
-/// confinement point: anything traversing above the workspace is rejected.
-fn resolve_in_workspace(workspace: &ConversationPath, relative: &str) -> Result<SafePath> {
-	filesystem::safe_path(workspace.as_str(), relative)
+/// Resolves a validated relative path against the workspace. The path itself
+/// was confined at argument-parse time; this only joins the base.
+fn resolve_in_workspace(workspace: &ConversationPath, relative: &RelativePath) -> Result<SafePath> {
+	filesystem::safe_path(workspace.as_str(), relative.as_str())
 }
 
-fn list_files(workspace: &ConversationPath, relative: Option<&str>) -> Result<String> {
-	let base = resolve_in_workspace(workspace, relative.unwrap_or("."))?;
+fn list_files(workspace: &ConversationPath, relative: Option<RelativePath>) -> Result<String> {
+	let base = resolve_in_workspace(workspace, relative.as_ref().unwrap_or(&RelativePath::root()))?;
+	let label = relative.as_ref().map(|p| p.as_str()).filter(|s| !s.is_empty()).unwrap_or(".");
 
 	let mut entries = Vec::new();
 	let mut stack = vec![base];
 	while let Some(dir) = stack.pop() {
 		let read = fs::read_dir(dir.as_str())
-			.map_err(|e| Error::Chat(format!("cannot list {}: {e}", relative.unwrap_or("."))))?;
+			.map_err(|e| Error::Chat(format!("cannot list {label}: {e}")))?;
 		for entry in read {
 			let entry = entry.map_err(|e| Error::Chat(format!("cannot list: {e}")))?;
 			let path = entry.path();
@@ -218,7 +247,7 @@ fn list_files(workspace: &ConversationPath, relative: Option<&str>) -> Result<St
 	Ok(entries.join("\n"))
 }
 
-fn read_file(workspace: &ConversationPath, relative: String) -> Result<String> {
+fn read_file(workspace: &ConversationPath, relative: RelativePath) -> Result<String> {
 	let path = resolve_in_workspace(workspace, &relative)?;
 
 	if !filesystem::check_path_exists(&path) {
@@ -238,7 +267,11 @@ fn read_file(workspace: &ConversationPath, relative: String) -> Result<String> {
 	String::from_utf8(bytes).map_err(|_| Error::Chat(format!("{relative} is not valid UTF-8")))
 }
 
-fn write_file(workspace: &ConversationPath, relative: String, content: &str) -> Result<String> {
+fn write_file(
+	workspace: &ConversationPath,
+	relative: RelativePath,
+	content: &str,
+) -> Result<String> {
 	if content.len() > WRITE_MAX_BYTES {
 		return Err(Error::Chat(format!(
 			"content is {} bytes, over the {WRITE_MAX_BYTES}-byte write limit",
@@ -263,7 +296,7 @@ fn write_file(workspace: &ConversationPath, relative: String, content: &str) -> 
 /// Reads an image file from the workspace and returns it as an image part
 /// the model can see. Only bytes that sniff to a known media type are
 /// accepted; text files should go through `read_file`.
-fn view_image(workspace: &ConversationPath, relative: String) -> Result<ToolOutput> {
+fn view_image(workspace: &ConversationPath, relative: RelativePath) -> Result<ToolOutput> {
 	let path = resolve_in_workspace(workspace, &relative)?;
 
 	if !filesystem::check_path_exists(&path) {
@@ -288,4 +321,32 @@ fn view_image(workspace: &ConversationPath, relative: String) -> Result<ToolOutp
 		note: format!("image loaded: {relative} ({})", media_type.as_str()),
 		data: bytes,
 	})
+}
+
+/// Shares a workspace file with the user as a file card in the chat. The
+/// card is rendered by the frontend from the tool call itself (path +
+/// conversation), so the result is a void confirmation: no URL or metadata
+/// for the model to echo into its reply. Bytes are served on request by the
+/// workspace-file route, never to the model.
+fn share_file(workspace: &ConversationPath, relative: RelativePath) -> Result<ToolOutput> {
+	let path = resolve_in_workspace(workspace, &relative)?;
+
+	if !filesystem::check_path_exists(&path) {
+		return Err(Error::Chat(format!("{relative} does not exist")));
+	}
+
+	let size = filesystem::file_size(&path)
+		.map_err(|e| Error::Chat(format!("cannot read {relative}: {e}")))?;
+	if size > SHARE_MAX_BYTES as u64 {
+		return Err(Error::Chat(format!(
+			"{relative} is {size} bytes, over the {SHARE_MAX_BYTES}-byte share limit"
+		)));
+	}
+
+	let name = relative.as_str();
+	let filename = name.rsplit('/').next().unwrap_or(name);
+
+	// void URL-wise: the card is rendered from the tool call; the model only
+	// needs to know it succeeded and what was shared
+	Ok(ToolOutput::Text(format!("shared {filename} with the user as a file card in the chat")))
 }
