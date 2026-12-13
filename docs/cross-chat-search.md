@@ -16,7 +16,7 @@ small description:
 - `conversations.title` when set, else generated from the first message with
   the compacting model (the title path in `src/core/handlers/chat.rs`).
 - The description is the tail of the most recent assistant message,
-  truncated to a fixed cap (a few hundred tokens is plenty — it is a label,
+  truncated to a fixed cap (a few hundred tokens is plenty; it is a label,
   not a summary). No extra model call: both pieces are already stored, so
   indexing costs nothing.
 - When a conversation is compacted, the compaction summary replaces nothing
@@ -31,7 +31,7 @@ tool gets its own prompt section in the system prompt with hard rules on
 **when not to use it**:
 
 - **Only when the user asks for it, or when it is really needed** to answer
-  the current question — earlier turns of this conversation, or facts the
+  the current question; earlier turns of this conversation, or facts the
   summary already carries, are preferred.
 - Never search "to get oriented" in a chat whose summary is already in
   context; re-read by `message_ref` first, search only when the answer is

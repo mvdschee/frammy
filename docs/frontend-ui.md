@@ -43,14 +43,14 @@ frontend/src/
 plugins bootstrap and the SCSS system. `app/plugins.ts` registers every
 plugin so `main.ts` stays a two-liner. Every SCSS block (SFC styles and
 global sheets) gets `app/scss/_variables.scss` and `_mixins.scss` injected
-via `vite.config.ts` `additionalData` — write `variables.$m`, `mixins.$gom`
+via `vite.config.ts` `additionalData`; write `variables.$m`, `mixins.$gom`
 directly, no `@use` needed.
 
 ## Hard rules
 
 1. **A feature never imports from another feature.** If something is needed in
    two features, it moves to `shared/` (a composable, component, api helper,
-   constant — whatever fits). Feature-to-feature imports are a bug.
+   constant, whatever fits). Feature-to-feature imports are a bug.
 2. **Every `features/<name>/` and `shared/` subdir has a `README.md`** holding
    domain knowledge that isn't in the code: decisions made, why, gotchas,
    backend contract notes. Read it before working in that domain; update it
@@ -60,7 +60,7 @@ directly, no `@use` needed.
    grows.
 4. **UI text never lives inline**: every user-facing string is a `t("x.y")`
    key in `i18n/lang/{en,nl}.json` (both languages). A missing key renders the
-   key itself, so typos are visible — don't paper over them.
+   key itself, so typos are visible; don't paper over them.
 
 ## Patterns
 
@@ -70,10 +70,10 @@ directly, no `@use` needed.
   Auth is cookie-based (httpOnly), so no token handling in the client.
 - **State composables**: module-level refs inside the composable file so all
   callers share one instance. Reference: `shared/config/settings.ts`
-  (`useSettings`). In memory only — the server is the source of truth, so
+  (`useSettings`). In memory only: the server is the source of truth, so
   settings follow the account to every device; nothing is persisted in the
   browser (no localStorage).
-- **Routing**: `src/app/router.ts` owns routes — `/login`, `/signup`,
+- **Routing**: `src/app/router.ts` owns routes: `/login`, `/signup`,
   `/setup`, `/welcome`, and `/` where `AppLayout` (sidebar + settings shell)
   wraps `ChatPage`. The guard wires auth state, first-run detection
   (`/setup` on an empty instance) and the welcome gate (admin + no instance
@@ -92,7 +92,7 @@ directly, no `@use` needed.
   `init()` is idempotent (cached promise); `ensureSession()` re-verifies the
   session when the last check is older than 10 min (the access cookie lives
   15), and `startSessionWatch()` (installed in `app/plugins.ts`) triggers it
-  on visibilitychange, focus, and a 10 min interval — a session confirmed
+  on visibilitychange, focus, and a 10 min interval; a session confirmed
   dead outside the guard hard-redirects to `/login`.
 
 ## Design tokens
@@ -100,7 +100,7 @@ directly, no `@use` needed.
 Two layers, both in `app/scss/`:
 
 1. **Theme colors** are CSS custom properties in `base.scss`; scoped
-   `<style lang="scss">` blocks use these variables only — never hardcode
+   `<style lang="scss">` blocks use these variables only, never hardcode
    colors.
 2. **Typography, spacing and breakpoints** are SCSS variables in
    `_variables.scss` (auto-injected into every SCSS block). JavaScript
@@ -135,12 +135,12 @@ heading (login, chat hero, welcome), form rows as `--raised` inputs on
 
 - Base URL `/api/v1` (proxied to `:8080` in dev via `vite.config.ts`).
 - Cookies: `jwt_token` (15 min, path `/`) and `refresh_token` (7 d, path
-  `/api/v1/auth`), both httpOnly `SameSite=Strict` — JS can't read them.
+  `/api/v1/auth`), both httpOnly `SameSite=Strict`; JS can't read them.
   `POST /auth/refresh` rotates both (the refresh token is one-time use); the
   frontend tries it once on a 401 before declaring the session dead.
 - `GET /auth/me` → `{email, name, role: "admin" | "user"}`; 401 = guest.
   `PATCH /auth/me` updates the name.
-- `GET /auth/state` → `{first_run: bool}` — public probe, true while no
+- `GET /auth/state` → `{first_run: bool}`, a public probe, true while no
   account exists; drives the `/setup` flow (first login creates the admin).
 - `GET/PUT /user/settings` — the account's settings document
   (`default_model`, `welcome_dismissed`), applied by the router guard.

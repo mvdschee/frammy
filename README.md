@@ -1,6 +1,6 @@
 # Frammy
 
-The selfhosted AI workspace, chat with your agents, create designs, refine writing, and more. With your own models from any provider*. No lock-in and build in the open.
+The selfhosted AI workspace: chat with your agents, create designs, refine writing, and more. With your own models from any provider*. No lock-in, built in the open.
 
 <p align="center"><img src="frammy.png" alt="" /></p>
 
@@ -65,7 +65,7 @@ docker compose up -d
 
 Then open http://localhost:8080.
 
-Everything (the encrypted database, its keyfile and the JWT key) is stored in the mounted volume, so upgrades keep your data. Set `ALLOWED_ORIGINS` to the origin you browse Frammy on — when it's an `https://` origin, auth cookies are served with the `Secure` flag (the case when you put a reverse proxy with TLS in front). Behind such a proxy, also set `TRUST_PROXY=true`: the server then takes each visitor's IP address from the proxy's headers for rate limiting and logging. Leave it off when Frammy is reachable directly, because otherwise anyone could fake that address by sending the headers themselves. `JWT_SECRET`, `PORT` and `RUST_LOG` can be set the same way.
+Everything (the encrypted database, its keyfile and the JWT key) is stored in the mounted volume, so upgrades keep your data. Set `ALLOWED_ORIGINS` to the origin you browse Frammy on. When it's an `https://` origin, auth cookies are served with the `Secure` flag (the case when you put a reverse proxy with TLS in front). Behind such a proxy, also set `TRUST_PROXY=true`: the server then takes each visitor's IP address from the proxy's headers for rate limiting and logging. Leave it off when Frammy is reachable directly, because otherwise anyone could fake that address by sending the headers themselves. `JWT_SECRET`, `PORT` and `RUST_LOG` can be set the same way.
 
 ## License
 

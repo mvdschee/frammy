@@ -9,7 +9,7 @@ makes the loss recoverable.
 ## Why
 
 Every turn re-sends the whole message list, so cost grows with conversation
-age. Compaction trades raw history for a dense summary: the chat keeps going at
+age. Compaction trades raw history for a dense summary. The chat keeps going at
 a fraction of the tokens, while decisions, constraints, references and open
 threads survive.
 
@@ -31,9 +31,9 @@ budget = context_window − response_reserve − system_prompt_overhead
 
 Two thresholds on the estimated token count:
 
-- **Soft cap — 70% of budget.** Background compaction becomes *eligible*.
+- **Soft cap: 70% of budget.** Background compaction becomes *eligible*.
   Nothing user-visible; the chat is not slowed down.
-- **Hard cap — 90% of budget.** Compaction is *required* before the next turn.
+- **Hard cap: 90% of budget.** Compaction is *required* before the next turn.
   The user is told explicitly that the chat needs compaction, with a
   "Compact now" action. A conversation at the hard cap never sends an
   un-compacted turn to the provider.
@@ -42,8 +42,8 @@ Two thresholds on the estimated token count:
 
 Two rules govern everything:
 
-1. **Never summarize the load-bearing tail.** The recency window — the last 6
-   turns, or the last 25% of the budget, whichever is smaller — plus the system
+1. **Never summarize the load-bearing tail.** The recency window (the last 6
+   turns, or the last 25% of the budget, whichever is smaller) plus the system
    prompt pass through verbatim.
 2. **The summary is a structured document, not prose.** The compaction model
    fills a fixed template:
@@ -55,7 +55,7 @@ DECISIONS:  what was decided, when, and why (with alternatives considered)
 ARTIFACTS:  files, ids, paths, urls and versions referenced or changed
 OPEN:       unfinished work, next steps, and anything the user asked to remember
 ANCHORS:    numbers, versions, paths, error strings and verbatim instructions
-           that must survive — reproduce them exactly, paraphrase nothing
+           that must survive: reproduce them exactly, paraphrase nothing
 ```
 
 Everything the template has no slot for is droppable prose. Numbers, versions,
@@ -68,7 +68,7 @@ Additional loss rules:
   (`migrations/0013_message_reasoning.sql`) is never sent to the compaction
   model and never summarized.
 - **Tool-call rounds collapse** to one line:
-  `assistant requested X(args) → result: Y (status)` — unless the tool output
+  `assistant requested X(args) → result: Y (status)`, unless the tool output
   is a decision input (a test result, a review comment, a price), then the
   payload is kept.
 - **Attachments are referenced, not inlined**
@@ -78,7 +78,7 @@ Additional loss rules:
   other: its ANCHORS must reappear, and a new summary never drops a still-open
   thread.
 
-## Path A — background compaction (idle conversations)
+## Path A: background compaction (idle conversations)
 
 The cheap path. Runs only when nobody is waiting, so it uses the **quality
 tier**: full template, normal effort, no time pressure.
@@ -104,7 +104,7 @@ soft cap (70%)   = 109,900 tokens
 hard cap (90%)   = 141,300 tokens
 recency window   = min(last 6 turns, 39,250 tokens)
 
-a 35-message technical session quickly reaches ~100k tokens — right at the
+a 35-message technical session quickly reaches ~100k tokens: right at the
 soft cap, where this algorithm kicks in.
 ```
 
@@ -113,7 +113,7 @@ soft cap, compacts them at quality tier, and moves on. A user returning to a
 compacted chat sees the summary at the top and the verbatim recency window
 below; nothing they wrote is lost.
 
-## Path B — fast compaction (the chat is live)
+## Path B: fast compaction (the chat is live)
 
 The fast path, because someone is waiting. Triggers:
 
@@ -133,7 +133,7 @@ Fast tier rules:
 - **Never summarize the live question.** The turn the user is mid-way through
   stays in the message list, so compaction never breaks the train of thought.
 
-The compaction model is a per-provider setting, not hardcoded:
+The compaction model is a per-provider setting, not hardcoded. It is stored as
 `provider_settings.compaction_model`
 (`migrations/0007_add_provider_compaction.sql`), loaded by
 `src/core/handlers/instance_settings.rs::load_compaction_model`. `NULL` means
@@ -167,13 +167,12 @@ These flags are the bridge to the planned long-term memory feature.
 Promotion policy:
 
 - Moments *referenced by later user turns* ("remember when we decided…") rank
-  highest — the user is still acting on them.
+  highest: the user is still acting on them.
 - Moments attached to an artifact (a file, a decision, a known bug) rank above
   moments attached to a feeling or context, because the former are
   reconstructible.
 - Moments from a *stale and unfinished* conversation (Path A's input) are the
-  first promotion candidates, because that is where detail gets dropped
-  silently.
+  first promotion candidates: that is where detail gets dropped silently.
 
 Storage is a future `conversation_moments` table (`conversation_id`,
 `message_id`, `kind`, `text`, `created_at`), filled by the same model call
@@ -182,7 +181,7 @@ and are re-derived on every compaction.
 
 ## What the model and the user see after compaction
 
-Compaction changes two views — what the model sees and what the user sees —
+Compaction changes two views (what the model sees and what the user sees)
 and only those two. The database never changes.
 
 ### The model
@@ -206,7 +205,7 @@ returns the full, un-compacted list.
 ### The user
 
 The user never sees the summary message, the token counts, or any
-"COMPACTED CONTEXT" marker — that is internal. What they see:
+"COMPACTED CONTEXT" marker; that is internal. What they see:
 
 - the conversation history, un-compacted, as before;
 - when a compaction happens mid-chat, a single assistant-style line
@@ -235,7 +234,7 @@ flagging or the summary.
 
 Compaction is lossy on purpose; retrieval makes the loss affordable. The raw
 history is never deleted (`messages` keeps every message), so anything
-summarized away stays recoverable — the model just has to ask for it.
+summarized away stays recoverable: the model just has to ask for it.
 
 So the model gets one extra tool, `search_messages`:
 
@@ -244,7 +243,7 @@ So the model gets one extra tool, `search_messages`:
   system prompt are themselves subject to the overhead line in the budget.
 - **Takes a query string.** Searches `messages.content` with trigram matching
   plus camelCase splitting (`"rateLimitService"` → `rate limit service`,
-  `rate_limit`, `rate`), case-insensitive, over user messages only —
+  `rate_limit`, `rate`), case-insensitive, over user messages only:
   the assistant's own earlier summaries don't match the search,
   they *are* the summary.
 - **Returns up to 25 matches**, each with message id and created at,
@@ -255,7 +254,7 @@ So the model gets one extra tool, `search_messages`:
 
 On results:
 
-- A result carries a `message_ref` handle — the message id and a conversation
+- A result carries a `message_ref` handle: the message id and a conversation
   id. The model can re-read full messages by reference (`read_message`) or
   place a **system message** with the reference, so its view of a
   compacted thread starts enriched.
@@ -263,7 +262,7 @@ On results:
 **Cross-session is the same pattern over all chats.** `search_messages` is
 scoped to one conversation (`user_id` + `conversation_id`), which is the
 case that matters: a compacted chat stays fully searchable from the summary
-plus retrieval, so nothing is truly lost — the summary is a pointer back,
+plus retrieval, so nothing is truly lost. The summary is a pointer back,
 not just a replacement. Searching across *all* of the user's conversations
 is covered in [cross-chat-search.md](cross-chat-search.md).
 

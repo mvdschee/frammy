@@ -8,7 +8,7 @@ handlers, the memory tools or the prompt injection.
 
 Memories are the assistant's durable knowledge about the account: people,
 projects, topics, preferences. They live as plain markdown files, not in the
-database — they are authored content, so they read and edit like any other
+database. They are authored content, so they read and edit like any other
 note:
 
 ```
@@ -33,7 +33,7 @@ description: "Jane — a colleague the user works with daily"
 ```
 
 The folders are conventions the agent follows (`profile.md`, `people/`,
-`projects/`, `topics/`, `areas/`), not a schema — any `.md` path up to four
+`projects/`, `topics/`, `areas/`), not a schema. Any `.md` path up to four
 levels deep is accepted. No frontmatter is parsed server-side; files are
 stored and returned verbatim.
 
@@ -49,7 +49,7 @@ Both sides:
 - **The account**, in the settings modal's Personalisation section
   (`PersonalisationSection.vue` → `InstructionsSection.vue` +
   `MemorySection.vue`): the Memory area navigates one level deeper from the
-  settings rows — the list view shows the tree grouped by folder, clicking a
+  settings rows: the list view shows the tree grouped by folder, clicking a
   file opens the editor view. Files can be edited or deleted here, but not
   hand-created: they are written by the agent or by imports. The backend
   routes:
@@ -68,7 +68,7 @@ the gather flow and the chat prompt.
 ## Where they surface
 
 - **Every chat**: only `profile.md` in full (capped at 4 KiB), plus a one
-  line index of every memory — `path — description` from the frontmatter —
+  line index of every memory (`path: description` from the frontmatter)
   under `## User memories`. The agent pulls anything else in full through
   the `read_memory` tool when the conversation touches it, and keeps
   memories correct through `save_memory`. Files on disk under the data
@@ -87,8 +87,8 @@ over from another AI provider) and an **Export memory** row (zip download).
 No other assistant is ever named in the copy.
 
 **Import**: the browser picks a folder (`webkitdirectory`); the client sends
-only `.md` files as `POST /user/memories/import` —
-`{ files: [{ path, content }] }`. The client strips the picked folder's name
+only `.md` files, sent as `{ files: [{ path, content }] }` to
+`POST /user/memories/import`. The client strips the picked folder's name
 from `webkitRelativePath` (unless the folder is itself a taxonomy folder),
 filters oversized files against the per-file cap, and forwards the server's
 skips. The server (`import_memory_files`) maps each path into the taxonomy:
@@ -103,7 +103,7 @@ validate (non-`.md`, dot segment, depth > 4) or breaks a cap. The batch
 aborts only on filesystem errors. Overwrites of existing paths are allowed
 (re-importing is idempotent); caps are checked against one snapshot of the
 tree plus what the batch already wrote, with overwrites charged their full
-size — a conservative byte check. Every write — single file or import — goes
+size, a conservative byte check. Every write, single file or import, goes
 through `filesystem::write_file_under`: the path is validated, normalized
 and confined to the memories root via `safe_path`, and parent directories
 are created there.

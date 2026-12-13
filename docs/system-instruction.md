@@ -8,7 +8,7 @@ store or the system prompt injection.
 ## What it is
 
 The account settings document (`user_kv`, key `settings`) carries an
-additive `system_instruction` field — see
+additive `system_instruction` field; see
 [compaction.md](compaction.md) for the same document pattern on the
 instance side. When set, every chat run injects it after the workspace base
 prompt at send time (`src/core/handlers/chat.rs`, the `messages.insert(0,
@@ -34,7 +34,7 @@ full-replace as the rest of the document).
 ## Memories
 
 The account's durable knowledge lives as markdown files, not in this
-document — see [memories.md](memories.md). The chat injects them after the
+document; see [memories.md](memories.md). The chat injects them after the
 user instruction (`## User memories`) and the gather flow reads the same
 tree.
 
@@ -42,22 +42,22 @@ tree.
 
 The button in the personalisation editor runs one round trip:
 
-1. **Save** — the draft is stored first, so the diff is against what is on
+1. **Save**: the draft is stored first, so the diff is against what is on
    screen (`PUT /user/settings`).
-2. **Gather** — `POST /user/instruction/gather` loads the stored instruction
+2. **Gather**: `POST /user/instruction/gather` loads the stored instruction
    plus the account's memory files and asks the model to produce a revised
    instruction (`prompts::INSTRUCTION_GATHER`). Model choice mirrors title
    generation: the user's default provider, its compacting model when
    configured, else the default model itself; no default anywhere reads as
    an error.
-3. **Diff** — the backend computes a line diff between the stored
+3. **Diff**: the backend computes a line diff between the stored
    instruction and the proposal (`src/core/diff.rs`, hand-rolled LCS) and
    returns review rows (`same` / `added` / `removed` / `changed`), not raw
    text. One implementation, deterministic rows.
-4. **Review** — the client renders `LineDiff.vue`: every changed row gets
+4. **Review**: the client renders `LineDiff.vue`: every changed row gets
    accept/reject toggles and defaults to rejected, so untouched lines keep
    the stored text.
-5. **Apply** — `POST /user/instruction/apply` takes the composed
+5. **Apply**: `POST /user/instruction/apply` takes the composed
    instruction, stores it in the settings document and returns the whole
    document, keeping every device in sync without a second read. Line
    decisions are not recorded; the memory files are the learning input.
