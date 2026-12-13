@@ -1,4 +1,5 @@
 import { ref } from "vue";
+import { changeLanguage, type AcceptedLanguages } from "@/i18n";
 import { request, requestVoid } from "@/shared/utils";
 
 // App-wide settings, shared across features (not scoped to one slice): the
@@ -19,6 +20,8 @@ export interface UserSettingsDto {
     // The user's global system instruction, injected into every chat; null
     // or blank = none.
     system_instruction?: string | null;
+    // The user's interface language; null = follow the browser.
+    language?: string | null;
 }
 
 // Scalar part of the instance settings document, declared locally so shared
@@ -83,6 +86,10 @@ export function applyUserSettings(server: UserSettingsDto): void {
     if (server.default_model) {
         setModelSettings({ ...server.default_model, effort: server.default_model.effort ?? "" });
     }
+    const language = server.language;
+    if (language) {
+        changeLanguage(language as AcceptedLanguages);
+    }
 }
 
 // Reads the account's document from the server.
@@ -118,6 +125,14 @@ export async function saveSystemInstruction(instruction: string): Promise<void> 
 // Reads the stored system instruction.
 export function systemInstruction(): string {
     return doc.value.system_instruction ?? "";
+}
+
+// Persists the interface language on the account, so every device opens in
+// it. The pick is authoritative from here on: it overwrites the browser
+// language the i18n module started on.
+export async function saveUserLanguage(language: AcceptedLanguages): Promise<void> {
+    changeLanguage(language);
+    await putUserSettings({ ...doc.value, language: language });
 }
 
 async function putUserSettings(next: UserSettingsDto): Promise<void> {

@@ -123,6 +123,37 @@ fn empty_effort_means_the_providers_default() -> Result<(), Error> {
 }
 
 #[test]
+fn round_trips_the_language_pick() -> Result<(), Error> {
+	let dir = temp_data_dir("language")?;
+	let (db_path, key_path) = temp_paths(&dir)?;
+	let db = Database::open(&db_path, &key_path).unwrap();
+	let user = UserId::new();
+
+	let doc = UserSettings {
+		language: Some("nl".to_string()),
+		..Default::default()
+	};
+	user_settings::update_user_settings(&db, user, &doc)?;
+	assert_eq!(user_settings::get_user_settings(&db, user)?, doc);
+	Ok(())
+}
+
+#[test]
+fn rejects_an_unsupported_language() -> Result<(), Error> {
+	let dir = temp_data_dir("language-unsupported")?;
+	let (db_path, key_path) = temp_paths(&dir)?;
+	let db = Database::open(&db_path, &key_path).unwrap();
+	let user = UserId::new();
+
+	let doc = UserSettings {
+		language: Some("klingon".to_string()),
+		..Default::default()
+	};
+	assert!(user_settings::update_user_settings(&db, user, &doc).is_err());
+	Ok(())
+}
+
+#[test]
 fn rejects_an_oversized_system_instruction() -> Result<(), Error> {
 	let dir = temp_data_dir("instruction-cap")?;
 	let (db_path, key_path) = temp_paths(&dir)?;

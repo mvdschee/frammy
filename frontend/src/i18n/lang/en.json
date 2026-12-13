@@ -109,6 +109,8 @@
         "keySaveFailed": "Could not save the key. Check the connection and try again."
     },
     "settings": {
+        "languageTitle": "Language",
+        "languageHint": "The language the interface speaks. It follows your pick on every device.",
         "provider": "Provider",
         "model": "Model",
         "modelPlaceholder": "pick a model",

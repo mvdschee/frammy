@@ -143,7 +143,8 @@ heading (login, chat hero, welcome), form rows as `--raised` inputs on
 - `GET /auth/state` → `{first_run: bool}`, a public probe, true while no
   account exists; drives the `/setup` flow (first login creates the admin).
 - `GET/PUT /user/settings` — the account's settings document
-  (`default_model`, `welcome_dismissed`), applied by the router guard.
+  (`default_model`, `welcome_dismissed`, `system_instruction`, `language`),
+  applied by the router guard.
 - `GET /providers/keys` → `[{provider, set}]` (presence only, never the key).
   Key payload is `{api_key}`; keys are personal (per account), never global.
 - Errors: JSON `{"error": "..."}` with generic wording (the page maps them to

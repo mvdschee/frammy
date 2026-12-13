@@ -10,6 +10,11 @@ use crate::{
 /// The single `user_kv` row holding the user's settings JSON.
 const SETTINGS_KEY: &str = "settings";
 
+/// The languages the interface ships with. The set is static: adding a
+/// language means writing the translations (frontend/src/i18n/lang/*.json)
+/// and extending this list.
+const SUPPORTED_LANGUAGES: &[&str] = &["en", "id", "nl"];
+
 /// Upper bound for the stored system instruction: it is injected into every
 /// chat's system prompt, so one account cannot flood its own context (the
 /// `apply` route and the settings PUT both go through this).
@@ -46,6 +51,17 @@ pub fn update_user_settings(db: &Database, user_id: UserId, settings: &UserSetti
 		return Err(Error::Chat(format!(
 			"instruction must not exceed {INSTRUCTION_MAX_CHARS} characters"
 		)));
+	}
+
+	// A stored language code, when set, must be one the interface ships with.
+	if let Some(language) = settings
+		.language
+		.as_deref()
+		.map(str::trim)
+		.filter(|language| !language.is_empty())
+		.filter(|language| !SUPPORTED_LANGUAGES.contains(language))
+	{
+		return Err(Error::Chat(format!("language '{language}' is not supported")));
 	}
 
 	if settings.is_empty() {

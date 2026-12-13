@@ -1,17 +1,18 @@
 import { ref } from "vue";
 import en from "./lang/en.json";
+import id from "./lang/id.json";
 import nl from "./lang/nl.json";
 
-export type AcceptedLanguages = "en" | "nl";
+export type AcceptedLanguages = "en" | "id" | "nl";
 
 type Resources = {
     [key in AcceptedLanguages]: typeof en;
 };
 
 // first entry is the default
-export const supportedLanguages: AcceptedLanguages[] = ["en", "nl"];
+export const supportedLanguages: AcceptedLanguages[] = ["en", "id", "nl"];
 
-const resources: Resources = { en, nl };
+const resources: Resources = { en, id, nl };
 
 const language = ref<AcceptedLanguages>("en");
 
@@ -38,16 +39,32 @@ function extractTranslation(keys: string, lang: AcceptedLanguages): string {
     return keys;
 }
 
-// Browser language detection (the nuxt pattern's accept-language step).
-const browserLang = navigator.language.split(",")[0].split("-")[0] as AcceptedLanguages;
-if (supportedLanguages.includes(browserLang)) language.value = browserLang;
+// The pick, as this client last knew it. No localStorage: the account's
+// settings document is the source of truth, and the router guard applies it
+// (applyUserSettings) before the first render.
+let stored: AcceptedLanguages | null = null;
+
+// Browser language detection (the nuxt pattern's accept-language step):
+// the fallback for visitors and accounts that never made a pick.
+function browserLanguage(): AcceptedLanguages {
+    const lang = navigator.language.split(",")[0].split("-")[0] as AcceptedLanguages;
+    return supportedLanguages.includes(lang) ? lang : "en";
+}
 
 export function useLang() {
     return language;
 }
 
-export function setLang(lang: AcceptedLanguages): void {
+// Sets the active language and remembers the choice, so the settings UI
+// reads the current value back the way it reads any other stored pick.
+export function changeLanguage(lang: AcceptedLanguages): void {
+    stored = lang;
     language.value = lang;
+}
+
+// The account's stored language when there is one, else the browser's.
+export function currentLanguage(): AcceptedLanguages {
+    return stored ?? browserLanguage();
 }
 
 export function t(keys: string): string {

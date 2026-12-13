@@ -109,6 +109,8 @@
         "keySaveFailed": "Kan de sleutel niet opslaan. Controleer de verbinding en probeer het opnieuw."
     },
     "settings": {
+        "languageTitle": "Taal",
+        "languageHint": "De taal van de interface. Deze keuze geldt op elk apparaat.",
         "provider": "Provider",
         "model": "Model",
         "modelPlaceholder": "kies een model",

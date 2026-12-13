@@ -33,6 +33,13 @@
                             <button class="item" :class="{ active: active === 'keys' }" @click="active = 'keys'">
                                 {{ t("settings.apiKeys") }}
                             </button>
+                            <button
+                                class="item"
+                                :class="{ active: active === 'language' }"
+                                @click="active = 'language'"
+                            >
+                                {{ t("settings.languageTitle") }}
+                            </button>
                             <!-- Admin sections only make sense for the admin role. -->
                             <button
                                 v-if="isAdmin"
@@ -48,6 +55,7 @@
                             <AccountSection v-if="active === 'account'" />
                             <PersonalisationSection v-else-if="active === 'instruction'" />
                             <ApiKeysSection v-else-if="active === 'keys'" />
+                            <LanguageSection v-else-if="active === 'language'" />
                             <AdminSection v-else-if="isAdmin" />
                         </div>
                     </div>
@@ -64,6 +72,7 @@ import { useAuth } from "@/features/auth/composables/useAuth";
 import AccountSection from "@/features/admin/components/settings/sections/AccountSection.vue";
 import ApiKeysSection from "@/features/admin/components/settings/sections/ApiKeysSection.vue";
 import AdminSection from "@/features/admin/components/settings/sections/AdminSection.vue";
+import LanguageSection from "@/features/admin/components/settings/sections/LanguageSection.vue";
 import PersonalisationSection from "@/features/admin/components/settings/sections/PersonalisationSection.vue";
 
 // Large settings surface with a left nav of sections. Sections
@@ -71,7 +80,7 @@ import PersonalisationSection from "@/features/admin/components/settings/section
 // The dialog traps keyboard focus and restores it to the trigger on close.
 const open = defineModel<boolean>("open", { default: false });
 
-type Section = "account" | "instruction" | "keys" | "admin";
+type Section = "account" | "instruction" | "keys" | "language" | "admin";
 const active = ref<Section>("account");
 const { isAdmin } = useAuth();
 

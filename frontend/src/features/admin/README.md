@@ -21,13 +21,15 @@ wording "keys are personal".
 ## Shared settings surface
 
 The settings modal (`features/admin/components/settings/`) is the big settings surface with
-left-nav sections (Account, API keys, Admin). The provider configuration form
-lives in `features/admin/components/settings/ProviderConfigForm.vue` and is used both by this
+left-nav sections (Account, Personalisation, API keys, Language, Admin). The
+provider configuration form lives in `features/admin/components/settings/ProviderConfigForm.vue` and is used both by this
 welcome flow and by the Admin tab; the form exposes `submit()`, callers
 persist the snapshot. Whitelist UI is in the Admin tab
 (`features/admin/components/settings/sections/AdminSection.vue`); the Account tab
 (`sections/AccountSection.vue`) shows identity with the name editable via
-`PATCH /auth/me` — email and role are read-only.
+`PATCH /auth/me` — email and role are read-only. The interface language is a
+field of the account document (`language`, an ISO 639-1 code; absent = the
+browser language applies) and is picked in `sections/LanguageSection.vue`.
 
 ## Welcome trigger
 

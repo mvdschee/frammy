@@ -24,6 +24,11 @@ pub struct UserSettings {
 	/// system prompt. None or blank = the workspace base prompt alone.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub system_instruction: Option<String>,
+	/// The user's preferred interface language (an ISO 639-1 code such as
+	/// "en" or "nl"), followed to every device. None = the browser
+	/// language applies.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub language: Option<String>,
 }
 
 impl UserSettings {
@@ -31,6 +36,7 @@ impl UserSettings {
 		self.default_model.is_none()
 			&& !self.welcome_dismissed
 			&& self.system_instruction.as_deref().is_none_or(|s| s.trim().is_empty())
+			&& self.language.as_deref().is_none_or(|s| s.trim().is_empty())
 	}
 }
 
