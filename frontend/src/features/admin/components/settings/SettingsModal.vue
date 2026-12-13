@@ -17,6 +17,13 @@
                             <button class="item" :class="{ active: active === 'account' }" @click="active = 'account'">
                                 {{ t("settings.account") }}
                             </button>
+                            <button
+                                class="item"
+                                :class="{ active: active === 'instruction' }"
+                                @click="active = 'instruction'"
+                            >
+                                {{ t("settings.personalisation") }}
+                            </button>
                             <button class="item" :class="{ active: active === 'keys' }" @click="active = 'keys'">
                                 {{ t("settings.apiKeys") }}
                             </button>
@@ -33,6 +40,7 @@
 
                         <div class="content">
                             <AccountSection v-if="active === 'account'" />
+                            <PersonalisationSection v-else-if="active === 'instruction'" />
                             <ApiKeysSection v-else-if="active === 'keys'" />
                             <AdminSection v-else-if="isAdmin" />
                         </div>
@@ -50,13 +58,14 @@ import { useAuth } from "@/features/auth/composables/useAuth";
 import AccountSection from "@/features/admin/components/settings/sections/AccountSection.vue";
 import ApiKeysSection from "@/features/admin/components/settings/sections/ApiKeysSection.vue";
 import AdminSection from "@/features/admin/components/settings/sections/AdminSection.vue";
+import PersonalisationSection from "@/features/admin/components/settings/sections/PersonalisationSection.vue";
 
 // Large settings surface with a left nav of sections, Claude-style. Sections
 // mount on selection (fresh data each time); the admin tab is role-gated.
 // The dialog traps keyboard focus and restores it to the trigger on close.
 const open = defineModel<boolean>("open", { default: false });
 
-type Section = "account" | "keys" | "admin";
+type Section = "account" | "instruction" | "keys" | "admin";
 const active = ref<Section>("account");
 const { isAdmin } = useAuth();
 

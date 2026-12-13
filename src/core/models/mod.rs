@@ -2,6 +2,7 @@ pub mod auth;
 pub mod chat;
 pub mod config;
 pub mod filesystem;
+pub mod memories;
 pub mod model_verification;
 pub mod providers;
 pub mod settings;

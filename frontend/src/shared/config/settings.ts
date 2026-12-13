@@ -16,6 +16,9 @@ export interface ModelSettings {
 export interface UserSettingsDto {
     default_model: ModelSettings | null;
     welcome_dismissed: boolean;
+    // The user's global system instruction, injected into every chat; null
+    // or blank = none.
+    system_instruction?: string | null;
 }
 
 // Scalar part of the instance settings document, declared locally so shared
@@ -94,6 +97,18 @@ export async function saveUserSettings(next: ModelSettings): Promise<void> {
 export async function dismissWelcome(): Promise<void> {
     welcomeDismissed.value = true;
     await putUserSettings({ ...doc.value, welcome_dismissed: true });
+}
+
+// Persists the system instruction; blank clears it. Returns the stored
+// value, for the caller's editor.
+export async function saveSystemInstruction(instruction: string): Promise<void> {
+    const value = instruction.trim() || null;
+    await putUserSettings({ ...doc.value, system_instruction: value ?? undefined });
+}
+
+// Reads the stored system instruction.
+export function systemInstruction(): string {
+    return doc.value.system_instruction ?? "";
 }
 
 async function putUserSettings(next: UserSettingsDto): Promise<void> {

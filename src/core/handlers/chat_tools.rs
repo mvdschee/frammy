@@ -1,7 +1,7 @@
 use crate::{
 	Error, Result,
 	core::{
-		handlers::filesystem,
+		handlers::{filesystem, memories},
 		models::{
 			chat::MediaType,
 			filesystem::{ConversationPath, RelativePath, SafePath},
@@ -39,9 +39,16 @@ pub enum ToolOutput {
 	},
 }
 
-/// Tools offered to the model, in a stable order. Every path tool is scoped
-/// to the session workspace.
-pub fn registered_tools(_workspace: &ConversationPath) -> Vec<ToolDef> {
+/// The confined directories tools work in: the conversation's workspace and
+/// the account's memory tree (the `save_memory` tool's base).
+pub struct ToolContext {
+	pub workspace: ConversationPath,
+	pub memories: SafePath,
+}
+
+/// Tools offered to the model, in a stable order. Path tools are scoped to
+/// the session workspace; `save_memory` to the account's memory tree.
+pub fn registered_tools(_ctx: &ToolContext) -> Vec<ToolDef> {
 	vec![
 		ToolDef {
 			name: "get_current_time".to_string(),
@@ -135,12 +142,46 @@ pub fn registered_tools(_workspace: &ConversationPath) -> Vec<ToolDef> {
 				"additionalProperties": false
 			}),
 		},
+		ToolDef {
+			name: "read_memory".to_string(),
+			description: crate::core::prompts::READ_MEMORY_TOOL.to_string(),
+			parameters: serde_json::json!({
+				"type": "object",
+				"properties": {
+					"path": {
+						"type": "string",
+						"description": "Memory path relative to the memory root, ending in .md."
+					}
+				},
+				"required": ["path"],
+				"additionalProperties": false
+			}),
+		},
+		ToolDef {
+			name: "save_memory".to_string(),
+			description: crate::core::prompts::SAVE_MEMORY_TOOL.to_string(),
+			parameters: serde_json::json!({
+				"type": "object",
+				"properties": {
+					"path": {
+						"type": "string",
+						"description": "Memory path relative to the memory root, ending in .md."
+					},
+					"content": {
+						"type": "string",
+						"description": "Full memory file content (replaces any existing file)."
+					}
+				},
+				"required": ["path", "content"],
+				"additionalProperties": false
+			}),
+		},
 	]
 }
 
-/// Executes one tool call inside `workspace`.
+/// Executes one tool call inside the tool context.
 /// Returns the tool output (or a tool error) for the model.
-pub fn execute_tool(call: &ToolCall, workspace: &ConversationPath) -> Result<ToolOutput> {
+pub fn execute_tool(call: &ToolCall, ctx: &ToolContext) -> Result<ToolOutput> {
 	let args = if call.arguments_json.trim().is_empty() {
 		Value::Object(serde_json::Map::new())
 	} else {
@@ -150,14 +191,19 @@ pub fn execute_tool(call: &ToolCall, workspace: &ConversationPath) -> Result<Too
 
 	match call.name.as_str() {
 		"get_current_time" => get_current_time().map(ToolOutput::Text),
-		"list_files" => list_files(workspace, arg_relative(&args, "path")?).map(ToolOutput::Text),
-		"read_file" => read_file(workspace, require_relative(&args, "path")?).map(ToolOutput::Text),
+		"list_files" => list_files(ctx, arg_relative(&args, "path")?).map(ToolOutput::Text),
+		"read_file" => read_file(ctx, require_relative(&args, "path")?).map(ToolOutput::Text),
 		"write_file" => {
-			write_file(workspace, require_relative(&args, "path")?, &require_str(&args, "content")?)
+			write_file(ctx, require_relative(&args, "path")?, &require_str(&args, "content")?)
 				.map(ToolOutput::Text)
 		},
-		"view_image" => view_image(workspace, require_relative(&args, "path")?),
-		"share_file" => share_file(workspace, require_relative(&args, "path")?),
+		"view_image" => view_image(ctx, require_relative(&args, "path")?),
+		"share_file" => share_file(ctx, require_relative(&args, "path")?),
+		"read_memory" => read_memory(ctx, &require_path(&args, "path")?).map(ToolOutput::Text),
+		"save_memory" => {
+			save_memory(ctx, &require_path(&args, "path")?, &require_str(&args, "content")?)
+				.map(ToolOutput::Text)
+		},
 		other => Err(Error::Chat(format!("unknown tool {other}"))),
 	}
 }
@@ -203,12 +249,12 @@ fn get_current_time() -> Result<String> {
 
 /// Resolves a validated relative path against the workspace. The path itself
 /// was confined at argument-parse time; this only joins the base.
-fn resolve_in_workspace(workspace: &ConversationPath, relative: &RelativePath) -> Result<SafePath> {
-	filesystem::safe_path(workspace.as_str(), relative.as_str())
+fn resolve_in_workspace(ctx: &ToolContext, relative: &RelativePath) -> Result<SafePath> {
+	filesystem::safe_path(ctx.workspace.as_str(), relative.as_str())
 }
 
-fn list_files(workspace: &ConversationPath, relative: Option<RelativePath>) -> Result<String> {
-	let base = resolve_in_workspace(workspace, relative.as_ref().unwrap_or(&RelativePath::root()))?;
+fn list_files(ctx: &ToolContext, relative: Option<RelativePath>) -> Result<String> {
+	let base = resolve_in_workspace(ctx, relative.as_ref().unwrap_or(&RelativePath::root()))?;
 	let label = relative.as_ref().map(|p| p.as_str()).filter(|s| !s.is_empty()).unwrap_or(".");
 
 	let mut entries = Vec::new();
@@ -220,7 +266,7 @@ fn list_files(workspace: &ConversationPath, relative: Option<RelativePath>) -> R
 			let entry = entry.map_err(|e| Error::Chat(format!("cannot list: {e}")))?;
 			let path = entry.path();
 			let name = path
-				.strip_prefix(workspace.as_str())
+				.strip_prefix(ctx.workspace.as_str())
 				.map(|p| p.to_string_lossy().to_string())
 				.unwrap_or_else(|_| path.to_string_lossy().to_string());
 			if path.is_dir() {
@@ -247,8 +293,8 @@ fn list_files(workspace: &ConversationPath, relative: Option<RelativePath>) -> R
 	Ok(entries.join("\n"))
 }
 
-fn read_file(workspace: &ConversationPath, relative: RelativePath) -> Result<String> {
-	let path = resolve_in_workspace(workspace, &relative)?;
+fn read_file(ctx: &ToolContext, relative: RelativePath) -> Result<String> {
+	let path = resolve_in_workspace(ctx, &relative)?;
 
 	if !filesystem::check_path_exists(&path) {
 		return Err(Error::Chat(format!("{relative} does not exist")));
@@ -267,11 +313,7 @@ fn read_file(workspace: &ConversationPath, relative: RelativePath) -> Result<Str
 	String::from_utf8(bytes).map_err(|_| Error::Chat(format!("{relative} is not valid UTF-8")))
 }
 
-fn write_file(
-	workspace: &ConversationPath,
-	relative: RelativePath,
-	content: &str,
-) -> Result<String> {
+fn write_file(ctx: &ToolContext, relative: RelativePath, content: &str) -> Result<String> {
 	if content.len() > WRITE_MAX_BYTES {
 		return Err(Error::Chat(format!(
 			"content is {} bytes, over the {WRITE_MAX_BYTES}-byte write limit",
@@ -279,7 +321,7 @@ fn write_file(
 		)));
 	}
 
-	let path = resolve_in_workspace(workspace, &relative)?;
+	let path = resolve_in_workspace(ctx, &relative)?;
 
 	if let Some(parent) = filesystem::parent_dir(&path) {
 		filesystem::create_dir(&parent)
@@ -293,11 +335,26 @@ fn write_file(
 	Ok(format!("wrote {relative} ({} bytes)", content.len()))
 }
 
+/// Reads one memory file in full, by its validated path. The counterpart to
+/// `save_memory`: the prompt only carries profile + index, so the agent
+/// pulls details on demand.
+fn read_memory(ctx: &ToolContext, raw_path: &str) -> Result<String> {
+	let file = memories::read_memory_file(&ctx.memories, raw_path)?;
+	Ok(format!("### {}\n\n{}", file.path, file.content))
+}
+
+/// Saves a memory file under the account's memory tree (not the
+/// conversation workspace): durable knowledge that survives the chat.
+fn save_memory(ctx: &ToolContext, raw_path: &str, content: &str) -> Result<String> {
+	let file = memories::write_memory_file(&ctx.memories, raw_path, content)?;
+	Ok(format!("saved memory {} ({} bytes)", file.path, file.content.len()))
+}
+
 /// Reads an image file from the workspace and returns it as an image part
 /// the model can see. Only bytes that sniff to a known media type are
 /// accepted; text files should go through `read_file`.
-fn view_image(workspace: &ConversationPath, relative: RelativePath) -> Result<ToolOutput> {
-	let path = resolve_in_workspace(workspace, &relative)?;
+fn view_image(ctx: &ToolContext, relative: RelativePath) -> Result<ToolOutput> {
+	let path = resolve_in_workspace(ctx, &relative)?;
 
 	if !filesystem::check_path_exists(&path) {
 		return Err(Error::Chat(format!("{relative} does not exist")));
@@ -328,8 +385,8 @@ fn view_image(workspace: &ConversationPath, relative: RelativePath) -> Result<To
 /// conversation), so the result is a void confirmation: no URL or metadata
 /// for the model to echo into its reply. Bytes are served on request by the
 /// workspace-file route, never to the model.
-fn share_file(workspace: &ConversationPath, relative: RelativePath) -> Result<ToolOutput> {
-	let path = resolve_in_workspace(workspace, &relative)?;
+fn share_file(ctx: &ToolContext, relative: RelativePath) -> Result<ToolOutput> {
+	let path = resolve_in_workspace(ctx, &relative)?;
 
 	if !filesystem::check_path_exists(&path) {
 		return Err(Error::Chat(format!("{relative} does not exist")));

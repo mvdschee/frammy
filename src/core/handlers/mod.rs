@@ -4,6 +4,8 @@ pub mod chat;
 pub mod chat_tools;
 pub mod filesystem;
 pub mod instance_settings;
+pub mod instruction;
+pub mod memories;
 pub mod model_verification;
 pub mod providers;
 pub mod stream_hub;

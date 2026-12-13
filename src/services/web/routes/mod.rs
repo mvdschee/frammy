@@ -1,7 +1,9 @@
 use crate::core::handlers::attachments as attachments_core;
 use crate::services::web::{
 	HttpServerState,
-	handlers::{auth, chat, instance_settings, providers, system, user_settings},
+	handlers::{
+		auth, chat, instance_settings, instruction, memories, providers, system, user_settings,
+	},
 	middleware::{admin_only, protected},
 	rate_limit,
 };
@@ -23,12 +25,17 @@ pub fn provider_routes() -> Router<HttpServerState> {
 		.route("/providers/{provider}/models", get(instance_settings::list_models_handler))
 }
 
-/// Protected account routes: the per-user chat settings, remembered across
-/// devices.
+/// Protected account routes: the per-user chat settings and memory files,
+/// remembered across devices.
 pub fn user_routes() -> Router<HttpServerState> {
 	Router::new()
 		.route("/user/settings", get(user_settings::get_user_settings_handler))
 		.route("/user/settings", put(user_settings::update_user_settings_handler))
+		.route("/user/memories", get(memories::list_memories_handler))
+		.route("/user/memories/{*path}", put(memories::save_memory_handler))
+		.route("/user/memories/{*path}", delete(memories::delete_memory_handler))
+		.route("/user/instruction/gather", post(instruction::gather_instruction_handler))
+		.route("/user/instruction/apply", post(instruction::apply_instruction_handler))
 }
 
 /// Protected chat routes: conversations and their streamed messages, plus

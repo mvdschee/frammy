@@ -101,8 +101,14 @@ fn rule_for(method: &str, path: &str) -> Limit {
 		| ("PUT" | "DELETE", "/providers/{provider}/key")
 		| ("PUT", "/settings")
 		| ("GET" | "PUT", "/user/settings")
+		| ("GET" | "PUT" | "DELETE", "/user/memories/{*path}")
+		| ("POST", "/user/instruction/apply")
 		| ("POST" | "DELETE", "/admin/whitelist")
 		| ("POST", "/admin/providers/{provider}/verify") => Limit::Medium,
+		// The gather flow makes a full LLM round trip per click (an external
+		// HTTP call to the user's provider), so it shares the external-call
+		// cap with the live model list.
+		("POST", "/user/instruction/gather") => Limit::High,
 		_ => Limit::Minimal,
 	}
 }

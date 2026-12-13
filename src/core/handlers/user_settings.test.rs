@@ -76,6 +76,7 @@ fn round_trips_pick_and_dismissal_per_account() -> Result<(), Error> {
 	let dismissed = UserSettings {
 		default_model: None,
 		welcome_dismissed: true,
+		..Default::default()
 	};
 	user_settings::update_user_settings(&db, user, &dismissed)?;
 	assert_eq!(user_settings::get_user_settings(&db, user)?, dismissed);
@@ -101,5 +102,29 @@ fn all_default_documents_are_removed_not_stored() -> Result<(), Error> {
 	// Reverting to the default removes the row instead of storing `{}`.
 	user_settings::update_user_settings(&db, user, &UserSettings::default())?;
 	assert_eq!(user_settings::get_user_settings(&db, user)?, UserSettings::default());
+	Ok(())
+}
+
+#[test]
+fn rejects_an_oversized_system_instruction() -> Result<(), Error> {
+	let dir = temp_data_dir("instruction-cap")?;
+	let (db_path, key_path) = temp_paths(&dir)?;
+	let db = Database::open(&db_path, &key_path).unwrap();
+	let user = UserId::new();
+
+	let too_big = "x".repeat(user_settings::INSTRUCTION_MAX_CHARS + 1);
+	let settings = UserSettings {
+		system_instruction: Some(too_big),
+		..Default::default()
+	};
+	assert!(user_settings::update_user_settings(&db, user, &settings).is_err());
+
+	// at the cap it stores, and blank still reads as absent
+	let at_cap = UserSettings {
+		system_instruction: Some("x".repeat(user_settings::INSTRUCTION_MAX_CHARS)),
+		..Default::default()
+	};
+	user_settings::update_user_settings(&db, user, &at_cap)?;
+	assert_eq!(user_settings::get_user_settings(&db, user)?, at_cap);
 	Ok(())
 }

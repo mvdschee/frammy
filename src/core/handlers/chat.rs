@@ -4,7 +4,8 @@ use crate::{
 		handlers::{
 			attachments, chat_tools,
 			filesystem::{self, sanitize_filename},
-			instance_settings, providers as provider_keys,
+			instance_settings, memories, providers as provider_keys,
+			user_settings as user_settings_core,
 		},
 		models::{
 			auth::UserId,
@@ -423,7 +424,37 @@ pub async fn send_message(
 		.iter()
 		.map(|m| to_chat_message(m, &data_dir, user_id))
 		.collect::<Result<Vec<_>>>()?;
-	messages.insert(0, ChatMessage::system(prompts::SYSTEM));
+	// The workspace base prompt plus the user's own system instruction and
+	// their memory files, if any; injected at send time, never stored as a
+	// message. The memory block lets the agent keep the memories current
+	// through the `save_memory` tool.
+	let mut system_prompt =
+		match user_settings_core::get_user_settings(&db, user_id)?.system_instruction.as_deref() {
+			Some(instruction) if !instruction.trim().is_empty() => {
+				format!("{}\n\n## User instruction\n\n{}", prompts::SYSTEM, instruction.trim())
+			},
+			_ => prompts::SYSTEM.to_string(),
+		};
+	// The profile is the only full memory content always in context; the
+	// rest is an index the agent pulls through the `read_memory` tool.
+	let memories_root = memories::memories_dir(&data_dir, user_id)?;
+	let profile = memories::profile_block(&memories_root, memories::PROFILE_MAX_CHARS)?;
+	let index = memories::index_block(&memories_root)?;
+	if !profile.trim().is_empty() || !index.trim().is_empty() {
+		system_prompt.push_str("\n\n## User memories\n\n");
+		system_prompt.push_str(prompts::MEMORIES_PREAMBLE);
+		if !profile.trim().is_empty() {
+			system_prompt.push_str("\n\n### profile.md\n\n");
+			system_prompt.push_str(profile.trim());
+		}
+		if !index.trim().is_empty() {
+			system_prompt.push_str("\n\n### Memory index\n\n");
+			system_prompt.push_str(prompts::MEMORY_INDEX_PREAMBLE);
+			system_prompt.push_str("\n\n");
+			system_prompt.push_str(index.trim());
+		}
+	}
+	messages.insert(0, ChatMessage::system(system_prompt));
 
 	let untitled = conversation.title.as_deref().is_none_or(|t| t.trim().is_empty());
 	let hub = registry.start(
@@ -489,7 +520,20 @@ fn spawn_reply_loop(
 			hub.finish_one();
 			return;
 		}
-		let tools = chat_tools::registered_tools(&workspace);
+		let memories_root = match memories::memories_dir(&data_dir, user_id) {
+			Ok(root) => root,
+			Err(e) => {
+				tracing::error!("memories path for user {user_id}: {e}");
+				hub.emit(reply_error("workspace could not be prepared"));
+				hub.finish_one();
+				return;
+			},
+		};
+		let tool_ctx = chat_tools::ToolContext {
+			workspace: workspace.clone(),
+			memories: memories_root,
+		};
+		let tools = chat_tools::registered_tools(&tool_ctx);
 		let mut accumulated = String::new();
 		let mut accumulated_reasoning = String::new();
 
@@ -631,7 +675,7 @@ fn spawn_reply_loop(
 			accumulated_reasoning.clear();
 
 			for call in &round_tool_calls {
-				let output = match chat_tools::execute_tool(call, &workspace) {
+				let output = match chat_tools::execute_tool(call, &tool_ctx) {
 					Ok(output) => output,
 					// errors go back to the model, not to the client
 					Err(e) => chat_tools::ToolOutput::Text(format!("tool error: {e}")),

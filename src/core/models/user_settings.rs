@@ -20,11 +20,17 @@ pub struct UserSettings {
 	/// now"), remembered across devices.
 	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
 	pub welcome_dismissed: bool,
+	/// The user's global system instruction, injected into every chat's
+	/// system prompt. None or blank = the workspace base prompt alone.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub system_instruction: Option<String>,
 }
 
 impl UserSettings {
 	pub fn is_empty(&self) -> bool {
-		self.default_model.is_none() && !self.welcome_dismissed
+		self.default_model.is_none()
+			&& !self.welcome_dismissed
+			&& self.system_instruction.as_deref().is_none_or(|s| s.trim().is_empty())
 	}
 }
 
