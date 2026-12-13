@@ -206,10 +206,18 @@ watch(
 
 const greeting = computed(() => {
     const hour = new Date().getHours();
-    const base =
-        hour < 12 ? t("chat.greetingMorning") : hour < 18 ? t("chat.greetingAfternoon") : t("chat.greetingEvening");
+    const keys = [
+        "chat.greetingMorning",
+        "chat.greetingMidday",
+        "chat.greetingAfternoon",
+        "chat.greetingGolden",
+        "chat.greetingEvening",
+        "chat.greetingNight",
+        "chat.greetingLateNight",
+    ];
+    const base = t(keys[Math.floor((hour / 24) * keys.length)]);
     const name = me.value?.name?.trim();
-    return name ? `${base}, ${name}` : base;
+    return name ? (base.endsWith("?") ? `${base} ${name}` : `${base}, ${name}`) : base;
 });
 
 // First message typed into the hero composer: create the conversation with
