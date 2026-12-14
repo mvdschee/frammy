@@ -140,8 +140,8 @@
 import { computed, onMounted, ref, watch } from "vue";
 import { t, useLang } from "@/i18n";
 import { ApiError } from "@/shared/utils";
-import { deleteMemory, exportMemories, importMemories, listMemories, saveMemory } from "@/features/admin/api/memories";
-import type { ImportSkippedDto, MemoryFileDto } from "@/features/admin/api/memories";
+import { deleteMemory, exportMemories, importMemories, listMemories, saveMemory } from "../api/memories";
+import type { ImportSkippedDto, MemoryFileDto } from "../api/memories";
 
 // Mirrors the server's per-file cap: oversized files are filtered on the
 // client so one huge file cannot fail the whole import request.

@@ -46,10 +46,10 @@
 import { onMounted, ref, watch } from "vue";
 import { t } from "@/i18n";
 import { ApiError } from "@/shared/utils";
-import { applyUserSettings, saveSystemInstruction, systemInstruction } from "@/shared/config/settings";
+import { applyUserSettings, saveSystemInstruction, systemInstruction } from "@/features/settings/api/userSettings";
 import LineDiff from "@/shared/components/LineDiff.vue";
-import { applyInstruction, gatherInstruction } from "@/features/admin/api/instruction";
-import type { DiffRowDto } from "@/features/admin/api/instruction";
+import { applyInstruction, gatherInstruction } from "../api/instruction";
+import type { DiffRowDto } from "../api/instruction";
 
 const draft = ref("");
 const reviewing = ref(false);

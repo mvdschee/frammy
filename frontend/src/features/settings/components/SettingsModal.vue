@@ -33,13 +33,6 @@
                             <button class="item" :class="{ active: active === 'keys' }" @click="active = 'keys'">
                                 {{ t("settings.apiKeys") }}
                             </button>
-                            <button
-                                class="item"
-                                :class="{ active: active === 'language' }"
-                                @click="active = 'language'"
-                            >
-                                {{ t("settings.languageTitle") }}
-                            </button>
                             <!-- Admin sections only make sense for the admin role. -->
                             <button
                                 v-if="isAdmin"
@@ -55,7 +48,6 @@
                             <AccountSection v-if="active === 'account'" />
                             <PersonalisationSection v-else-if="active === 'instruction'" />
                             <ApiKeysSection v-else-if="active === 'keys'" />
-                            <LanguageSection v-else-if="active === 'language'" />
                             <AdminSection v-else-if="isAdmin" />
                         </div>
                     </div>
@@ -69,18 +61,17 @@
 import { nextTick, onUnmounted, ref, watch } from "vue";
 import { t } from "@/i18n";
 import { useAuth } from "@/features/auth/composables/useAuth";
-import AccountSection from "@/features/admin/components/settings/sections/AccountSection.vue";
-import ApiKeysSection from "@/features/admin/components/settings/sections/ApiKeysSection.vue";
-import AdminSection from "@/features/admin/components/settings/sections/AdminSection.vue";
-import LanguageSection from "@/features/admin/components/settings/sections/LanguageSection.vue";
-import PersonalisationSection from "@/features/admin/components/settings/sections/PersonalisationSection.vue";
+import AccountSection from "@/features/settings/components/sections/AccountSection.vue";
+import ApiKeysSection from "@/features/settings/components/sections/ApiKeysSection.vue";
+import AdminSection from "@/features/admin/components/AdminSection.vue";
+import PersonalisationSection from "@/features/personality/components/PersonalisationSection.vue";
 
 // Large settings surface with a left nav of sections. Sections
 // mount on selection (fresh data each time); the admin tab is role-gated.
 // The dialog traps keyboard focus and restores it to the trigger on close.
 const open = defineModel<boolean>("open", { default: false });
 
-type Section = "account" | "instruction" | "keys" | "language" | "admin";
+type Section = "account" | "instruction" | "keys" | "admin";
 const active = ref<Section>("account");
 const { isAdmin } = useAuth();
 

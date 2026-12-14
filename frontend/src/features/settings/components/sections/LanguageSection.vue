@@ -49,7 +49,7 @@
 import { onMounted, onUnmounted, ref } from "vue";
 import { supportedLanguages, useLang, type AcceptedLanguages } from "@/i18n";
 import { t } from "@/i18n";
-import { saveUserLanguage } from "@/shared/config/settings";
+import { saveUserLanguage } from "@/features/settings/api/userSettings";
 
 // The interface language, stored on the account like every other preference:
 // the pick follows the user to every device, the browser language only

@@ -62,4 +62,4 @@ never render raw provider output.
 `ModelPicker` changes the model/effort of a conversation between messages
 (`updateConversation` PATCH; `effort: null` clears to the provider default —
 the "double option" in `api/chat.ts`). New conversations start on the
-account's server-stored pick (`shared/config/settings.ts`).
+account's server-stored pick (`features/settings/api/userSettings.ts`).

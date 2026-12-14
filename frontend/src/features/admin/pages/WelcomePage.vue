@@ -23,10 +23,10 @@
 import { ref } from "vue";
 import { useRouter } from "vue-router";
 import { t } from "@/i18n";
-import { applyInstanceSettings, dismissWelcome, useSettings } from "@/shared/config/settings";
+import { applyInstanceSettings, dismissWelcome, useSettings } from "@/features/settings/api/userSettings";
 import { updateSettings } from "@/features/admin/api/settings";
-import ProviderConfigForm from "@/features/admin/components/settings/ProviderConfigForm.vue";
-import type { ProviderConfigSnapshot } from "@/features/admin/components/settings/ProviderConfigForm.vue";
+import ProviderConfigForm from "@/features/admin/components/ProviderConfigForm.vue";
+import type { ProviderConfigSnapshot } from "@/features/admin/components/ProviderConfigForm.vue";
 
 // First-run wrapper around the shared provider config form: persists the
 // snapshot as the instance configuration.

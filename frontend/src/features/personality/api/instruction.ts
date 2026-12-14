@@ -3,7 +3,7 @@
 // call revises it from the account's memory files. Backend:
 // src/services/web/handlers/instruction.rs.
 import { request } from "@/shared/utils";
-import type { UserSettingsDto } from "@/shared/config/settings";
+import type { UserSettingsDto } from "@/features/settings/api/userSettings";
 
 // --- Wire shapes (mirror the core models) ---
 

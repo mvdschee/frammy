@@ -77,9 +77,9 @@
 
 <script lang="ts" setup>
 import { computed, onMounted, onUnmounted, ref } from "vue";
-import { saveUserSettings, useSettings } from "@/shared/config/settings";
+import { saveUserSettings, useSettings } from "@/features/settings/api/userSettings";
 import { BREAKPOINTS } from "@/shared/config/breakpoints";
-import type { ModelSettings } from "@/shared/config/settings";
+import type { ModelSettings } from "@/features/settings/api/userSettings";
 import { t } from "@/i18n";
 import { getSettings, type SettingsDto } from "@/features/admin/api/settings";
 import type { Conversation } from "@/features/chat/api/chat";

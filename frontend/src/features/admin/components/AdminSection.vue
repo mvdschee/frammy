@@ -31,11 +31,11 @@
 <script lang="ts" setup>
 import { onMounted, ref } from "vue";
 import { t } from "@/i18n";
-import { applyInstanceSettings, loadUserSettings, useSettings } from "@/shared/config/settings";
+import { applyInstanceSettings, loadUserSettings, useSettings } from "@/features/settings/api/userSettings";
 import * as adminApi from "@/features/admin/api/admin";
 import { updateSettings } from "@/features/admin/api/settings";
-import ProviderConfigForm from "@/features/admin/components/settings/ProviderConfigForm.vue";
-import type { ProviderConfigSnapshot } from "@/features/admin/components/settings/ProviderConfigForm.vue";
+import ProviderConfigForm from "./ProviderConfigForm.vue";
+import type { ProviderConfigSnapshot } from "./ProviderConfigForm.vue";
 
 const { effort, provider } = useSettings();
 

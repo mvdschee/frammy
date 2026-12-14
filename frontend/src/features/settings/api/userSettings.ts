@@ -24,8 +24,8 @@ export interface UserSettingsDto {
     language?: string | null;
 }
 
-// Scalar part of the instance settings document, declared locally so shared
-// config stays independent of the admin feature.
+// Scalar part of the instance settings document, declared locally so this
+// module does not depend on the admin feature.
 interface InstanceDefaultsDto {
     // The server's shape: effort null = the provider's default.
     default_model: { provider: string; model: string; effort: string | null } | null;

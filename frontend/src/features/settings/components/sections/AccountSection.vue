@@ -30,6 +30,8 @@
                 <dd>{{ me.role === "admin" ? t("settings.roleAdmin") : t("settings.roleMember") }}</dd>
             </div>
         </dl>
+
+        <LanguageSection class="language" />
     </div>
 </template>
 
@@ -37,6 +39,7 @@
 import { ref } from "vue";
 import { t } from "@/i18n";
 import { useAuth } from "@/features/auth/composables/useAuth";
+import LanguageSection from "./LanguageSection.vue";
 
 // Account info from the session (/auth/me); the name is editable, the rest
 // is read-only.
@@ -82,6 +85,10 @@ async function save(): Promise<void> {
     font-weight: 400;
     font-size: 1.1rem;
     margin: 0 0 0.4rem;
+}
+
+.language {
+    margin-top: 1.6rem;
 }
 
 .rows {

@@ -77,7 +77,7 @@
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import ModelPicker from "@/features/chat/components/ModelPicker.vue";
-import { useSettings } from "@/shared/config/settings";
+import { useSettings } from "@/features/settings/api/userSettings";
 import Composer from "../components/Composer.vue";
 import Lightbox from "../components/Lightbox.vue";
 import MessageList from "../components/MessageList.vue";

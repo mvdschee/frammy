@@ -1,10 +1,16 @@
 # admin feature
 
-Admin-facing surfaces: the first-run welcome form and the settings modal's
-Admin tab (instance provider configuration + whitelist management). Backend:
-`src/services/web/handlers/instance_settings.rs` (settings document, model
+Instance administration: the first-run welcome form, the settings modal's
+Admin tab (instance provider configuration + whitelist management), the
+instance settings document and provider model verification. Backend:
+`src/services/web/handlers/instance_settings.rs` (instance document, model
 listing), `src/services/web/handlers/providers.rs` (keys) and
 `src/services/web/handlers/auth.rs` (whitelist).
+
+Not here: the settings modal shell, the per-user settings document
+(`features/settings/`) and the personal instruction + memory files
+(`features/personality/`) — those live in their own domains and are rendered
+by the settings modal.
 
 ## Key decision: keys are personal
 
@@ -12,33 +18,33 @@ Provider keys are **per account** (`PUT /providers/{provider}/key` scopes on
 the JWT subject): a key belongs to the user who saved it and is used only for
 their chats. They are never global. The welcome form deliberately does _not_
 collect keys — it only picks the instance's default provider and model
-(server-stored: the account's settings document via GET/PUT `/user/settings`,
-applied by `shared/config/settings.ts`; historically localStorage, that
-predecessor is gone). Key entry lives in the
-Settings modal (`features/admin/components/settings/SettingsModal.vue`) with the
-wording "keys are personal".
+(server-stored: the instance settings document via GET/PUT `/settings`).
+Key entry lives in the settings modal's API-keys tab
+(`features/settings/components/sections/ApiKeysSection.vue`) with the wording
+"keys are personal".
 
-## Shared settings surface
+## Shared provider config form
 
-The settings modal (`features/admin/components/settings/`) is the big settings surface with
-left-nav sections (Account, Personalisation, API keys, Language, Admin). The
-provider configuration form lives in `features/admin/components/settings/ProviderConfigForm.vue` and is used both by this
-welcome flow and by the Admin tab; the form exposes `submit()`, callers
-persist the snapshot. Whitelist UI is in the Admin tab
-(`features/admin/components/settings/sections/AdminSection.vue`); the Account tab
-(`sections/AccountSection.vue`) shows identity with the name editable via
-`PATCH /auth/me` — email and role are read-only. The interface language is a
-field of the account document (`language`, an ISO 639-1 code; absent = the
-browser language applies) and is picked in `sections/LanguageSection.vue`.
+`components/ProviderConfigForm.vue` is the instance provider configuration
+form, used by both the welcome flow (`pages/WelcomePage.vue`) and the Admin
+tab (`components/AdminSection.vue`). The form exposes `submit()`, callers
+persist the snapshot. `constants.ts` lists the providers the admin can enable;
+allowed provider = provider with a stored key.
 
 ## Welcome trigger
 
 The router guard (`src/app/router.ts`) sends admins to `/welcome` while the
 instance has no default model chosen. Skippable per account via
-`dismissWelcome()`
-(`shared/config/settings.ts`): the dismissal is a field of the account's
-settings document on the server, so no device of that admin sees the form
-again.
+`dismissWelcome()` (`features/settings/api/userSettings.ts`): the dismissal is
+a field of the account's settings document on the server, so no device of that
+admin sees the form again.
+
+## Cross-feature dependencies
+
+- admin → settings: welcome and the Admin tab read/write the account
+  settings document through `features/settings/api/userSettings.ts`.
+- settings → admin: the settings modal's Admin tab and API-keys tab render
+  `AdminSection.vue` and call `api/admin.ts`.
 
 ## Wire details
 
@@ -47,4 +53,7 @@ again.
 - Model listing (`GET /providers/{provider}/models`) is public for most
   providers; Runware's needs the caller's stored key, so its picker only
   fills in after the key is saved.
+- Model verification (`POST/GET /admin/providers/{provider}/verify`, in
+  `api/settings.ts`) tests each model with the admin's key; `zdr` means no
+  zero-retention endpoints for the model.
 - Whitelist invites are one-time: `register` consumes the entry.
