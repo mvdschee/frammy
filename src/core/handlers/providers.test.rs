@@ -8,24 +8,20 @@ use crate::{
 		handlers::providers,
 		models::{
 			auth::UserId,
+			filesystem::SafePath,
 			providers::{ProviderApiKey, ProviderId},
 		},
 	},
 	repository::Database,
+	utils::TestDir,
 };
 use uuid::Uuid;
 
-fn test_db() -> (Database, std::path::PathBuf) {
-	let dir = std::env::temp_dir().join(format!(
-		"frammy-provider-keys-test-{}-{}",
-		std::process::id(),
-		Uuid::new_v4()
-	));
-	std::fs::create_dir_all(&dir).unwrap();
-	let dir_str = dir.to_str().unwrap().to_owned();
+fn test_db() -> (Database, TestDir) {
+	let dir = TestDir::named(&format!("frammy-provider-keys-test-{}", Uuid::new_v4())).unwrap();
 	let db = Database::open(
-		&format!("{dir_str}/{STORE_DB_FILE}").into(),
-		&format!("{dir_str}/{STORE_KEY_FILE}").into(),
+		&SafePath::new(&format!("{}/{STORE_DB_FILE}", dir.path_str())).unwrap(),
+		&SafePath::new(&format!("{}/{STORE_KEY_FILE}", dir.path_str())).unwrap(),
 	)
 	.unwrap();
 	(db, dir)

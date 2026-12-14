@@ -12,20 +12,8 @@ use crate::{
 		},
 	},
 	repository::Database,
+	utils::TestDir,
 };
-use std::path::PathBuf;
-
-/// a unique temp dir per test, so keyfiles never collide
-fn temp_data_dir(name: &str) -> Result<PathBuf, Error> {
-	let dir = std::env::temp_dir().join(format!(
-		"frammy-user-settings-test-{}-{}",
-		name,
-		std::process::id()
-	));
-	let _ = std::fs::remove_dir_all(&dir);
-	std::fs::create_dir_all(&dir)?;
-	Ok(dir)
-}
 
 /// SafePath pair the way config builds them, inside the temp data dir
 fn temp_paths(dir: &std::path::Path) -> Result<(SafePath, SafePath), Error> {
@@ -33,8 +21,8 @@ fn temp_paths(dir: &std::path::Path) -> Result<(SafePath, SafePath), Error> {
 		.to_str()
 		.ok_or_else(|| Error::Config(format!("non-utf8 temp dir: {}", dir.display())))?;
 	Ok((
-		SafePath::from(format!("{}/{}", dir_str, STORE_DB_FILE)),
-		SafePath::from(format!("{}/{}", dir_str, STORE_KEY_FILE)),
+		SafePath::new(&format!("{}/{}", dir_str, STORE_DB_FILE))?,
+		SafePath::new(&format!("{}/{}", dir_str, STORE_KEY_FILE))?,
 	))
 }
 
@@ -48,8 +36,8 @@ fn default_model(provider: &str, model: &str) -> DefaultModel {
 
 #[test]
 fn reads_the_default_document_when_nothing_is_stored() -> Result<(), Error> {
-	let dir = temp_data_dir("default-doc")?;
-	let (db_path, key_path) = temp_paths(&dir)?;
+	let dir = TestDir::named("frammy-user-settings-test-default-doc").unwrap();
+	let (db_path, key_path) = temp_paths(dir.path())?;
 	let db = Database::open(&db_path, &key_path).unwrap();
 
 	assert_eq!(user_settings::get_user_settings(&db, UserId::new())?, UserSettings::default());
@@ -58,8 +46,8 @@ fn reads_the_default_document_when_nothing_is_stored() -> Result<(), Error> {
 
 #[test]
 fn round_trips_pick_and_dismissal_per_account() -> Result<(), Error> {
-	let dir = temp_data_dir("roundtrip")?;
-	let (db_path, key_path) = temp_paths(&dir)?;
+	let dir = TestDir::named("frammy-user-settings-test-roundtrip").unwrap();
+	let (db_path, key_path) = temp_paths(dir.path())?;
 	let db = Database::open(&db_path, &key_path).unwrap();
 	let user = UserId::new();
 
@@ -85,8 +73,8 @@ fn round_trips_pick_and_dismissal_per_account() -> Result<(), Error> {
 
 #[test]
 fn all_default_documents_are_removed_not_stored() -> Result<(), Error> {
-	let dir = temp_data_dir("empty-delete")?;
-	let (db_path, key_path) = temp_paths(&dir)?;
+	let dir = TestDir::named("frammy-user-settings-test-empty-delete").unwrap();
+	let (db_path, key_path) = temp_paths(dir.path())?;
 	let db = Database::open(&db_path, &key_path).unwrap();
 	let user = UserId::new();
 
@@ -124,8 +112,8 @@ fn empty_effort_means_the_providers_default() -> Result<(), Error> {
 
 #[test]
 fn round_trips_the_language_pick() -> Result<(), Error> {
-	let dir = temp_data_dir("language")?;
-	let (db_path, key_path) = temp_paths(&dir)?;
+	let dir = TestDir::named("frammy-user-settings-test-language").unwrap();
+	let (db_path, key_path) = temp_paths(dir.path())?;
 	let db = Database::open(&db_path, &key_path).unwrap();
 	let user = UserId::new();
 
@@ -140,8 +128,8 @@ fn round_trips_the_language_pick() -> Result<(), Error> {
 
 #[test]
 fn rejects_an_unsupported_language() -> Result<(), Error> {
-	let dir = temp_data_dir("language-unsupported")?;
-	let (db_path, key_path) = temp_paths(&dir)?;
+	let dir = TestDir::named("frammy-user-settings-test-language-unsupported").unwrap();
+	let (db_path, key_path) = temp_paths(dir.path())?;
 	let db = Database::open(&db_path, &key_path).unwrap();
 	let user = UserId::new();
 
@@ -155,8 +143,8 @@ fn rejects_an_unsupported_language() -> Result<(), Error> {
 
 #[test]
 fn rejects_an_oversized_system_instruction() -> Result<(), Error> {
-	let dir = temp_data_dir("instruction-cap")?;
-	let (db_path, key_path) = temp_paths(&dir)?;
+	let dir = TestDir::named("frammy-user-settings-test-instruction-cap").unwrap();
+	let (db_path, key_path) = temp_paths(dir.path())?;
 	let db = Database::open(&db_path, &key_path).unwrap();
 	let user = UserId::new();
 

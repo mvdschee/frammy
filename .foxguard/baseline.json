@@ -2,40 +2,58 @@
   "version": 1,
   "entries": [
     {
-      "fingerprint": "ba8880ac64ffa756f2345a835b429c3fb8dec1524756ace05e079f9022b0d389",
+      "fingerprint": "4ff9719f3d251cfb6077ce0d4b1f4ef86a68eb723bbe635cc4efee12b0e473ae",
+      "rule_id": "rs/no-unwrap-in-lib",
+      "file": "src/core/handlers/memories.test.rs",
+      "line": 15
+    },
+    {
+      "fingerprint": "dd0b6ea86ecaf066b6ba1e8ca838fa71e18793b14d1183ddeb4d5c883a81b850",
+      "rule_id": "rs/no-unwrap-in-lib",
+      "file": "src/core/handlers/memories.test.rs",
+      "line": 16
+    },
+    {
+      "fingerprint": "b1464fb803ecaf19848057951f29fbe3452caf1d25c144eadbbb2ab13af40b2d",
+      "rule_id": "rs/no-unwrap-in-lib",
+      "file": "src/core/handlers/providers.test.rs",
+      "line": 21
+    },
+    {
+      "fingerprint": "f8eb3fadfa967d9fe05789028bbf8d0a3ab551109fad6be0afe9a7668dbf0e01",
+      "rule_id": "rs/no-unwrap-in-lib",
+      "file": "src/core/handlers/providers.test.rs",
+      "line": 22
+    },
+    {
+      "fingerprint": "882a95fc4a96bf78f4c4b22c19806fc9282045323c9b6de26eedaca7fcc75c96",
+      "rule_id": "rs/no-unwrap-in-lib",
+      "file": "src/core/handlers/providers.test.rs",
+      "line": 23
+    },
+    {
+      "fingerprint": "7801d3eab55a9446bfb3e2590cf9cfe43bb6f47768686f82e41f934601f9da9c",
       "rule_id": "rs/no-unwrap-in-lib",
       "file": "src/core/handlers/providers.test.rs",
       "line": 24
     },
     {
-      "fingerprint": "d16016d9f628de0b8974174f5f282e04f6862f5e6b9111976510226bf1d47367",
+      "fingerprint": "652c22322a4dec54f0256d528f39fb70b67e5b15ed0af72460e83d1c9027f7db",
       "rule_id": "rs/no-unwrap-in-lib",
       "file": "src/core/handlers/providers.test.rs",
-      "line": 25
+      "line": 35
     },
     {
-      "fingerprint": "ae058951fc42040a5455871d3955c24c21dcff54b4ef7b88a1fbe97877a03890",
-      "rule_id": "rs/no-unwrap-in-lib",
-      "file": "src/core/handlers/providers.test.rs",
-      "line": 26
-    },
-    {
-      "fingerprint": "1713cb1fd703fefbe833c581275539253cc17eef502a9f37934e5a40adbc0255",
-      "rule_id": "rs/no-unwrap-in-lib",
-      "file": "src/core/handlers/providers.test.rs",
-      "line": 39
-    },
-    {
-      "fingerprint": "9038d4641ddaf66e62aee0341aa48d5a5c5936755a4008d19d06439771c18805",
+      "fingerprint": "3e733c14db9b8169e0961d3955509de17bf5c02f8fedd639c6a39e26184e9831",
       "rule_id": "rs/no-unwrap-in-lib",
       "file": "src/core/handlers/user_settings.test.rs",
-      "line": 43
+      "line": 31
     },
     {
-      "fingerprint": "cb5db97e6903926d3f1f190c0f978bf55957f3467325956f382891e623ba826c",
+      "fingerprint": "6a9ab3568d0d8798b83a4e258abe65238d15cc37f9aadc6ae302854a16924c40",
       "rule_id": "rs/no-unwrap-in-lib",
       "file": "src/core/handlers/user_settings.test.rs",
-      "line": 44
+      "line": 32
     },
     {
       "fingerprint": "3ea30e776779d53e626564163d771bcc49eb53039d42ef9bfb9130f6281251c6",
@@ -122,76 +140,94 @@
       "line": 65
     },
     {
-      "fingerprint": "cafd87117834c76865324e36a03ffd7634d5c5d2ab9b3286db4fd7f1bae0aee9",
+      "fingerprint": "990ad5d3263ddb43ce6bdd3341adb266552b4162e8fed1b97dd17d385666d6da",
       "rule_id": "rs/no-unwrap-in-lib",
       "file": "src/services/web/mod.test.rs",
-      "line": 37
+      "line": 35
     },
     {
-      "fingerprint": "8d238d91298de2539bd19c71ae9da1fe90bbd5852322c88fd4b1769e3e81126c",
+      "fingerprint": "053c7f9b78b0f7cd201c706c57f42356ea3b7f1c8d33a8e9bc442db2d430db54",
       "rule_id": "rs/no-unwrap-in-lib",
       "file": "src/services/web/mod.test.rs",
       "line": 38
     },
     {
-      "fingerprint": "d3912a469a5329f51ec04f1de94e4b51cf8e6430dd2f177dd673aab2658e5e76",
+      "fingerprint": "7ac2ae260b8fbf2e418c3712084e95b6e294bddd03ec8adfd298e82579b951fc",
+      "rule_id": "rs/no-unwrap-in-lib",
+      "file": "src/services/web/mod.test.rs",
+      "line": 39
+    },
+    {
+      "fingerprint": "3ecf209bd5c8506080f17771f2b0ac1a4d9d428cf91ea1e2c33bfbca84613104",
       "rule_id": "rs/no-unwrap-in-lib",
       "file": "src/services/web/mod.test.rs",
       "line": 40
     },
     {
-      "fingerprint": "23b80e124f26088074436b823d6a0061ff7ba9a6b9128fa312204b13dc4a59b6",
+      "fingerprint": "e57dc9c3da6b321d383984a22c0d215acf86d12c7e0fe47cf2d6110d3644f304",
       "rule_id": "rs/no-unwrap-in-lib",
       "file": "src/services/web/mod.test.rs",
-      "line": 50
+      "line": 47
     },
     {
-      "fingerprint": "8a9b5a7cee18799c652b69fa6862ba84605f64db5555d4b457441af1cefa0572",
+      "fingerprint": "d9cd319eeb40f21329416ce039982a9f4b23207f23dd364efdf7eff8e5d569ff",
       "rule_id": "rs/no-unwrap-in-lib",
       "file": "src/services/web/mod.test.rs",
-      "line": 53
+      "line": 48
     },
     {
-      "fingerprint": "fe641a5fd7db727e30b7bfc36f641f3fa2a9c0c1c124bb94bc20d88500bb276d",
+      "fingerprint": "bbe44e138ea59c69d0529ae9f133a1bbbe746164c951f24b8045129b2e317cc1",
       "rule_id": "rs/no-unwrap-in-lib",
       "file": "src/services/web/mod.test.rs",
-      "line": 74
+      "line": 51
     },
     {
-      "fingerprint": "0e5a9ed11104292e5ffec29a8c82c5aa7f73fc9ae09e519290ad9f796a84dde9",
+      "fingerprint": "283027f000991312ea9935a63b3d081634529d5a1e0e879ec78639373ad1d0b4",
       "rule_id": "rs/no-unwrap-in-lib",
       "file": "src/services/web/mod.test.rs",
-      "line": 79
+      "line": 57
     },
     {
-      "fingerprint": "570c64ef852049ca139a8aae9f5f547d11ca95a17ce595dabd0ac5e152feceae",
+      "fingerprint": "73e6e77957c26b8f8b180732b8b8bbece1e05b51a26e67d26ba8ca02e39a25ce",
       "rule_id": "rs/no-unwrap-in-lib",
       "file": "src/services/web/mod.test.rs",
-      "line": 83
+      "line": 72
     },
     {
-      "fingerprint": "df64d8885380a597ae6886bf0a7c439f6b31fa2978062d0d88605ad4efd56457",
+      "fingerprint": "5e10af6e413a1b9eceff6bacd74fda387ee83aa896c566f9dc11d236a7eef9cf",
       "rule_id": "rs/no-unwrap-in-lib",
       "file": "src/services/web/mod.test.rs",
-      "line": 86
+      "line": 77
     },
     {
-      "fingerprint": "75d26eeaa3c72657dba711b79476b9eb38c4ed86df8fed0c49fde4633825e2b4",
+      "fingerprint": "79d9755494993c1733468b76d2aca4eaf231a3f8682c6049a319d98d0a8b5edf",
       "rule_id": "rs/no-unwrap-in-lib",
       "file": "src/services/web/mod.test.rs",
-      "line": 153
+      "line": 81
     },
     {
-      "fingerprint": "b700443c18bd3643f9c5fcec4d7ebfecba05f1c1572dfc8ef4d9d8133a4e0b5d",
+      "fingerprint": "11aa23d12997f9e130aebbb22d9881d5fc285e430a68427022f70e47e5cad4a0",
       "rule_id": "rs/no-unwrap-in-lib",
       "file": "src/services/web/mod.test.rs",
-      "line": 164
+      "line": 84
     },
     {
-      "fingerprint": "ea8d41693dd98f0bccbc1579b99f291b0ab6814cf874257ed4553de2271ee31e",
+      "fingerprint": "fca2074c4ff3850f4f3f5dfb974bbe432fd07a44264b3b11f4a1371cf1b00f21",
       "rule_id": "rs/no-unwrap-in-lib",
       "file": "src/services/web/mod.test.rs",
-      "line": 173
+      "line": 151
+    },
+    {
+      "fingerprint": "d657dd2a6467aaed305e58faba3d8226e9bec116d75e97632fea96fdb0f8d473",
+      "rule_id": "rs/no-unwrap-in-lib",
+      "file": "src/services/web/mod.test.rs",
+      "line": 162
+    },
+    {
+      "fingerprint": "3bb38fe4c75706a17a0462f5154239f653f013ab00740aa670a3572efd4c72a1",
+      "rule_id": "rs/no-unwrap-in-lib",
+      "file": "src/services/web/mod.test.rs",
+      "line": 171
     }
   ]
 }

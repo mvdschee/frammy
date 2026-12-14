@@ -13,13 +13,14 @@ use crate::{
 	},
 	repository::{CacheRepository, Database},
 	services::web::{HttpServerState, routes},
+	utils::TestDir,
 };
 use axum::{
 	Router,
 	body::{Body, to_bytes},
 	http::{HeaderMap, Request, StatusCode},
 };
-use std::{path::PathBuf, sync::Arc};
+use std::sync::Arc;
 use tower::ServiceExt;
 use uuid::Uuid;
 
@@ -27,26 +28,23 @@ const GENERIC_BODY: &str = r#"{"error":"invalid request body"}"#;
 const RATE_LIMITED_BODY: &str = r#"{"error":"too many requests, try again later"}"#;
 
 /// A state over a fresh encrypted temp store; all fields are pub, so tests
-/// assemble it directly instead of going through `Config`/env.
-pub fn test_state(trust_proxy: bool) -> (HttpServerState, PathBuf) {
-	let dir = std::env::temp_dir().join(format!(
-		"frammy-web-test-{}-{}",
-		std::process::id(),
-		Uuid::new_v4()
-	));
-	std::fs::create_dir_all(&dir).unwrap();
-	let dir_str = dir.to_str().unwrap().to_owned();
+/// assemble it directly instead of going through `Config`/env. The returned
+/// `TestDir` removes the whole store on drop, so nothing accumulates between
+/// runs.
+pub fn test_state(trust_proxy: bool) -> (HttpServerState, TestDir) {
+	let dir = TestDir::named(&format!("frammy-web-test-{}", Uuid::new_v4())).unwrap();
+	let dir_str = dir.path_str().into_owned();
 
 	let db = Database::open(
-		&SafePath::from(format!("{dir_str}/{STORE_DB_FILE}")),
-		&SafePath::from(format!("{dir_str}/{STORE_KEY_FILE}")),
+		&SafePath::new(&format!("{dir_str}/{STORE_DB_FILE}")).unwrap(),
+		&SafePath::new(&format!("{dir_str}/{STORE_KEY_FILE}")).unwrap(),
 	)
 	.unwrap();
 
 	let state = HttpServerState {
 		db: Arc::new(db),
 		cache: Arc::new(CacheRepository::new()),
-		data_dir: Arc::new(DataDir::from(SafePath::from(dir_str.clone()))),
+		data_dir: Arc::new(DataDir::from(SafePath::new(&dir_str).unwrap())),
 		jwt_secret: JwtSecret::try_new("t".repeat(64)).unwrap(),
 		cors_origins: Arc::new(vec!["http://localhost:3000".to_owned()]),
 		cookie_secure: false,
@@ -56,7 +54,7 @@ pub fn test_state(trust_proxy: bool) -> (HttpServerState, PathBuf) {
 			"false"
 		})
 		.unwrap(),
-		assets_dir: AssetsDir::from(SafePath::from(dir_str)),
+		assets_dir: AssetsDir::from(SafePath::new(&dir_str).unwrap()),
 		streams: Arc::new(StreamRegistry::default()),
 	};
 	(state, dir)

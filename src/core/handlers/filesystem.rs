@@ -10,7 +10,7 @@ use std::{
 	fs::{self, DirBuilder},
 	io::Write,
 	os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt},
-	path::{Component, Path, PathBuf},
+	path::Path,
 };
 
 pub fn create_dir(dir_path: &SafePath) -> Result<()> {
@@ -147,9 +147,7 @@ pub fn sanitize_filename(name: &str) -> String {
 pub fn parent_dir(path: &SafePath) -> Option<SafePath> {
 	// foxguard: ignore[rs/no-path-traversal]
 	// validated with SafePath; takes one component off, never traverses
-	std::path::Path::new(path.as_str())
-		.parent()
-		.map(|p| SafePath::from(p.to_string_lossy().to_string()))
+	Path::new(path.as_str()).parent().and_then(|p| SafePath::new(&p.to_string_lossy()).ok())
 }
 
 /// Validates and normalizes a relative path (model-supplied or from a URL):
@@ -159,11 +157,9 @@ pub fn parent_dir(path: &SafePath) -> Option<SafePath> {
 pub fn validate_relative(file_path: &str) -> Result<RelativePath> {
 	// foxguard: ignore[rs/no-path-traversal]
 	// user input is validated (components normalized) before returning
-	let normalized = normalize_components(file_path)?;
-	normalized
-		.to_str()
-		.map(|s| RelativePath::from(SafePath::from(s.to_string())))
-		.ok_or_else(|| Error::FileSystem("Invalid UTF-8 path".to_string()))
+	// a leading slash means "relative to the base", never "absolute": a
+	// model-supplied "/etc/passwd" must not escape the base directory
+	SafePath::new(file_path.trim_start_matches('/')).map(RelativePath::from)
 }
 
 /// Constructs a safe path by joining `base` and `file_path` and normalizing it.
@@ -174,15 +170,10 @@ pub fn safe_path(base: &str, file_path: &str) -> Result<SafePath> {
 	// no user input is used here, so we can safely use Path::new directly
 	let base_path = Path::new(base);
 	// foxguard: ignore[rs/no-path-traversal]
-	// user inputs is validated before returning full_path
-	let relative_path = normalize_components(file_path)?;
-	let full_path = base_path.join(relative_path);
-
-	// Ensure the result is valid UTF-8
-	full_path
-		.to_str()
-		.map(|s| SafePath::from(s.to_string()))
-		.ok_or_else(|| Error::FileSystem("Invalid UTF-8 path".to_string()))
+	// user inputs is validated before returning full_path; a leading slash in
+	// `file_path` means "relative to the base", because `Path::join` would
+	// otherwise drop the base entirely on an absolute input
+	SafePath::new(&base_path.join(file_path.trim_start_matches('/')).to_string_lossy())
 }
 
 /// Media type of stored bytes for serving: byte-sniffing first, then a
@@ -204,41 +195,4 @@ pub fn sniff_media_type(bytes: &[u8], relative: &str) -> String {
 		_ => "application/octet-stream",
 	}
 	.to_string()
-}
-
-/// Normalizes a path into its components, resolving `..` and `.` without
-/// accessing the filesystem (unlike `fs::canonicalize`, which requires the
-/// path to exist). Traversal above the root is rejected.
-fn normalize_components(file_path: &str) -> Result<PathBuf> {
-	// foxguard: ignore[rs/no-path-traversal]
-	// this is the traversal defense itself: components are normalized here
-	// (`..` resolved, traversal above the root rejected) before any path is
-	// used against the filesystem
-	let file_path = Path::new(file_path);
-
-	let mut components = Vec::new();
-
-	for component in file_path.components() {
-		match component {
-			Component::Prefix(_) => {
-				return Err(Error::FileSystem("Prefix component not allowed".to_string()));
-			},
-			Component::RootDir => {
-				// a leading slash is stripped: "/etc/passwd" is "etc/passwd",
-				// relative to the base
-			},
-			Component::CurDir => {}, // .
-			Component::ParentDir => {
-				// ..
-				if components.pop().is_none() {
-					return Err(Error::FileSystem(
-						"Path traverses above the base directory".to_string(),
-					));
-				}
-			},
-			Component::Normal(c) => components.push(c),
-		}
-	}
-
-	Ok(components.iter().collect())
 }

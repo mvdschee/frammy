@@ -132,8 +132,7 @@ fn walk(
 			let raw = entry.path().to_string_lossy().to_string();
 			let stripped = raw.strip_prefix(root.as_str()).unwrap_or(&name).to_string();
 			let relative = filesystem::validate_relative(&stripped)?;
-			let content =
-				read_content(&SafePath::from(entry.path().to_string_lossy().to_string()))?;
+			let content = read_content(&SafePath::new(&entry.path().to_string_lossy())?)?;
 			*total_bytes += content.len();
 			files.push(MemoryFile {
 				path: MemoryPath::from(relative.as_str().trim_start_matches('/').to_string()),

@@ -1,6 +1,7 @@
 //! Filesystem: the path validation and safe path types.
 
-use crate::newtype;
+use crate::{Error, Result, newtype};
+use std::path::{Component, Path, PathBuf};
 
 // --- SAFEPATH ---
 newtype!(
@@ -12,10 +13,70 @@ newtype!(
 	SafePath(String)
 );
 
-impl From<String> for SafePath {
-	fn from(s: String) -> Self {
-		SafePath(s)
+impl SafePath {
+	/// Normalizes the string into path components without touching the
+	/// filesystem: `.`/`..` resolved lexically, traversal above the root
+	/// rejected, at most one leading slash kept. The result is safe to use
+	/// against any base directory.
+	pub fn new(path: &str) -> Result<Self> {
+		let normalized: PathBuf = normalize_components(path)?;
+		normalized
+			.to_str()
+			.map(|s| SafePath(s.to_string()))
+			.ok_or_else(|| Error::FileSystem("Invalid UTF-8 path".to_string()))
 	}
+
+	/// The base directory itself (empty normalized path).
+	pub fn root() -> Self {
+		SafePath(String::new())
+	}
+}
+
+/// Normalizes a path into its components, resolving `..` and `.` without
+/// accessing the filesystem (unlike `fs::canonicalize`, which requires the
+/// path to exist). Traversal above the root is rejected; at most one leading
+/// slash is kept, so an absolute input stays absolute.
+fn normalize_components(file_path: &str) -> Result<PathBuf> {
+	// foxguard: ignore[rs/no-path-traversal]
+	// this is the traversal defense itself: components are normalized here
+	// (`..` resolved, traversal above the root rejected) before any path is
+	// used against the filesystem
+	let file_path = Path::new(file_path);
+
+	let mut components = Vec::new();
+	let mut absolute = false;
+
+	for component in file_path.components() {
+		match component {
+			Component::Prefix(_) => {
+				return Err(Error::FileSystem("Prefix component not allowed".to_string()));
+			},
+			Component::RootDir => {
+				// keep at most one leading slash: "/etc/passwd" and
+				// "//etc/passwd" both normalize to "/etc/passwd"
+				absolute = true;
+			},
+			Component::CurDir => {}, // .
+			Component::ParentDir => {
+				// ..
+				if components.pop().is_none() && !absolute {
+					return Err(Error::FileSystem(
+						"Path traverses above the base directory".to_string(),
+					));
+				}
+			},
+			Component::Normal(c) => components.push(c),
+		}
+	}
+
+	let mut result = PathBuf::new();
+	if absolute {
+		result.push(Path::new("/"));
+	}
+	for component in components {
+		result.push(component);
+	}
+	Ok(result)
 }
 
 // --- CONVERSATION PATH ---
@@ -47,8 +108,8 @@ impl From<ConversationPath> for SafePath {
 
 // --- RELATIVE PATH ---
 // Workspace-relative path from the model (or a URL), validated and
-// normalized through `filesystem::validate_relative`; safe to join with any
-// base directory without further checks. An empty path is the base itself.
+// normalized through `SafePath::new`; safe to join with any base directory
+// without further checks. An empty path is the base itself.
 newtype!(
 	/// Validated workspace-relative path. Constructed through
 	/// `filesystem::validate_relative` (normalized, no traversal), so it is
@@ -72,6 +133,6 @@ impl AsRef<SafePath> for RelativePath {
 impl RelativePath {
 	/// The base directory itself (empty normalized path).
 	pub fn root() -> Self {
-		RelativePath(SafePath::from(String::new()))
+		RelativePath(SafePath::root())
 	}
 }

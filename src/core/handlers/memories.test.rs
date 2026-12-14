@@ -4,24 +4,24 @@ use crate::{
 		handlers::memories,
 		models::{auth::UserId, filesystem::SafePath, memories::ImportedFile},
 	},
+	utils::TestDir,
 };
-use std::path::PathBuf;
 
-/// a unique temp dir per test, with the memories root pre-created the way
-/// `memories_dir` would build it
-fn temp_root(name: &str) -> Result<(PathBuf, SafePath), Error> {
-	let dir =
-		std::env::temp_dir().join(format!("frammy-memories-test-{}-{}", name, std::process::id()));
-	let _ = std::fs::remove_dir_all(&dir);
-	let root = dir.join(UserId::new().to_string()).join("memories");
+/// A scratch dir per test, with the memories root pre-created the way
+/// `memories_dir` would build it. Returns the `TestDir` guard alongside the
+/// root: bind it with `_dir` (never a wildcard), because a discarded guard is
+/// dropped immediately and takes the tree with it before the test runs.
+fn temp_root(name: &str) -> crate::Result<(TestDir, SafePath)> {
+	let dir = TestDir::named(&format!("frammy-memories-test-{}", name)).unwrap();
+	let root = dir.child(&format!("{}", UserId::new())).unwrap().join("memories");
 	std::fs::create_dir_all(&root)?;
 	let root_str = root.to_str().ok_or_else(|| Error::Config("non-utf8 temp dir".to_string()))?;
-	Ok((dir, SafePath::from(root_str.to_string())))
+	Ok((dir, SafePath::new(root_str)?))
 }
 
 #[test]
 fn round_trips_a_memory_file() -> Result<(), Error> {
-	let (_, root) = temp_root("roundtrip")?;
+	let (_dir, root) = temp_root("roundtrip")?;
 
 	let written =
 		memories::write_memory_file(&root, "people/jane.md", "# Jane\n\nColleague [[sam]]")?;
@@ -42,7 +42,7 @@ fn round_trips_a_memory_file() -> Result<(), Error> {
 
 #[test]
 fn prunes_empty_directories_after_delete() -> Result<(), Error> {
-	let (_, root) = temp_root("prune")?;
+	let (_dir, root) = temp_root("prune")?;
 
 	memories::write_memory_file(&root, "people/jane.md", "colleague")?;
 	memories::delete_memory_file(&root, "people/jane.md")?;
@@ -55,7 +55,7 @@ fn prunes_empty_directories_after_delete() -> Result<(), Error> {
 
 #[test]
 fn rejects_traversal_and_bad_paths() -> Result<(), Error> {
-	let (_, root) = temp_root("reject")?;
+	let (_dir, root) = temp_root("reject")?;
 
 	for bad in [
 		"../escape.md",
@@ -80,7 +80,7 @@ fn rejects_traversal_and_bad_paths() -> Result<(), Error> {
 
 #[test]
 fn accepts_the_full_taxonomy() -> Result<(), Error> {
-	let (_, root) = temp_root("taxonomy")?;
+	let (_dir, root) = temp_root("taxonomy")?;
 
 	for path in [
 		"profile.md",
@@ -99,16 +99,16 @@ fn accepts_the_full_taxonomy() -> Result<(), Error> {
 
 #[test]
 fn an_absent_tree_reads_as_empty() -> Result<(), Error> {
-	let (dir, _) = temp_root("absent")?;
+	let (dir, _root) = temp_root("absent")?;
 	// a root under a different user id: never created
-	let other = SafePath::from(format!("{}/nobody/memories", dir.to_str().unwrap()));
+	let other = SafePath::new(&format!("{}/nobody/memories", dir.path_str())).unwrap();
 	assert!(memories::list_memory_files(&other)?.is_empty());
 	Ok(())
 }
 
 #[test]
 fn the_prompt_block_renders_paths_and_content() -> Result<(), Error> {
-	let (_, root) = temp_root("prompt")?;
+	let (_dir, root) = temp_root("prompt")?;
 
 	memories::write_memory_file(&root, "people/jane.md", "The user's colleague")?;
 	memories::write_memory_file(&root, "profile.md", "A short self description")?;
@@ -122,14 +122,14 @@ fn the_prompt_block_renders_paths_and_content() -> Result<(), Error> {
 
 #[test]
 fn the_prompt_block_is_empty_without_memories() -> Result<(), Error> {
-	let (_, root) = temp_root("empty-prompt")?;
+	let (_dir, root) = temp_root("empty-prompt")?;
 	assert_eq!(memories::content_block(&root, 10_000)?, "");
 	Ok(())
 }
 
 #[test]
 fn the_profile_block_carries_profile_md_only() -> Result<(), Error> {
-	let (_, root) = temp_root("profile")?;
+	let (_dir, root) = temp_root("profile")?;
 
 	// no profile yet: empty, not an error
 	assert_eq!(memories::profile_block(&root, 10_000)?, "");
@@ -142,7 +142,7 @@ fn the_profile_block_carries_profile_md_only() -> Result<(), Error> {
 
 #[test]
 fn the_index_block_lists_paths_with_frontmatter_descriptions() -> Result<(), Error> {
-	let (_, root) = temp_root("index")?;
+	let (_dir, root) = temp_root("index")?;
 
 	memories::write_memory_file(
 		&root,
@@ -169,7 +169,7 @@ fn imported(path: &str, content: &str) -> ImportedFile {
 
 #[test]
 fn import_maps_foreign_paths_into_the_taxonomy() -> Result<(), Error> {
-	let (_, root) = temp_root("import-map")?;
+	let (_dir, root) = temp_root("import-map")?;
 
 	let report = memories::import_memory_files(
 		&root,
@@ -198,7 +198,7 @@ fn import_maps_foreign_paths_into_the_taxonomy() -> Result<(), Error> {
 
 #[test]
 fn import_skips_unusable_files_without_failing_the_batch() -> Result<(), Error> {
-	let (_, root) = temp_root("import-skip")?;
+	let (_dir, root) = temp_root("import-skip")?;
 
 	let report = memories::import_memory_files(
 		&root,
@@ -219,7 +219,7 @@ fn import_skips_unusable_files_without_failing_the_batch() -> Result<(), Error> 
 
 #[test]
 fn import_enforces_the_tree_caps() -> Result<(), Error> {
-	let (_, root) = temp_root("import-caps")?;
+	let (_dir, root) = temp_root("import-caps")?;
 
 	let mut files = Vec::new();
 	for i in 0..(memories::MAX_FILES + 10) {
@@ -231,7 +231,7 @@ fn import_enforces_the_tree_caps() -> Result<(), Error> {
 
 	// the per-file cap: one oversized file is skipped, the rest land (a
 	// fresh tree, so the file-count cap is out of the picture)
-	let (_, fresh) = temp_root("import-file-cap")?;
+	let (_dir, fresh) = temp_root("import-file-cap")?;
 	let mut sizes = vec![imported("big.md", &"x".repeat(memories::FILE_MAX_BYTES + 1))];
 	sizes.push(imported("small.md", "fits"));
 	let report = memories::import_memory_files(&fresh, &sizes)?;
@@ -243,7 +243,7 @@ fn import_enforces_the_tree_caps() -> Result<(), Error> {
 
 #[test]
 fn import_overwrites_existing_paths_without_duplicates() -> Result<(), Error> {
-	let (_, root) = temp_root("import-overwrite")?;
+	let (_dir, root) = temp_root("import-overwrite")?;
 
 	memories::write_memory_file(&root, "people/jane.md", "old content")?;
 	let report =
@@ -260,7 +260,7 @@ fn import_overwrites_existing_paths_without_duplicates() -> Result<(), Error> {
 
 #[test]
 fn export_zips_one_entry_per_memory_file() -> Result<(), Error> {
-	let (_, root) = temp_root("export")?;
+	let (_dir, root) = temp_root("export")?;
 
 	memories::write_memory_file(&root, "profile.md", "self description")?;
 	memories::write_memory_file(&root, "people/jane.md", "colleague")?;
@@ -283,7 +283,7 @@ fn export_zips_one_entry_per_memory_file() -> Result<(), Error> {
 
 #[test]
 fn export_of_an_empty_tree_is_a_valid_empty_archive() -> Result<(), Error> {
-	let (_, root) = temp_root("export-empty")?;
+	let (_dir, root) = temp_root("export-empty")?;
 	let bytes = memories::export_memory_zip(&root)?;
 	let reader = zip::ZipArchive::new(std::io::Cursor::new(&bytes))
 		.map_err(|e| Error::FileSystem(format!("test archive unreadable: {e}")))?;

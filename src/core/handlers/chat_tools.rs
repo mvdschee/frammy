@@ -273,7 +273,7 @@ fn list_files(ctx: &ToolContext, relative: Option<RelativePath>) -> Result<Strin
 				.unwrap_or_else(|_| path.to_string_lossy().to_string());
 			if path.is_dir() {
 				entries.push(format!("{name}/"));
-				stack.push(SafePath::from(path.to_string_lossy().to_string()));
+				stack.push(SafePath::new(&path.to_string_lossy())?);
 			} else {
 				entries.push(name);
 			}

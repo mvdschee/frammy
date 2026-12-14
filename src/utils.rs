@@ -1,4 +1,4 @@
-//! Utilities: newtype macros and helper functions.
+//! Utilities: newtype macros, helper functions, and test scaffolding.
 
 /// Distinct id type over [`Uuid`]. Unlike a type alias, the compiler rejects
 /// an id used where a different id kind is expected (a user id passed as an
@@ -100,4 +100,55 @@ macro_rules! safe_newtype {
             }
         }
     };
+}
+
+/// A scratch directory for tests: created under a project-local, gitignored
+/// `test-tmp/` folder, removed on drop (even on panic), and removed on
+/// construction so a re-run starts clean. The location is fixed to the folder
+/// rather than `std::env::temp_dir()`, whose resolution depends on the
+/// environment's `TMPDIR`.
+pub struct TestDir(::std::path::PathBuf);
+
+impl TestDir {
+	/// Creates a uniquely-named scratch directory under `test-tmp/`.
+	pub fn named(name: &str) -> ::std::io::Result<Self> {
+		let dir = Self::root()?.join(format!("{}-{}", name, ::std::process::id()));
+		let _ = ::std::fs::remove_dir_all(&dir);
+		::std::fs::create_dir_all(&dir)?;
+		Ok(Self(dir))
+	}
+
+	/// The project-local scratch root, `test-tmp/` in the current working
+	/// directory (where `cargo test` runs).
+	pub fn root() -> ::std::io::Result<::std::path::PathBuf> {
+		let dir = ::std::env::current_dir()?.join("test-tmp");
+		::std::fs::create_dir_all(&dir)?;
+		Ok(dir)
+	}
+
+	/// The path to the scratch directory.
+	pub fn path(&self) -> &::std::path::Path {
+		&self.0
+	}
+
+	/// The scratch directory as a string, for APIs that take `&str`. A non-UTF-8
+	/// component is replaced, never a panic: the path only ever contains
+	/// `test-tmp/`, the test name, and ids.
+	pub fn path_str(&self) -> ::std::borrow::Cow<'_, str> {
+		self.0.to_string_lossy()
+	}
+
+	/// Creates a unique subdirectory inside the scratch directory.
+	pub fn child(&self, name: &str) -> ::std::io::Result<::std::path::PathBuf> {
+		let dir = self.0.join(name);
+		let _ = ::std::fs::remove_dir_all(&dir);
+		::std::fs::create_dir_all(&dir)?;
+		Ok(dir)
+	}
+}
+
+impl Drop for TestDir {
+	fn drop(&mut self) {
+		let _ = ::std::fs::remove_dir_all(&self.0);
+	}
 }

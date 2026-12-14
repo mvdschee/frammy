@@ -1,9 +1,9 @@
 use crate::{
 	Error, Result,
 	config::{STORE_DB_FILE, STORE_KEY_FILE},
+	utils::TestDir,
 };
 use rusqlite::Row;
-use std::path::PathBuf;
 
 use super::{Database, DbValue};
 use crate::core::models::filesystem::SafePath;
@@ -19,29 +19,21 @@ impl TryFrom<&Row<'_>> for Count {
 	}
 }
 
-/// a unique temp dir per test, so keyfiles never collide
-fn temp_data_dir(name: &str) -> Result<PathBuf> {
-	let dir = std::env::temp_dir().join(format!("frammy-db-test-{}-{}", name, std::process::id()));
-	let _ = std::fs::remove_dir_all(&dir);
-	std::fs::create_dir_all(&dir)?;
-	Ok(dir)
-}
-
 /// SafePath pair the way config builds them, inside the temp data dir
 fn temp_paths(dir: &std::path::Path) -> Result<(SafePath, SafePath)> {
 	let dir_str = dir
 		.to_str()
 		.ok_or_else(|| Error::Config(format!("non-utf8 temp dir: {}", dir.display())))?;
 	Ok((
-		SafePath::from(format!("{}/{}", dir_str, STORE_DB_FILE)),
-		SafePath::from(format!("{}/{}", dir_str, STORE_KEY_FILE)),
+		SafePath::new(&format!("{}/{}", dir_str, STORE_DB_FILE))?,
+		SafePath::new(&format!("{}/{}", dir_str, STORE_KEY_FILE))?,
 	))
 }
 
 #[test]
 fn open_creates_keyfile_and_schema() -> Result<()> {
-	let dir = temp_data_dir("schema")?;
-	let (db_path, key_path) = temp_paths(&dir)?;
+	let dir = TestDir::named("frammy-db-test-schema").unwrap();
+	let (db_path, key_path) = temp_paths(dir.path())?;
 
 	let db = Database::open(&db_path, &key_path).unwrap();
 
@@ -62,8 +54,8 @@ fn open_creates_keyfile_and_schema() -> Result<()> {
 
 #[test]
 fn reopen_with_keyfile_decrypts() -> Result<()> {
-	let dir = temp_data_dir("reopen")?;
-	let (db_path, key_path) = temp_paths(&dir)?;
+	let dir = TestDir::named("frammy-db-test-reopen").unwrap();
+	let (db_path, key_path) = temp_paths(dir.path())?;
 
 	{
 		let db = Database::open(&db_path, &key_path).unwrap();
@@ -85,14 +77,13 @@ fn reopen_with_keyfile_decrypts() -> Result<()> {
 		.unwrap();
 	assert_eq!(count.unwrap().0, 1);
 
-	std::fs::remove_dir_all(&dir)?;
 	Ok(())
 }
 
 #[test]
 fn wrong_keyfile_fails_open() -> Result<()> {
-	let dir = temp_data_dir("wrongkey")?;
-	let (db_path, key_path) = temp_paths(&dir)?;
+	let dir = TestDir::named("frammy-db-test-wrongkey").unwrap();
+	let (db_path, key_path) = temp_paths(dir.path())?;
 
 	{
 		Database::open(&db_path, &key_path).unwrap();
@@ -106,8 +97,8 @@ fn wrong_keyfile_fails_open() -> Result<()> {
 
 #[test]
 fn first_admin_insert_only_succeeds_on_an_empty_table() -> Result<()> {
-	let dir = temp_data_dir("first-admin")?;
-	let (db_path, key_path) = temp_paths(&dir)?;
+	let dir = TestDir::named("frammy-db-test-first-admin").unwrap();
+	let (db_path, key_path) = temp_paths(dir.path())?;
 	let db = Database::open(&db_path, &key_path).unwrap();
 
 	let admin = |id: &str, email: &str| {
@@ -132,7 +123,6 @@ fn first_admin_insert_only_succeeds_on_an_empty_table() -> Result<()> {
 	);
 	assert_eq!(db.count(super::super::schemas::USERS_COUNT, &[])?, 1);
 
-	std::fs::remove_dir_all(&dir)?;
 	Ok(())
 }
 
