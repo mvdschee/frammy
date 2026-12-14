@@ -4,8 +4,9 @@ use crate::{
 		handlers::{instance_settings, providers as provider_keys},
 		models::{
 			auth::UserId,
+			config::LocalModelsUrl,
 			model_verification::{ModelVerification, VerificationStatus},
-			providers::ProviderId,
+			providers::{ProviderApiKey, ProviderId},
 			settings::AllowedModel,
 		},
 	},
@@ -26,6 +27,7 @@ pub async fn verify_models(
 	user_id: UserId,
 	provider: &ProviderId,
 	models: Vec<AllowedModel>,
+	local_models_url: Option<LocalModelsUrl>,
 ) -> Result<Vec<ModelVerification>> {
 	let mut results = Vec::new();
 	if models.is_empty() {
@@ -33,8 +35,10 @@ pub async fn verify_models(
 	}
 
 	let zero_retention = instance_settings::provider_zero_retention(&db, provider)?;
-	let api_key = provider_keys::load_key(&db, user_id, provider)?;
-	let registered = providers::RegisteredProvider::for_id(provider, &api_key)?;
+	let api_key = provider_keys::load_key(&db, user_id, provider)
+		.unwrap_or_else(|_| ProviderApiKey::new(String::new()));
+	let registered =
+		providers::RegisteredProvider::for_id(provider, &api_key, local_models_url.as_ref())?;
 
 	for model in models {
 		let verification = verify_one(&registered, provider, model, zero_retention).await;

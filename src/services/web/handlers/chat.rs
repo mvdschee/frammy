@@ -155,6 +155,7 @@ pub async fn send_message_handler(
 		conversation_id,
 		payload,
 		&state.streams,
+		state.local_models_url.clone(),
 	)
 	.await
 	{

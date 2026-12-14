@@ -128,6 +128,7 @@ impl HandleServer {
 			cookie_secure: all_https,
 			trust_proxy: self.config.trust_proxy.clone(),
 			assets_dir: self.config.assets_dir.clone(),
+			local_models_url: self.config.local_models_url.clone(),
 			streams: Arc::new(StreamRegistry::default()),
 		};
 

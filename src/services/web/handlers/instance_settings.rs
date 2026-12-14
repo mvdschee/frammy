@@ -59,7 +59,9 @@ pub async fn list_models_handler(
 	tracing::trace!("GET /api/v1/providers/{provider}/models");
 
 	let api_key = providers::load_key(&state.db, claims.sub, &provider).ok();
-	match core_settings::list_models(&provider, api_key.as_ref()).await {
+	match core_settings::list_models(&provider, api_key.as_ref(), state.local_models_url.as_ref())
+		.await
+	{
 		Ok(models) => Json(models).into_response(),
 		Err(e) => map_error(e),
 	}
@@ -78,8 +80,14 @@ pub async fn verify_models_handler(
 ) -> Response {
 	tracing::trace!("POST /api/v1/admin/providers/{provider}/verify");
 
-	match core_verification::verify_models(state.db.clone(), claims.sub, &provider, payload.models)
-		.await
+	match core_verification::verify_models(
+		state.db.clone(),
+		claims.sub,
+		&provider,
+		payload.models,
+		state.local_models_url.clone(),
+	)
+	.await
 	{
 		Ok(results) => Json(results).into_response(),
 		Err(e) => map_error(e),

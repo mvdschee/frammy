@@ -55,6 +55,7 @@ pub fn test_state(trust_proxy: bool) -> (HttpServerState, TestDir) {
 		})
 		.unwrap(),
 		assets_dir: AssetsDir::from(SafePath::new(&dir_str).unwrap()),
+		local_models_url: None,
 		streams: Arc::new(StreamRegistry::default()),
 	};
 	(state, dir)

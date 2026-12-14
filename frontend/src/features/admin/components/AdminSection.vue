@@ -4,7 +4,10 @@
         <ProviderConfigForm ref="form" />
         <p v-if="saveError" role="alert" class="hint error">{{ saveError }}</p>
         <div class="actions">
-            <button class="btn btn-primary" :disabled="saving" @click="save">{{ t("settings.save") }}</button>
+            <span v-if="savedFlash" class="saved">{{ t("settings.saved") }}</span>
+            <button class="btn btn-primary" :class="{ pulse: dirty }" :disabled="saving || !dirty" @click="save">
+                {{ t("settings.save") }}
+            </button>
         </div>
 
         <h3 class="block-title whitelist-title">{{ t("settings.whitelist") }}</h3>
@@ -29,7 +32,7 @@
 </template>
 
 <script lang="ts" setup>
-import { onMounted, ref } from "vue";
+import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { t } from "@/i18n";
 import { applyInstanceSettings, loadUserSettings, useSettings } from "@/features/settings/api/userSettings";
 import * as adminApi from "@/features/admin/api/admin";
@@ -44,6 +47,24 @@ const { effort, provider } = useSettings();
 const form = ref<InstanceType<typeof ProviderConfigForm> | null>(null);
 const saving = ref(false);
 const saveError = ref("");
+
+// The form owns editing state; it reports whether anything differs from what
+// is persisted, so the Save button can show "Save changes" — silently losing
+// edits because the button was missed is the failure this guards against.
+const dirty = computed(() => form.value?.dirty ?? false);
+const savedFlash = ref(false);
+let flashTimer: number | null = null;
+
+// A reload with unsaved edits loses them; the browser confirms first.
+function onBeforeUnload(event: BeforeUnloadEvent): void {
+    if (dirty.value) event.preventDefault();
+}
+
+watch(dirty, (value) => {
+    if (value) window.addEventListener("beforeunload", onBeforeUnload);
+    else window.removeEventListener("beforeunload", onBeforeUnload);
+});
+onUnmounted(() => window.removeEventListener("beforeunload", onBeforeUnload));
 
 const whitelist = ref<string[]>([]);
 const email = ref("");
@@ -80,6 +101,11 @@ async function save(): Promise<void> {
         applyInstanceSettings({ default_model: defaultModel, providers: snapshot.providers });
         // The admin's own settings resolve to the default they just chose.
         await loadUserSettings().catch(() => undefined);
+        // The snapshot on screen is now the persisted state.
+        form.value?.markSaved();
+        savedFlash.value = true;
+        if (flashTimer !== null) clearTimeout(flashTimer);
+        flashTimer = window.setTimeout(() => (savedFlash.value = false), 2500);
     } catch {
         saveError.value = t("settings.saveFailed");
     } finally {
@@ -126,7 +152,30 @@ async function removeEntry(entry: string): Promise<void> {
 .actions {
     display: flex;
     justify-content: flex-end;
+    align-items: center;
+    gap: 0.7rem;
     margin-top: 0.4rem;
+
+    // Confirmation that the click landed; fades out via the timer.
+    .saved {
+        color: var(--hz-2);
+        font-size: 0.8rem;
+    }
+
+    // Draws the eye to the pending save without any color outside the ramp.
+    .pulse {
+        animation: save-pulse 1.2s ease-in-out infinite;
+    }
+}
+
+@keyframes save-pulse {
+    0%,
+    100% {
+        opacity: 1;
+    }
+    50% {
+        opacity: 0.65;
+    }
 }
 
 .invite {

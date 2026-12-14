@@ -96,7 +96,9 @@ impl OpenAiAdapter {
 		let body = builder
 			.send()
 			.await
-			.map_err(|e| Error::Provider(format!("models request: {e}")))?
+			.map_err(|e| {
+				Error::Provider(format!("models request: cannot reach {}: {e}", self.base_url))
+			})?
 			.error_for_status()
 			.map_err(|e| Error::Provider(format!("models status: {e}")))?
 			.text()
@@ -255,10 +257,12 @@ impl p::Provider for OpenAiAdapter {
 			}
 		}
 
-		let response = builder
-			.send()
-			.await
-			.map_err(|e| Error::Provider(format!("chat completions request: {e}")))?;
+		let response = builder.send().await.map_err(|e| {
+			Error::Provider(format!(
+				"chat completions request: cannot reach {}: {e}",
+				self.base_url
+			))
+		})?;
 		if !response.status().is_success() {
 			let status = response.status();
 			let text = response.text().await.unwrap_or_default();

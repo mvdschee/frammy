@@ -14,8 +14,9 @@ use crate::{
 				CreateConversationPayload, Message, MessageAttachment, SendMessagePayload,
 				UpdateConversationPayload,
 			},
-			config::DataDir,
+			config::{DataDir, LocalModelsUrl},
 			filesystem::ConversationPath,
+			providers::ProviderApiKey,
 		},
 		prompts,
 	},
@@ -332,6 +333,9 @@ struct ReplyContext {
 	user_id: UserId,
 	conversation: Conversation,
 	zero_retention: bool,
+	/// Config value the `local` provider streams from, threaded through from
+	/// the web state so the provider itself stays config-free.
+	local_models_url: Option<LocalModelsUrl>,
 }
 
 /// Sends a user message and returns the conversation's stream hub: the run
@@ -351,14 +355,20 @@ pub async fn send_message(
 	conversation_id: ConversationId,
 	payload: SendMessagePayload,
 	registry: &StreamRegistry,
+	local_models_url: Option<LocalModelsUrl>,
 ) -> Result<Arc<HubStream>> {
 	if payload.content.trim().is_empty() && payload.attachments.as_ref().is_none_or(Vec::is_empty) {
 		return Err(Error::Chat("message must not be empty".to_string()));
 	}
 
 	let conversation = load_owned_conversation(&db, user_id, conversation_id)?;
-	let api_key = provider_keys::load_key(&db, user_id, &conversation.provider)?;
-	let provider = providers::RegisteredProvider::for_id(&conversation.provider, &api_key)?;
+	let api_key = provider_keys::load_key(&db, user_id, &conversation.provider)
+		.unwrap_or_else(|_| ProviderApiKey::new(String::new()));
+	let provider = providers::RegisteredProvider::for_id(
+		&conversation.provider,
+		&api_key,
+		local_models_url.as_ref(),
+	)?;
 
 	// store the user message before anything streams
 	let user_message =
@@ -430,6 +440,7 @@ pub async fn send_message(
 		db,
 		user_id,
 		conversation,
+		local_models_url,
 	};
 
 	spawn_reply_loop(ctx.clone(), data_dir, provider, messages, Arc::clone(&hub));
@@ -461,6 +472,7 @@ fn spawn_reply_loop(
 			user_id,
 			conversation,
 			zero_retention,
+			..
 		} = ctx;
 		let conversation_id = conversation.id;
 
@@ -725,8 +737,13 @@ async fn generate_title(ctx: &ReplyContext, first_message: &str) -> Result<Strin
 	let conversation = &ctx.conversation;
 	let model = instance_settings::load_compaction_model(&ctx.db, &conversation.provider)?
 		.unwrap_or_else(|| conversation.model.clone());
-	let api_key = provider_keys::load_key(&ctx.db, ctx.user_id, &conversation.provider)?;
-	let provider = providers::RegisteredProvider::for_id(&conversation.provider, &api_key)?;
+	let api_key = provider_keys::load_key(&ctx.db, ctx.user_id, &conversation.provider)
+		.unwrap_or_else(|_| ProviderApiKey::new(String::new()));
+	let provider = providers::RegisteredProvider::for_id(
+		&conversation.provider,
+		&api_key,
+		ctx.local_models_url.as_ref(),
+	)?;
 
 	let request = providers::ChatRequest {
 		model: model.to_string(),

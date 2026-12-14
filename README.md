@@ -67,6 +67,10 @@ Then open http://localhost:8080.
 
 Everything (the encrypted database, its keyfile and the JWT key) is stored in the mounted volume, so upgrades keep your data. Set `ALLOWED_ORIGINS` to the origin you browse Frammy on. When it's an `https://` origin, auth cookies are served with the `Secure` flag (the case when you put a reverse proxy with TLS in front). Behind such a proxy, also set `TRUST_PROXY=true`: the server then takes each visitor's IP address from the proxy's headers for rate limiting and logging. Leave it off when Frammy is reachable directly, because otherwise anyone could fake that address by sending the headers themselves. `JWT_SECRET`, `PORT` and `RUST_LOG` can be set the same way.
 
+### Local models (Ollama, LM Studio)
+
+Set `LOCAL_MODELS_URL` to an OpenAI-compatible endpoint on your own machine or network for example: `http://127.0.0.1:1234/v1` for LM Studio or `http://localhost:11434/v1` for Ollama. The `local` provider then appears in the admin settings like any other; it needs no API key, and the UI shows an Online/Offline check since the server may be unreachable when the machine it runs on sleeps or disconnects.
+
 ## License
 
 Copyright (c) 2026 Max van der Schee. Licensed under the [EUPL-1.2](LICENSE).

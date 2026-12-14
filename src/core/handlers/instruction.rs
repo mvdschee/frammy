@@ -7,7 +7,10 @@ use crate::{
 			user_settings as user_settings_core,
 		},
 		models::{
-			auth::UserId, config::DataDir, providers::ProviderId, settings::AllowedModel,
+			auth::UserId,
+			config::{DataDir, LocalModelsUrl},
+			providers::{ProviderApiKey, ProviderId},
+			settings::AllowedModel,
 			user_settings::UserSettings,
 		},
 		prompts,
@@ -38,12 +41,13 @@ pub async fn gather_instruction(
 	db: &Database,
 	data_dir: &DataDir,
 	user_id: UserId,
+	local_models_url: Option<LocalModelsUrl>,
 ) -> Result<GatherResponse> {
 	let settings = user_settings_core::get_user_settings(db, user_id)?;
 	let current = settings.system_instruction.unwrap_or_default();
 
 	let memories_text = memories_block(data_dir, user_id)?;
-	let proposal = run_gather(db, user_id, &current, &memories_text).await?;
+	let proposal = run_gather(db, user_id, &current, &memories_text, local_models_url).await?;
 
 	Ok(GatherResponse {
 		rows: line_diff(&current, &proposal),
@@ -72,10 +76,13 @@ async fn run_gather(
 	user_id: UserId,
 	current: &str,
 	memories_text: &str,
+	local_models_url: Option<LocalModelsUrl>,
 ) -> Result<String> {
 	let (provider_id, model) = resolve_model(db, user_id)?;
-	let api_key = provider_keys::load_key(db, user_id, &provider_id)?;
-	let provider = providers::RegisteredProvider::for_id(&provider_id, &api_key)?;
+	let api_key = provider_keys::load_key(db, user_id, &provider_id)
+		.unwrap_or_else(|_| ProviderApiKey::new(String::new()));
+	let provider =
+		providers::RegisteredProvider::for_id(&provider_id, &api_key, local_models_url.as_ref())?;
 
 	let request = providers::ChatRequest {
 		model: model.to_string(),

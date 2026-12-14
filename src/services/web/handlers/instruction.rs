@@ -19,7 +19,14 @@ pub async fn gather_instruction_handler(
 ) -> Response {
 	tracing::trace!("POST /api/v1/user/instruction/gather");
 
-	match core_instruction::gather_instruction(&state.db, &state.data_dir, claims.sub).await {
+	match core_instruction::gather_instruction(
+		&state.db,
+		&state.data_dir,
+		claims.sub,
+		state.local_models_url.clone(),
+	)
+	.await
+	{
 		Ok(response) => Json(response).into_response(),
 		Err(e) => map_error(e),
 	}

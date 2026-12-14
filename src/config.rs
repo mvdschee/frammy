@@ -7,8 +7,8 @@ use crate::{
 		models::{
 			auth::JwtSecret,
 			config::{
-				AllowedOrigins, AssetsDir, Config, DataDir, Host, LogLevel, Port, StoreDbPath,
-				StoreKeyPath, TrustProxy,
+				AllowedOrigins, AssetsDir, Config, DataDir, Host, LocalModelsUrl, LogLevel, Port,
+				StoreDbPath, StoreKeyPath, TrustProxy,
 			},
 		},
 	},
@@ -56,6 +56,11 @@ const TRUST_PROXY_DEFAULT: &str = "false";
 const ASSETS_DIR_ENV: &str = "ASSETS_DIR";
 const ASSETS_DIR_DEFAULT: &str = "./frontend/dist";
 
+// LOCAL PROVIDER (services/providers/local.rs)
+/// optional: OpenAI-compatible endpoint of the operator's own server (LM
+/// Studio, Ollama, ...); unset disables the `local` provider
+const LOCAL_MODELS_URL_ENV: &str = "LOCAL_MODELS_URL";
+
 // LOGGING
 const RUST_LOG: &str = "RUST_LOG";
 const RUST_LOG_DEFAULT: &str = "frammy=debug,tower_http=debug";
@@ -93,6 +98,10 @@ impl Config {
 			"./",
 			load_env(ASSETS_DIR_ENV).unwrap_or_else(|_| ASSETS_DIR_DEFAULT.to_string()).as_str(),
 		)?);
+		let local_models_url = match load_env(LOCAL_MODELS_URL_ENV) {
+			Ok(url) => Some(LocalModelsUrl::try_new(&url)?),
+			Err(_) => None,
+		};
 
 		Ok(Config {
 			log_level: LogLevel::from(rust_log),
@@ -105,6 +114,7 @@ impl Config {
 			allowed_origins,
 			trust_proxy,
 			assets_dir: safe_assets_dir,
+			local_models_url,
 		})
 	}
 }

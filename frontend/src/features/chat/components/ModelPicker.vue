@@ -1,5 +1,5 @@
 <template>
-    <details ref="picker" class="picker" @toggle="effortOpen = false">
+    <details ref="picker" class="picker" @toggle="onToggle">
         <summary class="trigger">
             <span class="model">{{ model || t("settings.modelPlaceholder") }}</span>
             <span v-if="model" class="effort">{{ effort || "—" }}</span>
@@ -7,7 +7,12 @@
         <div class="panel">
             <div class="list">
                 <template v-for="p in enabledProviders" :key="p">
-                    <p class="group">{{ p }}</p>
+                    <p class="group">
+                        {{ p }}
+                        <span v-if="p === 'local' && localOnline === false" class="off">{{
+                            t("settings.offline")
+                        }}</span>
+                    </p>
                     <button
                         v-for="m in modelsFor(p)"
                         :key="m"
@@ -79,6 +84,7 @@
 import { computed, onMounted, onUnmounted, ref } from "vue";
 import { saveUserSettings, useSettings } from "@/features/settings/api/userSettings";
 import { BREAKPOINTS } from "@/shared/config/breakpoints";
+import { useLocalAvailability } from "@/shared/composables/useLocalAvailability";
 import type { ModelSettings } from "@/features/settings/api/userSettings";
 import { t } from "@/i18n";
 import { getSettings, type SettingsDto } from "@/features/admin/api/settings";
@@ -125,6 +131,20 @@ const enabledProviders = computed(
 
 function modelsFor(id: string): string[] {
     return settings.value?.providers.find((p) => p.provider === id)?.models ?? [];
+}
+
+// While the picker is open, the keyless local provider's reachability is
+// polled so the user sees "Offline" on its group before picking a model that
+// cannot answer (the laptop server may be asleep). Models stay selectable.
+const { online: localOnline, startPolling, stopPolling } = useLocalAvailability();
+
+function onToggle(): void {
+    effortOpen.value = false;
+    if (picker.value?.open && enabledProviders.value.includes("local")) {
+        startPolling();
+    } else {
+        stopPolling();
+    }
 }
 
 function pickModel(id: string, m: string): void {
@@ -174,6 +194,7 @@ onMounted(() => {
     document.addEventListener("keydown", onDocumentKeydown);
 });
 onUnmounted(() => {
+    stopPolling();
     document.removeEventListener("click", onDocumentClick);
     document.removeEventListener("keydown", onDocumentKeydown);
 });
@@ -251,6 +272,11 @@ onUnmounted(() => {
         padding: 0.45rem 0.65rem 0.2rem;
         font-size: 0.75rem;
         color: var(--muted);
+
+        .off {
+            color: var(--danger, #e05252);
+            font-weight: 600;
+        }
     }
 
     .item {

@@ -26,6 +26,9 @@ pub struct Config {
 	/// Directory with the built SPA (`ASSETS_DIR`); when it doesn't exist on
 	/// disk the server stays API-only.
 	pub assets_dir: AssetsDir,
+	/// OpenAI-compatible endpoint of the `local` provider (`LOCAL_MODELS_URL`);
+	/// `None` until the operator sets it.
+	pub local_models_url: Option<LocalModelsUrl>,
 }
 
 impl Port {
@@ -137,6 +140,25 @@ impl Host {
 			return Err(crate::Error::Config("host must not be empty".to_string()));
 		}
 		Ok(Self(s.trim().to_string()))
+	}
+}
+
+newtype!(
+	/// OpenAI-compatible endpoint of the operator's own server (LM Studio,
+	/// Ollama, ...), `LOCAL_MODELS_URL`; the only base URL that comes from
+	/// config. Optional: set only when the `local` provider is used.
+	LocalModelsUrl(String)
+);
+
+impl LocalModelsUrl {
+	pub fn try_new(s: &str) -> crate::Result<Self> {
+		let trimmed = s.trim();
+		if !trimmed.starts_with("http://") && !trimmed.starts_with("https://") {
+			return Err(crate::Error::Config(format!(
+				"LOCAL_MODELS_URL must start with http:// or https://, got `{trimmed}`"
+			)));
+		}
+		Ok(Self(trimmed.trim_end_matches('/').to_string()))
 	}
 }
 

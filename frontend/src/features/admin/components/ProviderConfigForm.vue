@@ -22,6 +22,13 @@
                         @click="openId = openId === card.provider ? null : card.provider"
                     >
                         <span class="name">{{ providerLabel(card.provider) }}</span>
+                        <span
+                            v-if="card.provider === 'local' && localOnline !== null"
+                            class="availability"
+                            :class="{ off: !localOnline }"
+                        >
+                            {{ localOnline ? t("settings.online") : t("settings.offline") }}
+                        </span>
                         <span class="meta">{{ rowMeta(card) }}</span>
                         <svg class="chevron" viewBox="0 0 24 24" aria-hidden="true">
                             <path d="M9 6l6 6-6 6" />
@@ -31,6 +38,7 @@
                 </div>
 
                 <div v-if="card.enabled && openId === card.provider" class="row-body">
+                    <p v-if="card.provider === 'local'" class="hint">{{ t("settings.localHelper") }}</p>
                     <div class="retention">
                         <button
                             class="toggle"
@@ -150,9 +158,10 @@
 </template>
 
 <script lang="ts" setup>
-import { computed, onMounted, reactive, ref } from "vue";
+import { computed, onMounted, onUnmounted, reactive, ref, watch } from "vue";
 import { t } from "@/i18n";
 import { PROVIDER_OPTIONS } from "@/features/admin/constants";
+import { useLocalAvailability } from "@/shared/composables/useLocalAvailability";
 import {
     getSettings,
     listModels,
@@ -201,6 +210,14 @@ const error = ref("");
 const verifications = reactive<Record<string, Record<string, ModelVerificationDto>>>({});
 const verifying = reactive<Record<string, boolean>>({});
 
+// The local server (Ollama / LM Studio) goes offline when the operator's
+// laptop does: poll its /models while the local provider is enabled and show
+// the result as an Online/Offline chip on the row.
+const { online: localOnline, startPolling, stopPolling } = useLocalAvailability();
+const localEnabled = computed(() => state.providers.find((p) => p.provider === "local")?.enabled);
+watch(localEnabled, (enabled) => (enabled ? startPolling() : stopPolling()), { immediate: true });
+onUnmounted(stopPolling);
+
 onMounted(async () => {
     try {
         const saved = await getSettings();
@@ -235,6 +252,10 @@ onMounted(async () => {
         }
     } catch {
         // First run or server unavailable: the defaults stand.
+    } finally {
+        // Whatever is on screen now is the state the caller's Save compares
+        // against — clean until the admin changes something.
+        markSaved();
     }
 });
 
@@ -393,7 +414,31 @@ function submit(): ProviderConfigSnapshot | null {
     };
 }
 
-defineExpose({ submit });
+// --- Dirty tracking ---
+//
+// The editing state is only form-local until the caller saves. The baseline
+// is the snapshot as last persisted (set on load and after a successful
+// save); anything differing from it makes the caller's Save button show
+// "Save changes".
+
+const baseline = ref<string | null>(null);
+
+function snapshotJson(): string {
+    return JSON.stringify(
+        state.providers
+            .map((p) => ({ ...p, default_model: defaults[p.provider] || null }))
+            // Model order is not semantic; sorting keeps an unchanged set clean.
+            .map((p) => ({ ...p, models: [...p.models].sort() })),
+    );
+}
+
+const dirty = computed(() => baseline.value !== null && snapshotJson() !== baseline.value);
+
+function markSaved(): void {
+    baseline.value = snapshotJson();
+}
+
+defineExpose({ submit, dirty, markSaved });
 </script>
 
 <style lang="scss" scoped>
@@ -444,6 +489,21 @@ defineExpose({ submit });
         overflow: hidden;
         text-overflow: ellipsis;
         white-space: nowrap;
+    }
+
+    // Online/Offline chip for the local provider's reachability check.
+    .availability {
+        flex-shrink: 0;
+        border: 1px solid var(--hz-2);
+        border-radius: 0.4rem;
+        color: var(--hz-2);
+        font-size: 0.72rem;
+        padding: 0.1rem 0.4rem;
+
+        &.off {
+            color: var(--danger, #e05252);
+            border-color: var(--danger, #e05252);
+        }
     }
 }
 

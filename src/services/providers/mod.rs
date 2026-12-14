@@ -5,10 +5,12 @@
 
 use crate::{
 	Error, Result,
+	core::models::config::LocalModelsUrl,
 	core::models::providers::{Effort, ProviderApiKey, ProviderId},
 };
 pub use commandcode::CommandCodeProvider;
 use futures_util::stream::BoxStream;
+pub use local::LocalProvider;
 pub use openrouter::OpenRouterProvider;
 pub use runware::RunwareProvider;
 use serde_json::Value;
@@ -18,27 +20,53 @@ use std::future::Future;
 //
 // Adding a provider takes four edits, all in this module tree: a `Provider`
 // impl (its own file), a variant here, an arm in `for_id` and an arm in
-// `list_models`. No code outside this module changes.
+// `list_models`. No code outside this module changes. The exception is
+// `local`: it is keyless and its base URL is the `LOCAL_MODELS_URL` config
+// value, threaded in by every caller.
 
 pub enum RegisteredProvider {
 	CommandCode(CommandCodeProvider),
 	OpenRouter(OpenRouterProvider),
 	Runware(RunwareProvider),
+	Local(LocalProvider),
+}
+
+/// Keyed providers reject an empty key with the same message `load_key`
+/// produces, so callers may pass the empty key they fall back to for `local`.
+fn require_key<'a>(id: &ProviderId, key: &'a ProviderApiKey) -> Result<&'a ProviderApiKey> {
+	(!key.expose().trim().is_empty())
+		.then_some(key)
+		.ok_or_else(|| Error::NotFound(format!("no api key configured for provider {id}")))
 }
 
 impl RegisteredProvider {
 	/// Builds the provider registered under `id`, using the user's stored key.
-	pub fn for_id(id: &ProviderId, api_key: &ProviderApiKey) -> Result<Self> {
+	/// The `local` provider is keyless: it ignores the key but needs the
+	/// `local_models_url` config value.
+	pub fn for_id(
+		id: &ProviderId,
+		api_key: &ProviderApiKey,
+		local_models_url: Option<&LocalModelsUrl>,
+	) -> Result<Self> {
 		match id.as_str() {
-			"commandcode" => Ok(Self::CommandCode(CommandCodeProvider::new(api_key))),
-			"openrouter" => Ok(Self::OpenRouter(OpenRouterProvider::new(api_key))),
-			"runware" => Ok(Self::Runware(RunwareProvider::new(api_key))),
+			"commandcode" => {
+				Ok(Self::CommandCode(CommandCodeProvider::new(require_key(id, api_key)?)))
+			},
+			"openrouter" => {
+				Ok(Self::OpenRouter(OpenRouterProvider::new(require_key(id, api_key)?)))
+			},
+			"runware" => Ok(Self::Runware(RunwareProvider::new(require_key(id, api_key)?))),
+			"local" => Ok(Self::Local(LocalProvider::new(require_url(local_models_url)?))),
 			other => Err(Error::NotFound(format!("unknown or unconfigured provider `{other}`"))),
 		}
 	}
 
 	/// Lists the models this provider offers.
-	pub async fn list_models(&self, api_key: Option<&ProviderApiKey>) -> Result<Vec<ModelInfo>> {
+	pub async fn list_models(
+		&self,
+		api_key: Option<&ProviderApiKey>,
+		local_models_url: Option<&LocalModelsUrl>,
+	) -> Result<Vec<ModelInfo>> {
 		match self {
 			Self::CommandCode(_) => commandcode::list_models().await,
 			Self::OpenRouter(_) => openrouter::list_models().await,
@@ -48,12 +76,14 @@ impl RegisteredProvider {
 				})?)
 				.await
 			},
+			Self::Local(_) => local::list_models(require_url(local_models_url)?).await,
 		}
 	}
 }
 
 pub mod adapters;
 pub mod commandcode;
+pub mod local;
 pub mod openrouter;
 pub mod runware;
 
@@ -79,10 +109,12 @@ pub struct ModelPricing {
 }
 
 /// Lists the models `id`'s provider currently offers. The listing is public
-/// for most providers; Runware's needs the user's key, passed when stored.
+/// for most providers; Runware's needs the user's key, passed when stored,
+/// and `local` needs the config value threaded in.
 pub async fn list_models(
 	id: &ProviderId,
 	api_key: Option<&ProviderApiKey>,
+	local_models_url: Option<&LocalModelsUrl>,
 ) -> Result<Vec<ModelInfo>> {
 	match id.as_str() {
 		"commandcode" => commandcode::list_models().await,
@@ -93,8 +125,17 @@ pub async fn list_models(
 			})?)
 			.await
 		},
+		"local" => local::list_models(require_url(local_models_url)?).await,
 		other => Err(Error::NotFound(format!("unknown or unconfigured provider `{other}`"))),
 	}
+}
+
+/// The `local` provider's base URL, when configured; `LOCAL_MODELS_URL` unset
+/// disables the provider with the message the admin sees.
+fn require_url(local_models_url: Option<&LocalModelsUrl>) -> Result<&LocalModelsUrl> {
+	local_models_url.ok_or_else(|| {
+		Error::NotFound("local provider not configured: set LOCAL_MODELS_URL".to_string())
+	})
 }
 
 // --- Request/response types ---
@@ -260,6 +301,7 @@ impl Provider for RegisteredProvider {
 			Self::CommandCode(p) => p.stream_chat(request).await,
 			Self::OpenRouter(p) => p.stream_chat(request).await,
 			Self::Runware(p) => p.stream_chat(request).await,
+			Self::Local(p) => p.stream_chat(request).await,
 		}
 	}
 }
