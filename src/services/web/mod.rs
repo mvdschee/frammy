@@ -1,3 +1,5 @@
+//! Web server: the router, the bound listener, and the server state.
+
 use crate::{
 	Result,
 	core::{

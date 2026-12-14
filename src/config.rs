@@ -1,4 +1,5 @@
-use crate::repository::cipher;
+//! Config: environment variables, path validation, and secrets.
+
 use crate::{
 	Error, Result,
 	core::{
@@ -11,6 +12,7 @@ use crate::{
 			},
 		},
 	},
+	repository::cipher,
 };
 use std::{env, fs};
 

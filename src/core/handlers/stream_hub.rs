@@ -1,7 +1,11 @@
-use std::collections::{HashMap, VecDeque};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::{Duration, Instant};
+use std::{
+	collections::{HashMap, VecDeque},
+	sync::{
+		Arc, Mutex, MutexGuard, PoisonError,
+		atomic::{AtomicBool, AtomicU64, Ordering},
+	},
+	time::{Duration, Instant},
+};
 
 use futures_util::{Stream, StreamExt, stream};
 use tokio::sync::broadcast;
@@ -93,8 +97,8 @@ pub struct HubStream {
 	pub user_id: UserId,
 	/// Next sequence number minus one: how many events the run emitted.
 	max_seq: AtomicU64,
-	buffer: Mutex<VecDeque<(u64, ReplyEvent)>>,
-	sender: broadcast::Sender<(u64, ReplyEvent)>,
+	buffer: Mutex<VecDeque<(u64, Arc<ReplyEvent>)>>,
+	sender: broadcast::Sender<(u64, Arc<ReplyEvent>)>,
 	/// Tasks still to report completion before the run counts as done.
 	pending_finishers: Mutex<usize>,
 	completed: AtomicBool,
@@ -122,9 +126,10 @@ impl HubStream {
 	/// readers lag (and get a `reset`).
 	pub fn emit(&self, event: ReplyEvent) -> u64 {
 		let seq = self.max_seq.fetch_add(1, Ordering::Relaxed) + 1;
+		let event = Arc::new(event);
 		{
 			let mut buffer = lock_recovered(&self.buffer);
-			buffer.push_back((seq, event.clone()));
+			buffer.push_back((seq, Arc::clone(&event)));
 			while buffer.len() > BUFFER_MAX_EVENTS {
 				buffer.pop_front();
 			}
@@ -175,16 +180,16 @@ impl HubStream {
 	pub fn stream_from(
 		self: &Arc<Self>,
 		after: Option<u64>,
-	) -> impl Stream<Item = (u64, ReplyEvent)> + Send + 'static {
+	) -> impl Stream<Item = (u64, Arc<ReplyEvent>)> + Send + 'static {
 		let mut rx = self.sender.subscribe();
-		let replay: Vec<(u64, ReplyEvent)> = {
+		let replay: Vec<(u64, Arc<ReplyEvent>)> = {
 			let buffer = lock_recovered(&self.buffer);
 			// A resume point older than the buffer's head is a gap the
 			// client cannot paper over: reset instead of replaying holes.
 			if let (Some(after), Some((first, _))) = (after, buffer.front())
 				&& after + 1 < *first
 			{
-				return stream::once(async move { (0, ReplyEvent::Reset) }).boxed();
+				return stream::once(async move { (0, Arc::new(ReplyEvent::Reset)) }).boxed();
 			}
 			buffer
 				.iter()
@@ -226,7 +231,7 @@ impl HubStream {
 					},
 					Err(broadcast::error::RecvError::Lagged(_)) => {
 						st.done = true;
-						return Some(((0, ReplyEvent::Reset), st));
+						return Some(((0, Arc::new(ReplyEvent::Reset)), st));
 					},
 					Err(broadcast::error::RecvError::Closed) => return None,
 				}
@@ -239,8 +244,8 @@ impl HubStream {
 /// Unfold state for [`HubStream::stream_from`].
 struct FollowState {
 	hub: Arc<HubStream>,
-	rx: broadcast::Receiver<(u64, ReplyEvent)>,
-	replay: std::vec::IntoIter<(u64, ReplyEvent)>,
+	rx: broadcast::Receiver<(u64, Arc<ReplyEvent>)>,
+	replay: std::vec::IntoIter<(u64, Arc<ReplyEvent>)>,
 	/// Highest sequence number handed out so far; also the resume floor.
 	last: u64,
 	done: bool,

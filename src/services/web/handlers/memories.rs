@@ -1,9 +1,11 @@
+//! Memories handlers: list, import, export, save, and delete user memories.
+
 use crate::{
 	core::{
 		handlers::memories as core_memories,
 		models::{
 			auth::Claims,
-			memories::{ImportedFile, MemoryFile},
+			memories::{ImportMemoriesPayload, MemoryFile, SaveMemoryPayload},
 		},
 	},
 	services::web::{HttpServerState, extractors::AppJson, middleware::map_error},
@@ -14,7 +16,6 @@ use axum::{
 	http::{StatusCode, header},
 	response::{IntoResponse, Response},
 };
-use serde::Deserialize;
 
 /// GET /api/v1/user/memories — the account's memory files with content;
 /// one fetch feeds the settings UI.
@@ -30,11 +31,6 @@ pub async fn list_memories_handler(
 		Ok(files) => Json(files).into_response(),
 		Err(e) => map_error(e),
 	}
-}
-
-#[derive(Debug, Deserialize)]
-pub struct SaveMemoryPayload {
-	pub content: String,
 }
 
 /// PUT /api/v1/user/memories/{*path} — creates or updates one memory file.
@@ -68,11 +64,6 @@ pub async fn delete_memory_handler(
 		Ok(()) => StatusCode::OK.into_response(),
 		Err(e) => map_error(e),
 	}
-}
-
-#[derive(Debug, Deserialize)]
-pub struct ImportMemoriesPayload {
-	pub files: Vec<ImportedFile>,
 }
 
 /// POST /api/v1/user/memories/import — bulk import from another AI

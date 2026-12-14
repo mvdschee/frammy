@@ -1,13 +1,16 @@
+//! Filesystem: the path validation and safe path types.
+
 use crate::newtype;
 
 // --- SAFEPATH ---
 newtype!(
-/// Safe path is a constructed string that has been through
-/// validation that it can escape its base
-/// no further checks are needed it is safe to use
-///
-/// It doens't validated that the file exist only that the path is safe to use
-   SafePath(String));
+	/// Safe path is a constructed string that has been through
+	/// validation that it can escape its base
+	/// no further checks are needed it is safe to use
+	///
+	/// It doens't validated that the file exist only that the path is safe to use
+	SafePath(String)
+);
 
 impl From<String> for SafePath {
 	fn from(s: String) -> Self {
@@ -17,10 +20,11 @@ impl From<String> for SafePath {
 
 // --- CONVERSATION PATH ---
 newtype!(
-/// Absolute path of one conversation's tool workspace. Constructed through
-/// `safe_path` (validated), so it is safe to hand to tools without further
-/// checks.
-   ConversationPath(SafePath));
+	/// Absolute path of one conversation's tool workspace. Constructed through
+	/// `safe_path` (validated), so it is safe to hand to tools without further
+	/// checks.
+	ConversationPath(SafePath)
+);
 
 impl From<SafePath> for ConversationPath {
 	fn from(path: SafePath) -> Self {
@@ -46,10 +50,11 @@ impl From<ConversationPath> for SafePath {
 // normalized through `filesystem::validate_relative`; safe to join with any
 // base directory without further checks. An empty path is the base itself.
 newtype!(
-/// Validated workspace-relative path. Constructed through
-/// `filesystem::validate_relative` (normalized, no traversal), so it is
-/// safe to resolve against any base.
-   RelativePath(SafePath));
+	/// Validated workspace-relative path. Constructed through
+	/// `filesystem::validate_relative` (normalized, no traversal), so it is
+	/// safe to resolve against any base.
+	RelativePath(SafePath)
+);
 
 impl From<SafePath> for RelativePath {
 	fn from(path: SafePath) -> Self {

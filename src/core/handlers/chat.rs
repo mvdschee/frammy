@@ -10,13 +10,12 @@ use crate::{
 		models::{
 			auth::UserId,
 			chat::{
-				AttachmentId, ChatMessageId, ChatRole, Conversation, ConversationId, Message,
-				MessageAttachment,
+				AttachmentInput, ChatMessageId, ChatRole, Conversation, ConversationId,
+				CreateConversationPayload, Message, MessageAttachment, SendMessagePayload,
+				UpdateConversationPayload,
 			},
 			config::DataDir,
 			filesystem::ConversationPath,
-			providers::{Effort, ProviderId},
-			settings::AllowedModel,
 		},
 		prompts,
 	},
@@ -29,8 +28,7 @@ use crate::{
 		},
 	},
 };
-use base64::Engine as _;
-use base64::engine::general_purpose::STANDARD as BASE64;
+use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use chrono::Utc;
 use futures_util::StreamExt;
 use std::sync::Arc;
@@ -54,39 +52,6 @@ pub enum ReplyEvent {
 	/// The subscriber fell too far behind the run's buffer; the stream ends
 	/// and the client falls back to the persisted history.
 	Reset,
-}
-
-// --- Request payloads ---
-
-#[derive(Debug, Clone, serde::Deserialize)]
-pub struct CreateConversationPayload {
-	pub title: Option<String>,
-	pub provider: ProviderId,
-	pub model: AllowedModel,
-	/// Reasoning effort; absent or null = provider default.
-	pub effort: Option<Effort>,
-}
-
-#[derive(Debug, Clone, serde::Deserialize)]
-pub struct UpdateConversationPayload {
-	pub title: Option<String>,
-	pub provider: Option<ProviderId>,
-	pub model: Option<AllowedModel>,
-	/// Double option: absent = leave unchanged, null = clear to provider
-	/// default, a value = set it.
-	pub effort: Option<Option<Effort>>,
-}
-
-#[derive(Debug, Clone, serde::Deserialize)]
-pub struct SendMessagePayload {
-	pub content: String,
-	/// Uploaded images (by their upload id) riding along this message.
-	pub attachments: Option<Vec<AttachmentInput>>,
-}
-
-#[derive(Debug, Clone, serde::Deserialize)]
-pub struct AttachmentInput {
-	pub id: String,
 }
 
 // --- Conversation CRUD ---
@@ -256,12 +221,7 @@ pub fn to_chat_message(m: &Message, data_dir: &DataDir, user_id: UserId) -> Resu
 	};
 
 	Ok(ChatMessage {
-		role: match m.role {
-			ChatRole::System => providers::ChatRole::System,
-			ChatRole::User => providers::ChatRole::User,
-			ChatRole::Assistant => providers::ChatRole::Assistant,
-			ChatRole::Tool => providers::ChatRole::Tool,
-		},
+		role: m.role.into(),
 		content,
 		tool_call_id: m.tool_call_id.clone(),
 		tool_calls,
@@ -332,8 +292,7 @@ fn insert_attachment_rows(
 	}
 
 	for input in inputs {
-		let id = AttachmentId::parse(&input.id)
-			.map_err(|_| Error::Chat(format!("invalid attachment id: {}", input.id)))?;
+		let id = input.id;
 
 		// Uploaded earlier via POST .../attachments: this confirms it exists,
 		// learns its media type and gives the file its final name.
@@ -342,7 +301,7 @@ fn insert_attachment_rows(
 				match e {
 					Error::NotFound(_) => {
 						// a missing file means the client sent a fabricated or stale id
-						Error::Chat(format!("attachment {} is not uploaded", input.id))
+						Error::Chat(format!("attachment {} is not uploaded", id))
 					},
 					other => other,
 				}

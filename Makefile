@@ -9,6 +9,11 @@ build:
 	cargo build --release
 
 
+# .rustfmt.toml uses unstable options (imports_granularity), which stable
+# rustfmt ignores; format with the nightly toolchain to apply them.
+fmt-nightly:
+	cargo +nightly fmt
+
 dev-ui:
 	cd frontend && pnpm run dev
 

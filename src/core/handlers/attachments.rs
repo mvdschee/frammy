@@ -1,3 +1,5 @@
+//! Attachments: upload, serve, and delete user-uploaded files.
+
 use crate::{
 	Error, Result,
 	core::{

@@ -1,3 +1,5 @@
+//! Filesystem: the file operations and path validation.
+
 use crate::{
 	Error, Result,
 	config::{DIR_PERMISSION, FILE_PERMISSION},

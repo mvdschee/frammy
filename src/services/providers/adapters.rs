@@ -1,4 +1,6 @@
-use crate::{Error, Result, services::providers as p};
+//! OpenAI-compatible chat completion adapter for provider APIs.
+
+use crate::{Error, Result, core::models::providers::ProviderApiKey, services::providers as p};
 use futures_util::StreamExt;
 use serde_json::{Value, json};
 use std::{sync::LazyLock, time::Duration};
@@ -25,7 +27,7 @@ pub struct OpenAiAdapter {
 	client: std::result::Result<reqwest::Client, String>,
 	/// No trailing slash, e.g. `https://openrouter.ai/api/v1`.
 	base_url: String,
-	api_key: String,
+	api_key: ProviderApiKey,
 	/// Provider-specific request extras, merged into the top-level JSON body
 	/// (e.g. OpenRouter's ZDR routing preference).
 	extra_body: Option<Box<ExtraBodyFn>>,
@@ -42,11 +44,11 @@ type ExtraHeadersFn = dyn Fn(&p::ChatRequest) -> Vec<(String, String)> + Send + 
 type ModelParserFn = dyn Fn(&Value) -> Option<p::ModelInfo> + Send + Sync;
 
 impl OpenAiAdapter {
-	pub fn new(base_url: impl Into<String>, api_key: impl Into<String>) -> Self {
+	pub fn new(base_url: impl Into<String>, api_key: &ProviderApiKey) -> Self {
 		Self {
 			client: CLIENT.clone(),
 			base_url: base_url.into(),
-			api_key: api_key.into(),
+			api_key: api_key.clone(),
 			extra_body: None,
 			extra_headers: None,
 			parse_model: None,
@@ -88,8 +90,8 @@ impl OpenAiAdapter {
 	/// metadata comes from the [`Self::with_model_parser`] hook.
 	pub async fn list_models(&self) -> Result<Vec<p::ModelInfo>> {
 		let mut builder = self.client()?.get(format!("{}/models", self.base_url));
-		if !self.api_key.is_empty() {
-			builder = builder.bearer_auth(&self.api_key);
+		if !self.api_key.expose().is_empty() {
+			builder = builder.bearer_auth(self.api_key.expose());
 		}
 		let body = builder
 			.send()
@@ -244,8 +246,8 @@ impl p::Provider for OpenAiAdapter {
 		let body = self.build_body(&request)?;
 		let mut builder =
 			self.client()?.post(format!("{}/chat/completions", self.base_url)).json(&body);
-		if !self.api_key.is_empty() {
-			builder = builder.bearer_auth(&self.api_key);
+		if !self.api_key.expose().is_empty() {
+			builder = builder.bearer_auth(self.api_key.expose());
 		}
 		if let Some(headers) = self.extra_headers.as_ref().map(|f| f(&request)) {
 			for (name, value) in headers {

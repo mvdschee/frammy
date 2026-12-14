@@ -1,3 +1,5 @@
+//! Errors: the domain error types and the error mapping.
+
 use thiserror::Error as DisplayError;
 
 pub type Result<T> = core::result::Result<T, Error>;

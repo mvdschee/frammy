@@ -1,11 +1,16 @@
-use crate::core::handlers::attachments as attachments_core;
-use crate::services::web::{
-	HttpServerState,
-	handlers::{
-		auth, chat, instance_settings, instruction, memories, providers, system, user_settings,
+//! Routes: the HTTP API surface, grouped by feature (auth, chat, settings,
+//! memories, providers, system).
+
+use crate::{
+	core::handlers::attachments as attachments_core,
+	services::web::{
+		HttpServerState,
+		handlers::{
+			auth, chat, instance_settings, instruction, memories, providers, system, user_settings,
+		},
+		middleware::{admin_only, protected},
+		rate_limit,
 	},
-	middleware::{admin_only, protected},
-	rate_limit,
 };
 use axum::{
 	Router,
@@ -117,10 +122,11 @@ pub fn router(state: &HttpServerState) -> Router<HttpServerState> {
 		// last, so it only catches paths no route above matched
 		.nest("/api/v1", Router::new().fallback(system::not_found_handler));
 
+	// assets dir comes from `safe_path`-validated config, never user input;
+	// checked once at construction, so a directory that appears after startup
+	// is not served until restart
 	// foxguard: ignore[rs/no-path-traversal]
-	// assets dir comes from `safe_path`-validated config, never user input
 	let path = std::path::Path::new(state.assets_dir.as_str());
-
 	if path.is_dir() {
 		router = router.fallback_service(
 			ServeDir::new(state.assets_dir.as_str())

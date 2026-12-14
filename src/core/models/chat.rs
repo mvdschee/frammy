@@ -1,3 +1,5 @@
+//! Chat: the conversation, message, and attachment types.
+
 use crate::{
 	Error, Result,
 	core::models::{
@@ -5,6 +7,7 @@ use crate::{
 		providers::{Effort, ProviderId},
 		settings::AllowedModel,
 	},
+	id_newtype,
 };
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -15,19 +18,27 @@ use uuid::Uuid;
 // used where a different id kind is expected. They deref to Uuid and
 // serialize as their string.
 
-crate::id_newtype!(
+id_newtype!(
 	/// One conversation's id.
 	ConversationId
 );
 
-crate::id_newtype!(
+id_newtype!(
 	/// One message's row id.
 	ChatMessageId
 );
 
-crate::id_newtype!(
+id_newtype!(
 	/// One attachment's id; also the base of the stored file's name under the
 	/// conversation's workspace attachments dir.
+	///
+	/// # Pending vs sent
+	///
+	/// An attachment id alone does not carry a "pending" or "sent" distinction.
+	/// That distinction is enforced by the SQL layer: only sent messages have rows
+	/// in the `message_attachments` table, so a pending upload (one that exists on
+	/// disk but has not been linked to a message yet) will never be served by
+	/// `load_attachment`, which joins through the message table.
 	AttachmentId
 );
 
@@ -316,6 +327,39 @@ impl Message {
 			attachments: Vec::new(),
 		})
 	}
+}
+
+// --- Request payloads ---
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct CreateConversationPayload {
+	pub title: Option<String>,
+	pub provider: ProviderId,
+	pub model: AllowedModel,
+	/// Reasoning effort; absent or null = provider default.
+	pub effort: Option<Effort>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct UpdateConversationPayload {
+	pub title: Option<String>,
+	pub provider: Option<ProviderId>,
+	pub model: Option<AllowedModel>,
+	/// Double option: absent = leave unchanged, null = clear to provider
+	/// default, a value = set it.
+	pub effort: Option<Option<Effort>>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct SendMessagePayload {
+	pub content: String,
+	/// Uploaded images (by their upload id) riding along this message.
+	pub attachments: Option<Vec<AttachmentInput>>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct AttachmentInput {
+	pub id: AttachmentId,
 }
 
 // --- Row decoding ---

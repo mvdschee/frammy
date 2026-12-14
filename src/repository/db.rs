@@ -1,3 +1,5 @@
+//! Database: the SQLCipher-encrypted SQLite store.
+
 // Generic executor over one SQLCipher-encrypted SQLite file (docs/sqlite-store.md).
 // Shape follows finance's repository: all SQL lives in migrations/ and schemas.rs,
 // callers decode rows through `TryFrom<&Row>` impls in core/models.
@@ -104,9 +106,9 @@ impl Database {
 	}
 
 	/// First column of the first row as an integer (count queries).
-	pub fn count(&self, sql: &str, params: Vec<DbValue>) -> Result<i64> {
+	pub fn count(&self, sql: &str, params: &[DbValue]) -> Result<i64> {
 		let conn = self.conn.lock().map_err(|_| Error::LockPoisoned)?;
-		Ok(conn.query_row(sql, params_from_iter(params), |row| row.get(0))?)
+		Ok(conn.query_row(sql, params_from_iter(params.iter()), |row| row.get(0))?)
 	}
 
 	pub fn get_records<T>(&self, sql: &str, params: Vec<DbValue>) -> Result<Vec<T>>

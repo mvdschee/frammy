@@ -1,3 +1,5 @@
+//! Cipher: the SQLCipher encryption key management.
+
 // SQLCipher: the store DB is encrypted at rest with a keyfile in the data dir
 // (docs/sqlite-store.md). The keyfile is generated once at first run and never
 // regenerated; losing it means losing the data.

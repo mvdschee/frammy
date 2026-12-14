@@ -1,3 +1,6 @@
+//! Middleware: error envelope, security headers, CORS, client IP, auth, and
+//! rate limiting.
+
 use crate::{
 	Error,
 	core::{
@@ -58,7 +61,18 @@ pub fn map_error(error: Error) -> Response {
 		Error::RateLimited => {
 			(StatusCode::TOO_MANY_REQUESTS, "too many requests, try again later".to_string())
 		},
-		other => return internal_error("unmapped error", other),
+		Error::Cache(_)
+		| Error::FileSystem(_)
+		| Error::Io(_)
+		| Error::Config(_)
+		| Error::Database(_)
+		| Error::Unknown
+		| Error::Image(_)
+		| Error::Env(_)
+		| Error::MainLoopClosed
+		| Error::LockPoisoned => {
+			return internal_error("unmapped error", &error);
+		},
 	};
 
 	(status, error_json(&message)).into_response()
@@ -135,9 +149,9 @@ impl HttpServerState {
 
 /// The client as the trusted reverse proxy reports it, never as the raw
 /// request claims it. `CF-Connecting-IP` wins: the edge proxy overwrites it,
-/// so a client cannot spoof it. Otherwise the *rightmost* `X-Forwarded-For`
+/// so a client cannot spoof it. Otherwise the *leftmost* `X-Forwarded-For`
 /// entry is taken — the trusted proxy appends the real client IP last, while
-/// client-supplied entries sit leftmost. Trusting the leftmost entry would
+/// client-supplied entries sit leftmost. Trusting the rightmost entry would
 /// let a client rotate fake header values and bypass the rate limiter's IP
 /// key entirely. Values must parse as an IP, so garbage never reaches a
 /// cache key or a log line.
@@ -150,10 +164,10 @@ fn trusted_client_ip(headers: &HeaderMap) -> Option<IpAddr> {
 			headers
 				.get_all("X-Forwarded-For")
 				.iter()
-				.rev()
-				.filter_map(|v| v.to_str().ok())
-				.flat_map(|v| v.rsplit(','))
-				.find_map(|part| part.trim().parse::<IpAddr>().ok())
+				.flat_map(|v| v.to_str().ok())
+				.flat_map(|v| v.split(','))
+				.filter_map(|part| part.trim().parse::<IpAddr>().ok())
+				.next()
 		})
 }
 

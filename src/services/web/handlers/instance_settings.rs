@@ -1,3 +1,6 @@
+//! Instance settings handlers: get and update the instance-level settings
+//! document, plus model verification for allowed-model checks.
+
 use crate::{
 	core::{
 		handlers::{
@@ -5,9 +8,8 @@ use crate::{
 		},
 		models::{
 			auth::Claims,
-			model_verification::ModelVerification,
 			providers::ProviderId,
-			settings::{AllowedModel, InstanceSettings},
+			settings::{InstanceSettings, VerifyModelsPayload},
 		},
 	},
 	services::web::{HttpServerState, extractors::AppJson, middleware::map_error},
@@ -64,11 +66,6 @@ pub async fn list_models_handler(
 }
 
 // --- Admin model verification ---
-
-#[derive(Debug, serde::Deserialize)]
-pub struct VerifyModelsPayload {
-	pub models: Vec<AllowedModel>,
-}
 
 /// POST /api/v1/admin/providers/{provider}/verify — sends one minimal chat
 /// request per model (admin's key, admin's zero-retention preference) and

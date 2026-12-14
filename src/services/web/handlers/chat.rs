@@ -1,15 +1,24 @@
+//! Chat handlers: conversations, streamed messages, attachments, and status.
+
 use crate::{
 	Error,
 	core::{
-		handlers::chat::{
-			CreateConversationPayload, ReplyEvent, SendMessagePayload, UpdateConversationPayload,
+		handlers::{attachments, chat as core_chat, chat::ReplyEvent},
+		models::{
+			auth::Claims,
+			chat::{
+				AttachmentId, ConversationId, CreateConversationPayload, SendMessagePayload,
+				UpdateConversationPayload,
+			},
 		},
-		handlers::{attachments, chat as core_chat},
-		models::{auth::Claims, chat::AttachmentId, chat::ConversationId},
 	},
 	services::{
 		providers::ProviderEvent,
-		web::{HttpServerState, extractors::AppJson, middleware::map_error},
+		web::{
+			HttpServerState,
+			extractors::AppJson,
+			middleware::{error_json, map_error},
+		},
 	},
 };
 use axum::{
@@ -24,8 +33,7 @@ use axum::{
 use futures_util::StreamExt;
 use serde::Serialize;
 use serde_json::{Value, json};
-use std::convert::Infallible;
-use std::time::Duration;
+use std::{convert::Infallible, sync::Arc, time::Duration};
 
 // --- Conversation handlers ---
 
@@ -98,8 +106,8 @@ pub async fn delete_conversation_handler(
 
 /// One [`ReplyEvent`] as JSON for the SSE wire, tagged with its sequence
 /// number (the `id:` line) so the client can resume past it.
-fn sse_event((seq, event): (u64, ReplyEvent)) -> Result<Event, Infallible> {
-	let json: Value = match event {
+fn sse_event((seq, event): (u64, Arc<ReplyEvent>)) -> Result<Event, Infallible> {
+	let json: Value = match event.as_ref() {
 		ReplyEvent::Provider(ProviderEvent::Delta(text)) => {
 			json!({ "type": "delta", "text": text })
 		},
@@ -127,7 +135,7 @@ fn sse_event((seq, event): (u64, ReplyEvent)) -> Result<Event, Infallible> {
 }
 
 fn as_sse(
-	stream: impl futures_util::Stream<Item = (u64, ReplyEvent)> + Send + 'static,
+	stream: impl futures_util::Stream<Item = (u64, Arc<ReplyEvent>)> + Send + 'static,
 ) -> Sse<impl futures_util::Stream<Item = Result<Event, Infallible>>> {
 	Sse::new(stream.map(sse_event).boxed()).keep_alive(KeepAlive::default())
 }
@@ -252,14 +260,14 @@ pub async fn upload_attachment_handler(
 	while let Some(field) = match multipart.next_field().await {
 		Ok(field) => field,
 		Err(e) => {
-			return (StatusCode::BAD_REQUEST, error_body(&format!("invalid upload: {e}")))
+			return (StatusCode::BAD_REQUEST, error_json(&format!("invalid upload: {e}")))
 				.into_response();
 		},
 	} {
 		let bytes = match field.bytes().await {
 			Ok(bytes) => bytes,
 			Err(e) => {
-				return (StatusCode::BAD_REQUEST, error_body(&format!("invalid upload: {e}")))
+				return (StatusCode::BAD_REQUEST, error_json(&format!("invalid upload: {e}")))
 					.into_response();
 			},
 		};
@@ -282,13 +290,9 @@ pub async fn upload_attachment_handler(
 	}
 
 	if uploaded.is_empty() {
-		return (StatusCode::BAD_REQUEST, error_body("no file in upload")).into_response();
+		return (StatusCode::BAD_REQUEST, error_json("no file in upload")).into_response();
 	}
 	Json(uploaded).into_response()
-}
-
-fn error_body(message: &str) -> Json<Value> {
-	Json(json!({ "error": message }))
 }
 
 /// Serves one stored attachment's bytes; another user's id reads as 404 (no

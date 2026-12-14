@@ -1,5 +1,8 @@
+//! Model verification: the verification results and status types.
+
 use crate::{
-	Error, Result, core::models::providers::ProviderId, core::models::settings::AllowedModel,
+	Error, Result,
+	core::models::{providers::ProviderId, settings::AllowedModel},
 };
 use serde::{Deserialize, Serialize};
 

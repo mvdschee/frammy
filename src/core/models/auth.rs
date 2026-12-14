@@ -1,3 +1,5 @@
+//! Auth: the domain types for authentication and users.
+
 use crate::{
 	Error, Result,
 	config::{JWT_SECRET_MIN_LEN, PASSWORD_MIN_LEN},
@@ -310,6 +312,43 @@ pub struct UserPayload {
 	pub email: Email,
 	pub password: Password,
 	pub name: Option<Name>,
+}
+
+/// Raw request shape for login. No Debug: the payload contains the plaintext
+/// password.
+#[derive(Clone, Deserialize)]
+pub struct LoginPayload {
+	pub email: Email,
+	pub password: Password,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct ForgotPayload {
+	pub email: Email,
+}
+
+/// Raw request shape for password reset. No Debug: the payload contains the
+/// plaintext password.
+#[derive(Clone, Deserialize)]
+pub struct ResetPayload {
+	pub token: String,
+	pub password: Password,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct WhitelistEmailPayload {
+	pub email: Email,
+}
+
+// No Debug: the payload carries a secret (a provider API key).
+#[derive(Clone, Deserialize)]
+pub struct ProviderKeyPayload {
+	pub api_key: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct NamePayload {
+	pub name: Name,
 }
 
 /// What login/register/refresh return: the tokens to set as cookies.

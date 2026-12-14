@@ -1,3 +1,5 @@
+//! Schemas: the SQL query constants, grouped by table.
+
 // Every SQL query as a pub const, grouped by table. No SQL anywhere else.
 // `*`-selects name the columns explicitly so TryFrom<&Row> can't break silently
 // when a migration adds one.

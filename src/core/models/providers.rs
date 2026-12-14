@@ -1,3 +1,5 @@
+//! Providers: the provider API key and configured providers types.
+
 use crate::{
 	Error, Result,
 	core::models::auth::{UserId, row_datetime, row_uuid},

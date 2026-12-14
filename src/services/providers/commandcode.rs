@@ -1,5 +1,8 @@
+//! Command Code provider: the OpenAI-compatible adapter for the Command Code
+//! API.
+
 use super::adapters::OpenAiAdapter;
-use crate::{Result, services::providers as p};
+use crate::{Result, core::models::providers::ProviderApiKey, services::providers as p};
 
 const BASE_URL: &str = "https://api.commandcode.ai/provider/v1";
 
@@ -9,7 +12,10 @@ const BASE_URL: &str = "https://api.commandcode.ai/provider/v1";
 /// models answer only on the Anthropic `/messages` wire, which the OpenAI
 /// adapter cannot speak, so entries without `/chat/completions` are skipped.
 pub async fn list_models() -> Result<Vec<p::ModelInfo>> {
-	OpenAiAdapter::new(BASE_URL, "").with_model_parser(parse_model).list_models().await
+	OpenAiAdapter::new(BASE_URL, &ProviderApiKey::new(String::new()))
+		.with_model_parser(parse_model)
+		.list_models()
+		.await
 }
 
 fn parse_model(m: &serde_json::Value) -> Option<p::ModelInfo> {
@@ -40,7 +46,7 @@ pub struct CommandCodeProvider {
 
 impl CommandCodeProvider {
 	/// `api_key` comes from the user's encrypted store, never from config.
-	pub fn new(api_key: &str) -> Self {
+	pub fn new(api_key: &ProviderApiKey) -> Self {
 		Self {
 			inner: OpenAiAdapter::new(BASE_URL, api_key).with_extra_headers(|request| {
 				// Zero retention: `x-cmd-zdr` routes only through ZDR-capable

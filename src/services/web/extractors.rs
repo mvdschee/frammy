@@ -1,3 +1,6 @@
+//! JSON body extractor with sanitized rejections (hides struct internals from
+//! clients).
+
 // JSON body extraction with sanitized rejections. Axum's built-in `Json`
 // rejection text leaks the request struct's field names, expected types and
 // serde parse positions verbatim (CWE-209); every handler deserializes bodies

@@ -1,3 +1,5 @@
+//! Models: the domain types and row decoders.
+
 pub mod auth;
 pub mod chat;
 pub mod config;

@@ -1,3 +1,5 @@
+//! Rate limiter: per-endpoint request limits based on the `Limit` enum tiers.
+
 // Rate limiting is transport policy, not domain logic: it lives here in the
 // web layer and the core handlers stay pure (no cache, no limits). Every
 // limited endpoint is listed once in `rule_for`; anything unlisted falls

@@ -1,3 +1,5 @@
+//! System handlers: healthcheck and not-found fallback.
+
 use crate::services::web::middleware::error_json;
 use axum::{
 	http::StatusCode,

@@ -1,5 +1,7 @@
+//! OpenRouter provider: the OpenAI-compatible adapter for the OpenRouter API.
+
 use super::adapters::OpenAiAdapter;
-use crate::{Error, Result, services::providers as p};
+use crate::{Error, Result, core::models::providers::ProviderApiKey, services::providers as p};
 use serde_json::json;
 
 const BASE_URL: &str = "https://openrouter.ai/api/v1";
@@ -8,7 +10,10 @@ const BASE_URL: &str = "https://openrouter.ai/api/v1";
 /// so the adapter goes keyless. OpenRouter adds name, context length and
 /// per-token pricing on top of the standard `id`; the hook extracts those.
 pub async fn list_models() -> Result<Vec<p::ModelInfo>> {
-	OpenAiAdapter::new(BASE_URL, "").with_model_parser(parse_model).list_models().await
+	OpenAiAdapter::new(BASE_URL, &ProviderApiKey::new(String::new()))
+		.with_model_parser(parse_model)
+		.list_models()
+		.await
 }
 
 fn parse_model(m: &serde_json::Value) -> Option<p::ModelInfo> {
@@ -70,7 +75,7 @@ pub struct OpenRouterProvider {
 
 impl OpenRouterProvider {
 	/// `api_key` comes from the user's encrypted store, never from config.
-	pub fn new(api_key: &str) -> Self {
+	pub fn new(api_key: &ProviderApiKey) -> Self {
 		Self {
 			inner: OpenAiAdapter::new(BASE_URL, api_key).with_extra_body(|request| {
 				// Zero retention: route only through ZDR endpoints; the

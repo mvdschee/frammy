@@ -1,3 +1,5 @@
+//! Config: the domain types for the application configuration.
+
 use crate::{
 	core::models::{auth::JwtSecret, filesystem::SafePath},
 	newtype,
@@ -36,9 +38,9 @@ impl Port {
 }
 
 newtype!(
-   /// Which loging should be collected / displayed
-   /// default: frammy=debug,tower_http=debug
-   LogLevel(String)
+	/// Which loging should be collected / displayed
+	/// default: frammy=debug,tower_http=debug
+	LogLevel(String)
 );
 
 impl From<String> for LogLevel {

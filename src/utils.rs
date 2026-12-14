@@ -1,3 +1,5 @@
+//! Utilities: newtype macros and helper functions.
+
 /// Distinct id type over [`Uuid`]. Unlike a type alias, the compiler rejects
 /// an id used where a different id kind is expected (a user id passed as an
 /// attachment id, say): every cross-kind use needs an explicit `From`/`parse`.
@@ -79,6 +81,15 @@ macro_rules! safe_newtype {
         impl $name {
             pub fn new(value: String) -> Self {
                 Self(value)
+            }
+
+            /// Gives back the underlying `&str`. The name is the warning: the
+            /// type is deliberately un-loggable (`Debug`/`Display` are not
+            /// implemented), so the plaintext can only leave through this
+            /// explicitly named method — `grep expose` finds every place a
+            /// secret escapes in the clear.
+            pub fn expose(&self) -> &str {
+                &self.0
             }
         }
 

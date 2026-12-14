@@ -31,26 +31,23 @@ pub fn get_settings(db: &Database) -> Result<InstanceSettings> {
 /// Full replace of the instance settings document, stored as one JSON blob
 /// (removed when empty). Admin-only: the router gates the PUT.
 pub fn update_settings(db: &Database, settings: &InstanceSettings) -> Result<()> {
-	db.execute(schemas::INSTANCE_KV_DELETE, vec![DbValue::Text(SETTINGS_KEY.to_string())])?;
-	if !settings.is_empty() {
-		let json = serde_json::to_string(settings)
-			.map_err(|e| Error::Database(format!("serialize settings: {e}")))?;
-		db.execute(
-			schemas::INSTANCE_KV_UPSERT,
-			vec![DbValue::Text(SETTINGS_KEY.to_string()), DbValue::Text(json)],
-		)?;
+	if settings.is_empty() {
+		db.execute(schemas::INSTANCE_KV_DELETE, vec![DbValue::Text(SETTINGS_KEY.to_string())])?;
+		return Ok(());
 	}
+
+	let json = serde_json::to_string(settings)
+		.map_err(|e| Error::Database(format!("serialize settings: {e}")))?;
+	db.execute(
+		schemas::INSTANCE_KV_UPSERT,
+		vec![DbValue::Text(SETTINGS_KEY.to_string()), DbValue::Text(json)],
+	)?;
 	Ok(())
 }
 
 /// Live model list from the provider. The user's key is passed when stored;
 /// providers whose listing is not public (Runware) require it.
-pub async fn list_models(
-	provider: &ProviderId,
-	api_key: Option<&crate::core::models::providers::ProviderApiKey>,
-) -> Result<Vec<crate::services::providers::ModelInfo>> {
-	crate::services::providers::list_models(provider, api_key).await
-}
+pub use crate::services::providers::list_models;
 
 /// Loads the compacting model configured for `provider`, if any. Compaction
 /// and title generation read this so a conversation on one provider is

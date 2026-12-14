@@ -193,17 +193,23 @@ pub fn execute_tool(call: &ToolCall, ctx: &ToolContext) -> Result<ToolOutput> {
 		"get_current_time" => get_current_time().map(ToolOutput::Text),
 		"list_files" => list_files(ctx, arg_relative(&args, "path")?).map(ToolOutput::Text),
 		"read_file" => read_file(ctx, require_relative(&args, "path")?).map(ToolOutput::Text),
-		"write_file" => {
-			write_file(ctx, require_relative(&args, "path")?, &require_str(&args, "content")?)
-				.map(ToolOutput::Text)
-		},
+		"write_file" => write_file(
+			ctx,
+			require_relative(&args, "path")?,
+			&require_string_arg(&args, "content")?,
+		)
+		.map(ToolOutput::Text),
 		"view_image" => view_image(ctx, require_relative(&args, "path")?),
 		"share_file" => share_file(ctx, require_relative(&args, "path")?),
-		"read_memory" => read_memory(ctx, &require_path(&args, "path")?).map(ToolOutput::Text),
-		"save_memory" => {
-			save_memory(ctx, &require_path(&args, "path")?, &require_str(&args, "content")?)
-				.map(ToolOutput::Text)
+		"read_memory" => {
+			read_memory(ctx, &require_string_arg(&args, "path")?).map(ToolOutput::Text)
 		},
+		"save_memory" => save_memory(
+			ctx,
+			&require_string_arg(&args, "path")?,
+			&require_string_arg(&args, "content")?,
+		)
+		.map(ToolOutput::Text),
 		other => Err(Error::Chat(format!("unknown tool {other}"))),
 	}
 }
@@ -218,7 +224,7 @@ fn arg_path(args: &Value, key: &str) -> Result<Option<String>> {
 	}
 }
 
-fn require_path(args: &Value, key: &str) -> Result<String> {
+fn require_string_arg(args: &Value, key: &str) -> Result<String> {
 	arg_path(args, key)?.ok_or_else(|| Error::Chat(format!("missing tool argument {key}")))
 }
 
@@ -235,10 +241,6 @@ fn arg_relative(args: &Value, key: &str) -> Result<Option<RelativePath>> {
 
 fn require_relative(args: &Value, key: &str) -> Result<RelativePath> {
 	arg_relative(args, key)?.ok_or_else(|| Error::Chat(format!("missing tool argument {key}")))
-}
-
-fn require_str(args: &Value, key: &str) -> Result<String> {
-	require_path(args, key)
 }
 
 // --- Tools ---

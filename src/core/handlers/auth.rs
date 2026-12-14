@@ -36,23 +36,14 @@ const RESET_TOKEN_TTL_SECS: u64 = 60 * 60;
 
 fn insert_reset_token(cache: &CacheRepository, user_id: UserId) -> Result<String> {
 	let token = Uuid::new_v4().to_string();
-	cache.set(
-		&format!("reset:{}", token_hash(&token)),
-		&user_id.to_string(),
-		RESET_TOKEN_TTL_SECS,
-	)?;
+	cache.set(&reset_token_key(&token_hash(&token)), &user_id.to_string(), RESET_TOKEN_TTL_SECS)?;
 	Ok(token)
 }
 
 /// One-time use: the token is consumed whether or not it is still valid.
 fn take_reset_token(cache: &CacheRepository, token: &str) -> Result<Option<UserId>> {
-	let key = format!("reset:{}", token_hash(token));
-	let user_id = cache.get(&key)?;
-	cache.delete(&key)?;
-	match user_id {
-		Some(id) => Ok(UserId::parse(&id).ok()),
-		None => Ok(None),
-	}
+	let taken = cache.take(&reset_token_key(&token_hash(token)))?;
+	Ok(taken.as_deref().and_then(|v| UserId::parse(v).ok()))
 }
 
 // --- Helpers ---
@@ -89,6 +80,11 @@ fn verify_password(password: &Password, hash: &str) -> bool {
 
 fn token_hash(token: &str) -> String {
 	hex::encode(Sha256::digest(token.as_bytes()))
+}
+
+// Cache key: the hash of the token, so the raw token never appears in a key.
+fn reset_token_key(token_hash: &str) -> String {
+	format!("reset:{token_hash}")
 }
 
 // --- Store parameters ---
@@ -145,7 +141,7 @@ pub async fn me(db: &Database, user_id: UserId) -> Result<User> {
 
 /// `GET /auth/state` core: first-run probe — true while no account exists.
 pub async fn first_run(db: &Database) -> Result<bool> {
-	Ok(db.count(schemas::USERS_COUNT, vec![])? == 0)
+	Ok(db.count(schemas::USERS_COUNT, &[])? == 0)
 }
 
 // --- Refresh tokens (opaque UUID, SHA-256 hashed in the store, one-time-use) ---
@@ -251,7 +247,7 @@ pub async fn login(
 	// First run: no account exists — the first login creates the admin
 	// account. The insert is conditional on the table still being empty, so
 	// two concurrent first logins cannot both become admin.
-	if db.count(schemas::USERS_COUNT, vec![])? == 0 {
+	if db.count(schemas::USERS_COUNT, &[])? == 0 {
 		tracing::info!(client_ip = client_ip, "first login: creating admin account");
 		let user = User {
 			id: UserId::new(),
@@ -293,7 +289,7 @@ pub async fn register(
 	payload: UserPayload,
 ) -> Result<SuccessAuthResponse> {
 	// Generic refusal for non-whitelisted emails.
-	if db.count(schemas::WHITELIST_CONTAINS, vec![email_param(&payload.email)])? == 0 {
+	if db.count(schemas::WHITELIST_CONTAINS, &[email_param(&payload.email)])? == 0 {
 		return Err(Error::InvalidCredentials);
 	}
 
@@ -413,7 +409,7 @@ pub async fn reset_password(
 
 /// Admin: invite a user to the whitelist.
 pub async fn whitelist_invite(db: &Database, email: &Email) -> Result<()> {
-	if db.count(schemas::WHITELIST_CONTAINS, vec![email_param(email)])? > 0 {
+	if db.count(schemas::WHITELIST_CONTAINS, &[email_param(email)])? > 0 {
 		return Err(Error::Auth("email already whitelisted".to_string()));
 	}
 

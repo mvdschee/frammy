@@ -1,3 +1,6 @@
+//! Cache: in-memory key-value store for transient data (reset tokens,
+//! rate-limit counters).
+
 // In-memory cache, generic key-value shape (CacheRepository surface,
 // no Redis backend). Entries die with the process; nothing here must survive a
 // restart (reset tokens, rate-limit counters).
@@ -87,5 +90,12 @@ impl CacheRepository {
 	fn sweep(&self, inner: &mut HashMap<String, Entry>) {
 		let now = Instant::now();
 		inner.retain(|_, entry| entry.expires_at > now);
+	}
+
+	// "take": one-time read that also deletes the entry.
+	pub fn take(&self, key: &str) -> Result<Option<String>> {
+		let mut inner = self.inner.lock().map_err(|_| Error::LockPoisoned)?;
+		self.sweep(&mut inner);
+		Ok(inner.remove(key).map(|e| e.value))
 	}
 }

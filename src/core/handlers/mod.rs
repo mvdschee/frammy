@@ -1,3 +1,6 @@
+//! Handlers: the domain logic for each feature (chat, auth, providers,
+//! settings, memories, etc.).
+
 pub mod attachments;
 pub mod auth;
 pub mod chat;

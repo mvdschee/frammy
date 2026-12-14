@@ -1,3 +1,5 @@
+//! Runware provider: the OpenAI-compatible adapter for the Runware API.
+
 use super::adapters::OpenAiAdapter;
 use crate::{Result, core::models::providers::ProviderApiKey, services::providers as p};
 
@@ -8,7 +10,7 @@ const BASE_URL: &str = "https://api.runware.ai/v1";
 /// listings), so the request carries the user's key. Only `id` is
 /// guaranteed; `name` falls back to the id.
 pub async fn list_models(api_key: &ProviderApiKey) -> Result<Vec<p::ModelInfo>> {
-	OpenAiAdapter::new(BASE_URL, &**api_key).with_model_parser(parse_model).list_models().await
+	OpenAiAdapter::new(BASE_URL, api_key).with_model_parser(parse_model).list_models().await
 }
 
 fn parse_model(m: &serde_json::Value) -> Option<p::ModelInfo> {
@@ -30,7 +32,7 @@ impl RunwareProvider {
 	/// Zero retention: Runware's OpenAI-compatible endpoint has no documented
 	/// ZDR switch, so the preference cannot be enforced and the request is
 	/// sent as-is.
-	pub fn new(api_key: &str) -> Self {
+	pub fn new(api_key: &ProviderApiKey) -> Self {
 		Self {
 			inner: OpenAiAdapter::new(BASE_URL, api_key),
 		}

@@ -130,7 +130,7 @@ fn first_admin_insert_only_succeeds_on_an_empty_table() -> Result<()> {
 		db.execute(super::super::schemas::USERS_INSERT_FIRST_ADMIN, admin("2", "c@d.co"))?,
 		0
 	);
-	assert_eq!(db.count(super::super::schemas::USERS_COUNT, vec![])?, 1);
+	assert_eq!(db.count(super::super::schemas::USERS_COUNT, &[])?, 1);
 
 	std::fs::remove_dir_all(&dir)?;
 	Ok(())

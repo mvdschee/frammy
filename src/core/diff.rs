@@ -1,3 +1,5 @@
+//! Line diff for the system-instruction gather flow.
+
 // Line diff for the system-instruction gather flow. Hand-rolled LCS on
 // lines: the instruction is a few dozen lines, so the O(n·m) table is
 // trivial, and a fixed algorithm keeps the review rows deterministic —

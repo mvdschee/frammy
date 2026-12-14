@@ -1,3 +1,5 @@
+//! Prompts: the system prompts and tool descriptions for the LLM.
+
 /// Per-conversation system prompt, prepended to every chat run.
 pub const SYSTEM: &str = "The workspace is your private workbench; the user cannot see or \
 	browse it. Present everything the user should see directly in the chat;";

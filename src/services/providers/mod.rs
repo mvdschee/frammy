@@ -1,5 +1,12 @@
-use crate::core::models::providers::{Effort, ProviderApiKey, ProviderId};
-use crate::{Error, Result};
+//! Provider API: the public surface for listing models and streaming chat
+//! completions. Adapters are an implementation detail; callers use
+//! [`RegisteredProvider`] or the module-level [`list_models`] and
+//! [`stream_chat_completion`] functions.
+
+use crate::{
+	Error, Result,
+	core::models::providers::{Effort, ProviderApiKey, ProviderId},
+};
 pub use commandcode::CommandCodeProvider;
 use futures_util::stream::BoxStream;
 pub use openrouter::OpenRouterProvider;
@@ -27,6 +34,20 @@ impl RegisteredProvider {
 			"openrouter" => Ok(Self::OpenRouter(OpenRouterProvider::new(api_key))),
 			"runware" => Ok(Self::Runware(RunwareProvider::new(api_key))),
 			other => Err(Error::NotFound(format!("unknown or unconfigured provider `{other}`"))),
+		}
+	}
+
+	/// Lists the models this provider offers.
+	pub async fn list_models(&self, api_key: Option<&ProviderApiKey>) -> Result<Vec<ModelInfo>> {
+		match self {
+			Self::CommandCode(_) => commandcode::list_models().await,
+			Self::OpenRouter(_) => openrouter::list_models().await,
+			Self::Runware(_) => {
+				runware::list_models(api_key.ok_or_else(|| {
+					Error::NotFound("no api key configured for Runware".to_string())
+				})?)
+				.await
+			},
 		}
 	}
 }
@@ -86,6 +107,17 @@ pub enum ChatRole {
 	Assistant,
 	/// Result of a tool call from the previous assistant turn.
 	Tool,
+}
+
+impl From<crate::core::models::chat::ChatRole> for ChatRole {
+	fn from(role: crate::core::models::chat::ChatRole) -> Self {
+		match role {
+			crate::core::models::chat::ChatRole::System => Self::System,
+			crate::core::models::chat::ChatRole::User => Self::User,
+			crate::core::models::chat::ChatRole::Assistant => Self::Assistant,
+			crate::core::models::chat::ChatRole::Tool => Self::Tool,
+		}
+	}
 }
 
 /// Message content: plain text, or text plus images (user turns and

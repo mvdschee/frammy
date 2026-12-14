@@ -1,9 +1,13 @@
+//! Setup: the initialization of the filesystem, store, and web server.
+
 use crate::{
 	Result,
 	config::DIR_PERMISSION,
 	core::{
-		handlers::filesystem::{check_path_exists, create_dir},
-		handlers::stream_hub::StreamRegistry,
+		handlers::{
+			filesystem::{check_path_exists, create_dir},
+			stream_hub::StreamRegistry,
+		},
 		models::config::{Config, DataDir, LogLevel, StoreDbPath, StoreKeyPath},
 	},
 	repository::{CacheRepository, Database},

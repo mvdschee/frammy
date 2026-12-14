@@ -1,3 +1,6 @@
+//! Entry point: initializes the config, logging, filesystem, store, cache,
+//! and web server.
+
 use crate::core::{
 	models::config::Config,
 	setup::{HandleCache, HandleFileSystem, HandleLogging, HandleServer, HandleStore},

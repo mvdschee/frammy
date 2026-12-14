@@ -15,8 +15,7 @@
 use base64::Engine;
 use futures_util::StreamExt;
 use serde_json::{Value, json};
-use std::collections::HashMap;
-use std::path::Path;
+use std::{collections::HashMap, path::Path};
 
 const BASE_URL: &str = "https://openrouter.ai/api/v1";
 const MODEL: &str = "openai/gpt-4o-mini";

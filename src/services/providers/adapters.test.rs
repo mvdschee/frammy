@@ -1,9 +1,11 @@
 use super::{OpenAiAdapter, SseFrames, extract_error_message};
-use crate::services::providers as p;
+use crate::{core::models::providers::ProviderApiKey, services::providers as p};
 use futures_util::StreamExt;
-use std::io::{BufRead, BufReader, Read, Write};
-use std::net::TcpListener;
-use std::time::Duration;
+use std::{
+	io::{BufRead, BufReader, Read, Write},
+	net::TcpListener,
+	time::Duration,
+};
 
 /// One request-response mock: reads the request, answers with `response`,
 /// then closes. Returns the base_url to point the provider at.
@@ -42,7 +44,7 @@ fn spawn_mock(response: &'static str) -> String {
 }
 
 fn provider_for(base_url: String) -> OpenAiAdapter {
-	OpenAiAdapter::new(base_url, "test-key")
+	OpenAiAdapter::new(base_url, &ProviderApiKey::new("test-key".to_string()))
 }
 
 fn request() -> p::ChatRequest {

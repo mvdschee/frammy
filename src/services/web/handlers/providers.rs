@@ -1,8 +1,10 @@
+//! Provider key handlers: set, delete, and status for per-provider API keys.
+
 use crate::{
 	core::{
 		handlers::providers as core_providers,
 		models::{
-			auth::Claims,
+			auth::{Claims, ProviderKeyPayload},
 			providers::{ProviderApiKey, ProviderId},
 		},
 	},
@@ -14,13 +16,6 @@ use axum::{
 	http::StatusCode,
 	response::{IntoResponse, Response},
 };
-use serde::Deserialize;
-
-// no Debug: the payload carries a secret
-#[derive(Clone, Deserialize)]
-pub struct ProviderKeyPayload {
-	pub api_key: String,
-}
 
 pub async fn set_key_handler(
 	State(state): State<HttpServerState>,

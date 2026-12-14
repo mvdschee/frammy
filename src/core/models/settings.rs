@@ -1,3 +1,5 @@
+//! Settings: the instance settings and user settings types.
+
 use crate::{
 	Error, Result,
 	core::models::providers::{Effort, ProviderId},
@@ -143,4 +145,10 @@ impl InstanceSettings {
 	pub fn is_empty(&self) -> bool {
 		self.providers.is_empty() && self.default_model.is_none()
 	}
+}
+
+/// Raw request shape for admin model verification: the models to probe.
+#[derive(Debug, Deserialize)]
+pub struct VerifyModelsPayload {
+	pub models: Vec<AllowedModel>,
 }

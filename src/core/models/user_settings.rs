@@ -1,3 +1,5 @@
+//! User settings: the per-user settings document.
+
 use crate::{
 	Error, Result,
 	core::models::{

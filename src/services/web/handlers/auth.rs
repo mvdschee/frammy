@@ -1,9 +1,12 @@
+//! Auth handlers: login, register, refresh, logout, and whitelisting.
+
 use crate::{
 	core::{
 		handlers::auth as core_auth,
 		models::auth::{
-			AccessToken, Claims, Email, Name, Password, RefreshToken, ResetToken,
-			SuccessAuthResponse, UserPayload,
+			AccessToken, Claims, Email, ForgotPayload, LoginPayload, Name, NamePayload, Password,
+			RefreshToken, ResetPayload, ResetToken, SuccessAuthResponse, UserPayload,
+			WhitelistEmailPayload,
 		},
 	},
 	services::web::{
@@ -36,40 +39,6 @@ pub struct MeResponse {
 	pub email: Email,
 	pub name: Option<String>,
 	pub role: String,
-}
-
-// --- Request payloads ---
-//
-// Register reuses `UserPayload` from core/models; these stay here until more
-// routes need them, then they move to core/models.
-
-// no Debug: the payload contains the plaintext password
-#[derive(Clone, Deserialize)]
-pub struct LoginPayload {
-	pub email: Email,
-	pub password: Password,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-pub struct ForgotPayload {
-	pub email: Email,
-}
-
-// no Debug: the payload contains the plaintext password
-#[derive(Clone, Deserialize)]
-pub struct ResetPayload {
-	pub token: String,
-	pub password: Password,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-pub struct WhitelistEmailPayload {
-	pub email: Email,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-pub struct NamePayload {
-	pub name: Name,
 }
 
 /// Sets both auth cookies. `http_only` (no JS access) + `SameSite=Strict`.

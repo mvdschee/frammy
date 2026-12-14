@@ -1,3 +1,5 @@
+//! Instruction handlers: gather and apply instructions for user preferences.
+
 use crate::{
 	core::{handlers::instruction as core_instruction, models::auth::Claims},
 	services::web::{HttpServerState, extractors::AppJson, middleware::map_error},

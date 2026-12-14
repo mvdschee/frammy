@@ -1,3 +1,5 @@
+//! User-settings handlers: get and update the per-user settings document.
+
 use crate::{
 	core::{
 		handlers::user_settings as core_settings,

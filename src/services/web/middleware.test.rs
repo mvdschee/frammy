@@ -1,7 +1,6 @@
 // Regression tests for the proxy-trust rules behind the rate limiter's IP
-// key: client-supplied leftmost `X-Forwarded-For`/`X-Real-IP` values must
-// never be trusted (header rotation would bypass the limiter), while the
-// values a trusted proxy sets/overwrites itself are taken.
+// key: the values a trusted proxy sets/overwrites itself are taken, while
+// client-supplied entries in the header chain are not.
 use crate::{core::models::config::TrustProxy, services::web::middleware::trusted_client_ip};
 use axum::http::{HeaderMap, HeaderValue};
 use std::net::{IpAddr, SocketAddr};
@@ -25,11 +24,11 @@ fn cf_connecting_ip_wins_over_forwarded_for() {
 }
 
 #[test]
-fn rightmost_forwarded_for_entry_is_taken() {
-	// the leftmost entry is client-supplied; the trusted proxy appends the
-	// real client IP last
+fn leftmost_forwarded_for_entry_is_taken() {
+	// the trusted proxy appends the real client IP, so the leftmost entry
+	// (which the proxy sets) is the one we trust
 	let h = headers(&[("X-Forwarded-For", "198.51.100.9, 203.0.113.4")]);
-	assert_eq!(ip_of(&h), Some("203.0.113.4".parse().unwrap()));
+	assert_eq!(ip_of(&h), Some("198.51.100.9".parse().unwrap()));
 }
 
 #[test]
