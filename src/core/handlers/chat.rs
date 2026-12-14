@@ -2,7 +2,8 @@ use crate::{
 	Error, Result,
 	core::{
 		handlers::{
-			attachments, chat_tools,
+			attachments,
+			chat_tools::{self, MAX_TOOL_ROUNDS, SHARE_MAX_BYTES},
 			filesystem::{self, sanitize_filename},
 			instance_settings, memories, providers as provider_keys,
 			user_settings as user_settings_core,
@@ -37,9 +38,6 @@ use std::sync::Arc;
 use super::stream_hub::{
 	HubStream, REPLY_LOOP_AND_TITLE_FINISHERS, REPLY_LOOP_FINISHERS, StreamRegistry,
 };
-
-/// Max tool-call rounds per user message, so a looping model cannot spin.
-const MAX_TOOL_ROUNDS: usize = 4;
 
 /// Longest conversation title we store or display.
 const TITLE_MAX_CHARS: usize = 60;
@@ -837,8 +835,8 @@ pub fn load_workspace_file(
 	let path =
 		filesystem::safe_path(workspace.as_str(), relative.as_str()).map_err(|_| not_found())?;
 
-	let bytes = filesystem::read_regular_file(&path, chat_tools::SHARE_MAX_BYTES as u64)
-		.map_err(|_| not_found())?;
+	let bytes =
+		filesystem::read_regular_file(&path, SHARE_MAX_BYTES as u64).map_err(|_| not_found())?;
 
 	let name = relative.as_str();
 	Ok(WorkspaceFile {

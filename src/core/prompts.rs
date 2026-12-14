@@ -46,3 +46,7 @@ pub const SAVE_MEMORY_TOOL: &str = "Creates or updates one of the user's durable
 	description, mention other memories as [[name]] wiki links, and update or correct an \
 	existing memory file instead of duplicating it. Only what the user would want remembered — \
 	never secrets.";
+
+/// Description of the `delete_memory` tool.
+pub const DELETE_MEMORY_TOOL: &str = "Deletes one of the user's memory files, e.g. when the user \
+	asks you to forget something or a memory is no longer relevant.";

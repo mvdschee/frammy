@@ -15,6 +15,9 @@ use crate::{
 use serde_json::Value;
 use std::fs;
 
+/// Max tool-call rounds per user message, so a looping model cannot spin.
+pub const MAX_TOOL_ROUNDS: usize = 12;
+
 /// Hard caps so a tool call cannot exhaust memory or flood the context.
 const READ_MAX_BYTES: usize = 64 * 1024;
 const WRITE_MAX_BYTES: usize = 256 * 1024;
@@ -24,7 +27,7 @@ const LIST_MAX_ENTRIES: usize = 200;
 const IMAGE_MAX_BYTES: usize = 5 * 1024 * 1024;
 /// Cap on the bytes `share_file` will share and the workspace-file route
 /// will serve; matches the upload attachment maximum.
-pub(crate) const SHARE_MAX_BYTES: usize = 25 * 1024 * 1024;
+pub const SHARE_MAX_BYTES: usize = 25 * 1024 * 1024;
 
 /// What one tool produced for the model: text, or text plus an image the
 /// model should see (a multimodal tool result).
@@ -176,6 +179,21 @@ pub fn registered_tools(_ctx: &ToolContext) -> Vec<ToolDef> {
 				"additionalProperties": false
 			}),
 		},
+		ToolDef {
+			name: "delete_memory".to_string(),
+			description: crate::core::prompts::DELETE_MEMORY_TOOL.to_string(),
+			parameters: serde_json::json!({
+				"type": "object",
+				"properties": {
+					"path": {
+						"type": "string",
+						"description": "Memory path relative to the memory root, ending in .md."
+					}
+				},
+				"required": ["path"],
+				"additionalProperties": false
+			}),
+		},
 	]
 }
 
@@ -210,6 +228,9 @@ pub fn execute_tool(call: &ToolCall, ctx: &ToolContext) -> Result<ToolOutput> {
 			&require_string_arg(&args, "content")?,
 		)
 		.map(ToolOutput::Text),
+		"delete_memory" => {
+			delete_memory(ctx, &require_string_arg(&args, "path")?).map(ToolOutput::Text)
+		},
 		other => Err(Error::Chat(format!("unknown tool {other}"))),
 	}
 }
@@ -350,6 +371,12 @@ fn read_memory(ctx: &ToolContext, raw_path: &str) -> Result<String> {
 fn save_memory(ctx: &ToolContext, raw_path: &str, content: &str) -> Result<String> {
 	let file = memories::write_memory_file(&ctx.memories, raw_path, content)?;
 	Ok(format!("saved memory {} ({} bytes)", file.path, file.content.len()))
+}
+
+/// Removes one memory file, at the user's request: forgetting.
+fn delete_memory(ctx: &ToolContext, raw_path: &str) -> Result<String> {
+	memories::delete_memory_file(&ctx.memories, raw_path)?;
+	Ok(format!("deleted memory {raw_path}"))
 }
 
 /// Reads an image file from the workspace and returns it as an image part
