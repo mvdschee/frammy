@@ -92,9 +92,11 @@ router.beforeEach(async (to) => {
     if (to.path === "/welcome" && !auth.isAdmin.value) return { path: "/" };
 
     // Every session starts on the account's server-stored settings, so a
-    // fresh device opens exactly where this account left off. /welcome needs
-    // the same state: its dismissal writes the account document.
-    if (to.path === "/" || to.path === "/welcome") await loadServerState();
+    // fresh device opens exactly where this account left off. Chats live on
+    // their own URL now (/chat/:id), so a refresh or deep link must load the
+    // same state the home and welcome routes would, it is cached per
+    // session, so this is one round trip.
+    if (!loaded) await loadServerState();
 
     // Admin lands on the welcome form until the instance default model is
     // chosen, or until they dismissed it on this account (remembered across
