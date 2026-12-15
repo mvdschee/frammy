@@ -13,14 +13,14 @@
                 <dd v-else class="editor">
                     <input v-model="draft" type="text" :placeholder="t('settings.name')" @keyup.enter="save" />
                     <button class="btn btn-primary" type="button" :disabled="busy" @click="save">
-                        {{ t("page.saveKey") }}
+                        {{ busy ? t("page.saving") : t("page.saveKey") }}
                     </button>
                     <button class="btn btn-tertiary cancel" type="button" :disabled="busy" @click="cancelEdit">
                         {{ t("page.cancel") }}
                     </button>
                 </dd>
             </div>
-            <p v-if="error" role="alert" class="error">{{ t(error) }}</p>
+            <StatusNote :message="error ? t(error) : null" />
             <div class="row">
                 <dt>{{ t("settings.email") }}</dt>
                 <dd>{{ me.email }}</dd>
@@ -39,6 +39,8 @@
 import { ref } from "vue";
 import { t } from "@/i18n";
 import { useAuth } from "@/features/auth/composables/useAuth";
+import { toastSuccess } from "@/shared/composables/useToast";
+import StatusNote from "@/shared/components/StatusNote.vue";
 import LanguageSection from "./LanguageSection.vue";
 
 // Account info from the session (/auth/me); the name is editable, the rest
@@ -71,6 +73,7 @@ async function save(): Promise<void> {
     try {
         await updateName(draft.value.trim());
         editing.value = false;
+        toastSuccess("settings.saved");
     } catch {
         error.value = "settings.nameSaveFailed";
     } finally {
@@ -151,12 +154,5 @@ async function save(): Promise<void> {
             font-size: 1rem;
         }
     }
-}
-
-.error {
-    color: var(--danger);
-    font-size: 0.85rem;
-    margin: 0.2rem 0 0;
-    text-align: right;
 }
 </style>

@@ -59,9 +59,16 @@
             <div ref="composerEl" class="composer-wrap">
                 <p v-if="stream.reconnecting" class="reconnecting">{{ t("chat.reconnecting") }}</p>
                 <p v-if="error" role="alert" class="error">
-                    {{ t(error) }}
-                    <span v-if="errorDetail" class="error-detail">{{ errorDetail }}</span>
-                    <button @click="send(lastContent)">{{ t("chat.tryAgain") }}</button>
+                    <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                        <circle cx="12" cy="12" r="9" />
+                        <path d="M12 7.5v5.5" />
+                        <path d="M12 16.5h.01" />
+                    </svg>
+                    <span class="body">
+                        {{ t(error) }}
+                        <span v-if="errorDetail" class="error-detail">{{ errorDetail }}</span>
+                        <button @click="send(lastContent)">{{ t("chat.tryAgain") }}</button>
+                    </span>
                 </p>
                 <Composer :busy="stream.active" @send="onSend" />
                 <div class="under-row">
@@ -462,21 +469,46 @@ onMounted(loadConversations);
     margin: 0 0 0.4rem;
 }
 
+// Same note surface as the shared StatusNote: tinted panel with a ring and
+// a leading icon, so the failure reads as a note, not a text color change.
 .error {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.5rem;
+    margin: 0 0 0.4rem;
+    padding: 0.45rem 0.6rem;
     color: var(--danger);
     font-size: 0.85rem;
-    margin: 0 0 0.4rem;
+    border: 1px solid color-mix(in srgb, var(--danger) 40%, transparent);
+    border-radius: 0.5rem;
+    background: color-mix(in srgb, var(--danger) 10%, transparent);
+
+    .icon {
+        width: 1rem;
+        height: 1rem;
+        flex-shrink: 0;
+        margin-top: 0.1rem;
+        fill: none;
+        stroke: currentColor;
+        stroke-width: 2;
+        stroke-linecap: round;
+        stroke-linejoin: round;
+    }
+
+    .body {
+        min-width: 0;
+    }
 
     .error-detail {
         display: block;
         margin-top: 0.2rem;
-        opacity: 0.8;
+        overflow-wrap: anywhere;
     }
 
     button {
         border: none;
         background: none;
-        color: var(--accent);
+        color: var(--hz-2);
         cursor: pointer;
         font: inherit;
         text-decoration: underline;

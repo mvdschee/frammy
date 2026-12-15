@@ -12,12 +12,11 @@
             ></textarea>
             <div class="actions">
                 <button class="btn btn-primary" type="button" :disabled="busy" @click="save">
-                    {{ t("page.saveKey") }}
+                    {{ busy && saving ? t("page.saving") : t("page.saveKey") }}
                 </button>
                 <button class="btn btn-secondary" type="button" :disabled="busy" @click="gather">
                     {{ busy && !saving ? t("settings.gathering") : t("settings.gather") }}
                 </button>
-                <span v-if="saved" class="saved" role="status">{{ t("settings.saved") }}</span>
             </div>
             <p class="gather-hint">{{ t("settings.gatherHint") }}</p>
         </template>
@@ -35,7 +34,7 @@
             </div>
         </template>
 
-        <p v-if="error" role="alert" class="error">{{ t(error) }}</p>
+        <StatusNote :message="error ? t(error) : null" />
     </section>
 </template>
 
@@ -43,9 +42,11 @@
 // The account's personal instruction: written by hand, or revised by the
 // gather flow — the model proposes a new instruction from the memory files,
 // shown as a line diff for review before it is stored.
-import { onMounted, ref, watch } from "vue";
+import { onMounted, ref } from "vue";
 import { t } from "@/i18n";
-import { ApiError } from "@/shared/utils";
+import { toErrorKey } from "@/shared/utils";
+import { toastSuccess } from "@/shared/composables/useToast";
+import StatusNote from "@/shared/components/StatusNote.vue";
 import { applyUserSettings, saveSystemInstruction, systemInstruction } from "@/features/settings/api/userSettings";
 import LineDiff from "@/shared/components/LineDiff.vue";
 import { applyInstruction, gatherInstruction } from "../api/instruction";
@@ -59,20 +60,14 @@ const diff = ref<InstanceType<typeof LineDiff> | null>(null);
 const busy = ref(false);
 // Errors are i18n keys, rendered through t() — the section error pattern.
 const error = ref<string | null>(null);
-// Whether the last write succeeded; a legible word, cleared on the next edit.
-const saved = ref(false);
 const saving = ref(false);
-
-watch(draft, () => {
-    saved.value = false;
-});
 
 onMounted(() => {
     draft.value = systemInstruction();
 });
 
 function mapError(e: unknown, fallback: string): void {
-    error.value = e instanceof ApiError && e.status === 429 ? "settings.tooManyRequests" : fallback;
+    error.value = toErrorKey(e, fallback);
 }
 
 // Persists the instruction as typed.
@@ -82,7 +77,7 @@ async function save(): Promise<void> {
     error.value = null;
     try {
         await saveSystemInstruction(draft.value);
-        saved.value = true;
+        toastSuccess("settings.saved");
     } catch (e) {
         mapError(e, "settings.saveFailed");
     } finally {
@@ -97,7 +92,6 @@ async function gather(): Promise<void> {
     error.value = null;
     try {
         await saveSystemInstruction(draft.value);
-        saved.value = false;
         const result = await gatherInstruction();
         rows.value = result.rows;
         reviewing.value = true;
@@ -180,20 +174,9 @@ function backToEdit(): void {
     margin-top: 0.8rem;
 }
 
-.saved {
-    color: var(--muted);
-    font-size: 0.85rem;
-}
-
 .gather-hint {
     color: var(--muted);
     font-size: 0.85rem;
     margin: 0.5rem 0 0;
-}
-
-.error {
-    color: var(--danger);
-    font-size: 0.85rem;
-    margin: 0.6rem 0 0;
 }
 </style>

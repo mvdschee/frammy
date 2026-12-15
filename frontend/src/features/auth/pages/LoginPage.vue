@@ -19,7 +19,7 @@
                             <input v-model="password" type="password" required autocomplete="current-password" />
                         </label>
 
-                        <p v-if="error" role="alert" class="error">{{ t(error) }}</p>
+                        <StatusNote :message="error ? t(error) : null" />
 
                         <button class="primary" type="submit" :disabled="busy">
                             {{ busy ? t("auth.signingIn") : t("auth.login") }}
@@ -34,7 +34,7 @@
 
                     <template v-else>
                         <p v-if="forgotSent" class="note">{{ t("auth.forgotSent") }}</p>
-                        <p v-else-if="error" role="alert" class="error">{{ t(error) }}</p>
+                        <StatusNote v-else :message="error ? t(error) : null" />
 
                         <button class="primary" type="submit" :disabled="busy">
                             {{ busy ? t("auth.sending") : t("auth.forgotSend") }}
@@ -67,6 +67,7 @@ import { useRouter } from "vue-router";
 import { t } from "@/i18n";
 import { requestVoid } from "@/shared/utils";
 import Horizon from "@/shared/components/Horizon.vue";
+import StatusNote from "@/shared/components/StatusNote.vue";
 import { useAuth } from "@/features/auth/composables/useAuth";
 
 const { login } = useAuth();
@@ -220,12 +221,6 @@ async function requestForgot(email: string): Promise<void> {
     color: var(--muted);
     font-size: 0.75rem;
     margin: 1rem 0 0;
-}
-
-.error {
-    color: var(--danger);
-    font-size: 0.85rem;
-    margin: 0;
 }
 
 .note {

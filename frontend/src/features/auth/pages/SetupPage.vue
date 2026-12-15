@@ -25,7 +25,7 @@
                         <input v-model="confirm" type="password" required autocomplete="new-password" />
                     </label>
 
-                    <p v-if="error" role="alert" class="error">{{ t(error) }}</p>
+                    <StatusNote :message="error ? t(error) : null" />
 
                     <button class="primary" type="submit" :disabled="busy">{{ t("setup.create") }}</button>
                 </form>
@@ -40,6 +40,7 @@
 import { ref } from "vue";
 import { useRouter } from "vue-router";
 import { t } from "@/i18n";
+import StatusNote from "@/shared/components/StatusNote.vue";
 import { useAuth } from "@/features/auth/composables/useAuth";
 
 const { login, updateName } = useAuth();
@@ -171,12 +172,6 @@ async function submit(): Promise<void> {
         opacity: 0.6;
         cursor: default;
     }
-}
-
-.error {
-    color: var(--danger);
-    font-size: 0.85rem;
-    margin: 0;
 }
 
 .pane.right {

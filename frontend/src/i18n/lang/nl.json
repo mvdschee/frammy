@@ -50,7 +50,10 @@
         "rename": "Hernoemen",
         "remove": "Verwijderen",
         "chatsAndTasks": "Chats en taken",
-        "noConversations": "Nog geen gesprekken."
+        "noConversations": "Nog geen gesprekken.",
+        "deleted": "Gesprek verwijderd.",
+        "deleteFailed": "Kon het gesprek niet verwijderen.",
+        "renameFailed": "Kon het gesprek niet hernoemen."
     },
     "auth": {
         "title": "Log in bij Frammy",
@@ -104,13 +107,15 @@
         "keySet": "sleutel gezet",
         "keyUnset": "Geen sleutel",
         "saveKey": "Opslaan",
+        "saving": "Opslaan…",
         "editKey": "Bewerken",
         "cancel": "Annuleren",
         "close": "Sluiten",
         "removeKey": "Verwijderen",
         "loading": "Laden…",
         "keyStatusFailed": "Kan de sleutelstatus niet laden. Sleutels kunnen nog steeds worden opgeslagen.",
-        "keySaveFailed": "Kan de sleutel niet opslaan. Controleer de verbinding en probeer het opnieuw."
+        "keySaveFailed": "Kan de sleutel niet opslaan. Controleer de verbinding en probeer het opnieuw.",
+        "keyRemoveFailed": "Kon de sleutel niet verwijderen. Probeer het opnieuw."
     },
     "settings": {
         "languageTitle": "Taal",
@@ -176,6 +181,7 @@
         "roleAdmin": "Beheerder",
         "roleMember": "Gebruiker",
         "save": "Wijzigingen opslaan",
+        "saving": "Opslaan…",
         "defaultRequired": "Kies een standaardmodel voor elke ingeschakelde provider.",
         "defaultModel": "Standaardmodel",
         "defaultModelHint": "Voor nieuwe gesprekken die op deze provider starten.",
@@ -191,6 +197,8 @@
         "searchModels": "Zoek modellen…",
         "loadingModels": "Modellen laden…",
         "loadModelsFailed": "Kan de modellenlijst niet laden.",
+        "configLoadFailed": "Kon de opgeslagen configuratie niet laden; de standaardwaarden worden getoond. Controleer voordat je opslaat.",
+        "verificationsLoadFailed": "Kon de opgeslagen testresultaten niet laden; modellen tonen als niet getest.",
         "noModelsMatch": "Geen modellen gevonden.",
         "compactionModel": "Compactmodel",
         "compactionHint": "Maakt lange gesprekken compact en genereert titels. Zonder keuze wordt het model van het gesprek gebruikt.",
@@ -214,6 +222,8 @@
         "whitelistEmpty": "Nog niemand op de whitelist.",
         "whitelistLoadFailed": "Kan de whitelist niet laden.",
         "invitePlaceholder": "E-mail om uit te nodigen",
-        "invite": "Uitnodigen"
+        "invite": "Uitnodigen",
+        "inviteFailed": "Kon de uitnodiging niet versturen. Probeer het opnieuw.",
+        "whitelistRemoveFailed": "Kon dat e-mailadres niet verwijderen. Probeer het opnieuw."
     }
 }

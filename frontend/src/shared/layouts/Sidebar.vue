@@ -66,7 +66,7 @@
                                 <button
                                     class="danger"
                                     @click="
-                                        remove(c.id);
+                                        removeConversation(c.id);
                                         menuOpen = null;
                                     "
                                 >
@@ -127,6 +127,7 @@ import { useRouter } from "vue-router";
 import { useChat } from "@/features/chat/composables/useChat";
 import { useAuth } from "@/features/auth/composables/useAuth";
 import { t } from "@/i18n";
+import { toastError, toastSuccess } from "@/shared/composables/useToast";
 
 const props = defineProps<{ open?: boolean }>();
 const emit = defineEmits<{
@@ -183,7 +184,18 @@ function submitRename(id: string): void {
     if (editing.value !== id) return;
     editing.value = null;
     const title = editValue.value.trim();
-    if (title) rename(id, title);
+    if (title) rename(id, title).catch(() => toastError("chat.renameFailed"));
+}
+
+// The list item disappears on success, but a failure was previously silent:
+// both outcomes now say so.
+async function removeConversation(id: string): Promise<void> {
+    try {
+        await remove(id);
+        toastSuccess("chat.deleted");
+    } catch {
+        toastError("chat.deleteFailed");
+    }
 }
 
 function onMenuEscape(event: KeyboardEvent): void {

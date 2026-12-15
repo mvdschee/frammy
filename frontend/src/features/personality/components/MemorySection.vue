@@ -37,7 +37,7 @@
                 </button>
             </div>
 
-            <p v-if="error" role="alert" class="error">{{ t(error) }}</p>
+            <StatusNote :message="error ? t(error) : null" />
 
             <input
                 ref="picker"
@@ -95,7 +95,7 @@
                 </div>
                 <p v-else class="hint">{{ t("settings.memoriesEmpty") }}</p>
 
-                <p v-if="error" role="alert" class="error">{{ t(error) }}</p>
+                <StatusNote :message="error ? t(error) : null" />
             </div>
 
             <div v-else-if="view === 'edit'" class="level">
@@ -118,12 +118,11 @@
                 ></textarea>
                 <div class="actions">
                     <button class="btn btn-primary" type="button" :disabled="busy" @click="saveMemoryFile">
-                        {{ t("page.saveKey") }}
+                        {{ busy ? t("page.saving") : t("page.saveKey") }}
                     </button>
-                    <span v-if="memorySaved" class="saved" role="status">{{ t("settings.saved") }}</span>
                 </div>
 
-                <p v-if="error" role="alert" class="error">{{ t(error) }}</p>
+                <StatusNote :message="error ? t(error) : null" />
             </div>
         </Teleport>
     </section>
@@ -137,9 +136,11 @@
 // save_memory tool and by imports — no hand authoring. The server maps
 // import paths into the memory tree's taxonomy and reports the files it
 // skipped.
-import { computed, onMounted, ref, watch } from "vue";
+import { computed, onMounted, ref } from "vue";
 import { t, useLang } from "@/i18n";
-import { ApiError } from "@/shared/utils";
+import { toErrorKey } from "@/shared/utils";
+import { toastSuccess } from "@/shared/composables/useToast";
+import StatusNote from "@/shared/components/StatusNote.vue";
 import { deleteMemory, exportMemories, importMemories, listMemories, saveMemory } from "../api/memories";
 import type { ImportSkippedDto, MemoryFileDto } from "../api/memories";
 
@@ -160,7 +161,6 @@ const memories = ref<MemoryFileDto[]>([]);
 // The memory file currently open for editing, plus its draft content.
 const editingPath = ref<string | null>(null);
 const editContent = ref("");
-const memorySaved = ref(false);
 
 const importing = ref(false);
 const exporting = ref(false);
@@ -285,7 +285,7 @@ async function loadMemories(): Promise<void> {
 }
 
 function mapError(e: unknown, fallback: string): void {
-    error.value = e instanceof ApiError && e.status === 429 ? "settings.tooManyRequests" : fallback;
+    error.value = toErrorKey(e, fallback);
 }
 
 function showList(): void {
@@ -301,13 +301,8 @@ function backToRows(): void {
 function openMemory(file: MemoryFileDto): void {
     editingPath.value = file.path;
     editContent.value = file.content;
-    memorySaved.value = false;
     view.value = "edit";
 }
-
-watch(editContent, () => {
-    memorySaved.value = false;
-});
 
 async function saveMemoryFile(): Promise<void> {
     if (!editingPath.value) return;
@@ -319,7 +314,7 @@ async function saveMemoryFile(): Promise<void> {
             .filter((memory) => memory.path !== file.path)
             .concat(file)
             .sort((a, b) => a.path.localeCompare(b.path));
-        memorySaved.value = true;
+        toastSuccess("settings.saved");
     } catch (e) {
         mapError(e, "settings.memorySaveFailed");
     } finally {
@@ -684,11 +679,6 @@ async function exportAll(): Promise<void> {
     margin-top: 0.8rem;
 }
 
-.saved {
-    color: var(--muted);
-    font-size: 0.85rem;
-}
-
 .result {
     color: var(--muted);
     font-size: 0.85rem;
@@ -710,11 +700,5 @@ async function exportAll(): Promise<void> {
 
 .hidden {
     display: none;
-}
-
-.error {
-    color: var(--danger);
-    font-size: 0.85rem;
-    margin: 0.6rem 0 0;
 }
 </style>

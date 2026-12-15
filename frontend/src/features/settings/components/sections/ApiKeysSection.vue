@@ -48,7 +48,7 @@
                         </button>
                     </div>
 
-                    <p v-if="error(option.id)" class="error" role="alert">{{ error(option.id) }}</p>
+                    <StatusNote :message="error(option.id) ?? null" />
                 </div>
             </section>
         </template>
@@ -60,6 +60,8 @@
 <script lang="ts" setup>
 import { onMounted, reactive, ref } from "vue";
 import { t } from "@/i18n";
+import { toastSuccess } from "@/shared/composables/useToast";
+import StatusNote from "@/shared/components/StatusNote.vue";
 import * as adminApi from "@/features/admin/api/admin";
 import { PROVIDER_OPTIONS } from "@/features/admin/constants";
 
@@ -126,6 +128,7 @@ async function save(provider: string): Promise<void> {
         if (!isSet(provider)) setProviders.value.push(provider);
         keys[provider] = "";
         editing.value = null;
+        toastSuccess("settings.saved");
     } catch {
         // The typed value stays in the field for another try
         errors[provider] = t("page.keySaveFailed");
@@ -141,7 +144,7 @@ async function remove(provider: string): Promise<void> {
         await adminApi.deleteKey(provider);
         setProviders.value = setProviders.value.filter((p) => p !== provider);
     } catch {
-        errors[provider] = t("page.keySaveFailed");
+        errors[provider] = t("page.keyRemoveFailed");
     } finally {
         busy[provider] = false;
     }
@@ -261,12 +264,6 @@ function masked(_provider: string): string {
             opacity: 0.6;
         }
     }
-}
-
-.error {
-    color: var(--danger);
-    font-size: 0.8rem;
-    margin: 0;
 }
 
 .note {

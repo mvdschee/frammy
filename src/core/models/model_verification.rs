@@ -10,12 +10,14 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum VerificationStatus {
 	/// The model answered a minimal request.
+	#[serde(rename = "ok")]
 	Ok,
 	/// The provider answered that no endpoint matches our data policy: the
 	/// model cannot serve zero-retention traffic.
 	#[serde(rename = "zdr")]
 	ZdrUnsupported,
 	/// The request failed; `ModelVerification::detail` carries the message.
+	#[serde(rename = "error")]
 	Error,
 }
 

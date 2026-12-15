@@ -1,4 +1,5 @@
 import { ref } from "vue";
+import { ApiError } from "@/shared/utils";
 import { listModels } from "@/features/admin/api/settings";
 
 // Live reachability of the `local` provider. Its GET /models doubles
@@ -16,8 +17,10 @@ export function useLocalAvailability() {
         try {
             await listModels("local");
             online.value = true;
-        } catch {
-            online.value = false;
+        } catch (e) {
+            // A rate-limit rejection says nothing about the local server;
+            // keep the last known state instead of reporting a false outage.
+            if (!(e instanceof ApiError && e.status === 429)) online.value = false;
         } finally {
             checking = false;
         }

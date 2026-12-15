@@ -14,6 +14,7 @@
         />
         <SettingsModal v-model:open="settingsOpen" />
         <router-view />
+        <ToastHost />
     </div>
 </template>
 
@@ -21,6 +22,7 @@
 import { nextTick, onMounted, onUnmounted, ref } from "vue";
 import { t } from "@/i18n";
 import SettingsModal from "@/features/settings/components/SettingsModal.vue";
+import ToastHost from "@/shared/components/ToastHost.vue";
 import Sidebar from "./Sidebar.vue";
 
 // Shell shared by all internal pages: sidebar + settings modal around the

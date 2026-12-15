@@ -50,7 +50,10 @@
         "rename": "Rename",
         "remove": "Delete",
         "chatsAndTasks": "Chats and tasks",
-        "noConversations": "No conversations yet."
+        "noConversations": "No conversations yet.",
+        "deleted": "Conversation deleted.",
+        "deleteFailed": "Could not delete the conversation.",
+        "renameFailed": "Could not rename the conversation."
     },
     "auth": {
         "title": "Sign in to Frammy",
@@ -104,13 +107,15 @@
         "keySet": "key set",
         "keyUnset": "No key",
         "saveKey": "Save",
+        "saving": "Saving…",
         "editKey": "Edit",
         "cancel": "Cancel",
         "close": "Close",
         "removeKey": "Remove",
         "loading": "Loading…",
         "keyStatusFailed": "Could not load the key status. Keys can still be saved.",
-        "keySaveFailed": "Could not save the key. Check the connection and try again."
+        "keySaveFailed": "Could not save the key. Check the connection and try again.",
+        "keyRemoveFailed": "Could not remove the key. Try again."
     },
     "settings": {
         "languageTitle": "Language",
@@ -176,6 +181,7 @@
         "roleAdmin": "Admin",
         "roleMember": "Member",
         "save": "Save changes",
+        "saving": "Saving…",
         "defaultRequired": "Pick a default model for every enabled provider.",
         "defaultModel": "Default model",
         "defaultModelHint": "Used when a new conversation starts on this provider.",
@@ -191,6 +197,8 @@
         "searchModels": "Search models…",
         "loadingModels": "Loading models…",
         "loadModelsFailed": "Could not load the model list.",
+        "configLoadFailed": "Could not load the saved configuration; the defaults are shown. Review before saving.",
+        "verificationsLoadFailed": "Could not load the saved test results; models show as untested.",
         "noModelsMatch": "No models match.",
         "compactionModel": "Compacting model",
         "compactionHint": "Compacts long conversations and generates titles. Falls back to the conversation's own model.",
@@ -214,6 +222,8 @@
         "whitelistEmpty": "Nobody on the whitelist yet.",
         "whitelistLoadFailed": "Could not load the whitelist.",
         "invitePlaceholder": "Email to invite",
-        "invite": "Invite"
+        "invite": "Invite",
+        "inviteFailed": "Could not send the invite. Try again.",
+        "whitelistRemoveFailed": "Could not remove that email. Try again."
     }
 }

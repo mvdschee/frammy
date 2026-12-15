@@ -33,17 +33,17 @@ pub(crate) enum Limit {
 	/// probing. 3/hour.
 	Critical,
 	/// Public credential endpoints (login, register, reset_password), where
-	/// abuse is brute force or credential stuffing, and authenticated reads
-	/// that leave the building on every call (the live provider model list:
-	/// one external HTTP request + key lookup per hit, which pickers can
-	/// fire repeatedly). 5/min.
+	/// abuse is brute force or credential stuffing. 5/min.
 	High,
 	/// Occasional authenticated writes and admin actions: display name,
 	/// provider keys, settings, whitelist management and model verification.
 	/// 10/min.
 	Medium,
 	/// Interactive authenticated writes: chat sends and conversation CRUD.
-	/// 20/min.
+	/// Also the live model catalog read: one external call per hit, but the
+	/// admin provider form fires one per enabled provider on open and the
+	/// local availability poll adds a steady trickle — and the limiter keys
+	/// on the route pattern, so every provider shares one bucket. 20/min.
 	Low,
 	/// Public endpoints clients call automatically (refresh on access-token
 	/// expiry, logout, the first-run probe): must never throttle normal use.
@@ -72,23 +72,25 @@ fn rule_for(method: &str, path: &str) -> Limit {
 		// Public with essentially zero legitimate volume (no email delivery
 		// in v1).
 		("POST", "/auth/forgot-password") => Limit::Critical,
-		// Public credential brute force and stuffing, plus authenticated
-		// reads that do an external call per hit; pickers can fire those
-		// repeatedly.
-		("POST", "/auth/login")
-		| ("POST", "/auth/register")
-		| ("POST", "/auth/reset-password")
-		| ("GET", "/providers/{provider}/models") => Limit::High,
+		// Public credential brute force and stuffing.
+		("POST", "/auth/login") | ("POST", "/auth/register") | ("POST", "/auth/reset-password") => {
+			Limit::High
+		},
 		// Public but client-automated (rotation on access-token expiry,
 		// leaving the app, the first-run probe on every page load).
 		("POST", "/auth/refresh") | ("POST", "/auth/logout") | ("GET", "/auth/state") => {
 			Limit::Minimal
 		},
-		// Interactive authenticated writes.
+		// Interactive authenticated writes, plus the live model catalog read:
+		// one external call per hit, but legitimate demand comes in bursts —
+		// the admin form fetches one list per enabled provider on open, and
+		// the local availability poll trickles alongside it in the same
+		// pattern-keyed bucket.
 		("POST", "/conversations")
 		| ("PATCH" | "DELETE", "/conversations/{id}")
 		| ("POST", "/conversations/{id}/messages")
-		| ("POST", "/conversations/{id}/attachments") => Limit::Low,
+		| ("POST", "/conversations/{id}/attachments")
+		| ("GET", "/providers/{provider}/models") => Limit::Low,
 		// The stream attach is a long-lived read (one per conversation open
 		// or reconnect), and stop is a rare click — both must never throttle
 		// normal use.

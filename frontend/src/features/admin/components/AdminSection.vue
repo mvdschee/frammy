@@ -2,11 +2,10 @@
     <div class="admin">
         <h3 class="block-title">{{ t("settings.providers") }}</h3>
         <ProviderConfigForm ref="form" />
-        <p v-if="saveError" role="alert" class="hint error">{{ saveError }}</p>
+        <StatusNote :message="saveError || null" />
         <div class="actions">
-            <span v-if="savedFlash" class="saved">{{ t("settings.saved") }}</span>
             <button class="btn btn-primary" :class="{ pulse: dirty }" :disabled="saving || !dirty" @click="save">
-                {{ t("settings.save") }}
+                {{ saving ? t("settings.saving") : t("settings.save") }}
             </button>
         </div>
 
@@ -27,13 +26,15 @@
             </li>
             <li v-if="whitelist.length === 0" class="hint">{{ t("settings.whitelistEmpty") }}</li>
         </ul>
-        <p v-if="listError" role="alert" class="hint error">{{ t("settings.whitelistLoadFailed") }}</p>
+        <StatusNote :message="listError ? t('settings.whitelistLoadFailed') : null" />
     </div>
 </template>
 
 <script lang="ts" setup>
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { t } from "@/i18n";
+import { toastError, toastSuccess } from "@/shared/composables/useToast";
+import StatusNote from "@/shared/components/StatusNote.vue";
 import { applyInstanceSettings, loadUserSettings, useSettings } from "@/features/settings/api/userSettings";
 import * as adminApi from "@/features/admin/api/admin";
 import { updateSettings } from "@/features/admin/api/settings";
@@ -52,8 +53,6 @@ const saveError = ref("");
 // is persisted, so the Save button can show "Save changes" — silently losing
 // edits because the button was missed is the failure this guards against.
 const dirty = computed(() => form.value?.dirty ?? false);
-const savedFlash = ref(false);
-let flashTimer: number | null = null;
 
 // A reload with unsaved edits loses them; the browser confirms first.
 function onBeforeUnload(event: BeforeUnloadEvent): void {
@@ -103,9 +102,7 @@ async function save(): Promise<void> {
         await loadUserSettings().catch(() => undefined);
         // The snapshot on screen is now the persisted state.
         form.value?.markSaved();
-        savedFlash.value = true;
-        if (flashTimer !== null) clearTimeout(flashTimer);
-        flashTimer = window.setTimeout(() => (savedFlash.value = false), 2500);
+        toastSuccess("settings.saved");
     } catch {
         saveError.value = t("settings.saveFailed");
     } finally {
@@ -121,6 +118,8 @@ async function invite(): Promise<void> {
         await adminApi.invite(value);
         whitelist.value = [...whitelist.value, value];
         email.value = "";
+    } catch {
+        toastError("settings.inviteFailed");
     } finally {
         busy.value = false;
     }
@@ -131,6 +130,8 @@ async function removeEntry(entry: string): Promise<void> {
     try {
         await adminApi.removeWhitelisted(entry);
         whitelist.value = whitelist.value.filter((e) => e !== entry);
+    } catch {
+        toastError("settings.whitelistRemoveFailed");
     } finally {
         busy.value = false;
     }
@@ -155,12 +156,6 @@ async function removeEntry(entry: string): Promise<void> {
     align-items: center;
     gap: 0.7rem;
     margin-top: 0.4rem;
-
-    // Confirmation that the click landed; fades out via the timer.
-    .saved {
-        color: var(--hz-2);
-        font-size: 0.8rem;
-    }
 
     // Draws the eye to the pending save without any color outside the ramp.
     .pulse {
@@ -236,9 +231,5 @@ async function removeEntry(entry: string): Promise<void> {
     color: var(--muted);
     font-size: 0.8rem;
     margin: 0;
-
-    &.error {
-        color: var(--danger, #e05252);
-    }
 }
 </style>

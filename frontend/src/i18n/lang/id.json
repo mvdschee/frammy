@@ -50,7 +50,10 @@
         "rename": "Ubah nama",
         "remove": "Hapus",
         "chatsAndTasks": "Obrolan dan tugas",
-        "noConversations": "Belum ada percakapan."
+        "noConversations": "Belum ada percakapan.",
+        "deleted": "Percakapan dihapus.",
+        "deleteFailed": "Tidak bisa menghapus percakapan.",
+        "renameFailed": "Tidak bisa mengubah nama percakapan."
     },
     "auth": {
         "title": "Masuk ke Frammy",
@@ -104,13 +107,15 @@
         "keySet": "kunci terpasang",
         "keyUnset": "Belum ada kunci",
         "saveKey": "Simpan",
+        "saving": "Menyimpan…",
         "editKey": "Ubah",
         "cancel": "Batal",
         "close": "Tutup",
         "removeKey": "Hapus",
         "loading": "Memuat…",
         "keyStatusFailed": "Tidak bisa memuat status kunci. Kunci masih bisa disimpan.",
-        "keySaveFailed": "Tidak bisa menyimpan kunci. Periksa koneksi dan coba lagi."
+        "keySaveFailed": "Tidak bisa menyimpan kunci. Periksa koneksi dan coba lagi.",
+        "keyRemoveFailed": "Tidak bisa menghapus kunci. Coba lagi."
     },
     "settings": {
         "languageTitle": "Bahasa",
@@ -176,6 +181,7 @@
         "roleAdmin": "Admin",
         "roleMember": "Anggota",
         "save": "Simpan perubahan",
+        "saving": "Menyimpan…",
         "defaultRequired": "Pilih model default untuk setiap provider yang diaktifkan.",
         "defaultModel": "Model default",
         "defaultModelHint": "Digunakan saat percakapan baru dimulai di provider ini.",
@@ -191,6 +197,8 @@
         "searchModels": "Cari model…",
         "loadingModels": "Memuat model…",
         "loadModelsFailed": "Tidak bisa memuat daftar model.",
+        "configLoadFailed": "Tidak bisa memuat konfigurasi yang tersimpan; default ditampilkan. Tinjau sebelum menyimpan.",
+        "verificationsLoadFailed": "Tidak bisa memuat hasil uji yang tersimpan; model ditampilkan sebagai belum diuji.",
         "noModelsMatch": "Tidak ada model yang cocok.",
         "compactionModel": "Model pemadat",
         "compactionHint": "Memadatkan percakapan panjang dan menghasilkan judul. Cadangan ke model percakapan itu sendiri.",
@@ -214,6 +222,8 @@
         "whitelistEmpty": "Belum ada orang di daftar putih.",
         "whitelistLoadFailed": "Tidak bisa memuat daftar putih.",
         "invitePlaceholder": "Email untuk diundang",
-        "invite": "Undang"
+        "invite": "Undang",
+        "inviteFailed": "Tidak bisa mengirim undangan. Coba lagi.",
+        "whitelistRemoveFailed": "Tidak bisa menghapus email itu. Coba lagi."
     }
 }

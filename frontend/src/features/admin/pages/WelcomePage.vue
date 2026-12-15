@@ -7,7 +7,7 @@
             <ProviderConfigForm ref="form" />
 
             <p class="note">{{ t("welcome.keyNote") }}</p>
-            <p v-if="saveError" role="alert" class="note error">{{ saveError }}</p>
+            <StatusNote :message="saveError || null" />
 
             <div class="actions">
                 <button class="ghost" @click="skip">{{ t("welcome.skip") }}</button>
@@ -23,6 +23,7 @@
 import { ref } from "vue";
 import { useRouter } from "vue-router";
 import { t } from "@/i18n";
+import StatusNote from "@/shared/components/StatusNote.vue";
 import { applyInstanceSettings, dismissWelcome, useSettings } from "@/features/settings/api/userSettings";
 import { updateSettings } from "@/features/admin/api/settings";
 import ProviderConfigForm from "@/features/admin/components/ProviderConfigForm.vue";
@@ -126,10 +127,6 @@ async function skip(): Promise<void> {
     color: var(--muted);
     font-size: 0.8rem;
     margin: 0;
-
-    &.error {
-        color: var(--danger, #e05252);
-    }
 }
 
 .actions {

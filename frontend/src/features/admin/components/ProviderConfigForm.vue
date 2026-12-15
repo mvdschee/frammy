@@ -75,9 +75,10 @@
                         <div v-if="modelState[card.provider]?.loading" class="hint">
                             {{ t("settings.loadingModels") }}
                         </div>
-                        <div v-else-if="modelState[card.provider]?.error" role="alert" class="hint error">
-                            {{ t("settings.loadModelsFailed") }}
-                        </div>
+                        <StatusNote
+                            v-else-if="modelState[card.provider]?.error"
+                            :message="t('settings.loadModelsFailed')"
+                        />
                         <ul v-else class="model-list">
                             <li v-for="m in filtered(card)" :key="m.id">
                                 <label>
@@ -153,13 +154,14 @@
             </li>
         </ul>
 
-        <p v-if="error" role="alert" class="hint error">{{ error }}</p>
+        <StatusNote :message="error || null" />
     </div>
 </template>
 
 <script lang="ts" setup>
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from "vue";
 import { t } from "@/i18n";
+import StatusNote from "@/shared/components/StatusNote.vue";
 import { PROVIDER_OPTIONS } from "@/features/admin/constants";
 import { useLocalAvailability } from "@/shared/composables/useLocalAvailability";
 import {
@@ -251,7 +253,9 @@ onMounted(async () => {
             }
         }
     } catch {
-        // First run or server unavailable: the defaults stand.
+        // A failure (rate limit, network) means the form shows defaults that
+        // may not match what is stored; say so instead of loading silently.
+        error.value = t("settings.configLoadFailed");
     } finally {
         // Whatever is on screen now is the state the caller's Save compares
         // against — clean until the admin changes something.
@@ -293,7 +297,9 @@ async function loadVerifications(provider: string): Promise<void> {
         const stored = await listVerifications(provider);
         verifications[provider] = Object.fromEntries(stored.map((v) => [v.model, v]));
     } catch {
-        // No results yet or fetch failed: rows simply show as untested.
+        // A failed fetch is not "untested": say the stored results could not
+        // be loaded; the rows show as untested either way.
+        error.value = t("settings.verificationsLoadFailed");
     }
 }
 
@@ -837,10 +843,6 @@ defineExpose({ submit, dirty, markSaved });
 .hint {
     color: var(--muted);
     font-size: 0.8rem;
-
-    &.error {
-        color: var(--danger, #e05252);
-    }
 }
 
 .field {

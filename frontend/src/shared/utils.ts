@@ -26,6 +26,14 @@ export async function request<T>(path: string, init?: RequestInit): Promise<T> {
     return (await res.json()) as T;
 }
 
+// Status → i18n key for failed calls, shared by every error site: the
+// backend redacts and maps errors to statuses, so the client shows one
+// generic key per status and never reads the body. The fallback is the
+// caller's own message key for everything but the shared cases.
+export function toErrorKey(err: unknown, fallback: string): string {
+    return err instanceof ApiError && err.status === 429 ? "settings.tooManyRequests" : fallback;
+}
+
 /** Same as [`request`], for endpoints that return no body. */
 export async function requestVoid(path: string, init?: RequestInit): Promise<void> {
     // foxguard: ignore[js/no-ssrf]
