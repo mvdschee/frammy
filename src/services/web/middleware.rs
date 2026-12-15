@@ -95,12 +95,13 @@ pub async fn security_headers(req: Request, next: Next) -> Response {
 	headers.insert("X-Robots-Tag", HeaderValue::from_static("noindex, nofollow"));
 	headers.insert(
 		"Content-Security-Policy",
-		// Same-origin SPA: self-hosted scripts/styles, data: URIs for images,
-		// API calls stay on the same origin; unsafe-inline style because some
-		// libs inject style tags.
+		// Same-origin SPA: self-hosted scripts/styles, data: URIs plus blob:
+		// object URLs for images (attachment thumbnails), API calls stay on
+		// the same origin; unsafe-inline style because some libs inject style
+		// tags.
 		HeaderValue::from_static(
 			"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; \
-			 img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'",
+			 img-src 'self' data: blob:; connect-src 'self'; frame-ancestors 'none'",
 		),
 	);
 
