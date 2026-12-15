@@ -1,7 +1,7 @@
 import { ref } from "vue";
 import { listModels } from "@/features/admin/api/settings";
 
-// Live reachability of the keyless `local` provider. Its GET /models doubles
+// Live reachability of the `local` provider. Its GET /models doubles
 // as the health check: a failure means the operator's own server (Ollama /
 // LM Studio) is unreachable. Callers drive the polling cadence; check() is
 // guarded so overlapping polls don't pile up while a request hangs.

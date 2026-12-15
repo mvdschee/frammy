@@ -9,7 +9,7 @@ use crate::{
 			user_settings as user_settings_core,
 		},
 		models::{
-			auth::UserId,
+			auth::{Caller, UserId},
 			chat::{
 				AttachmentInput, ChatMessageId, ChatRole, Conversation, ConversationId,
 				CreateConversationPayload, Message, MessageAttachment, SendMessagePayload,
@@ -329,6 +329,9 @@ fn insert_attachment_rows(
 struct ReplyContext {
 	db: std::sync::Arc<Database>,
 	user_id: UserId,
+	/// Redacted identity (`ma***@***le.org`) for log lines, so a run is
+	/// attributable without the log carrying the full address or content.
+	actor: String,
 	conversation: Conversation,
 	zero_retention: bool,
 	/// Config value the `local` provider streams from, threaded through from
@@ -349,12 +352,13 @@ struct ReplyContext {
 pub async fn send_message(
 	db: std::sync::Arc<Database>,
 	data_dir: DataDir,
-	user_id: UserId,
+	caller: Caller,
 	conversation_id: ConversationId,
 	payload: SendMessagePayload,
 	registry: &StreamRegistry,
 	local_models_url: Option<LocalModelsUrl>,
 ) -> Result<Arc<HubStream>> {
+	let user_id = caller.id;
 	if payload.content.trim().is_empty() && payload.attachments.as_ref().is_none_or(Vec::is_empty) {
 		return Err(Error::Chat("message must not be empty".to_string()));
 	}
@@ -433,10 +437,23 @@ pub async fn send_message(
 			REPLY_LOOP_FINISHERS
 		},
 	);
+	// One identity-bearing line per run: which account is using which
+	// provider, and how much context it pushes. Content never appears here;
+	// the email is redacted by `Email::redacted`.
+	let actor = caller.email.redacted();
+	tracing::info!(
+		user = %actor,
+		provider = %conversation.provider,
+		model = %conversation.model,
+		messages = messages.len(),
+		"chat run started (conversation {})", conversation.id
+	);
+
 	let ctx = ReplyContext {
 		zero_retention: instance_settings::provider_zero_retention(&db, &conversation.provider)?,
 		db,
 		user_id,
+		actor,
 		conversation,
 		local_models_url,
 	};
@@ -468,6 +485,7 @@ fn spawn_reply_loop(
 		let ReplyContext {
 			db,
 			user_id,
+			actor,
 			conversation,
 			zero_retention,
 			..
@@ -537,7 +555,7 @@ fn spawn_reply_loop(
 			let mut stream = match provider.stream_chat(request).await {
 				Ok(s) => s,
 				Err(e) => {
-					tracing::error!("provider stream start (conversation {conversation_id}): {e}");
+					tracing::error!(user = %actor, "provider stream start (conversation {conversation_id}): {e}");
 					hub.emit(reply_error(&e.to_string()));
 					hub.finish_one();
 					return;
@@ -569,6 +587,7 @@ fn spawn_reply_loop(
 					} => round_tool_calls = tool_calls,
 					ProviderEvent::Error(message) => {
 						tracing::error!(
+							user = %actor,
 							"provider stream error (conversation {conversation_id}): {message}"
 						);
 						persist_assistant_reply(
@@ -671,7 +690,6 @@ fn spawn_reply_loop(
 						]),
 					),
 				};
-				tracing::debug!("tool {} on conversation {conversation_id}: {stored}", call.name);
 				if let Err(e) =
 					Message::try_new_tool_response(conversation_id, call.id.clone(), stored.clone())
 						.and_then(|message| insert_message(&db, &message))

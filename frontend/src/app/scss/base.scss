@@ -18,6 +18,9 @@
     --muted: #a6a3b8;
     --accent: #7034d1;
     --danger: #e07b56;
+    // Status tokens: healthy vs. unreachable. Kept separate from the --hz ramp
+    // so "green = up, red = down" never shifts with the brand palette.
+    --ok: #5fb87a;
     --hover: rgba(255, 255, 255, 0.06);
     --display: Charter, Georgia, "Times New Roman", serif;
     --font-mono: "JetBrains Mono", "Cascadia Code", ui-monospace, "SF Mono", Menlo, Consolas, monospace;

@@ -69,7 +69,7 @@ Everything (the encrypted database, its keyfile and the JWT key) is stored in th
 
 ### Local models (Ollama, LM Studio)
 
-Set `LOCAL_MODELS_URL` to an OpenAI-compatible endpoint on your own machine or network for example: `http://127.0.0.1:1234/v1` for LM Studio or `http://localhost:11434/v1` for Ollama. The `local` provider then appears in the admin settings like any other; it needs no API key, and the UI shows an Online/Offline check since the server may be unreachable when the machine it runs on sleeps or disconnects.
+Set `LOCAL_MODELS_URL` to an OpenAI-compatible endpoint on your own machine or network for example: `http://127.0.0.1:1234/v1` for LM Studio or `http://localhost:11434/v1` for Ollama. The `local` provider then appears in the admin settings like any other; it needs no API key unless the server requires one (LM Studio's optional authentication does; save that token as the `local` provider's key in the API keys settings), and the UI shows an Online/Offline check since the server may be unreachable when the machine it runs on sleeps or disconnects.
 
 ## License
 

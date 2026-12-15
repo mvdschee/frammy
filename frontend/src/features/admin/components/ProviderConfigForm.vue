@@ -493,16 +493,19 @@ defineExpose({ submit, dirty, markSaved });
 
     // Online/Offline chip for the local provider's reachability check.
     .availability {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.3rem;
         flex-shrink: 0;
-        border: 1px solid var(--hz-2);
+        border: 1px solid var(--ok);
         border-radius: 0.4rem;
-        color: var(--hz-2);
+        color: var(--ok);
         font-size: 0.72rem;
         padding: 0.1rem 0.4rem;
 
         &.off {
-            color: var(--danger, #e05252);
-            border-color: var(--danger, #e05252);
+            color: var(--danger);
+            border-color: var(--danger);
         }
     }
 }
@@ -808,14 +811,14 @@ defineExpose({ submit, dirty, markSaved });
         }
 
         &.ok {
-            color: var(--hz-2);
-            border-color: var(--hz-2);
+            color: var(--ok);
+            border-color: var(--ok);
         }
 
         &.zdr,
         &.error {
-            color: var(--danger, #e05252);
-            border-color: var(--danger, #e05252);
+            color: var(--danger);
+            border-color: var(--danger);
         }
     }
 }

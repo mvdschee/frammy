@@ -9,9 +9,14 @@
                 <template v-for="p in enabledProviders" :key="p">
                     <p class="group">
                         {{ p }}
-                        <span v-if="p === 'local' && localOnline === false" class="off">{{
-                            t("settings.offline")
-                        }}</span>
+                        <span
+                            v-if="p === 'local' && localOnline !== null"
+                            class="status"
+                            :class="{ off: !localOnline }"
+                        >
+                            <span class="dot" aria-hidden="true" />
+                            {{ localOnline ? t("settings.online") : t("settings.offline") }}
+                        </span>
                     </p>
                     <button
                         v-for="m in modelsFor(p)"
@@ -133,7 +138,7 @@ function modelsFor(id: string): string[] {
     return settings.value?.providers.find((p) => p.provider === id)?.models ?? [];
 }
 
-// While the picker is open, the keyless local provider's reachability is
+// While the picker is open, the local provider's reachability is
 // polled so the user sees "Offline" on its group before picking a model that
 // cannot answer (the laptop server may be asleep). Models stay selectable.
 const { online: localOnline, startPolling, stopPolling } = useLocalAvailability();
@@ -269,13 +274,37 @@ onUnmounted(() => {
     }
 
     .group {
+        display: flex;
+        align-items: center;
+        gap: 0.4rem;
         padding: 0.45rem 0.65rem 0.2rem;
         font-size: 0.75rem;
         color: var(--muted);
 
-        .off {
-            color: var(--danger, #e05252);
+        // Green when the local server answers, red when it doesn't: a small
+        // status chip so reachability never rides on the "Offline" text alone.
+        .status {
+            display: inline-flex;
+            align-items: center;
+            gap: 0.3rem;
+            padding: 0.05rem 0.4rem;
+            border: 1px solid var(--ok);
+            border-radius: 999px;
+            color: var(--ok);
+            font-size: 0.7rem;
             font-weight: 600;
+
+            .dot {
+                width: 0.4rem;
+                height: 0.4rem;
+                border-radius: 50%;
+                background: currentColor;
+            }
+
+            &.off {
+                border-color: var(--danger);
+                color: var(--danger);
+            }
         }
     }
 

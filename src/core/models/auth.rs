@@ -183,6 +183,37 @@ impl<'de> Deserialize<'de> for Email {
 	}
 }
 
+impl Email {
+	/// Partially redacted form for logs: the first two characters of the local
+	/// part and the last two of the domain before its first dot
+	/// (`ma***@***le.org`). Operators can still tell accounts apart without the
+	/// log carrying the full address.
+	pub fn redacted(&self) -> String {
+		let (local, domain) = self.0.split_once('@').unwrap_or((self.0.as_str(), ""));
+		let (sld, rest) = domain.split_once('.').unwrap_or((domain, ""));
+		let head: String = local.chars().take(2).collect();
+		let tail: String = sld.chars().skip(sld.chars().count().saturating_sub(2)).collect();
+		let mut out = String::with_capacity(self.0.len());
+		out.push_str(&head);
+		out.push_str("***@***");
+		out.push_str(&tail);
+		if !rest.is_empty() {
+			out.push('.');
+			out.push_str(rest);
+		}
+		out
+	}
+}
+
+/// The authenticated caller a handler acts for, as the auth middleware
+/// resolved it: the id for ownership checks, the email for redacted log
+/// attribution (`Email::redacted`).
+#[derive(Clone)]
+pub struct Caller {
+	pub id: UserId,
+	pub email: Email,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Role {
 	Admin,
@@ -357,3 +388,7 @@ pub struct SuccessAuthResponse {
 	pub access_token: AccessToken,
 	pub refresh_token: RefreshToken,
 }
+
+#[cfg(test)]
+#[path = "auth.test.rs"]
+mod tests;

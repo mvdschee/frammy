@@ -5,7 +5,7 @@ use crate::{
 	core::{
 		handlers::{attachments, chat as core_chat, chat::ReplyEvent},
 		models::{
-			auth::Claims,
+			auth::{Caller, Claims},
 			chat::{
 				AttachmentId, ConversationId, CreateConversationPayload, SendMessagePayload,
 				UpdateConversationPayload,
@@ -151,7 +151,10 @@ pub async fn send_message_handler(
 	match core_chat::send_message(
 		state.db.clone(),
 		(*state.data_dir).clone(),
-		claims.sub,
+		Caller {
+			id: claims.sub,
+			email: claims.email,
+		},
 		conversation_id,
 		payload,
 		&state.streams,

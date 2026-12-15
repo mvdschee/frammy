@@ -4,55 +4,56 @@
         <p class="intro">{{ t("page.settingsIntro") }}</p>
 
         <template v-if="loaded">
-            <section v-for="option in PROVIDER_OPTIONS" :key="option.id" class="provider">
-                <div class="provider-head">
-                    <span class="label">{{ option.label }}</span>
-                    <span v-if="isSet(option.id)" class="set">{{ t("page.keySet") }}</span>
-                </div>
+            <!-- One compact row per provider; entering a key is a mode of the
+                 row, so the list scales without stacking a card per provider. -->
+            <section class="providers">
+                <div v-for="option in PROVIDER_OPTIONS" :key="option.id" class="provider">
+                    <div class="head">
+                        <span class="name">{{ option.label }}</span>
+                        <span class="state" :class="stateClass(option.id)">
+                            <span class="dot" aria-hidden="true" />
+                            {{ statusText(option.id) }}
+                        </span>
+                    </div>
 
-                <!-- Key stored: masked placeholder, never the real value -->
-                <template v-if="isSet(option.id) && editing !== option.id">
-                    <div class="row">
-                        <span class="masked">••••••••</span>
+                    <div v-if="isSet(option.id) && editing !== option.id" class="row">
+                        <span class="key mono">{{ masked(option.id) }}</span>
                         <button class="btn btn-secondary" @click="startEdit(option.id)">{{ t("page.editKey") }}</button>
                         <button class="btn btn-tertiary" :disabled="busy[option.id]" @click="remove(option.id)">
                             {{ t("page.removeKey") }}
                         </button>
                     </div>
-                </template>
 
-                <!-- No key yet, or editing: input form -->
-                <template v-else>
-                    <div class="row">
+                    <div v-else class="row">
                         <input
                             v-model="keys[option.id]"
                             type="password"
                             :placeholder="t('page.keyPlaceholder')"
+                            :aria-label="t('page.keyPlaceholder') + ' — ' + option.label"
                             autocomplete="off"
+                            :disabled="busy[option.id]"
                             @keyup.enter="save(option.id)"
                             @keyup.escape="cancelEdit(option.id)"
                         />
                         <button
                             class="btn btn-primary"
-                            :disabled="busy[option.id] || !keys[option.id]"
+                            :disabled="busy[option.id] || !keys[option.id]?.trim()"
+                            :title="t('page.saveKey')"
                             @click="save(option.id)"
                         >
                             {{ t("page.saveKey") }}
                         </button>
-                        <button v-if="editing === option.id" class="btn btn-tertiary" @click="cancelEdit(option.id)">
+                        <button v-if="isSet(option.id)" class="btn btn-tertiary" @click="cancelEdit(option.id)">
                             {{ t("page.cancel") }}
                         </button>
                     </div>
-                </template>
+
+                    <p v-if="error(option.id)" class="error" role="alert">{{ error(option.id) }}</p>
+                </div>
             </section>
         </template>
 
-        <!-- Status is loading: hold the provider rows until it lands -->
         <p v-else class="note">{{ t("page.loading") }}</p>
-        <p v-if="failed" role="alert" class="note">{{ t("page.keyStatusFailed") }}</p>
-        <p v-if="saveError" role="alert" class="note">{{ saveError }}</p>
-
-        <p class="note">{{ t("page.keyPersonal") }}</p>
     </div>
 </template>
 
@@ -64,24 +65,23 @@ import { PROVIDER_OPTIONS } from "@/features/admin/constants";
 
 // Per-account provider keys. The backend only reports presence (never the
 // key value), so a stored key shows as masked dots.
+
 const keys = reactive<Record<string, string>>({});
 const busy = reactive<Record<string, boolean>>({});
+const errors = reactive<Record<string, string | undefined>>({});
 const setProviders = ref<string[]>([]);
 const editing = ref<string | null>(null);
 const loaded = ref(false);
-const failed = ref(false);
-const saveError = ref("");
 
 // Keys are loaded when the section mounts; the modal re-creates it on every
-// open, so the status is always fresh. Rows stay hidden until the status
-// lands, so unset providers don't flash as "no key".
+// open, so the status is always fresh.
 onMounted(async () => {
     try {
         const status = await adminApi.listKeys();
         setProviders.value = status.filter((s) => s.set).map((s) => s.provider);
     } catch {
-        // Keys can still be set without knowing which are already stored
-        failed.value = true;
+        // A failed status fetch only means the pill can't confirm a key
+        // yet; saving a new one still works.
     } finally {
         loaded.value = true;
     }
@@ -91,9 +91,25 @@ function isSet(provider: string): boolean {
     return setProviders.value.includes(provider);
 }
 
+// The pill next to the name carries the provider's status in words, with a
+// dot: green when a key is stored, muted when unset.
+function statusText(provider: string): string {
+    return isSet(provider) ? t("page.keySet") : t("page.keyUnset");
+}
+
+function stateClass(provider: string): string {
+    return isSet(provider) ? "set" : "unset";
+}
+
+function error(provider: string): string | undefined {
+    return errors[provider];
+}
+
+// --- edit / delete / save ---
 function startEdit(provider: string): void {
     keys[provider] = "";
     editing.value = provider;
+    errors[provider] = undefined;
 }
 
 function cancelEdit(provider: string): void {
@@ -104,7 +120,7 @@ function cancelEdit(provider: string): void {
 
 async function save(provider: string): Promise<void> {
     busy[provider] = true;
-    saveError.value = "";
+    errors[provider] = undefined;
     try {
         await adminApi.setKey(provider, keys[provider]);
         if (!isSet(provider)) setProviders.value.push(provider);
@@ -112,7 +128,7 @@ async function save(provider: string): Promise<void> {
         editing.value = null;
     } catch {
         // The typed value stays in the field for another try
-        saveError.value = t("page.keySaveFailed");
+        errors[provider] = t("page.keySaveFailed");
     } finally {
         busy[provider] = false;
     }
@@ -120,15 +136,20 @@ async function save(provider: string): Promise<void> {
 
 async function remove(provider: string): Promise<void> {
     busy[provider] = true;
-    saveError.value = "";
+    errors[provider] = undefined;
     try {
         await adminApi.deleteKey(provider);
         setProviders.value = setProviders.value.filter((p) => p !== provider);
     } catch {
-        saveError.value = t("page.keySaveFailed");
+        errors[provider] = t("page.keySaveFailed");
     } finally {
         busy[provider] = false;
     }
+}
+
+// The backend never returns key values, so a stored key renders as dots.
+function masked(_provider: string): string {
+    return "••••••••";
 }
 </script>
 
@@ -146,29 +167,64 @@ async function remove(provider: string): Promise<void> {
     font-size: 0.85rem;
 }
 
+.providers {
+    display: flex;
+    flex-direction: column;
+    border: 1px solid var(--border);
+    border-radius: 0.5rem;
+    overflow: hidden;
+
+    // The list grows without bound, so rows sit flush against each other with
+    // one hairline between: no per-provider card, no per-card margins.
+    .provider + .provider {
+        border-top: 1px solid var(--border);
+    }
+}
+
 .provider {
     display: flex;
     flex-direction: column;
-    gap: 0.4rem;
-    padding: 0.9rem;
-    background: var(--bg);
-    border: 1px solid var(--border);
-    border-radius: 0.5rem;
-    margin-bottom: 0.6rem;
+    gap: 0.45rem;
+    padding: 0.7rem 0.85rem;
 }
 
-.provider-head {
+.head {
     display: flex;
-    justify-content: space-between;
-    align-items: baseline;
+    align-items: center;
+    gap: 0.5rem;
 
-    .label {
+    .name {
         font-weight: 600;
     }
+}
 
-    .set {
-        color: var(--muted);
-        font-size: 0.78rem;
+// Status is a pill beside the name: a dot plus its own words, never a
+// color alone. Green when a key is stored, muted when unset, red on failure.
+.state {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    font-size: 0.78rem;
+    color: var(--muted);
+    padding: 0.05rem 0.45rem;
+    border: 1px solid var(--border);
+    border-radius: 999px;
+
+    .dot {
+        width: 0.4rem;
+        height: 0.4rem;
+        border-radius: 50%;
+        background: currentColor;
+    }
+
+    &.set {
+        color: var(--ok);
+        border-color: color-mix(in srgb, var(--ok) 45%, transparent);
+    }
+
+    &.error {
+        color: var(--danger);
+        border-color: color-mix(in srgb, var(--danger) 45%, transparent);
     }
 }
 
@@ -177,14 +233,19 @@ async function remove(provider: string): Promise<void> {
     gap: 0.5rem;
     align-items: center;
 
-    .masked {
+    .key {
         flex: 1;
+        min-width: 0;
         color: var(--muted);
-        letter-spacing: 0.15rem;
+        letter-spacing: 0.08rem;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
     }
 
     input {
         flex: 1;
+        min-width: 0;
         background: var(--raised);
         border: 1px solid var(--border);
         color: var(--text);
@@ -195,7 +256,17 @@ async function remove(provider: string): Promise<void> {
         &:focus {
             border-color: var(--accent);
         }
+
+        &:disabled {
+            opacity: 0.6;
+        }
     }
+}
+
+.error {
+    color: var(--danger);
+    font-size: 0.8rem;
+    margin: 0;
 }
 
 .note {

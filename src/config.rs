@@ -63,7 +63,9 @@ const LOCAL_MODELS_URL_ENV: &str = "LOCAL_MODELS_URL";
 
 // LOGGING
 const RUST_LOG: &str = "RUST_LOG";
-const RUST_LOG_DEFAULT: &str = "frammy=debug,tower_http=debug";
+// Default to info: handler-level debug events would otherwise leak user
+// conversation and tool output into the log stream.
+const RUST_LOG_DEFAULT: &str = "frammy=info,tower_http=info";
 
 impl Config {
 	pub fn init() -> Result<Self> {

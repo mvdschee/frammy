@@ -21,8 +21,8 @@ use std::future::Future;
 // Adding a provider takes four edits, all in this module tree: a `Provider`
 // impl (its own file), a variant here, an arm in `for_id` and an arm in
 // `list_models`. No code outside this module changes. The exception is
-// `local`: it is keyless and its base URL is the `LOCAL_MODELS_URL` config
-// value, threaded in by every caller.
+// `local`: its base URL is the `LOCAL_MODELS_URL` config value, threaded in
+// by every caller.
 
 pub enum RegisteredProvider {
 	CommandCode(CommandCodeProvider),
@@ -41,7 +41,8 @@ fn require_key<'a>(id: &ProviderId, key: &'a ProviderApiKey) -> Result<&'a Provi
 
 impl RegisteredProvider {
 	/// Builds the provider registered under `id`, using the user's stored key.
-	/// The `local` provider is keyless: it ignores the key but needs the
+	/// The `local` provider uses the key only when the server requires a token
+	/// (LM Studio's optional authentication); it still needs the
 	/// `local_models_url` config value.
 	pub fn for_id(
 		id: &ProviderId,
@@ -56,7 +57,7 @@ impl RegisteredProvider {
 				Ok(Self::OpenRouter(OpenRouterProvider::new(require_key(id, api_key)?)))
 			},
 			"runware" => Ok(Self::Runware(RunwareProvider::new(require_key(id, api_key)?))),
-			"local" => Ok(Self::Local(LocalProvider::new(require_url(local_models_url)?))),
+			"local" => Ok(Self::Local(LocalProvider::new(require_url(local_models_url)?, api_key))),
 			other => Err(Error::NotFound(format!("unknown or unconfigured provider `{other}`"))),
 		}
 	}
@@ -76,7 +77,7 @@ impl RegisteredProvider {
 				})?)
 				.await
 			},
-			Self::Local(_) => local::list_models(require_url(local_models_url)?).await,
+			Self::Local(_) => local::list_models(require_url(local_models_url)?, api_key).await,
 		}
 	}
 }
@@ -125,7 +126,7 @@ pub async fn list_models(
 			})?)
 			.await
 		},
-		"local" => local::list_models(require_url(local_models_url)?).await,
+		"local" => local::list_models(require_url(local_models_url)?, api_key).await,
 		other => Err(Error::NotFound(format!("unknown or unconfigured provider `{other}`"))),
 	}
 }
