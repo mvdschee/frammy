@@ -54,7 +54,7 @@
 import { ref } from "vue";
 import { useRouter } from "vue-router";
 import { t } from "@/i18n";
-import { requestVoid } from "@/shared/utils";
+import { requestVoid, ApiError } from "@/shared/utils";
 import StatusNote from "@/shared/components/StatusNote.vue";
 import AuthLayout from "@/features/auth/components/AuthLayout.vue";
 import { useAuth } from "@/features/auth/composables/useAuth";
@@ -89,8 +89,8 @@ async function submit(): Promise<void> {
             // The router guard sends admins without keys to /welcome.
             await router.push("/");
         }
-    } catch {
-        error.value = "auth.errorInvalid";
+    } catch (e) {
+        error.value = e instanceof ApiError && e.status === 429 ? "auth.rateLimited" : "auth.errorInvalid";
     } finally {
         busy.value = false;
     }

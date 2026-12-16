@@ -75,6 +75,7 @@
         "backToLogin": "Kembali ke halaman masuk",
         "signOut": "Keluar",
         "errorInvalid": "Email atau kata sandi tidak valid.",
+        "rateLimited": "Terlalu banyak percobaan. Tunggu sebentar dan coba lagi.",
         "name": "Nama",
         "signup": "Diundang? Buat akun Anda",
         "errorSignup": "Tidak bisa membuat akun. Periksa alamatnya atau minta undangan baru."

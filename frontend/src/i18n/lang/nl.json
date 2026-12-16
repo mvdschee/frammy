@@ -75,6 +75,7 @@
         "backToLogin": "Terug naar inloggen",
         "signOut": "Uitloggen",
         "errorInvalid": "Ongeldig e-mailadres of wachtwoord.",
+        "rateLimited": "Te veel pogingen. Wacht even en probeer opnieuw.",
         "name": "Naam",
         "signup": "Uitgenodigd? Maak je account aan",
         "errorSignup": "Kan het account niet aanmaken. Controleer het adres of vraag een nieuwe uitnodiging."

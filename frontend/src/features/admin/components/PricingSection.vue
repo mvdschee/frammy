@@ -210,13 +210,13 @@ function rateLabel(value: number | null): string {
 
 function rateInputsValid(): boolean {
     return [form.prompt, form.completion, form.cacheRead, form.cacheWrite].every((raw) => {
-        const trimmed = raw.trim();
+        const trimmed = String(raw).trim();
         return trimmed === "" || (Number.isFinite(Number(trimmed)) && Number(trimmed) >= 0);
     });
 }
 
-function toRate(raw: string): number | null {
-    const trimmed = raw.trim();
+function toRate(raw: string | number): number | null {
+    const trimmed = String(raw).trim();
     return trimmed === "" ? null : Number(trimmed);
 }
 

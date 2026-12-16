@@ -34,6 +34,7 @@
 import { ref } from "vue";
 import { useRouter } from "vue-router";
 import { t } from "@/i18n";
+import { ApiError } from "@/shared/utils";
 import StatusNote from "@/shared/components/StatusNote.vue";
 import AuthLayout from "@/features/auth/components/AuthLayout.vue";
 import { useAuth } from "@/features/auth/composables/useAuth";
@@ -63,8 +64,8 @@ async function submit(): Promise<void> {
         // refused generically, and a successful signup consumes the invite.
         await register(email.value, password.value, name.value.trim() || undefined);
         await router.push("/");
-    } catch {
-        error.value = "auth.errorSignup";
+    } catch (e) {
+        error.value = e instanceof ApiError && e.status === 429 ? "auth.rateLimited" : "auth.errorSignup";
     } finally {
         busy.value = false;
     }

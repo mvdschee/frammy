@@ -75,6 +75,7 @@
         "backToLogin": "Back to sign in",
         "signOut": "Sign out",
         "errorInvalid": "Invalid email or password.",
+        "rateLimited": "Too many attempts. Wait a moment and try again.",
         "name": "Name",
         "signup": "Invited? Create your account",
         "errorSignup": "Could not create the account. Check the address or ask for a new invite."
