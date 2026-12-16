@@ -1,39 +1,28 @@
 <template>
-    <div class="login-page">
-        <section class="pane left">
-            <h1 class="brand">{{ t("app.title") }}</h1>
+    <AuthLayout :headline="t('setup.headline')" :subtitle="t('setup.tagline')">
+        <form class="auth-form" @submit.prevent="submit">
+            <label class="field">
+                <span>{{ t("auth.name") }}</span>
+                <input v-model="name" type="text" autocomplete="name" />
+            </label>
+            <label class="field">
+                <span>{{ t("auth.email") }}</span>
+                <input v-model="email" type="email" required autocomplete="email" />
+            </label>
+            <label class="field">
+                <span>{{ t("auth.password") }}</span>
+                <input v-model="password" type="password" required minlength="8" autocomplete="new-password" />
+            </label>
+            <label class="field">
+                <span>{{ t("setup.confirm") }}</span>
+                <input v-model="confirm" type="password" required autocomplete="new-password" />
+            </label>
 
-            <div class="center">
-                <h1 class="headline">{{ t("setup.headline") }}</h1>
-                <p class="tagline">{{ t("setup.tagline") }}</p>
+            <StatusNote :message="error ? t(error) : null" />
 
-                <form class="card" @submit.prevent="submit">
-                    <label class="field">
-                        <span>{{ t("auth.name") }}</span>
-                        <input v-model="name" type="text" autocomplete="name" />
-                    </label>
-                    <label class="field">
-                        <span>{{ t("auth.email") }}</span>
-                        <input v-model="email" type="email" required autocomplete="email" />
-                    </label>
-                    <label class="field">
-                        <span>{{ t("auth.password") }}</span>
-                        <input v-model="password" type="password" required minlength="8" autocomplete="new-password" />
-                    </label>
-                    <label class="field">
-                        <span>{{ t("setup.confirm") }}</span>
-                        <input v-model="confirm" type="password" required autocomplete="new-password" />
-                    </label>
-
-                    <StatusNote :message="error ? t(error) : null" />
-
-                    <button class="primary" type="submit" :disabled="busy">{{ t("setup.create") }}</button>
-                </form>
-            </div>
-        </section>
-
-        <aside class="pane right" aria-hidden="true"></aside>
-    </div>
+            <button class="primary" type="submit" :disabled="busy">{{ t("setup.create") }}</button>
+        </form>
+    </AuthLayout>
 </template>
 
 <script lang="ts" setup>
@@ -41,6 +30,7 @@ import { ref } from "vue";
 import { useRouter } from "vue-router";
 import { t } from "@/i18n";
 import StatusNote from "@/shared/components/StatusNote.vue";
+import AuthLayout from "@/features/auth/components/AuthLayout.vue";
 import { useAuth } from "@/features/auth/composables/useAuth";
 
 const { login, updateName } = useAuth();
@@ -77,126 +67,3 @@ async function submit(): Promise<void> {
     }
 }
 </script>
-
-<style lang="scss" scoped>
-.login-page {
-    height: 100vh;
-    height: 100dvh;
-    display: flex;
-    background: var(--bg);
-}
-
-.pane.left {
-    flex: 1;
-    min-width: 0;
-    display: flex;
-    flex-direction: column;
-    padding: 1.4rem 2rem;
-}
-
-.center {
-    flex: 1;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-}
-
-.headline {
-    font-family: var(--display);
-    font-weight: 400;
-    font-size: 3rem;
-    margin: 0 0 0.5rem;
-    text-align: center;
-}
-
-.tagline {
-    color: var(--muted);
-    margin: 0 0 1.8rem;
-    text-align: center;
-}
-
-.card {
-    width: 22rem;
-    max-width: 100%;
-    display: flex;
-    flex-direction: column;
-    gap: 0.8rem;
-    padding: 1.6rem;
-    background: var(--raised);
-    border: 1px solid var(--border);
-    border-radius: 0.75rem;
-}
-
-.field {
-    display: flex;
-    flex-direction: column;
-    gap: 0.3rem;
-    font-size: 0.85rem;
-    color: var(--muted);
-
-    input {
-        background: var(--bg);
-        border: 1px solid var(--border);
-        color: var(--text);
-        padding: 0.55rem 0.7rem;
-        font: inherit;
-        outline: none;
-
-        &:focus {
-            border-color: var(--accent);
-        }
-
-        // 16px on phones: iOS Safari zooms the viewport on focus otherwise
-        @media all and (max-width: variables.$s) {
-            font-size: 1rem;
-        }
-    }
-}
-
-.primary {
-    background: var(--text);
-    color: var(--bg);
-    border: none;
-    padding: 0.6rem;
-    font: inherit;
-    font-weight: 600;
-    cursor: pointer;
-    border-radius: 0.5rem;
-
-    &:active:not(:disabled) {
-        filter: brightness(0.88);
-    }
-
-    &:disabled {
-        opacity: 0.6;
-        cursor: default;
-    }
-}
-
-.pane.right {
-    width: 46%;
-    margin: 1.4rem 1.4rem 1.4rem 0;
-    border-radius: 1rem;
-    background:
-        linear-gradient(160deg, rgba(112, 52, 209, 0.25), transparent 55%),
-        var(--raised) url("/login.jpg") center / cover no-repeat;
-    border: 1px solid var(--border);
-}
-
-@media all and (max-width: variables.$xl) {
-    .pane.right {
-        display: none;
-    }
-}
-
-@media all and (max-width: variables.$s) {
-    .pane.left {
-        padding: 1.4rem 1.2rem;
-    }
-
-    .headline {
-        font-size: 2.2rem;
-    }
-}
-</style>

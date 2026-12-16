@@ -1,5 +1,5 @@
 <template>
-    <div class="layout" :style="{ height: `calc(100dvh - ${kbInset}px)` }">
+    <div class="layout" :style="{ height: `calc(var(--app-height, 100dvh) - ${kbInset}px)` }">
         <button ref="menuToggle" class="menu-toggle" :aria-label="t('app.menu')" @click="sidebarOpen = true">
             <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
                 <path d="M3 6h18M3 12h18M3 18h18" />
@@ -95,8 +95,7 @@ onUnmounted(() => {
 <style lang="scss" scoped>
 .layout {
     display: flex;
-    height: 100vh;
-    height: 100dvh;
+    height: var(--app-height, 100dvh);
 }
 
 .icon {

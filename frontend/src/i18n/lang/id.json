@@ -1,7 +1,6 @@
 {
     "app": {
         "title": "Frammy",
-        "tagline": "Ruang kerja AI selfhosted.",
         "menu": "Menu"
     },
     "chat": {
@@ -58,8 +57,12 @@
     "auth": {
         "title": "Masuk ke Frammy",
         "headline": "Tanyakan apa langkah berikutnya",
+        "subtitle": "Gunakan akun yang dibuat admin untuk Anda.",
         "panelTitle": "Semuanya tetap milik Anda.",
         "panelBody": "Frammy adalah open source dan selfhosted: obrolan, desain, dan kunci Anda berada di instance ini, bukan di balik langganan atau taman terkurung.",
+        "chipKeys": "Kunci Anda sendiri",
+        "chipModel": "Model apa pun",
+        "chipInvite": "Hanya undangan",
         "legal": "Dengan melanjutkan, Anda menerima ketentuan layanan instance ini.",
         "email": "Email",
         "password": "Kata sandi",

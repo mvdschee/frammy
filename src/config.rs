@@ -12,7 +12,6 @@ use crate::{
 			},
 		},
 	},
-	repository::cipher,
 };
 use std::{env, fs};
 
@@ -22,6 +21,7 @@ pub const PASSWORD_MIN_LEN: usize = 8;
 pub const KEY_BYTES: usize = 32;
 
 // FILESYSTEM
+const BASE_DIR: &str = "./";
 pub const FILE_PERMISSION: u32 = 0o600;
 pub const DIR_PERMISSION: u32 = 0o700;
 const DATA_DIR_ENV: &str = "DATA_DIR";
@@ -72,7 +72,7 @@ impl Config {
 		let rust_log = load_env(RUST_LOG).unwrap_or_else(|_| RUST_LOG_DEFAULT.to_string());
 		let data_dir = load_env(DATA_DIR_ENV).unwrap_or_else(|_| DATA_DIR_DEFAULT.to_string());
 
-		let safe_data_dir = DataDir::from(safe_path("./", data_dir.as_str())?);
+		let safe_data_dir = DataDir::from(safe_path(BASE_DIR, data_dir.as_str())?);
 		let safe_db_path =
 			StoreDbPath::from(safe_path(safe_data_dir.as_ref().as_str(), STORE_DB_FILE)?);
 		let safe_keyfile_path =
@@ -85,9 +85,9 @@ impl Config {
 			.unwrap_or_else(|_| PORT_DEFAULT.to_string())
 			.parse::<u16>()
 			.map_err(|e| Error::Config(format!("invalid {PORT_ENV}: {e}")))?;
-		let jwt_secret = match load_env(JWT_SECRET_ENV) {
-			Ok(secret) => JwtSecret::try_new(secret)?,
-			Err(_) => JwtSecret::try_new(cipher::ensure_jwt_keyfile(&safe_data_dir)?)?,
+		let jwt_secret_override = match load_env(JWT_SECRET_ENV) {
+			Ok(secret) => Some(JwtSecret::try_new(secret)?),
+			Err(_) => None,
 		};
 		let allowed_origins: AllowedOrigins = load_env(ALLOWED_ORIGINS_ENV)
 			.unwrap_or_else(|_| ALLOWED_ORIGINS_DEFAULT.to_string())
@@ -97,7 +97,7 @@ impl Config {
 		)
 		.map_err(|e| Error::Config(format!("invalid {TRUST_PROXY_ENV}: {e}")))?;
 		let safe_assets_dir = AssetsDir::from(safe_path(
-			"./",
+			BASE_DIR,
 			load_env(ASSETS_DIR_ENV).unwrap_or_else(|_| ASSETS_DIR_DEFAULT.to_string()).as_str(),
 		)?);
 		let local_models_url = match load_env(LOCAL_MODELS_URL_ENV) {
@@ -112,7 +112,7 @@ impl Config {
 			keyfile_path: safe_keyfile_path,
 			host,
 			port: Port::try_new(port)?,
-			jwt_secret,
+			jwt_secret_override,
 			allowed_origins,
 			trust_proxy,
 			assets_dir: safe_assets_dir,

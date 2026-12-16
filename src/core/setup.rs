@@ -8,9 +8,12 @@ use crate::{
 			filesystem::{check_path_exists, create_dir},
 			stream_hub::StreamRegistry,
 		},
-		models::config::{Config, DataDir, LogLevel, StoreDbPath, StoreKeyPath},
+		models::{
+			auth::JwtSecret,
+			config::{Config, DataDir, LogLevel, StoreDbPath, StoreKeyPath},
+		},
 	},
-	repository::{CacheRepository, Database},
+	repository::{CacheRepository, Database, cipher},
 	services::web::{self, HttpServer, HttpServerConfig, HttpServerState},
 };
 use std::{fs::DirBuilder, os::unix::fs::DirBuilderExt, sync::Arc};
@@ -60,6 +63,29 @@ impl HandleFileSystem {
 	}
 }
 
+pub struct HandleJwtSecret {
+	data_dir: DataDir,
+	override_secret: Option<JwtSecret>,
+}
+
+impl HandleJwtSecret {
+	pub fn new(data_dir: DataDir, override_secret: Option<JwtSecret>) -> Self {
+		Self {
+			data_dir,
+			override_secret,
+		}
+	}
+
+	/// Resolves the JWT signing secret: `JWT_SECRET` when set, otherwise the
+	/// `jwt.key` keyfile in the data dir (generated on first run).
+	pub fn run(&self) -> Result<JwtSecret> {
+		match &self.override_secret {
+			Some(secret) => Ok(secret.clone()),
+			None => JwtSecret::try_new(cipher::ensure_jwt_keyfile(self.data_dir.as_ref())?),
+		}
+	}
+}
+
 pub struct HandleStore {
 	db_path: StoreDbPath,
 	keyfile_path: StoreKeyPath,
@@ -96,14 +122,21 @@ impl HandleCache {
 
 pub struct HandleServer {
 	config: Config,
+	jwt_secret: JwtSecret,
 	db: Database,
 	cache: CacheRepository,
 }
 
 impl HandleServer {
-	pub fn new(config: Config, db: Database, cache: CacheRepository) -> Self {
+	pub fn new(
+		config: Config,
+		jwt_secret: JwtSecret,
+		db: Database,
+		cache: CacheRepository,
+	) -> Self {
 		Self {
 			config,
+			jwt_secret,
 			db,
 			cache,
 		}
@@ -123,7 +156,7 @@ impl HandleServer {
 			db: Arc::new(self.db),
 			cache: Arc::new(self.cache),
 			data_dir: Arc::new(self.config.data_dir.clone()),
-			jwt_secret: self.config.jwt_secret.clone(),
+			jwt_secret: self.jwt_secret.clone(),
 			cors_origins: Arc::new(origins.clone()),
 			cookie_secure: all_https,
 			trust_proxy: self.config.trust_proxy.clone(),

@@ -1,7 +1,6 @@
 {
     "app": {
         "title": "Frammy",
-        "tagline": "Zelfgehoste AI-werkplek.",
         "menu": "Menu"
     },
     "chat": {
@@ -58,8 +57,12 @@
     "auth": {
         "title": "Log in bij Frammy",
         "headline": "Vraag wat eraan komt",
+        "subtitle": "Gebruik het account dat je beheerder voor je heeft aangemaakt.",
         "panelTitle": "Alles blijft van jou.",
         "panelBody": "Frammy is open source en zelfgehost: je chats, ontwerpen en sleutels blijven op deze instantie, niet achter een abonnement of een gesloten ecosysteem.",
+        "chipKeys": "Je eigen sleutels",
+        "chipModel": "Elk model",
+        "chipInvite": "Alleen op uitnodiging",
         "legal": "Door verder te gaan, ga je akkoord met de voorwaarden van deze instantie.",
         "email": "E-mail",
         "password": "Wachtwoord",

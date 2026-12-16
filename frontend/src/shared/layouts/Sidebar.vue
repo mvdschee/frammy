@@ -344,8 +344,7 @@ onUnmounted(() => {
     position: relative;
     width: 17rem;
     flex-shrink: 0;
-    height: 100vh;
-    height: 100dvh;
+    height: var(--app-height, 100dvh);
     background: var(--sidebar);
     padding: 0.8rem;
     overflow: hidden;
@@ -445,7 +444,7 @@ onUnmounted(() => {
         flex-shrink: 0;
         width: 2rem;
         height: 2rem;
-        margin: 0.2rem 0.4rem 1rem 0;
+        margin: -0.24rem 0.4rem 1rem 0;
         padding: 0;
         border: none;
         border-radius: 0.4rem;

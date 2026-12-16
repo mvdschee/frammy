@@ -86,7 +86,7 @@ async function skip(): Promise<void> {
 
 <style lang="scss" scoped>
 .welcome-page {
-    min-height: 100vh;
+    min-height: var(--app-height, 100dvh);
     display: flex;
     align-items: center;
     justify-content: center;

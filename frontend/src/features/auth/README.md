@@ -60,13 +60,11 @@ in the settings' Account tab.
 
 ## Login layout
 
-The auth pages follow a split layout: brand + form card on the
-left, inset rounded panel on the right (hidden under `variables.$xl`). The
-login panel is a Horizon glow rising from the bottom edge with the copy in
-the dark sky above it; signup and setup still use the photo
-(`frontend/public/login.jpg`, dark gradient fallback). The primary button is
-light (`--text` on `--bg`) across these pages, matching that design, unlike
-the accent-filled buttons elsewhere.
+The auth pages share `components/AuthLayout.vue`: brand lockup top-left, a
+left-aligned form column (max-width 25rem), and an inset rounded panel on the
+right (hidden under `variables.$xl`). All three use the same Horizon glow
+rising from the bottom edge, with the ownership copy and feature chips in the
+dark sky above it. The primary button is accent-filled across these pages.
 
 ## Password reset
 

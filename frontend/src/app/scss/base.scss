@@ -24,6 +24,10 @@
     --hover: rgba(255, 255, 255, 0.06);
     --display: Charter, Georgia, "Times New Roman", serif;
     --font-mono: "JetBrains Mono", "Cascadia Code", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+
+    // Full-viewport height. Browser tabs use dvh; installed PWAs override it
+    // to 100vh at startup (iOS standalone reports dvh one status-bar short).
+    --app-height: 100dvh;
 }
 
 // App shell, not a document: taps act immediately and the page can't be pinch-zoomed
@@ -35,6 +39,9 @@
 
 html,
 body {
+    // Same full-viewport height as the shell, so iOS standalone grows the app
+    // to the true screen height instead of clipping to the short dvh viewport.
+    height: var(--app-height, 100dvh);
     // No rubber-banding past the top/bottom edge, which drags the fixed shell along
     overscroll-behavior: none;
 }

@@ -16,8 +16,9 @@ pub struct Config {
 	// --- HTTP server (spec 02-api) ---
 	pub host: Host,
 	pub port: Port,
-	/// HS256 signing secret for auth JWTs, validated at startup (min 32 bytes).
-	pub jwt_secret: JwtSecret,
+	/// HS256 signing secret override from `JWT_SECRET`; `None` falls back to
+	/// the `jwt.key` keyfile in the data dir (loaded during setup).
+	pub jwt_secret_override: Option<JwtSecret>,
 	/// CORS origins allowed to call the API; comma-separated `ALLOWED_ORIGINS`.
 	pub allowed_origins: AllowedOrigins,
 	/// Whether a trusted reverse proxy sits in front of the server
