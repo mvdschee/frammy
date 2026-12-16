@@ -6,6 +6,7 @@ use crate::{
 		auth::{UserId, row_datetime, row_uuid},
 		providers::{Effort, ProviderId},
 		settings::AllowedModel,
+		usage::{CachedTokens, CompletionTokens, CostUsd, PromptTokens},
 	},
 	id_newtype,
 };
@@ -165,6 +166,16 @@ pub struct Message {
 	pub tool_call_id: Option<String>,
 	pub tool_calls_json: Option<String>,
 	pub created_at: DateTime<Utc>,
+	/// Usage reported for this assistant round, frozen at save time. Null on
+	/// non-assistant rows and on streams that carried no usage object.
+	#[serde(default)]
+	pub prompt_tokens: Option<PromptTokens>,
+	#[serde(default)]
+	pub completion_tokens: Option<CompletionTokens>,
+	#[serde(default)]
+	pub cached_tokens: Option<CachedTokens>,
+	#[serde(default)]
+	pub cost_usd: Option<CostUsd>,
 	#[serde(default)]
 	pub attachments: Vec<MessageAttachment>,
 }
@@ -324,6 +335,10 @@ impl Message {
 			tool_call_id,
 			tool_calls_json,
 			created_at: Utc::now(),
+			prompt_tokens: None,
+			completion_tokens: None,
+			cached_tokens: None,
+			cost_usd: None,
 			attachments: Vec::new(),
 		})
 	}
@@ -396,6 +411,16 @@ impl TryFrom<&rusqlite::Row<'_>> for Message {
 			tool_call_id: row.get("tool_call_id")?,
 			tool_calls_json: row.get("tool_calls_json")?,
 			created_at: row_datetime(row, "created_at")?,
+			prompt_tokens: row
+				.get::<_, Option<i64>>("prompt_tokens")?
+				.map(|v| PromptTokens::new(v.max(0) as u64)),
+			completion_tokens: row
+				.get::<_, Option<i64>>("completion_tokens")?
+				.map(|v| CompletionTokens::new(v.max(0) as u64)),
+			cached_tokens: row
+				.get::<_, Option<i64>>("cached_tokens")?
+				.map(|v| CachedTokens::new(v.max(0) as u64)),
+			cost_usd: row.get::<_, Option<f64>>("cost_usd")?.map(CostUsd::try_new).transpose()?,
 			attachments: Vec::new(),
 		})
 	}

@@ -5,7 +5,7 @@ use crate::{
 			attachments,
 			chat_tools::{self, MAX_TOOL_ROUNDS, SHARE_MAX_BYTES},
 			filesystem::{self, sanitize_filename},
-			instance_settings, memories, providers as provider_keys,
+			instance_settings, memories, providers as provider_keys, usage as usage_accounting,
 			user_settings as user_settings_core,
 		},
 		models::{
@@ -26,7 +26,7 @@ use crate::{
 		image_processing,
 		providers::{
 			self, ChatContent, ChatMessage, ChatPart, ChatRequest, Provider, ProviderEvent,
-			ToolCall, ToolDef,
+			ToolCall, ToolDef, Usage,
 		},
 	},
 };
@@ -190,6 +190,10 @@ fn insert_message(db: &Database, message: &Message) -> Result<()> {
 			DbValue::from_option_text(message.tool_call_id.clone()),
 			DbValue::from_option_text(message.tool_calls_json.clone()),
 			DbValue::Text(message.created_at.to_rfc3339()),
+			DbValue::from_option_integer(message.prompt_tokens.map(|v| v.value() as i64)),
+			DbValue::from_option_integer(message.completion_tokens.map(|v| v.value() as i64)),
+			DbValue::from_option_integer(message.cached_tokens.map(|v| v.value() as i64)),
+			DbValue::from_option_real(message.cost_usd.map(|cost| cost.value())),
 		],
 	)?;
 	db.execute(
@@ -530,15 +534,17 @@ fn spawn_reply_loop(
 			if hub.is_cancelled() {
 				persist_assistant_reply(
 					&db,
-					conversation_id,
+					&conversation,
 					round,
 					&accumulated,
 					&accumulated_reasoning,
+					None,
 					None,
 				);
 				hub.emit(ReplyEvent::Provider(ProviderEvent::Done {
 					tool_calls: Vec::new(),
 					finish_reason: Some("stop".to_string()),
+					usage: None,
 				}));
 				hub.finish_one();
 				return;
@@ -563,6 +569,7 @@ fn spawn_reply_loop(
 			};
 
 			let mut round_tool_calls: Vec<ToolCall> = Vec::new();
+			let mut round_usage: Option<Usage> = None;
 			let mut cancelled = false;
 			while let Some(event) = stream.next().await {
 				if hub.is_cancelled() {
@@ -583,8 +590,12 @@ fn spawn_reply_loop(
 					},
 					ProviderEvent::Done {
 						tool_calls,
+						usage,
 						..
-					} => round_tool_calls = tool_calls,
+					} => {
+						round_tool_calls = tool_calls;
+						round_usage = usage;
+					},
 					ProviderEvent::Error(message) => {
 						tracing::error!(
 							user = %actor,
@@ -592,10 +603,11 @@ fn spawn_reply_loop(
 						);
 						persist_assistant_reply(
 							&db,
-							conversation_id,
+							&conversation,
 							round,
 							&accumulated,
 							&accumulated_reasoning,
+							None,
 							None,
 						);
 						hub.emit(reply_error(&message));
@@ -611,15 +623,17 @@ fn spawn_reply_loop(
 				// the run cleanly.
 				persist_assistant_reply(
 					&db,
-					conversation_id,
+					&conversation,
 					round,
 					&accumulated,
 					&accumulated_reasoning,
+					None,
 					None,
 				);
 				hub.emit(ReplyEvent::Provider(ProviderEvent::Done {
 					tool_calls: Vec::new(),
 					finish_reason: Some("stop".to_string()),
+					usage: None,
 				}));
 				hub.finish_one();
 				return;
@@ -628,15 +642,17 @@ fn spawn_reply_loop(
 			if round_tool_calls.is_empty() {
 				persist_assistant_reply(
 					&db,
-					conversation_id,
+					&conversation,
 					round,
 					&accumulated,
 					&accumulated_reasoning,
 					None,
+					round_usage.as_ref(),
 				);
 				hub.emit(ReplyEvent::Provider(ProviderEvent::Done {
 					tool_calls: Vec::new(),
 					finish_reason: Some("stop".to_string()),
+					usage: round_usage,
 				}));
 				hub.finish_one();
 				return;
@@ -648,11 +664,12 @@ fn spawn_reply_loop(
 				serde_json::to_string(&round_tool_calls).unwrap_or_else(|_| "[]".to_string());
 			persist_assistant_reply(
 				&db,
-				conversation_id,
+				&conversation,
 				round,
 				&accumulated,
 				&accumulated_reasoning,
 				Some(&calls_json),
+				round_usage.as_ref(),
 			);
 			messages.push(ChatMessage {
 				role: providers::ChatRole::Assistant,
@@ -870,15 +887,22 @@ fn ensure_workspace(path: &ConversationPath) -> Result<()> {
 
 fn persist_assistant_reply(
 	db: &Database,
-	conversation_id: ConversationId,
+	conversation: &Conversation,
 	round: usize,
 	accumulated: &str,
 	reasoning: &str,
 	tool_calls_json: Option<&str>,
+	usage: Option<&Usage>,
 ) {
-	if accumulated.trim().is_empty() && reasoning.trim().is_empty() && tool_calls_json.is_none() {
+	if accumulated.trim().is_empty()
+		&& reasoning.trim().is_empty()
+		&& tool_calls_json.is_none()
+		&& usage.is_none()
+	{
 		return;
 	}
+
+	let conversation_id = conversation.id;
 	let content = accumulated.to_string();
 	let message = match tool_calls_json {
 		Some(json) => Message::try_new_assistant_tool_calls(
@@ -890,7 +914,24 @@ fn persist_assistant_reply(
 		None => Message::try_new_assistant(conversation_id, content, reasoning.to_string()),
 	};
 	match message {
-		Ok(message) => {
+		Ok(mut message) => {
+			if let Some(usage) = usage {
+				message.prompt_tokens = Some(usage.prompt_tokens);
+				message.completion_tokens = Some(usage.completion_tokens);
+				message.cached_tokens = usage.cached_tokens;
+				message.cost_usd = match usage_accounting::resolve_cost(
+					db,
+					&conversation.provider,
+					&conversation.model,
+					usage,
+				) {
+					Ok(cost) => cost,
+					Err(e) => {
+						tracing::error!("resolve usage cost (round {round}): {e}");
+						usage.cost
+					},
+				};
+			}
 			if let Err(e) = insert_message(db, &message) {
 				tracing::error!("persist assistant reply (round {round}): {e}");
 			}

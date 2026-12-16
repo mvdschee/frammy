@@ -8,4 +8,5 @@ pub mod instruction;
 pub mod memories;
 pub mod providers;
 pub mod system;
+pub mod usage;
 pub mod user_settings;

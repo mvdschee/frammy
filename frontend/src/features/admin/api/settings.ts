@@ -95,3 +95,42 @@ export function verifyModels(provider: string, models: string[]): Promise<ModelV
 export function listVerifications(provider: string): Promise<ModelVerificationDto[]> {
     return request(`/admin/providers/${provider}/verify`);
 }
+
+// --- Model pricing (admin) ---
+
+export interface PricingEntryDto {
+    provider: string;
+    model: string;
+    // USD per 1M tokens; null = not set.
+    prompt: number | null;
+    completion: number | null;
+    cache_read: number | null;
+    cache_write: number | null;
+    // An admin override; model refreshes never clobber manual rows.
+    manual: boolean;
+    updated_at: string;
+}
+
+export interface PricingPayload {
+    provider: string;
+    model: string;
+    prompt: number | null;
+    completion: number | null;
+    cache_read: number | null;
+    cache_write: number | null;
+}
+
+export function listPricing(): Promise<PricingEntryDto[]> {
+    return request("/admin/pricing");
+}
+
+export function savePricing(payload: PricingPayload): Promise<PricingEntryDto> {
+    return request("/admin/pricing", { method: "PUT", body: JSON.stringify(payload) });
+}
+
+export function deletePricing(provider: string, model: string): Promise<void> {
+    const encodedModel = model.split("/").map(encodeURIComponent).join("/");
+    return requestVoid(`/admin/pricing/${encodeURIComponent(provider)}/${encodedModel}`, {
+        method: "DELETE",
+    });
+}

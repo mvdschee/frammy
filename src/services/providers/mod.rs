@@ -5,8 +5,14 @@
 
 use crate::{
 	Error, Result,
-	core::models::config::LocalModelsUrl,
-	core::models::providers::{Effort, ProviderApiKey, ProviderId},
+	core::models::{
+		config::LocalModelsUrl,
+		providers::{Effort, ProviderApiKey, ProviderId},
+		usage::{
+			AccountBalance, CachedTokens, CompletionTokens, CostUsd, PromptTokens, SpendLimit,
+			SpentMonth, SpentTotal,
+		},
+	},
 };
 pub use commandcode::CommandCodeProvider;
 use futures_util::stream::BoxStream;
@@ -258,6 +264,25 @@ pub struct ChatRequest {
 
 // --- Event stream ---
 
+/// Token usage (and optionally cost) a provider reported for one request.
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct Usage {
+	pub prompt_tokens: PromptTokens,
+	pub completion_tokens: CompletionTokens,
+	pub cached_tokens: Option<CachedTokens>,
+	/// USD for the whole request, when the provider reports it.
+	pub cost: Option<CostUsd>,
+}
+
+/// Account-level spend for the stored key, when the provider exposes it.
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct AccountUsage {
+	pub balance: Option<AccountBalance>,
+	pub spent_total: SpentTotal,
+	pub spent_month: Option<SpentMonth>,
+	pub limit: Option<SpendLimit>,
+}
+
 /// Provider events, in order. `Delta`s come first, then exactly one terminal
 /// event (`Done` or `Error`). Terminal `Done` carries the assembled tool calls.
 #[derive(Debug, Clone, PartialEq)]
@@ -278,6 +303,7 @@ pub enum ProviderEvent {
 	Done {
 		tool_calls: Vec<ToolCall>,
 		finish_reason: Option<String>,
+		usage: Option<Usage>,
 	},
 	/// Terminal: transport or parsing failure.
 	Error(String),
@@ -294,6 +320,15 @@ pub trait Provider: Send + Sync {
 		&self,
 		request: ChatRequest,
 	) -> impl Future<Output = Result<ProviderStream>> + Send;
+
+	/// Current account spend for the stored key, when the provider exposes it.
+	/// `None` means the provider has no such endpoint.
+	fn account_usage(
+		&self,
+		_api_key: &ProviderApiKey,
+	) -> impl Future<Output = Result<Option<AccountUsage>>> + Send {
+		std::future::ready(Ok(None))
+	}
 }
 
 impl Provider for RegisteredProvider {
@@ -303,6 +338,15 @@ impl Provider for RegisteredProvider {
 			Self::OpenRouter(p) => p.stream_chat(request).await,
 			Self::Runware(p) => p.stream_chat(request).await,
 			Self::Local(p) => p.stream_chat(request).await,
+		}
+	}
+
+	async fn account_usage(&self, api_key: &ProviderApiKey) -> Result<Option<AccountUsage>> {
+		match self {
+			Self::CommandCode(p) => p.account_usage(api_key).await,
+			Self::OpenRouter(p) => p.account_usage(api_key).await,
+			Self::Runware(p) => p.account_usage(api_key).await,
+			Self::Local(p) => p.account_usage(api_key).await,
 		}
 	}
 }

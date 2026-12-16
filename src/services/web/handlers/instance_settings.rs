@@ -5,6 +5,7 @@ use crate::{
 	core::{
 		handlers::{
 			instance_settings as core_settings, model_verification as core_verification, providers,
+			usage as core_usage,
 		},
 		models::{
 			auth::Claims,
@@ -62,7 +63,28 @@ pub async fn list_models_handler(
 	match core_settings::list_models(&provider, api_key.as_ref(), state.local_models_url.as_ref())
 		.await
 	{
-		Ok(models) => Json(models).into_response(),
+		Ok(models) => {
+			// Model refresh seeds published rates for the provider's selected
+			// models only; manual admin overrides are preserved by the upsert.
+			let selected = match core_settings::get_settings(&state.db) {
+				Ok(settings) => settings
+					.providers
+					.into_iter()
+					.find(|p| p.provider == provider)
+					.map(|p| p.models)
+					.unwrap_or_default(),
+				Err(e) => {
+					tracing::warn!("load settings for pricing seed: {e}");
+					Vec::new()
+				},
+			};
+
+			if let Err(e) = core_usage::seed_pricing(&state.db, &provider, &models, &selected) {
+				tracing::warn!("seed pricing for {provider}: {e}");
+			}
+
+			Json(models).into_response()
+		},
 		Err(e) => map_error(e),
 	}
 }

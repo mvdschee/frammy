@@ -29,11 +29,13 @@ const MIGRATIONS: &[&str] = &[
 	include_str!("../../migrations/0011_message_attachments.sql"),
 	include_str!("../../migrations/0012_message_attachments_media_type.sql"),
 	include_str!("../../migrations/0013_message_reasoning.sql"),
+	include_str!("../../migrations/0014_usage_accounting.sql"),
 ];
 
 pub enum DbValue {
 	Text(String),
 	Integer(i64),
+	Real(f64),
 	Null,
 }
 
@@ -46,6 +48,20 @@ impl DbValue {
 			None => DbValue::Null,
 		}
 	}
+
+	pub fn from_option_integer(value: Option<i64>) -> Self {
+		match value {
+			Some(number) => DbValue::Integer(number),
+			None => DbValue::Null,
+		}
+	}
+
+	pub fn from_option_real(value: Option<f64>) -> Self {
+		match value {
+			Some(number) => DbValue::Real(number),
+			None => DbValue::Null,
+		}
+	}
 }
 
 impl ToSql for DbValue {
@@ -53,6 +69,7 @@ impl ToSql for DbValue {
 		match self {
 			DbValue::Text(s) => Ok(ToSqlOutput::Owned(Value::Text(s.clone()))),
 			DbValue::Integer(i) => Ok(ToSqlOutput::Owned(Value::Integer(*i))),
+			DbValue::Real(f) => Ok(ToSqlOutput::Owned(Value::Real(*f))),
 			DbValue::Null => Ok(ToSqlOutput::Owned(Value::Null)),
 		}
 	}

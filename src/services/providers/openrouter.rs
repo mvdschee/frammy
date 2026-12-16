@@ -91,6 +91,31 @@ impl p::Provider for OpenRouterProvider {
 	async fn stream_chat(&self, request: p::ChatRequest) -> Result<p::ProviderStream> {
 		self.inner.stream_chat(request).await
 	}
+
+	async fn account_usage(&self, _api_key: &ProviderApiKey) -> Result<Option<p::AccountUsage>> {
+		let value = self.inner.get_json("/key").await?;
+		let data = value.get("data").unwrap_or(&value);
+
+		let spent_raw = data["usage"]
+			.as_f64()
+			.ok_or_else(|| Error::Provider("openrouter key response without usage".to_string()))?;
+
+		let spent_total =
+			p::SpentTotal::try_new(spent_raw).map_err(|e| Error::Provider(e.to_string()))?;
+
+		let limit = data["limit"]
+			.as_f64()
+			.map(p::SpendLimit::try_new)
+			.transpose()
+			.map_err(|e| Error::Provider(e.to_string()))?;
+
+		Ok(Some(p::AccountUsage {
+			balance: None,
+			spent_total,
+			spent_month: None,
+			limit,
+		}))
+	}
 }
 
 #[cfg(test)]

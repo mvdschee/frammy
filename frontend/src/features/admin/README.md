@@ -57,3 +57,13 @@ admin sees the form again.
   `api/settings.ts`) tests each model with the admin's key; `zdr` means no
   zero-retention endpoints for the model.
 - Whitelist invites are one-time: `register` consumes the entry.
+- Model pricing (`GET/PUT /admin/pricing`, `DELETE /admin/pricing/{provider}/{*model}`,
+  in `api/settings.ts`, rendered by `components/PricingSection.vue`): USD per
+  1M tokens, all rates nullable. Rows saved by an admin are `manual` and model
+  refreshes never overwrite them; seeding only writes rates for the provider's
+  selected models. The manual form picks the model from the provider's live
+  model list (a dropdown, never free text). Costs on messages are frozen at
+  save time with the rate in effect then.
+- Account totals (`GET /providers/{provider}/account-usage`) return the
+  provider's own spend for the caller's key or `null` when unsupported; the
+  usage panel does not require it.

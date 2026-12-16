@@ -120,8 +120,14 @@ fn sse_event((seq, event): (u64, Arc<ReplyEvent>)) -> Result<Event, Infallible> 
 		ReplyEvent::Provider(ProviderEvent::Done {
 			tool_calls,
 			finish_reason,
+			usage,
 		}) => {
-			json!({ "type": "done", "tool_calls": tool_calls, "finish_reason": finish_reason })
+			json!({
+				"type": "done",
+				"tool_calls": tool_calls,
+				"finish_reason": finish_reason,
+				"usage": usage,
+			})
 		},
 		ReplyEvent::Provider(ProviderEvent::Error(message)) => {
 			json!({ "type": "error", "message": message })

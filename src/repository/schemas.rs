@@ -43,9 +43,24 @@ pub const CONVERSATIONS_TOUCH: &str = "UPDATE conversations SET updated_at = ?2 
 pub const CONVERSATIONS_DELETE: &str = "DELETE FROM conversations WHERE id = ?1";
 
 // --- MESSAGES ---
-pub const MESSAGES_INSERT: &str = "INSERT INTO messages (id, conversation_id, role, content, reasoning, tool_call_id, tool_calls_json, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)";
-pub const MESSAGES_LIST_BY_CONVERSATION: &str = "SELECT id, conversation_id, role, content, reasoning, tool_call_id, tool_calls_json, created_at FROM messages WHERE conversation_id = ?1 ORDER BY created_at, rowid";
+pub const MESSAGES_INSERT: &str = "INSERT INTO messages (id, conversation_id, role, content, reasoning, tool_call_id, tool_calls_json, created_at, prompt_tokens, completion_tokens, cached_tokens, cost_usd) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)";
+pub const MESSAGES_LIST_BY_CONVERSATION: &str = "SELECT id, conversation_id, role, content, reasoning, tool_call_id, tool_calls_json, created_at, prompt_tokens, completion_tokens, cached_tokens, cost_usd FROM messages WHERE conversation_id = ?1 ORDER BY created_at, rowid";
 pub const MESSAGES_DELETE_BY_CONVERSATION: &str = "DELETE FROM messages WHERE conversation_id = ?1";
+
+// --- USAGE ---
+/// Per month × provider totals over the caller's assistant rows that carry
+/// usage. Providers without tokens (future image generations) sum to NULL,
+/// which reads as "not reported" instead of a silent zero.
+pub const USAGE_MONTHLY_BY_PROVIDER: &str = "SELECT strftime('%Y-%m', m.created_at) AS month, c.provider AS provider, SUM(m.prompt_tokens) AS prompt_tokens, SUM(m.completion_tokens) AS completion_tokens, SUM(m.cached_tokens) AS cached_tokens, SUM(m.cost_usd) AS cost_usd FROM messages m JOIN conversations c ON c.id = m.conversation_id WHERE c.user_id = ?1 AND m.role = 'assistant' AND (m.prompt_tokens IS NOT NULL OR m.completion_tokens IS NOT NULL OR m.cached_tokens IS NOT NULL OR m.cost_usd IS NOT NULL) AND m.created_at >= ?2 GROUP BY month, c.provider ORDER BY month DESC, c.provider";
+
+// --- MODEL PRICING ---
+pub const MODEL_PRICING_LIST: &str = "SELECT provider, model, prompt, completion, cache_read, cache_write, manual, updated_at FROM model_pricing ORDER BY provider, model";
+pub const MODEL_PRICING_FIND: &str = "SELECT provider, model, prompt, completion, cache_read, cache_write, manual, updated_at FROM model_pricing WHERE provider = ?1 AND model = ?2";
+pub const MODEL_PRICING_UPSERT_MANUAL: &str = "INSERT INTO model_pricing (provider, model, prompt, completion, cache_read, cache_write, manual, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, 1, ?7) ON CONFLICT (provider, model) DO UPDATE SET prompt = excluded.prompt, completion = excluded.completion, cache_read = excluded.cache_read, cache_write = excluded.cache_write, manual = 1, updated_at = excluded.updated_at";
+/// Refreshes seeded rates only while the row is not a manual override.
+pub const MODEL_PRICING_SEED: &str = "INSERT INTO model_pricing (provider, model, prompt, completion, cache_read, cache_write, manual, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, 0, ?7) ON CONFLICT (provider, model) DO UPDATE SET prompt = excluded.prompt, completion = excluded.completion, cache_read = excluded.cache_read, cache_write = excluded.cache_write, updated_at = excluded.updated_at WHERE model_pricing.manual = 0";
+pub const MODEL_PRICING_DELETE: &str =
+	"DELETE FROM model_pricing WHERE provider = ?1 AND model = ?2";
 
 // --- MESSAGE ATTACHMENTS ---
 pub const ATTACHMENTS_INSERT: &str = "INSERT INTO message_attachments (message_id, id, user_id, conversation_id, size, created_at, media_type) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)";

@@ -33,6 +33,9 @@
                             <button class="item" :class="{ active: active === 'keys' }" @click="active = 'keys'">
                                 {{ t("settings.apiKeys") }}
                             </button>
+                            <button class="item" :class="{ active: active === 'usage' }" @click="active = 'usage'">
+                                {{ t("settings.usage") }}
+                            </button>
                             <!-- Admin sections only make sense for the admin role. -->
                             <button
                                 v-if="isAdmin"
@@ -48,6 +51,7 @@
                             <AccountSection v-if="active === 'account'" />
                             <PersonalisationSection v-else-if="active === 'instruction'" />
                             <ApiKeysSection v-else-if="active === 'keys'" />
+                            <UsageSection v-else-if="active === 'usage'" />
                             <AdminSection v-else-if="isAdmin" />
                         </div>
                     </div>
@@ -65,13 +69,14 @@ import AccountSection from "@/features/settings/components/sections/AccountSecti
 import ApiKeysSection from "@/features/settings/components/sections/ApiKeysSection.vue";
 import AdminSection from "@/features/admin/components/AdminSection.vue";
 import PersonalisationSection from "@/features/personality/components/PersonalisationSection.vue";
+import UsageSection from "@/features/usage/components/UsageSection.vue";
 
 // Large settings surface with a left nav of sections. Sections
 // mount on selection (fresh data each time); the admin tab is role-gated.
 // The dialog traps keyboard focus and restores it to the trigger on close.
 const open = defineModel<boolean>("open", { default: false });
 
-type Section = "account" | "instruction" | "keys" | "admin";
+type Section = "account" | "instruction" | "keys" | "usage" | "admin";
 const active = ref<Section>("account");
 const { isAdmin } = useAuth();
 

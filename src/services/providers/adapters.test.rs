@@ -103,6 +103,7 @@ async fn streams_deltas_and_assembles_tool_calls() {
 					arguments_json: "{\"tz\":1}".to_string(),
 				}],
 				finish_reason: Some("tool_calls".to_string()),
+				usage: None,
 			},
 		]
 	);
@@ -149,6 +150,66 @@ async fn tool_deltas_carry_the_call_as_assembled_so_far() {
 				id: "call_1".to_string(),
 				name: "get_current_time".to_string(),
 				arguments_json: "{\"tz\":1}".to_string(),
+			},
+		]
+	);
+}
+
+#[tokio::test]
+async fn usage_chunk_closes_the_round_with_tokens_and_cost() -> crate::Result<()> {
+	let base_url = spawn_mock(concat!(
+		"HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n",
+		"data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Hi\"}}]}\n\n",
+		"data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n",
+		// OpenRouter repeats finish_reason on the accounting frame and nests
+		// cached tokens under prompt_tokens_details.
+		"data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":12,\"completion_tokens\":3,\"prompt_tokens_details\":{\"cached_tokens\":4},\"cost\":0.00042}}\n\n",
+		"data: [DONE]\n\n",
+	));
+
+	let stream =
+		p::Provider::stream_chat(&provider_for(base_url), request()).await.expect("stream starts");
+	let events = collect(stream).await;
+
+	assert_eq!(
+		events,
+		vec![
+			p::ProviderEvent::Delta("Hi".to_string()),
+			p::ProviderEvent::Done {
+				tool_calls: Vec::new(),
+				finish_reason: Some("stop".to_string()),
+				usage: Some(p::Usage {
+					prompt_tokens: crate::core::models::usage::PromptTokens::new(12),
+					completion_tokens: crate::core::models::usage::CompletionTokens::new(3),
+					cached_tokens: Some(crate::core::models::usage::CachedTokens::new(4)),
+					cost: Some(crate::core::models::usage::CostUsd::try_new(0.00042)?),
+				}),
+			},
+		]
+	);
+	Ok(())
+}
+
+#[tokio::test]
+async fn stream_without_usage_closes_on_done_marker() {
+	let base_url = spawn_mock(concat!(
+		"HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n",
+		"data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Hi\"},\"finish_reason\":\"stop\"}]}\n\n",
+		"data: [DONE]\n\n",
+	));
+
+	let stream =
+		p::Provider::stream_chat(&provider_for(base_url), request()).await.expect("stream starts");
+	let events = collect(stream).await;
+
+	assert_eq!(
+		events,
+		vec![
+			p::ProviderEvent::Delta("Hi".to_string()),
+			p::ProviderEvent::Done {
+				tool_calls: Vec::new(),
+				finish_reason: Some("stop".to_string()),
+				usage: None,
 			},
 		]
 	);
@@ -254,6 +315,7 @@ async fn crlf_stream_without_a_final_blank_line_is_parsed() {
 			p::ProviderEvent::Done {
 				tool_calls: Vec::new(),
 				finish_reason: Some("stop".to_string()),
+				usage: None,
 			},
 		]
 	);
@@ -278,6 +340,7 @@ async fn data_line_without_a_space_is_parsed() {
 			p::ProviderEvent::Done {
 				tool_calls: Vec::new(),
 				finish_reason: Some("stop".to_string()),
+				usage: None,
 			},
 		]
 	);

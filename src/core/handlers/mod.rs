@@ -12,4 +12,5 @@ pub mod memories;
 pub mod model_verification;
 pub mod providers;
 pub mod stream_hub;
+pub mod usage;
 pub mod user_settings;

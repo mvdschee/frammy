@@ -40,6 +40,8 @@ memory browser does this.
   (`LanguageSection.vue`, persisted on the account — not its own tab).
 - `ApiKeysSection.vue` — personal provider keys via `features/admin/api`
   (keys are per account; see the admin README).
+- `UsageSection.vue` (from `features/usage/`) — the caller's per-month token
+  and spend charts plus a provider summary, from `GET /usage?months=N`.
 
 ## Cross-feature dependencies
 

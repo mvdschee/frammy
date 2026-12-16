@@ -6,7 +6,8 @@ use crate::{
 	services::web::{
 		HttpServerState,
 		handlers::{
-			auth, chat, instance_settings, instruction, memories, providers, system, user_settings,
+			auth, chat, instance_settings, instruction, memories, providers, system, usage,
+			user_settings,
 		},
 		middleware::{admin_only, protected},
 		rate_limit,
@@ -28,6 +29,7 @@ pub fn provider_routes() -> Router<HttpServerState> {
 		.route("/providers/{provider}/key", delete(providers::delete_key_handler))
 		.route("/settings", get(instance_settings::get_settings_handler))
 		.route("/providers/{provider}/models", get(instance_settings::list_models_handler))
+		.route("/providers/{provider}/account-usage", get(usage::account_usage_handler))
 }
 
 /// Protected account routes: the per-user chat settings and memory files,
@@ -43,6 +45,7 @@ pub fn user_routes() -> Router<HttpServerState> {
 		.route("/user/memories/{*path}", delete(memories::delete_memory_handler))
 		.route("/user/instruction/gather", post(instruction::gather_instruction_handler))
 		.route("/user/instruction/apply", post(instruction::apply_instruction_handler))
+		.route("/usage", get(usage::get_usage_handler))
 }
 
 /// Protected chat routes: conversations and their streamed messages, plus
@@ -104,6 +107,9 @@ pub fn admin_routes() -> Router<HttpServerState> {
 			"/admin/providers/{provider}/verify",
 			get(instance_settings::list_verifications_handler),
 		)
+		.route("/admin/pricing", get(usage::list_pricing_handler))
+		.route("/admin/pricing", put(usage::set_pricing_handler))
+		.route("/admin/pricing/{provider}/{*model}", delete(usage::delete_pricing_handler))
 }
 
 /// Whole server: `/healthcheck` unversioned, everything else under `/api/v1`

@@ -73,7 +73,7 @@ import { t } from "@/i18n";
 import { toastSuccess } from "@/shared/composables/useToast";
 import StatusNote from "@/shared/components/StatusNote.vue";
 import * as adminApi from "@/features/admin/api/admin";
-import { PROVIDER_OPTIONS } from "@/features/admin/constants";
+import { PROVIDER_OPTIONS } from "@/shared/config/providers";
 
 // Per-account provider keys. The backend only reports presence (never the
 // key value), so a stored key shows as masked dots.

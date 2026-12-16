@@ -47,8 +47,9 @@ pub(crate) enum Limit {
 	Low,
 	/// Public endpoints clients call automatically (refresh on access-token
 	/// expiry, logout, the first-run probe): must never throttle normal use.
-	/// 30/min. Also the fallback for endpoints not in the rule table, so
-	/// nothing ships unlimited by omission.
+	/// Also admin pricing delete, where a cleanup burst is many single-click
+	/// rows. 30/min. Also the fallback for endpoints not in the rule table,
+	/// so nothing ships unlimited by omission.
 	Minimal,
 }
 
@@ -91,6 +92,11 @@ fn rule_for(method: &str, path: &str) -> Limit {
 		| ("POST", "/conversations/{id}/messages")
 		| ("POST", "/conversations/{id}/attachments")
 		| ("GET", "/providers/{provider}/models") => Limit::Low,
+		// Provider account totals: one external call per admin click; same
+		// occasional pattern as the live model catalog.
+		("GET", "/providers/{provider}/account-usage") => Limit::Low,
+		// Usage report: one local query, opened with the panel.
+		("GET", "/usage") => Limit::Minimal,
 		// The stream attach is a long-lived read (one per conversation open
 		// or reconnect), and stop is a rare click — both must never throttle
 		// normal use.
@@ -111,7 +117,11 @@ fn rule_for(method: &str, path: &str) -> Limit {
 		| ("POST", "/user/memories/import")
 		| ("POST", "/user/instruction/apply")
 		| ("POST" | "DELETE", "/admin/whitelist")
-		| ("POST", "/admin/providers/{provider}/verify") => Limit::Medium,
+		| ("POST", "/admin/providers/{provider}/verify")
+		| ("GET" | "PUT", "/admin/pricing") => Limit::Medium,
+		// Admin pricing delete: a cleanup clears many rows one click at a
+		// time, so it gets the loosest cap instead of the occasional-write tier.
+		("DELETE", "/admin/pricing/{provider}/{*model}") => Limit::Minimal,
 		// The gather flow makes a full LLM round trip per click (an external
 		// HTTP call to the user's provider), so it shares the external-call
 		// cap with the live model list.

@@ -1,6 +1,13 @@
 //! OpenAI-compatible chat completion adapter for provider APIs.
 
-use crate::{Error, Result, core::models::providers::ProviderApiKey, services::providers as p};
+use crate::{
+	Error, Result,
+	core::models::{
+		providers::ProviderApiKey,
+		usage::{CachedTokens, CompletionTokens, CostUsd, PromptTokens},
+	},
+	services::providers as p,
+};
 use futures_util::StreamExt;
 use serde_json::{Value, json};
 use std::{sync::LazyLock, time::Duration};
@@ -89,24 +96,7 @@ impl OpenAiAdapter {
 	/// OpenAI-compatible standard, but only `data[].id` is guaranteed; richer
 	/// metadata comes from the [`Self::with_model_parser`] hook.
 	pub async fn list_models(&self) -> Result<Vec<p::ModelInfo>> {
-		let mut builder = self.client()?.get(format!("{}/models", self.base_url));
-		if !self.api_key.expose().is_empty() {
-			builder = builder.bearer_auth(self.api_key.expose());
-		}
-		let body = builder
-			.send()
-			.await
-			.map_err(|e| {
-				Error::Provider(format!("models request: cannot reach {}: {e}", self.base_url))
-			})?
-			.error_for_status()
-			.map_err(|e| Error::Provider(format!("models status: {e}")))?
-			.text()
-			.await
-			.map_err(|e| Error::Provider(format!("models body: {e}")))?;
-
-		let parsed: Value = serde_json::from_str(&body)
-			.map_err(|e| Error::Provider(format!("models parse: {e}")))?;
+		let parsed = self.get_json("/models").await?;
 		let entries = parsed["data"]
 			.as_array()
 			.ok_or_else(|| Error::Provider("models response without a data list".to_string()))?;
@@ -118,6 +108,48 @@ impl OpenAiAdapter {
 				None => parse_standard_model(m),
 			})
 			.collect())
+	}
+
+	/// GETs one JSON path with bearer auth when a key is set; used for
+	/// `/models` and provider-specific endpoints such as OpenRouter's `/key`.
+	pub async fn get_json(&self, path: &str) -> Result<Value> {
+		let mut builder = self.client()?.get(format!("{}{path}", self.base_url));
+		if !self.api_key.expose().is_empty() {
+			builder = builder.bearer_auth(self.api_key.expose());
+		}
+		let body = builder
+			.send()
+			.await
+			.map_err(|e| {
+				Error::Provider(format!("{path} request: cannot reach {}: {e}", self.base_url))
+			})?
+			.error_for_status()
+			.map_err(|e| Error::Provider(format!("{path} status: {e}")))?
+			.text()
+			.await
+			.map_err(|e| Error::Provider(format!("{path} body: {e}")))?;
+		serde_json::from_str(&body).map_err(|e| Error::Provider(format!("{path} parse: {e}")))
+	}
+
+	/// POSTs one JSON body to the provider root with bearer auth; used by
+	/// providers whose account endpoint is task-shaped (Runware).
+	pub async fn post_json(&self, body: &Value) -> Result<Value> {
+		let mut builder = self.client()?.post(&self.base_url).json(body);
+		if !self.api_key.expose().is_empty() {
+			builder = builder.bearer_auth(self.api_key.expose());
+		}
+		let text = builder
+			.send()
+			.await
+			.map_err(|e| {
+				Error::Provider(format!("post request: cannot reach {}: {e}", self.base_url))
+			})?
+			.error_for_status()
+			.map_err(|e| Error::Provider(format!("post status: {e}")))?
+			.text()
+			.await
+			.map_err(|e| Error::Provider(format!("post body: {e}")))?;
+		serde_json::from_str(&text).map_err(|e| Error::Provider(format!("post parse: {e}")))
 	}
 
 	fn build_body(&self, request: &p::ChatRequest) -> Result<Value> {
@@ -306,6 +338,7 @@ async fn stream_sse(response: reqwest::Response, tx: tokio::sync::mpsc::Sender<p
 			.send(p::ProviderEvent::Done {
 				tool_calls: state.assemble(),
 				finish_reason: state.finish_reason.take(),
+				usage: None,
 			})
 			.await;
 	}
@@ -341,7 +374,17 @@ async fn send_frame(
 		};
 		let data = data.strip_prefix(' ').unwrap_or(data);
 		if data.trim() == "[DONE]" {
-			continue;
+			if !state.done {
+				state.done = true;
+				let _ = tx
+					.send(p::ProviderEvent::Done {
+						tool_calls: state.assemble(),
+						finish_reason: state.finish_reason.take(),
+						usage: None,
+					})
+					.await;
+			}
+			return true;
 		}
 		let Ok(v) = serde_json::from_str::<Value>(data) else {
 			continue; // keep-alive frames or formats we don't care about
@@ -520,17 +563,37 @@ fn map_frame(v: &Value, state: &mut ParseState) -> Vec<p::ProviderEvent> {
 	if let Some(reason) = choice["finish_reason"].as_str() {
 		state.finish_reason = Some(reason.to_string());
 	}
-	// `Done` is emitted once, after the stream closes ([DONE] or end of body).
-	if choice["finish_reason"].is_string() && state.calls.is_empty() {
+	// The usage-bearing chunk is the accounting frame; it repeats
+	// `finish_reason` on a content-free delta and always arrives after the
+	// content. The first one closes the round with its usage attached.
+	if let Some(usage) = v.get("usage").and_then(parse_usage) {
 		state.done = true;
-		// No tool calls: finish right away, don't wait for the provider to
-		// close the stream.
 		events.push(p::ProviderEvent::Done {
-			tool_calls: Vec::new(),
+			tool_calls: state.assemble(),
 			finish_reason: state.finish_reason.take(),
+			usage: Some(usage),
 		});
 	}
 	events
+}
+
+/// Parses the OpenAI-style `usage` object: token counts everywhere, cache
+/// read count nested under `prompt_tokens_details` (or a flat `cached_tokens`),
+/// and OpenRouter's exact `cost`.
+fn parse_usage(usage: &Value) -> Option<p::Usage> {
+	let prompt_tokens = PromptTokens::new(usage["prompt_tokens"].as_u64()?);
+	let completion_tokens = CompletionTokens::new(usage["completion_tokens"].as_u64()?);
+	let cached_tokens = usage["prompt_tokens_details"]["cached_tokens"]
+		.as_u64()
+		.or_else(|| usage["cached_tokens"].as_u64())
+		.map(CachedTokens::new);
+	let cost = usage["cost"].as_f64().and_then(|value| CostUsd::try_new(value).ok());
+	Some(p::Usage {
+		prompt_tokens,
+		completion_tokens,
+		cached_tokens,
+		cost,
+	})
 }
 
 #[cfg(test)]

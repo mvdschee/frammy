@@ -1,7 +1,7 @@
 //! Runware provider: the OpenAI-compatible adapter for the Runware API.
 
 use super::adapters::OpenAiAdapter;
-use crate::{Result, core::models::providers::ProviderApiKey, services::providers as p};
+use crate::{Error, Result, core::models::providers::ProviderApiKey, services::providers as p};
 
 const BASE_URL: &str = "https://api.runware.ai/v1";
 
@@ -42,6 +42,50 @@ impl RunwareProvider {
 impl p::Provider for RunwareProvider {
 	async fn stream_chat(&self, request: p::ChatRequest) -> Result<p::ProviderStream> {
 		self.inner.stream_chat(request).await
+	}
+
+	async fn account_usage(&self, _api_key: &ProviderApiKey) -> Result<Option<p::AccountUsage>> {
+		// Runware's API is a task array; `accountManagement getDetails`
+		// reports the balance plus rolling usage.
+		let body = serde_json::json!([{
+			"taskType": "accountManagement",
+			"taskUUID": uuid::Uuid::new_v4().to_string(),
+			"operation": "getDetails",
+		}]);
+		let value = self.inner.post_json(&body).await?;
+		let entry = value["data"]
+			.as_array()
+			.and_then(|data| data.first())
+			.ok_or_else(|| Error::Provider("runware account response without data".to_string()))?;
+		let spent_raw = entry["usage"]
+			.as_f64()
+			.or_else(|| entry["totalUsage"].as_f64())
+			.or_else(|| entry["spent"].as_f64())
+			.unwrap_or(0.0);
+		let spent_total =
+			p::SpentTotal::try_new(spent_raw).map_err(|e| Error::Provider(e.to_string()))?;
+		let balance = entry["balance"]
+			.as_f64()
+			.map(p::AccountBalance::try_new)
+			.transpose()
+			.map_err(|e| Error::Provider(e.to_string()))?;
+		let spent_month = entry["monthlyUsage"]
+			.as_f64()
+			.or_else(|| entry["rollingUsage"].as_f64())
+			.map(p::SpentMonth::try_new)
+			.transpose()
+			.map_err(|e| Error::Provider(e.to_string()))?;
+		let limit = entry["limit"]
+			.as_f64()
+			.map(p::SpendLimit::try_new)
+			.transpose()
+			.map_err(|e| Error::Provider(e.to_string()))?;
+		Ok(Some(p::AccountUsage {
+			balance,
+			spent_total,
+			spent_month,
+			limit,
+		}))
 	}
 }
 
