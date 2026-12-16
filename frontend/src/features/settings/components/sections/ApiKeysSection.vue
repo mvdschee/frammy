@@ -4,28 +4,38 @@
         <p class="intro">{{ t("page.settingsIntro") }}</p>
 
         <template v-if="loaded">
-            <!-- One compact row per provider; entering a key is a mode of the
-                 row, so the list scales without stacking a card per provider. -->
+            <!-- One row per provider; entering a key is a mode of the row, so
+                 the default view stays a scannable list of names and states. -->
             <section class="providers">
                 <div v-for="option in PROVIDER_OPTIONS" :key="option.id" class="provider">
                     <div class="head">
-                        <span class="name">{{ option.label }}</span>
-                        <span class="state" :class="stateClass(option.id)">
-                            <span class="dot" aria-hidden="true" />
-                            {{ statusText(option.id) }}
+                        <span class="ident">
+                            <span class="name">{{ option.label }}</span>
+                            <span class="state" :class="stateClass(option.id)">
+                                <span class="dot" aria-hidden="true" />
+                                {{ statusText(option.id) }}
+                            </span>
+                        </span>
+
+                        <span v-if="editing !== option.id" class="actions">
+                            <template v-if="isSet(option.id)">
+                                <span class="key mono">{{ masked(option.id) }}</span>
+                                <button class="btn btn-secondary" @click="startEdit(option.id)">
+                                    {{ t("page.editKey") }}
+                                </button>
+                                <button class="btn btn-tertiary" :disabled="busy[option.id]" @click="remove(option.id)">
+                                    {{ t("page.removeKey") }}
+                                </button>
+                            </template>
+                            <button v-else class="btn btn-secondary" @click="startEdit(option.id)">
+                                {{ t("page.addKey") }}
+                            </button>
                         </span>
                     </div>
 
-                    <div v-if="isSet(option.id) && editing !== option.id" class="row">
-                        <span class="key mono">{{ masked(option.id) }}</span>
-                        <button class="btn btn-secondary" @click="startEdit(option.id)">{{ t("page.editKey") }}</button>
-                        <button class="btn btn-tertiary" :disabled="busy[option.id]" @click="remove(option.id)">
-                            {{ t("page.removeKey") }}
-                        </button>
-                    </div>
-
-                    <div v-else class="row">
+                    <div v-if="editing === option.id" class="editor">
                         <input
+                            :ref="(el) => setInputRef(option.id, el)"
                             v-model="keys[option.id]"
                             type="password"
                             :placeholder="t('page.keyPlaceholder')"
@@ -41,9 +51,9 @@
                             :title="t('page.saveKey')"
                             @click="save(option.id)"
                         >
-                            {{ t("page.saveKey") }}
+                            {{ busy[option.id] ? t("page.saving") : t("page.saveKey") }}
                         </button>
-                        <button v-if="isSet(option.id)" class="btn btn-tertiary" @click="cancelEdit(option.id)">
+                        <button class="btn btn-tertiary" :disabled="busy[option.id]" @click="cancelEdit(option.id)">
                             {{ t("page.cancel") }}
                         </button>
                     </div>
@@ -58,7 +68,7 @@
 </template>
 
 <script lang="ts" setup>
-import { onMounted, reactive, ref } from "vue";
+import { nextTick, onMounted, reactive, ref } from "vue";
 import { t } from "@/i18n";
 import { toastSuccess } from "@/shared/composables/useToast";
 import StatusNote from "@/shared/components/StatusNote.vue";
@@ -74,6 +84,7 @@ const errors = reactive<Record<string, string | undefined>>({});
 const setProviders = ref<string[]>([]);
 const editing = ref<string | null>(null);
 const loaded = ref(false);
+const inputs = reactive<Record<string, HTMLInputElement | null>>({});
 
 // Keys are loaded when the section mounts; the modal re-creates it on every
 // open, so the status is always fresh.
@@ -93,14 +104,18 @@ function isSet(provider: string): boolean {
     return setProviders.value.includes(provider);
 }
 
-// The pill next to the name carries the provider's status in words, with a
-// dot: green when a key is stored, muted when unset.
+// The inline state next to the name carries the provider's status in words,
+// with a dot: green when a key is stored, muted when unset.
 function statusText(provider: string): string {
     return isSet(provider) ? t("page.keySet") : t("page.keyUnset");
 }
 
 function stateClass(provider: string): string {
     return isSet(provider) ? "set" : "unset";
+}
+
+function setInputRef(provider: string, el: unknown): void {
+    inputs[provider] = el instanceof HTMLInputElement ? el : null;
 }
 
 function error(provider: string): string | undefined {
@@ -112,12 +127,13 @@ function startEdit(provider: string): void {
     keys[provider] = "";
     editing.value = provider;
     errors[provider] = undefined;
+    void nextTick(() => inputs[provider]?.focus());
 }
 
 function cancelEdit(provider: string): void {
     keys[provider] = "";
-    // An unset provider keeps its (empty) input row; a set one returns to masked.
-    if (isSet(provider)) editing.value = null;
+    editing.value = null;
+    errors[provider] = undefined;
 }
 
 async function save(provider: string): Promise<void> {
@@ -187,31 +203,44 @@ function masked(_provider: string): string {
 .provider {
     display: flex;
     flex-direction: column;
-    gap: 0.45rem;
-    padding: 0.7rem 0.85rem;
+    gap: 0.5rem;
+    padding: 0.75rem 1rem;
+
+    :deep(.status-note) {
+        margin: 0;
+    }
 }
 
 .head {
     display: flex;
     align-items: center;
-    gap: 0.5rem;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 0.5rem 0.75rem;
+
+    .ident {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 0.35rem 0.55rem;
+        min-width: 0;
+    }
 
     .name {
+        font-size: 0.95rem;
         font-weight: 600;
+        overflow-wrap: anywhere;
     }
 }
 
-// Status is a pill beside the name: a dot plus its own words, never a
-// color alone. Green when a key is stored, muted when unset, red on failure.
+// Status sits beside the name: a dot plus its own words, never color alone.
+// Green when a key is stored, muted when unset.
 .state {
     display: inline-flex;
     align-items: center;
     gap: 0.35rem;
     font-size: 0.78rem;
     color: var(--muted);
-    padding: 0.05rem 0.45rem;
-    border: 1px solid var(--border);
-    border-radius: 999px;
 
     .dot {
         width: 0.4rem;
@@ -222,46 +251,71 @@ function masked(_provider: string): string {
 
     &.set {
         color: var(--ok);
-        border-color: color-mix(in srgb, var(--ok) 45%, transparent);
-    }
-
-    &.error {
-        color: var(--danger);
-        border-color: color-mix(in srgb, var(--danger) 45%, transparent);
     }
 }
 
-.row {
+.actions {
     display: flex;
-    gap: 0.5rem;
     align-items: center;
+    justify-content: flex-end;
+    flex-wrap: wrap;
+    gap: 0.5rem;
 
     .key {
-        flex: 1;
-        min-width: 0;
         color: var(--muted);
+        font-family: var(--font-mono);
         letter-spacing: 0.08rem;
-        overflow: hidden;
-        text-overflow: ellipsis;
-        white-space: nowrap;
+        margin-right: 0.15rem;
     }
+}
+
+.editor {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
 
     input {
         flex: 1;
         min-width: 0;
-        background: var(--raised);
+        background: var(--bg);
         border: 1px solid var(--border);
+        border-radius: 0.5rem;
         color: var(--text);
-        padding: 0.55rem 0.7rem;
+        padding: 0.5rem 0.65rem;
         font: inherit;
+        font-size: 0.85rem;
         outline: none;
+        transition:
+            border-color 0.15s ease-out,
+            box-shadow 0.15s ease-out;
 
         &:focus {
             border-color: var(--accent);
+            box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 28%, transparent);
         }
 
         &:disabled {
             opacity: 0.6;
+        }
+
+        // 16px on phones: iOS Safari zooms the viewport on focus otherwise
+        @media all and (max-width: variables.$s) {
+            font-size: 1rem;
+        }
+    }
+}
+
+@media all and (max-width: variables.$s) {
+    .actions {
+        width: 100%;
+        justify-content: flex-start;
+    }
+
+    .editor {
+        flex-wrap: wrap;
+
+        input {
+            flex: 1 0 100%;
         }
     }
 }

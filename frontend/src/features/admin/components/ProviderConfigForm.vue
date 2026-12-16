@@ -6,16 +6,6 @@
             <li v-for="card in state.providers" :key="card.provider" class="row" :class="{ enabled: card.enabled }">
                 <div class="row-head">
                     <button
-                        class="toggle"
-                        role="switch"
-                        :aria-checked="card.enabled"
-                        :aria-label="t('settings.enabled')"
-                        @click="toggle(card)"
-                    >
-                        <span class="track" aria-hidden="true"><span class="thumb" /></span>
-                        <span class="state">{{ card.enabled ? t("settings.on") : t("settings.off") }}</span>
-                    </button>
-                    <button
                         v-if="card.enabled"
                         class="row-open"
                         :aria-expanded="openId === card.provider"
@@ -29,130 +19,104 @@
                         >
                             {{ localOnline ? t("settings.online") : t("settings.offline") }}
                         </span>
-                        <span class="meta">{{ rowMeta(card) }}</span>
+                        <span v-if="openId !== card.provider" class="meta">{{ rowMeta(card) }}</span>
                         <svg class="chevron" viewBox="0 0 24 24" aria-hidden="true">
                             <path d="M9 6l6 6-6 6" />
                         </svg>
                     </button>
                     <span v-else class="name">{{ providerLabel(card.provider) }}</span>
+
+                    <button
+                        class="toggle"
+                        role="switch"
+                        :aria-checked="card.enabled"
+                        :aria-label="t('settings.enabled')"
+                        @click="toggle(card)"
+                    >
+                        <span class="state">{{ card.enabled ? t("settings.on") : t("settings.off") }}</span>
+                        <span class="track" aria-hidden="true"><span class="thumb" /></span>
+                    </button>
                 </div>
 
                 <div v-if="card.enabled && openId === card.provider" class="row-body">
                     <p v-if="card.provider === 'local'" class="hint">{{ t("settings.localHelper") }}</p>
-                    <div class="retention">
-                        <button
-                            class="toggle"
-                            role="switch"
-                            :aria-checked="card.zero_retention"
-                            :aria-label="t('settings.noRetention')"
-                            @click="card.zero_retention = !card.zero_retention"
-                        >
-                            <span class="track" aria-hidden="true"><span class="thumb" /></span>
-                        </button>
-                        <div class="retention-copy">
-                            <span class="retention-label">{{ t("settings.noRetention") }}</span>
-                            <span class="hint">{{ t("settings.noRetentionHint") }}</span>
-                        </div>
-                    </div>
 
-                    <div class="models">
-                        <div class="models-head">
-                            <span class="label"> {{ t("settings.allowedModels") }} ({{ card.models.length }}) </span>
+                    <section class="group">
+                        <div class="group-head">
+                            <div class="group-title">
+                                <h3 class="group-label">{{ t("settings.allowedModels") }}</h3>
+                                <span class="group-count">{{ card.models.length }}</span>
+                            </div>
                             <button
-                                class="verify-all"
-                                :disabled="verifying[card.provider] || card.models.length === 0"
-                                @click="verify(card, card.models)"
+                                class="btn btn-secondary btn-sm choose"
+                                type="button"
+                                @click="openPicker(card.provider)"
                             >
-                                {{ verifying[card.provider] ? t("settings.testing") : t("settings.testAll") }}
+                                {{ t("settings.chooseModels") }}
                             </button>
                         </div>
-                        <p class="hint">{{ t("settings.testHint") }}</p>
-                        <input
-                            v-model="searches[card.provider]"
-                            type="search"
-                            :placeholder="t('settings.searchModels')"
-                        />
-                        <div v-if="modelState[card.provider]?.loading" class="hint">
-                            {{ t("settings.loadingModels") }}
+                        <p v-if="card.models.length === 0" class="hint">{{ t("settings.noModelsChosen") }}</p>
+                        <p v-else class="chosen" :title="modelSummary(card)">{{ modelSummary(card) }}</p>
+
+                        <div v-if="card.models.length > 0" class="choices">
+                            <label class="field">
+                                <span class="field-label">{{ t("settings.defaultModel") }}</span>
+                                <select :value="defaultFor(card)" @change="setDefaultFor(card, $event)">
+                                    <option value="" disabled>{{ t("settings.selectModel") }}</option>
+                                    <option v-for="id in card.models" :key="id" :value="id">
+                                        {{ modelLabel(card.provider, id) }}
+                                    </option>
+                                </select>
+                                <span class="hint">{{ t("settings.defaultModelHint") }}</span>
+                            </label>
+
+                            <label class="field">
+                                <span class="field-label">{{ t("settings.compactionModel") }}</span>
+                                <select :value="compactionFor(card)" @change="setCompactionFor(card, $event)">
+                                    <option value="">{{ t("settings.noneOption") }}</option>
+                                    <option v-for="id in card.models" :key="id" :value="id">
+                                        {{ compactionOption(card, id) }}
+                                    </option>
+                                </select>
+                                <span class="hint">{{ t("settings.compactionHint") }}</span>
+                            </label>
                         </div>
-                        <StatusNote
-                            v-else-if="modelState[card.provider]?.error"
-                            :message="t('settings.loadModelsFailed')"
-                        />
-                        <ul v-else class="model-list">
-                            <li v-for="m in filtered(card)" :key="m.id">
-                                <label>
-                                    <input
-                                        type="checkbox"
-                                        :checked="card.models.includes(m.id)"
-                                        @change="toggleModel(card, m.id)"
-                                    />
-                                    <span class="model-name">{{ m.name }}</span>
-                                    <span class="model-id">{{ m.id }}</span>
-                                    <span v-if="m.pricing" class="model-price">
-                                        {{ contextLabel(m.context_length) }} · in ${{ formatPrice(m.pricing.prompt) }} ·
-                                        out ${{ formatPrice(m.pricing.completion) }}
-                                        <template v-if="m.pricing.cache_read !== null">
-                                            · cache ${{ formatPrice(m.pricing.cache_read) }}
-                                        </template>
-                                    </span>
-                                    <span v-else class="model-price" :class="{ free: m.id.endsWith(':free') }">
-                                        {{ contextLabel(m.context_length)
-                                        }}<template v-if="m.id.endsWith(':free')">
-                                            · {{ t("settings.freeModel") }}</template
-                                        >
-                                    </span>
-                                    <!-- Verification: badge once tested (click to re-run),
-                                         test button while untested. -->
-                                    <button
-                                        v-if="card.models.includes(m.id) && verifications[card.provider]?.[m.id]"
-                                        class="verify-badge"
-                                        :class="badge(verifications[card.provider][m.id]).cls"
-                                        :disabled="verifying[card.provider]"
-                                        :title="verifications[card.provider][m.id].detail ?? ''"
-                                        @click.prevent="verify(card, [m.id])"
-                                    >
-                                        {{ badge(verifications[card.provider][m.id]).label }}
-                                    </button>
-                                    <button
-                                        v-else-if="card.models.includes(m.id)"
-                                        class="verify-badge"
-                                        :disabled="verifying[card.provider]"
-                                        :title="t('settings.test')"
-                                        @click.prevent="verify(card, [m.id])"
-                                    >
-                                        {{ t("settings.test") }}
-                                    </button>
-                                </label>
-                            </li>
-                            <li v-if="filtered(card).length === 0" class="hint">{{ t("settings.noModelsMatch") }}</li>
-                        </ul>
-                    </div>
+                    </section>
 
-                    <div class="choices">
-                        <label class="field">
-                            <span>{{ t("settings.defaultModel") }}</span>
-                            <select :value="defaultFor(card)" @change="setDefaultFor(card, $event)">
-                                <option value="">—</option>
-                                <option v-for="id in card.models" :key="id" :value="id">{{ id }}</option>
-                            </select>
-                            <span class="hint">{{ t("settings.defaultModelHint") }}</span>
-                        </label>
-
-                        <label class="field">
-                            <span>{{ t("settings.compactionModel") }}</span>
-                            <select :value="compactionFor(card)" @change="setCompactionFor(card, $event)">
-                                <option value="">—</option>
-                                <option v-for="id in card.models" :key="id" :value="id">
-                                    {{ compactionLabel(id) }}
-                                </option>
-                            </select>
-                            <span class="hint">{{ t("settings.compactionHint") }}</span>
-                        </label>
-                    </div>
+                    <section class="group">
+                        <div class="retention">
+                            <button
+                                class="toggle"
+                                role="switch"
+                                :aria-checked="card.zero_retention"
+                                :aria-label="t('settings.noRetention')"
+                                @click="card.zero_retention = !card.zero_retention"
+                            >
+                                <span class="track" aria-hidden="true"><span class="thumb" /></span>
+                            </button>
+                            <div class="retention-copy">
+                                <span class="retention-label">{{ t("settings.noRetention") }}</span>
+                                <span class="hint">{{ t("settings.noRetentionHint") }}</span>
+                            </div>
+                        </div>
+                    </section>
                 </div>
             </li>
         </ul>
+
+        <ModelPickerDialog
+            :open="pickerCard !== null"
+            :provider="pickerCard ? providerLabel(pickerCard.provider) : ''"
+            :models="pickerCard ? (modelState[pickerCard.provider]?.list ?? []) : []"
+            :loading="pickerCard ? !!modelState[pickerCard.provider]?.loading : false"
+            :error="pickerCard ? !!modelState[pickerCard.provider]?.error : false"
+            :selected="pickerCard ? pickerCard.models : []"
+            :verifications="pickerCard ? (verifications[pickerCard.provider] ?? {}) : {}"
+            :verifying="pickerCard ? !!verifying[pickerCard.provider] : false"
+            @toggle="onPickerToggle"
+            @verify="onPickerVerify"
+            @close="closePicker"
+        />
 
         <StatusNote :message="error || null" />
     </div>
@@ -164,6 +128,7 @@ import { t } from "@/i18n";
 import StatusNote from "@/shared/components/StatusNote.vue";
 import { PROVIDER_OPTIONS } from "@/features/admin/constants";
 import { useLocalAvailability } from "@/shared/composables/useLocalAvailability";
+import ModelPickerDialog from "./ModelPickerDialog.vue";
 import {
     getSettings,
     listModels,
@@ -200,9 +165,11 @@ const state = reactive<{ providers: ProviderSettingsDto[] }>({
     })),
 });
 const modelState = reactive<Record<string, ModelState>>({});
-const searches = reactive<Record<string, string>>({});
 // Which provider's model list is expanded for editing. Null = all collapsed.
 const openId = ref<string | null>(null);
+// Which provider's model picker dialog is open. Null = closed.
+const pickerId = ref<string | null>(null);
+const pickerCard = computed(() => state.providers.find((p) => p.provider === pickerId.value) ?? null);
 // The per-provider default model for new conversations (client-side state).
 const defaults = reactive<Record<string, string>>({});
 const error = ref("");
@@ -320,19 +287,33 @@ async function verify(card: ProviderSettingsDto, models: string[]): Promise<void
     }
 }
 
-function badge(v: ModelVerificationDto): { cls: string; label: string } {
-    if (v.status === "ok") return { cls: "ok", label: t("settings.works") };
-    if (v.status === "zdr") return { cls: "zdr", label: t("settings.noZdr") };
-    return { cls: "error", label: t("settings.failed") };
+function openPicker(provider: string): void {
+    pickerId.value = provider;
 }
 
-// True when any verification of this model found no zero-retention endpoints.
-function noZdr(id: string): boolean {
-    return Object.values(verifications).some((m) => m[id]?.status === "zdr");
+function closePicker(): void {
+    pickerId.value = null;
 }
 
-function compactionLabel(id: string): string {
-    return noZdr(id) ? `${id} — ${t("settings.noZdr")}` : id;
+function onPickerToggle(id: string): void {
+    if (pickerCard.value) toggleModel(pickerCard.value, id);
+}
+
+function onPickerVerify(models: string[]): void {
+    if (pickerCard.value) void verify(pickerCard.value, models);
+}
+
+function modelLabel(provider: string, id: string): string {
+    return modelState[provider]?.list.find((m) => m.id === id)?.name ?? id;
+}
+
+function modelSummary(card: ProviderSettingsDto): string {
+    return card.models.map((id) => modelLabel(card.provider, id)).join(", ");
+}
+
+function compactionOption(card: ProviderSettingsDto, id: string): string {
+    const label = modelLabel(card.provider, id);
+    return verifications[card.provider]?.[id]?.status === "zdr" ? `${label} — ${t("settings.noZdr")}` : label;
 }
 
 function providerLabel(id: string): string {
@@ -346,33 +327,6 @@ async function toggle(card: ProviderSettingsDto): Promise<void> {
         if (!verifications[card.provider]) void loadVerifications(card.provider);
         openId.value = card.provider;
     }
-}
-
-function filtered(card: ProviderSettingsDto): ModelInfoDto[] {
-    const query = (searches[card.provider] ?? "").toLowerCase();
-    const list = modelState[card.provider]?.list ?? [];
-    const matches = query
-        ? list.filter((m) => m.id.toLowerCase().includes(query) || m.name.toLowerCase().includes(query))
-        : [...list];
-    // Selected models lead so the current choice is visible without scrolling.
-    return matches.sort((a, b) => {
-        const sa = card.models.includes(a.id) ? 0 : 1;
-        const sb = card.models.includes(b.id) ? 0 : 1;
-        return sa - sb;
-    });
-}
-
-// USD per 1M tokens; strip trailing zeros ("0.5" not "0.500").
-function formatPrice(value: number | null): string {
-    if (value === null) return "—";
-    return value.toFixed(value < 0.1 ? 3 : 2).replace(/\.?0+$/, "");
-}
-
-// Context window as a compact label ("128K", "1M").
-function contextLabel(tokens: number | null): string {
-    if (tokens === null) return "";
-    if (tokens >= 1_000_000) return `${Math.round(tokens / 1_000_000)}M`;
-    return `${Math.round(tokens / 1_000)}K`;
 }
 
 // Select values: unset (undefined/null) reads as "—", not a blank control.
@@ -485,8 +439,8 @@ defineExpose({ submit, dirty, markSaved });
 .row-head {
     display: flex;
     align-items: center;
-    gap: 0.7rem;
-    padding: 0.5rem 0.2rem;
+    gap: 0.75rem;
+    padding: 0.65rem 0.2rem;
 
     > .name {
         color: var(--muted);
@@ -592,11 +546,12 @@ defineExpose({ submit, dirty, markSaved });
     flex: 1;
     min-width: 0;
     display: flex;
-    align-items: baseline;
-    gap: 0.7rem;
+    align-items: center;
+    gap: 0.55rem;
     border: none;
     background: none;
-    padding: 0.35rem 0.4rem;
+    padding: 0.25rem 0.4rem;
+    margin-left: -0.4rem;
     border-radius: 0.4rem;
     font: inherit;
     text-align: left;
@@ -608,6 +563,10 @@ defineExpose({ submit, dirty, markSaved });
 
     .name {
         color: var(--text);
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
     }
 
     .meta {
@@ -631,40 +590,79 @@ defineExpose({ submit, dirty, markSaved });
         stroke-linecap: round;
         stroke-linejoin: round;
         transition: transform 0.15s ease-out;
-
-        [aria-expanded="true"] & {
-            transform: rotate(90deg);
-        }
     }
 
-    // Meta drops under the name on narrow screens
-    @media all and (max-width: variables.$s) {
-        flex-wrap: wrap;
-        row-gap: 0.1rem;
-
-        .name {
-            flex: 1;
-            min-width: 0;
-            overflow: hidden;
-            text-overflow: ellipsis;
-            white-space: nowrap;
-        }
-
-        .meta {
-            flex: 1 0 100%;
-        }
-
-        .chevron {
-            order: 3;
-        }
+    &[aria-expanded="true"] .chevron {
+        transform: rotate(90deg);
     }
 }
 
 .row-body {
     display: flex;
     flex-direction: column;
-    gap: 0.7rem;
-    padding: 0.2rem 0.2rem 0.9rem;
+    margin: 0 0.2rem 0.9rem;
+    padding: 0.65rem 0 0.1rem 1rem;
+    border-left: 1px solid color-mix(in oklab, var(--border) 75%, transparent);
+}
+
+.group {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    padding-bottom: 0.9rem;
+
+    & + .group {
+        padding-top: 0.9rem;
+        border-top: 1px solid color-mix(in oklab, var(--border) 60%, transparent);
+    }
+
+    &:last-child {
+        padding-bottom: 0;
+    }
+}
+
+.group-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+}
+
+.group-title {
+    display: flex;
+    align-items: baseline;
+    gap: 0.4rem;
+    min-width: 0;
+}
+
+.group-label {
+    margin: 0;
+    font: inherit;
+    font-size: 0.85rem;
+    font-weight: 600;
+    color: var(--text);
+}
+
+.group-count {
+    color: var(--muted);
+    font-size: 0.78rem;
+    font-variant-numeric: tabular-nums;
+}
+
+.choose {
+    flex-shrink: 0;
+}
+
+.chosen {
+    color: var(--muted);
+    font-size: 0.8rem;
+    line-height: 1.45;
+    margin: 0;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+    overflow-wrap: anywhere;
 }
 
 // Retention preference as a labeled switch with a helper line.
@@ -674,7 +672,7 @@ defineExpose({ submit, dirty, markSaved });
     gap: 0.7rem;
 
     .toggle {
-        margin-top: 0.15rem;
+        margin-top: 0.1rem;
 
         // No state text beside this one; the label column carries the name.
         .state {
@@ -694,146 +692,12 @@ defineExpose({ submit, dirty, markSaved });
     }
 }
 
-.models {
-    display: flex;
-    flex-direction: column;
-    gap: 0.4rem;
-
-    .models-head {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-    }
-
-    .label {
-        font-size: 0.85rem;
-        color: var(--muted);
-    }
-
-    .verify-all {
-        border: none;
-        background: none;
-        color: var(--muted);
-        font: inherit;
-        font-size: 0.8rem;
-        cursor: pointer;
-        text-decoration: underline;
-        padding: 0;
-
-        &:hover:not(:disabled) {
-            color: var(--text);
-        }
-
-        &:disabled {
-            cursor: default;
-            opacity: 0.6;
-        }
-    }
-
-    input[type="search"] {
-        background: var(--bg);
-        border: 1px solid var(--border);
-        color: var(--text);
-        padding: 0.45rem 0.6rem;
-        font: inherit;
-        outline: none;
-
-        &:focus {
-            border-color: var(--accent);
-        }
-    }
-}
-
-.model-list {
-    list-style: none;
-    margin: 0;
-    padding: 0;
-    max-height: 14rem;
-    overflow-y: auto;
-    border: 1px solid var(--border);
-    border-radius: 0.5rem;
-
-    label {
-        display: flex;
-        align-items: center;
-        gap: 0.5rem;
-        padding: 0.4rem 0.6rem;
-        cursor: pointer;
-        font-size: 0.85rem;
-
-        &:hover {
-            background: var(--hover, rgba(255, 255, 255, 0.06));
-        }
-    }
-
-    .model-name {
-        flex: 1;
-    }
-
-    .model-id {
-        color: var(--muted);
-        font-size: 0.75rem;
-    }
-
-    .model-price {
-        color: var(--muted);
-        font-size: 0.75rem;
-        white-space: nowrap;
-
-        // Small accent text on dark: the light ramp end, --accent itself is
-        // below contrast for body-size text here.
-        &.free {
-            color: var(--hz-2);
-        }
-    }
-
-    // Model rows reflow to two lines instead of overflowing on phones
-    @media all and (max-width: variables.$s) {
-        label {
-            flex-wrap: wrap;
-            row-gap: 0.2rem;
-        }
-
-        .model-name {
-            flex: 1 0 100%;
-        }
-    }
-
-    .verify-badge {
-        flex-shrink: 0;
-        border: 1px solid var(--border);
-        border-radius: 0.4rem;
-        background: var(--bg);
-        color: var(--muted);
-        font: inherit;
-        font-size: 0.72rem;
-        padding: 0.1rem 0.4rem;
-        cursor: pointer;
-        white-space: nowrap;
-
-        &:disabled {
-            cursor: default;
-            opacity: 0.6;
-        }
-
-        &.ok {
-            color: var(--ok);
-            border-color: var(--ok);
-        }
-
-        &.zdr,
-        &.error {
-            color: var(--danger);
-            border-color: var(--danger);
-        }
-    }
-}
-
 // Per-provider default and compacting model, side by side on wide screens.
 .choices {
     display: grid;
     grid-template-columns: 1fr 1fr;
     gap: 0.8rem;
+    margin-top: 0.15rem;
 
     @media all and (max-width: variables.$s) {
         grid-template-columns: 1fr;
@@ -843,31 +707,46 @@ defineExpose({ submit, dirty, markSaved });
 .hint {
     color: var(--muted);
     font-size: 0.8rem;
+    margin: 0;
 }
 
 .field {
     display: flex;
     flex-direction: column;
     gap: 0.3rem;
-    font-size: 0.85rem;
-    color: var(--muted);
+    min-width: 0;
+
+    .field-label {
+        color: var(--muted);
+        font-size: 0.8rem;
+    }
 
     select {
         background: var(--bg);
         border: 1px solid var(--border);
+        border-radius: 0.5rem;
         color: var(--text);
-        padding: 0.55rem 0.7rem;
+        padding: 0.5rem 0.65rem;
         font: inherit;
+        font-size: 0.85rem;
         outline: none;
+        transition:
+            border-color 0.15s ease-out,
+            box-shadow 0.15s ease-out;
 
         &:focus {
             border-color: var(--accent);
+            box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 28%, transparent);
         }
 
         // 16px on phones: iOS Safari zooms the viewport on focus otherwise
         @media all and (max-width: variables.$s) {
             font-size: 1rem;
         }
+    }
+
+    .hint {
+        font-size: 0.75rem;
     }
 }
 </style>

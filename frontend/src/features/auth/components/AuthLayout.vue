@@ -109,6 +109,14 @@ defineProps<{
         display: flex;
         flex-direction: column;
         gap: 0.9rem;
+
+        > .btn-link {
+            align-self: flex-start;
+
+            &.center {
+                align-self: center;
+            }
+        }
     }
 
     :deep(.field) {
@@ -148,52 +156,6 @@ defineProps<{
         label {
             cursor: pointer;
         }
-    }
-
-    :deep(.primary) {
-        background: var(--accent);
-        color: var(--text);
-        border: none;
-        padding: 0.65rem 0.9rem;
-        font: inherit;
-        font-weight: 600;
-        cursor: pointer;
-        border-radius: 0.5rem;
-        transition: filter 0.15s ease-out;
-
-        &:hover:not(:disabled) {
-            filter: brightness(1.08);
-        }
-
-        &:active:not(:disabled) {
-            filter: brightness(0.92);
-        }
-
-        &:disabled {
-            opacity: 0.6;
-            cursor: default;
-        }
-    }
-
-    :deep(.link) {
-        border: none;
-        background: none;
-        color: var(--hz-2);
-        font: inherit;
-        font-size: 0.85rem;
-        cursor: pointer;
-        text-decoration: underline;
-        text-underline-offset: 2px;
-        padding: 0;
-        align-self: flex-start;
-
-        &:hover {
-            color: var(--text);
-        }
-    }
-
-    :deep(.link.center) {
-        align-self: center;
     }
 
     :deep(.legal) {

@@ -20,7 +20,7 @@
 
             <StatusNote :message="error ? t(error) : null" />
 
-            <button class="primary" type="submit" :disabled="busy">{{ t("setup.create") }}</button>
+            <button class="btn btn-primary" type="submit" :disabled="busy">{{ t("setup.create") }}</button>
         </form>
     </AuthLayout>
 </template>

@@ -20,8 +20,8 @@
 
             <StatusNote :message="error ? t(error) : null" />
 
-            <button class="primary" type="submit" :disabled="busy">{{ t("signup.create") }}</button>
-            <button class="link center" type="button" @click="router.push('/login')">
+            <button class="btn btn-primary" type="submit" :disabled="busy">{{ t("signup.create") }}</button>
+            <button class="btn btn-link center" type="button" @click="router.push('/login')">
                 {{ t("auth.backToLogin") }}
             </button>
         </form>

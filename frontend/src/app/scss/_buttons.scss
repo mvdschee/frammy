@@ -4,16 +4,20 @@
 
 // The standard button. Use class="btn" with a variant: btn-primary (the
 // committing action: save, apply, send), btn-secondary (the everyday
-// action: edit, gather), btn-tertiary (quiet inline links: cancel, remove).
-// Size, radius and disabled state live on the base so every standard
+// action: edit, gather), btn-tertiary (quiet inline actions: cancel, remove),
+// btn-link (navigation links: forgot password, skip). btn-sm compacts any
+// variant. Size, radius and disabled state live on the base so every standard
 // button stays consistent from this one file.
 .btn {
     font: inherit;
     color: var(--text);
     border: none;
-    border-radius: 0.4rem;
+    border-radius: 0.5rem;
     padding: 0.55rem 0.9rem;
     cursor: pointer;
+    transition:
+        background 0.15s ease-out,
+        filter 0.15s ease-out;
 
     &:disabled {
         opacity: 0.6;
@@ -21,16 +25,26 @@
     }
 }
 
+.btn-sm {
+    padding: 0.45rem 0.7rem;
+    font-size: 0.82rem;
+}
+
 .btn-primary {
     background: var(--accent);
+    font-weight: 600;
+
+    &:hover:not(:disabled) {
+        filter: brightness(1.08);
+    }
 
     &:active:not(:disabled) {
-        background: color-mix(in oklab, var(--accent) 80%, black);
+        filter: brightness(0.92);
     }
 }
 
 .btn-secondary {
-    background: var(--raised);
+    background: var(--bg);
     border: 1px solid var(--border);
 
     &:hover:not(:disabled) {
@@ -47,6 +61,19 @@
     color: var(--muted);
     padding: 0;
     text-decoration: underline;
+
+    &:hover:not(:disabled) {
+        color: var(--text);
+    }
+}
+
+.btn-link {
+    background: none;
+    color: var(--hz-2);
+    padding: 0;
+    font-size: 0.85rem;
+    text-decoration: underline;
+    text-underline-offset: 2px;
 
     &:hover:not(:disabled) {
         color: var(--text);

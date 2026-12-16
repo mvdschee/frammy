@@ -4,6 +4,11 @@
             <template v-if="tone === 'success'">
                 <path d="M4 12.5l5 5L20 6.5" />
             </template>
+            <template v-else-if="tone === 'warning'">
+                <path d="M12 4 3 20h18L12 4Z" />
+                <path d="M12 10v4.5" />
+                <path d="M12 17.5h.01" />
+            </template>
             <template v-else>
                 <circle cx="12" cy="12" r="9" />
                 <path d="M12 7.5v5.5" />
@@ -23,7 +28,7 @@
 withDefaults(
     defineProps<{
         message?: string | null;
-        tone?: "error" | "success" | "busy";
+        tone?: "error" | "warning" | "success" | "busy";
     }>(),
     {
         message: null,
@@ -58,6 +63,12 @@ withDefaults(
         color: var(--danger);
         background: color-mix(in srgb, var(--danger) 10%, transparent);
         border: 1px solid color-mix(in srgb, var(--danger) 40%, transparent);
+    }
+
+    &.warning {
+        color: var(--warning);
+        background: color-mix(in srgb, var(--warning) 10%, transparent);
+        border: 1px solid color-mix(in srgb, var(--warning) 40%, transparent);
     }
 
     &.success {

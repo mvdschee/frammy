@@ -10,7 +10,7 @@
                 <div class="field">
                     <div class="field-head">
                         <label for="login-password">{{ t("auth.password") }}</label>
-                        <button class="link" type="button" @click="mode = 'forgot'">
+                        <button class="btn btn-link" type="button" @click="mode = 'forgot'">
                             {{ t("auth.forgot") }}
                         </button>
                     </div>
@@ -25,10 +25,10 @@
 
                 <StatusNote :message="error ? t(error) : null" />
 
-                <button class="primary" type="submit" :disabled="busy">
+                <button class="btn btn-primary" type="submit" :disabled="busy">
                     {{ busy ? t("auth.signingIn") : t("auth.login") }}
                 </button>
-                <button class="link center" type="button" @click="router.push('/signup')">
+                <button class="btn btn-link center" type="button" @click="router.push('/signup')">
                     {{ t("auth.signup") }}
                 </button>
             </template>
@@ -37,10 +37,10 @@
                 <p v-if="forgotSent" class="note">{{ t("auth.forgotSent") }}</p>
                 <StatusNote v-else :message="error ? t(error) : null" />
 
-                <button class="primary" type="submit" :disabled="busy">
+                <button class="btn btn-primary" type="submit" :disabled="busy">
                     {{ busy ? t("auth.sending") : t("auth.forgotSend") }}
                 </button>
-                <button class="link center" type="button" @click="backToLogin">
+                <button class="btn btn-link center" type="button" @click="backToLogin">
                     {{ t("auth.backToLogin") }}
                 </button>
             </template>
