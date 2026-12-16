@@ -1,14 +1,25 @@
 <template>
-    <aside class="sidebar" :class="{ open }">
+    <aside ref="sidebarEl" class="sidebar" :class="{ open, hidden, dragging }" :style="widthStyle">
         <header class="sidebar-header">
             <h1 class="brand">{{ t("app.title") }}</h1>
+            <button
+                class="collapse"
+                :aria-label="hidden ? t('sidebar.expand') : t('sidebar.collapse')"
+                :aria-expanded="!hidden"
+                @click="emit('toggle-hidden')"
+            >
+                <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                    <rect x="3" y="4" width="18" height="16" rx="3" />
+                    <path d="M9 4v16" />
+                </svg>
+            </button>
         </header>
         <div class="sidebar-content">
             <button class="new" @click="onNew">
                 <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
                     <path d="M12 5v14M5 12h14" />
                 </svg>
-                {{ t("chat.new") }}
+                <span>{{ t("chat.new") }}</span>
             </button>
 
             <button class="header" :aria-expanded="!collapsed" @click="collapsed = !collapsed">
@@ -92,7 +103,7 @@
                             d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"
                         />
                     </svg>
-                    {{ t("page.settings") }}
+                    <span>{{ t("page.settings") }}</span>
                 </button>
                 <div class="user-wrap">
                     <button
@@ -118,22 +129,38 @@
                 </div>
             </div>
         </footer>
+        <div
+            class="grip"
+            role="separator"
+            aria-orientation="vertical"
+            tabindex="0"
+            :aria-label="t('sidebar.resize')"
+            :aria-valuemin="224"
+            :aria-valuemax="416"
+            :aria-valuenow="width ?? 272"
+            @pointerdown="onGripDown"
+            @pointermove="onGripMove"
+            @pointerup="onGripUp"
+            @pointercancel="onGripUp"
+            @keydown="onGripKey"
+        ></div>
     </aside>
 </template>
 
 <script lang="ts" setup>
-import { nextTick, onMounted, onUnmounted, ref, watch } from "vue";
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import { useRouter } from "vue-router";
 import { useChat } from "@/features/chat/composables/useChat";
 import { useAuth } from "@/features/auth/composables/useAuth";
 import { t } from "@/i18n";
 import { toastError, toastSuccess } from "@/shared/composables/useToast";
 
-const props = defineProps<{ open?: boolean }>();
+const props = defineProps<{ open?: boolean; hidden?: boolean }>();
 const emit = defineEmits<{
     "open-settings": [];
     close: [];
     navigate: [];
+    "toggle-hidden": [];
 }>();
 
 // Reads the shared chat state directly: sidebar and chat page work on the
@@ -150,6 +177,62 @@ const userOpen = ref(false);
 const editing = ref<string | null>(null);
 const editValue = ref("");
 const renameInput = ref<HTMLInputElement | null>(null);
+
+// Sidebar width is a per-device pick, so localStorage is deliberate here:
+// unlike language it is not an account setting. Width in px, null means the
+// 17rem stylesheet default. The hidden (collapsed away) pick lives in the
+// shell, next to the mobile drawer state.
+const WIDTH_KEY = "frammy.sidebar.width";
+const MIN_WIDTH = 224;
+const MAX_WIDTH = 416;
+
+const sidebarEl = ref<HTMLElement | null>(null);
+const width = ref<number | null>(null);
+const dragging = ref(false);
+const drag = ref<{ startX: number; startWidth: number } | null>(null);
+
+onMounted(() => {
+    const stored = Number(localStorage.getItem(WIDTH_KEY));
+    if (stored > 0) width.value = Math.min(MAX_WIDTH, Math.max(MIN_WIDTH, stored));
+});
+
+const widthStyle = computed(() => (width.value ? { width: `${width.value}px` } : undefined));
+
+function currentWidth(): number {
+    return sidebarEl.value?.offsetWidth ?? 272;
+}
+
+function persistWidth(): void {
+    if (width.value) localStorage.setItem(WIDTH_KEY, String(Math.round(width.value)));
+}
+
+function onGripDown(event: PointerEvent): void {
+    drag.value = { startX: event.clientX, startWidth: currentWidth() };
+    dragging.value = true;
+    (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
+    document.body.style.userSelect = "none";
+}
+
+function onGripMove(event: PointerEvent): void {
+    if (!drag.value) return;
+    width.value = Math.min(MAX_WIDTH, Math.max(MIN_WIDTH, drag.value.startWidth + event.clientX - drag.value.startX));
+}
+
+function onGripUp(event: PointerEvent): void {
+    if (!drag.value) return;
+    drag.value = null;
+    dragging.value = false;
+    document.body.style.userSelect = "";
+    (event.currentTarget as HTMLElement).releasePointerCapture(event.pointerId);
+    persistWidth();
+}
+
+function onGripKey(event: KeyboardEvent): void {
+    if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+    const base = width.value ?? currentWidth();
+    width.value = Math.min(MAX_WIDTH, Math.max(MIN_WIDTH, base + (event.key === "ArrowRight" ? 16 : -16)));
+    persistWidth();
+}
 
 // Rename mode renders the input in place; it must hold focus immediately,
 // or keyboard users lose their place.
@@ -221,13 +304,36 @@ function onKeydown(event: KeyboardEvent): void {
     if (event.key === "Escape" && props.open) emit("close");
 }
 
+// In hidden-overlay mode, hovering outside the sidebar closes it — but only
+// past a leeway strip on the right edge, so dragging the resize grip (which
+// pushes the pointer over the border) doesn't close the overlay. The grace
+// period keeps the pointer resting on the reveal button from closing the
+// overlay while it slides in.
+const LEEWAY = 40;
+let openedAt = 0;
+
+watch(
+    () => props.open,
+    (open) => {
+        if (open) openedAt = Date.now();
+    },
+);
+
+function onDocMouseMove(event: MouseEvent): void {
+    if (!props.open || !props.hidden || Date.now() - openedAt <= 350) return;
+    const rect = sidebarEl.value?.getBoundingClientRect();
+    if (rect && event.clientX > rect.right + LEEWAY) emit("close");
+}
+
 onMounted(() => {
     document.addEventListener("click", closeMenus);
     document.addEventListener("keydown", onKeydown);
+    document.addEventListener("mousemove", onDocMouseMove);
 });
 onUnmounted(() => {
     document.removeEventListener("click", closeMenus);
     document.removeEventListener("keydown", onKeydown);
+    document.removeEventListener("mousemove", onDocMouseMove);
 });
 </script>
 
@@ -235,6 +341,7 @@ onUnmounted(() => {
 .sidebar {
     display: flex;
     flex-direction: column;
+    position: relative;
     width: 17rem;
     flex-shrink: 0;
     height: 100vh;
@@ -242,6 +349,11 @@ onUnmounted(() => {
     background: var(--sidebar);
     padding: 0.8rem;
     overflow: hidden;
+    transition: width 0.15s cubic-bezier(0.2, 0.7, 0.3, 1);
+
+    &.dragging {
+        transition: none;
+    }
 
     // Off-canvas drawer on narrow screens, toggled by the shell
     @media all and (max-width: variables.$m) {
@@ -258,6 +370,50 @@ onUnmounted(() => {
         &.open {
             transform: none;
         }
+
+        // The rail and its toggle only make sense on desktop
+        .collapse {
+            display: none;
+        }
+
+        .grip {
+            display: none;
+        }
+    }
+}
+
+.grip {
+    position: absolute;
+    top: 0;
+    right: -0.25rem;
+    z-index: 5;
+    width: 0.5rem;
+    height: 100%;
+    border: none;
+    background: transparent;
+    cursor: col-resize;
+    touch-action: none;
+
+    &:hover,
+    &:focus-visible {
+        background: color-mix(in oklab, var(--accent) 25%, transparent);
+    }
+}
+
+// Hidden mode, desktop only: the sidebar slides off-canvas like the mobile
+// drawer; the shell shows a floating reveal button in its place
+@media all and (min-width: variables.$m + 0.02px) {
+    .sidebar.hidden {
+        position: fixed;
+        inset-block: 0;
+        left: 0;
+        z-index: 70;
+        transform: translateX(-100%);
+        transition: transform 0.18s cubic-bezier(0.2, 0.7, 0.3, 1);
+    }
+
+    .sidebar.hidden.open {
+        transform: none;
     }
 }
 
@@ -273,9 +429,34 @@ onUnmounted(() => {
 }
 
 .sidebar-header {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+
     h1 {
         margin: 0;
         padding: 0.2rem 0.6rem 1rem;
+        min-width: 0;
+    }
+
+    .collapse {
+        display: grid;
+        place-items: center;
+        flex-shrink: 0;
+        width: 2rem;
+        height: 2rem;
+        margin: 0.2rem 0.4rem 1rem 0;
+        padding: 0;
+        border: none;
+        border-radius: 0.4rem;
+        background: none;
+        color: var(--muted);
+        cursor: pointer;
+
+        &:hover {
+            background: var(--hover);
+            color: var(--text);
+        }
     }
 }
 

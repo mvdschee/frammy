@@ -117,6 +117,11 @@
         "keySaveFailed": "Tidak bisa menyimpan kunci. Periksa koneksi dan coba lagi.",
         "keyRemoveFailed": "Tidak bisa menghapus kunci. Coba lagi."
     },
+    "sidebar": {
+        "collapse": "Ciutkan jadi ikon",
+        "expand": "Perluas sidebar",
+        "resize": "Ubah ukuran sidebar"
+    },
     "settings": {
         "languageTitle": "Bahasa",
         "languageHint": "Bahasa antarmuka. Pilihan ini mengikuti Anda di setiap perangkat.",

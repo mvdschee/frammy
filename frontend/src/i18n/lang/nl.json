@@ -117,6 +117,11 @@
         "keySaveFailed": "Kan de sleutel niet opslaan. Controleer de verbinding en probeer het opnieuw.",
         "keyRemoveFailed": "Kon de sleutel niet verwijderen. Probeer het opnieuw."
     },
+    "sidebar": {
+        "collapse": "Inklappen tot iconen",
+        "expand": "Zijbalk uitklappen",
+        "resize": "Grootte zijbalk aanpassen"
+    },
     "settings": {
         "languageTitle": "Taal",
         "languageHint": "De taal van de interface. Deze keuze geldt op elk apparaat.",

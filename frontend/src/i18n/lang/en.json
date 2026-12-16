@@ -117,6 +117,11 @@
         "keySaveFailed": "Could not save the key. Check the connection and try again.",
         "keyRemoveFailed": "Could not remove the key. Try again."
     },
+    "sidebar": {
+        "collapse": "Collapse to icons",
+        "expand": "Expand sidebar",
+        "resize": "Resize sidebar"
+    },
     "settings": {
         "languageTitle": "Language",
         "languageHint": "The language the interface speaks. It follows your pick on every device.",

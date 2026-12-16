@@ -5,12 +5,26 @@
                 <path d="M3 6h18M3 12h18M3 18h18" />
             </svg>
         </button>
-        <div v-if="sidebarOpen" class="scrim" @click="sidebarOpen = false"></div>
+        <button
+            v-if="revealable"
+            ref="revealToggle"
+            class="sidebar-reveal"
+            :aria-label="t('sidebar.expand')"
+            @click="sidebarOpen = true"
+        >
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                <rect x="3" y="4" width="18" height="16" rx="3" />
+                <path d="M9 4v16" />
+            </svg>
+        </button>
+        <div v-if="sidebarOpen" class="scrim" :class="{ overlay: sidebarHidden }" @click="sidebarOpen = false"></div>
         <Sidebar
             :open="sidebarOpen"
+            :hidden="sidebarHidden"
             @open-settings="settingsOpen = true"
             @close="closeDrawer"
             @navigate="sidebarOpen = false"
+            @toggle-hidden="toggleHidden"
         />
         <SettingsModal v-model:open="settingsOpen" />
         <router-view />
@@ -19,7 +33,7 @@
 </template>
 
 <script lang="ts" setup>
-import { nextTick, onMounted, onUnmounted, ref } from "vue";
+import { computed, nextTick, onMounted, onUnmounted, ref } from "vue";
 import { t } from "@/i18n";
 import SettingsModal from "@/features/settings/components/SettingsModal.vue";
 import ToastHost from "@/shared/components/ToastHost.vue";
@@ -27,15 +41,31 @@ import Sidebar from "./Sidebar.vue";
 
 // Shell shared by all internal pages: sidebar + settings modal around the
 // routed page. Auth/setup/welcome pages render without this shell. On narrow
-// screens the sidebar becomes an off-canvas drawer behind the toggle.
+// screens the sidebar becomes an off-canvas drawer behind the toggle. The
+// sidebar can also be collapsed away on desktop: a hover-revealed button in
+// its place opens it as an overlay, mirroring the mobile drawer.
 const sidebarOpen = ref(false);
 const settingsOpen = ref(false);
 const menuToggle = ref<HTMLButtonElement | null>(null);
+const revealToggle = ref<HTMLButtonElement | null>(null);
+
+// Per-device pick, so localStorage is deliberate here: unlike language it is
+// not an account setting.
+const HIDDEN_KEY = "frammy.sidebar.hidden";
+const sidebarHidden = ref(localStorage.getItem(HIDDEN_KEY) === "1");
+
+const revealable = computed(() => sidebarHidden.value && !sidebarOpen.value);
+
+function toggleHidden(): void {
+    sidebarHidden.value = !sidebarHidden.value;
+    localStorage.setItem(HIDDEN_KEY, sidebarHidden.value ? "1" : "0");
+    sidebarOpen.value = false;
+}
 
 // Escape close: keyboard focus goes back to the trigger, not nowhere
 function closeDrawer(): void {
     sidebarOpen.value = false;
-    void nextTick(() => menuToggle.value?.focus());
+    void nextTick(() => (sidebarHidden.value ? revealToggle : menuToggle).value?.focus());
 }
 
 // iOS keeps the 100dvh shell full height when the keyboard opens and only
@@ -83,7 +113,7 @@ onUnmounted(() => {
     position: fixed;
     // Matches the topbar's safe-area buffer so the button sits on its row
     top: calc(1.25rem + env(safe-area-inset-top, 0px));
-    left: max(0.75rem, env(safe-area-inset-left, 0px));
+    left: max(1.25rem, env(safe-area-inset-left, 0px));
     z-index: 50;
     display: none;
     place-items: center;
@@ -96,6 +126,36 @@ onUnmounted(() => {
     color: var(--text);
     cursor: pointer;
     box-shadow: 0 2px 8px rgb(0 0 0 / 0.2);
+}
+
+// Floating button in place of the collapsed-away sidebar, always visible so
+// the way back is discoverable; same look as the mobile menu toggle
+.sidebar-reveal {
+    position: fixed;
+    top: calc(1.25rem + env(safe-area-inset-top, 0px));
+    left: max(1.25rem, env(safe-area-inset-left, 0px));
+    z-index: 50;
+    display: none;
+    place-items: center;
+    width: 2.75rem;
+    height: 2.75rem;
+    padding: 0;
+    border: 1px solid var(--border);
+    border-radius: 0.6rem;
+    background: var(--raised);
+    color: var(--text);
+    cursor: pointer;
+    box-shadow: 0 2px 8px rgb(0 0 0 / 0.2);
+
+    &:hover {
+        background: color-mix(in oklab, var(--raised) 88%, var(--text));
+    }
+}
+
+@media all and (min-width: variables.$m + 0.02px) {
+    .sidebar-reveal {
+        display: grid;
+    }
 }
 
 .scrim {
@@ -111,9 +171,11 @@ onUnmounted(() => {
     }
 }
 
-// Just above the mobile boundary, so exactly $m still counts as mobile
+// Just above the mobile boundary, so exactly $m still counts as mobile.
+// The overlay scrim also applies on desktop when the sidebar was collapsed
+// away and is temporarily opened.
 @media all and (min-width: variables.$m + 0.02px) {
-    .scrim {
+    .scrim:not(.overlay) {
         display: none;
     }
 }
