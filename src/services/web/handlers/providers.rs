@@ -25,12 +25,13 @@ pub async fn set_key_handler(
 ) -> Response {
 	tracing::trace!("PUT /api/v1/providers/{provider}/key");
 
-	match core_providers::set_key(
-		&state.db,
-		claims.sub,
-		&provider,
-		&ProviderApiKey::new(payload.api_key),
-	) {
+	// The validated construction of a user-supplied key: non-empty.
+	let api_key = match ProviderApiKey::try_new(&payload.api_key) {
+		Ok(api_key) => api_key,
+		Err(e) => return map_error(e),
+	};
+
+	match core_providers::set_key(&state.db, claims.sub, &provider, &api_key) {
 		Ok(()) => StatusCode::OK.into_response(),
 		Err(e) => map_error(e),
 	}

@@ -14,6 +14,19 @@ safe_newtype! {
 	ProviderApiKey
 }
 
+impl ProviderApiKey {
+	/// Construction is the validation for a user-supplied key: trimmed,
+	/// non-empty. The unchecked [`ProviderApiKey::new`] stays for the
+	/// internal no-key sentinel (providers that need no key, like `local`).
+	pub fn try_new(raw: &str) -> Result<Self> {
+		let key = raw.trim();
+		if key.is_empty() {
+			return Err(Error::Chat("api key must not be empty".to_string()));
+		}
+		Ok(Self(key.to_string()))
+	}
+}
+
 /// The providers a user has configured, as `"openrouter"`-style ids.
 pub type ConfiguredProviders = Vec<ConfiguredProvider>;
 
@@ -89,6 +102,15 @@ impl ProviderId {
 			return Err(Error::Chat("provider id must not be empty".to_string()));
 		}
 		Ok(Self(id))
+	}
+}
+
+impl ProviderId {
+	/// True when the provider hands out exact per-request USD, so any cost
+	/// stored for it is reported. Every other provider's cost is computed
+	/// locally and is an estimate by nature.
+	pub fn reports_cost(&self) -> bool {
+		matches!(self.as_str(), "openrouter" | "runware")
 	}
 }
 

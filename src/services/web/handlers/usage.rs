@@ -3,9 +3,9 @@ use crate::{
 		handlers::{providers as core_providers, usage as core_usage},
 		models::{
 			auth::Claims,
-			providers::{ProviderApiKey, ProviderId},
+			providers::ProviderId,
 			settings::AllowedModel,
-			usage::PricingPayload,
+			usage::{Months, PricingPayload},
 		},
 	},
 	services::{
@@ -22,7 +22,7 @@ use serde::Deserialize;
 
 #[derive(Debug, Deserialize)]
 pub struct UsageQuery {
-	/// How many months back to include (default 6, clamped server-side).
+	/// How many months back to include (default 6, clamped by `Months`).
 	pub months: Option<u32>,
 }
 
@@ -35,7 +35,7 @@ pub async fn get_usage_handler(
 ) -> Response {
 	tracing::trace!("GET /api/v1/usage");
 
-	match core_usage::get_usage_report(&state.db, claims.sub, query.months) {
+	match core_usage::get_usage_report(&state.db, claims.sub, query.months.map(Months::new)) {
 		Ok(report) => Json(report).into_response(),
 		Err(e) => map_error(e),
 	}
@@ -95,8 +95,10 @@ pub async fn account_usage_handler(
 ) -> Response {
 	tracing::trace!("GET /api/v1/providers/{provider}/account-usage");
 
-	let api_key = core_providers::load_key(&state.db, claims.sub, &provider)
-		.unwrap_or_else(|_| ProviderApiKey::new(String::new()));
+	let api_key = match core_providers::load_key_or_empty(&state.db, claims.sub, &provider) {
+		Ok(api_key) => api_key,
+		Err(e) => return map_error(e),
+	};
 	let registered = match providers::RegisteredProvider::for_id(
 		&provider,
 		&api_key,

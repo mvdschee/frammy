@@ -6,9 +6,9 @@ use crate::{
 		settings::AllowedModel,
 		usage::{
 			ActiveMonths, CacheReadRate, CacheWriteRate, CachedTokens, CompletionRate,
-			CompletionTokens, CostUsd, EstimatedCost, ManualPricing, PricingEntry, PricingPayload,
-			PromptRate, PromptTokens, UsageAggregateRow, UsageMonth, UsageMonthProvider,
-			UsageProviderTotal, UsageReport,
+			CompletionTokens, CostUsd, EstimatedCost, ManualPricing, Months, PricingEntry,
+			PricingPayload, PromptRate, PromptTokens, UsageAggregateRow, UsageMonth,
+			UsageMonthProvider, UsageProviderTotal, UsageReport,
 		},
 	},
 	repository::{Database, DbValue, schemas},
@@ -16,24 +16,15 @@ use crate::{
 };
 use chrono::{DateTime, Datelike, NaiveDate, Utc};
 
-const DEFAULT_MONTHS: u32 = 6;
-const MAX_MONTHS: u32 = 60;
 const TOKENS_PER_MILLION: f64 = 1_000_000.0;
-
-/// Providers that hand out exact per-request USD; any cost stored for them is
-/// reported. Every other provider's cost is computed locally and is an
-/// estimate by nature.
-fn provider_reports_cost(provider: &ProviderId) -> bool {
-	matches!(provider.as_str(), "openrouter" | "runware")
-}
 
 pub fn get_usage_report(
 	db: &Database,
 	user_id: UserId,
-	months: Option<u32>,
+	months: Option<Months>,
 ) -> Result<UsageReport> {
-	let months = months.unwrap_or(DEFAULT_MONTHS).clamp(1, MAX_MONTHS);
-	let cutoff = month_window_start(Utc::now(), months);
+	let months = months.unwrap_or_else(|| Months::new(Months::DEFAULT));
+	let cutoff = month_window_start(Utc::now(), months.value());
 	let rows: Vec<UsageAggregateRow> = db.get_records(
 		schemas::USAGE_MONTHLY_BY_PROVIDER,
 		vec![DbValue::Text(user_id.to_string()), DbValue::Text(cutoff.to_rfc3339())],
@@ -58,8 +49,7 @@ fn build_report(rows: Vec<UsageAggregateRow>) -> UsageReport {
 	let mut totals: Vec<ProviderAccum> = Vec::new();
 
 	for row in rows {
-		let estimated =
-			EstimatedCost::new(row.cost_usd.is_some() && !provider_reports_cost(&row.provider));
+		let estimated = EstimatedCost::new(row.cost_usd.is_some() && !row.provider.reports_cost());
 		let provider = UsageMonthProvider {
 			provider: row.provider.clone(),
 			prompt_tokens: row.prompt_tokens,
@@ -94,9 +84,8 @@ fn build_report(rows: Vec<UsageAggregateRow>) -> UsageReport {
 	let providers = totals
 		.into_iter()
 		.map(|accum| {
-			let estimated = EstimatedCost::new(
-				accum.cost_usd.is_some() && !provider_reports_cost(&accum.provider),
-			);
+			let estimated =
+				EstimatedCost::new(accum.cost_usd.is_some() && !accum.provider.reports_cost());
 			UsageProviderTotal {
 				provider: accum.provider,
 				months: accum.months,

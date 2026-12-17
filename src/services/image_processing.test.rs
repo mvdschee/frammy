@@ -75,6 +75,36 @@ fn corrupt_bytes_are_rejected() {
 	assert!(process_image(&vec![7u8; 512]).is_none());
 }
 
+/// Minimal iPhone-style HEIC header: box size, `ftyp`, major brand, minor
+/// version, compat brands. Enough for the container check, not decodable.
+fn heic_bytes(brand: &[u8; 4]) -> Vec<u8> {
+	let mut bytes = vec![0u8, 0, 0, 24];
+	bytes.extend_from_slice(b"ftyp");
+	bytes.extend_from_slice(brand);
+	bytes.extend_from_slice(&[0, 0, 0, 1]);
+	bytes.extend_from_slice(b"heicmif1");
+	bytes
+}
+
+#[test]
+fn heic_is_detected_by_brand() {
+	for brand in ["heic", "heix", "heif", "hevc", "mif1", "msf1"] {
+		let bytes = heic_bytes(brand.as_bytes().try_into().expect("4-byte brand"));
+		assert!(is_heic(&bytes), "{brand} should be detected");
+		// and it stays outside the stored media types: upload rejects it
+		assert_eq!(sniff(&bytes), None);
+	}
+}
+
+#[test]
+fn heic_detection_ignores_other_images() {
+	assert!(!is_heic(&big_png()));
+	assert!(!is_heic(&small_gif()));
+	// ftyp without a known brand, and no ftyp at all
+	assert!(!is_heic(&heic_bytes(b"mp42")));
+	assert!(!is_heic(&vec![7u8; 512]));
+}
+
 #[test]
 fn sniff_reads_back_the_stored_media_type() {
 	assert_eq!(sniff(&big_png()), Some(MediaType::Png));

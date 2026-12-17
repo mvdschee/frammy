@@ -170,12 +170,12 @@ pub fn validate_relative(file_path: &str) -> Result<RelativePath> {
 /// Does not require the file to exist.
 pub fn safe_path(base: &str, file_path: &str) -> Result<SafePath> {
 	// foxguard: ignore[rs/no-path-traversal]
-	// no user input is used here, so we can safely use Path::new directly
+	// `file_path` is often user input (validated model/URL paths): it is
+	// normalized and confined to `base` here, before the joined path is
+	// returned. A leading slash in `file_path` means "relative to the base",
+	// because `Path::join` would otherwise drop the base entirely on an
+	// absolute input
 	let base_path = Path::new(base);
-	// foxguard: ignore[rs/no-path-traversal]
-	// user inputs is validated before returning full_path; a leading slash in
-	// `file_path` means "relative to the base", because `Path::join` would
-	// otherwise drop the base entirely on an absolute input
 	SafePath::new(&base_path.join(file_path.trim_start_matches('/')).to_string_lossy())
 }
 

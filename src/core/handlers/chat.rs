@@ -18,7 +18,6 @@ use crate::{
 			},
 			config::{DataDir, LocalModelsUrl},
 			filesystem::ConversationPath,
-			providers::ProviderApiKey,
 			settings::ZeroRetention,
 		},
 		prompts,
@@ -35,7 +34,8 @@ use crate::{
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use chrono::Utc;
 use futures_util::StreamExt;
-use std::sync::Arc;
+use std::{collections::HashMap, sync::Arc};
+use tokio::{spawn, task::spawn_blocking};
 
 use super::stream_hub::{
 	HubStream, REPLY_LOOP_AND_TITLE_FINISHERS, REPLY_LOOP_FINISHERS, StreamRegistry,
@@ -259,8 +259,7 @@ fn attach_rows(
 		schemas::ATTACHMENTS_LIST_BY_CONVERSATION,
 		vec![DbValue::Text(conversation_id.to_string())],
 	)?;
-	let mut by_message: std::collections::HashMap<ChatMessageId, Vec<MessageAttachment>> =
-		std::collections::HashMap::new();
+	let mut by_message: HashMap<ChatMessageId, Vec<MessageAttachment>> = HashMap::new();
 	for row in rows {
 		by_message.entry(row.message_id).or_default().push(row);
 	}
@@ -284,12 +283,6 @@ fn insert_attachment_rows(
 		Some(inputs) if !inputs.is_empty() => inputs,
 		_ => return Ok(()),
 	};
-	if inputs.len() > attachments::MAX_ATTACHMENTS {
-		return Err(Error::Chat(format!(
-			"at most {} attachments per message",
-			attachments::MAX_ATTACHMENTS
-		)));
-	}
 
 	for input in inputs {
 		let id = input.id;
@@ -360,13 +353,8 @@ pub async fn send_message(
 	local_models_url: Option<LocalModelsUrl>,
 ) -> Result<Arc<HubStream>> {
 	let user_id = caller.id;
-	if payload.content.trim().is_empty() && payload.attachments.as_ref().is_none_or(Vec::is_empty) {
-		return Err(Error::Chat("message must not be empty".to_string()));
-	}
-
 	let conversation = load_owned_conversation(&db, user_id, conversation_id)?;
-	let api_key = provider_keys::load_key(&db, user_id, &conversation.provider)
-		.unwrap_or_else(|_| ProviderApiKey::new(String::new()));
+	let api_key = provider_keys::load_key_or_empty(&db, user_id, &conversation.provider)?;
 	let provider = providers::RegisteredProvider::for_id(
 		&conversation.provider,
 		&api_key,
@@ -377,25 +365,33 @@ pub async fn send_message(
 	let user_message =
 		Message::try_new_text(conversation.id, ChatRole::User, payload.content.clone())?;
 	insert_message(&db, &user_message)?;
-	insert_attachment_rows(
-		&db,
-		&data_dir,
-		&user_message,
-		user_id,
-		conversation.id,
-		payload.attachments,
-	)?;
 
-	let history: Vec<Message> = db.get_records(
-		schemas::MESSAGES_LIST_BY_CONVERSATION,
-		vec![DbValue::Text(conversation.id.to_string())],
-	)?;
-	let mut history = history;
-	attach_rows(&db, conversation.id, &mut history)?;
-	let mut messages: Vec<ChatMessage> = history
-		.iter()
-		.map(|m| to_chat_message(m, &data_dir, user_id))
-		.collect::<Result<Vec<_>>>()?;
+	// Attachment linking and history building read files off disk: keep it
+	// off the async workers.
+	let db_io = Arc::clone(&db);
+	let data_dir_io = data_dir.clone();
+	let user_message_io = user_message.clone();
+	let conversation_id = conversation.id;
+	let inputs = payload.attachments;
+
+	let mut messages: Vec<ChatMessage> = spawn_blocking(move || -> Result<Vec<ChatMessage>> {
+		insert_attachment_rows(
+			&db_io,
+			&data_dir_io,
+			&user_message_io,
+			user_id,
+			conversation_id,
+			inputs,
+		)?;
+		let mut history: Vec<Message> = db_io.get_records(
+			schemas::MESSAGES_LIST_BY_CONVERSATION,
+			vec![DbValue::Text(conversation_id.to_string())],
+		)?;
+		attach_rows(&db_io, conversation_id, &mut history)?;
+		history.iter().map(|m| to_chat_message(m, &data_dir_io, user_id)).collect()
+	})
+	.await
+	.map_err(|e| Error::Chat(format!("prepare chat history: {e}")))??;
 	// The workspace base prompt plus the user's own system instruction and
 	// their memory files, if any; injected at send time, never stored as a
 	// message. The memory block lets the agent keep the memories current
@@ -482,7 +478,7 @@ fn spawn_reply_loop(
 	mut messages: Vec<ChatMessage>,
 	hub: Arc<HubStream>,
 ) {
-	tokio::spawn(async move {
+	spawn(async move {
 		let ReplyContext {
 			db,
 			user_id,
@@ -558,7 +554,18 @@ fn spawn_reply_loop(
 			let mut stream = match provider.stream_chat(request).await {
 				Ok(s) => s,
 				Err(e) => {
-					tracing::error!(user = %actor, "provider stream start (conversation {conversation_id}): {e}");
+					// What the admin needs to diagnose a rejection: the exact
+					// request shape that failed. Content itself never appears.
+					tracing::error!(
+						user = %actor,
+						provider = %conversation.provider,
+						model = %conversation.model,
+						effort = conversation.effort.map(|e| e.as_str()).unwrap_or("default"),
+						zero_retention = zero_retention.value(),
+						messages = messages.len(),
+						round,
+						"provider stream start (conversation {conversation_id}): {e}"
+					);
 					hub.emit(reply_error(&e.to_string()));
 					hub.finish_one();
 					return;
@@ -596,6 +603,12 @@ fn spawn_reply_loop(
 					ProviderEvent::Error(message) => {
 						tracing::error!(
 							user = %actor,
+							provider = %conversation.provider,
+							model = %conversation.model,
+							effort = conversation.effort.map(|e| e.as_str()).unwrap_or("default"),
+							zero_retention = zero_retention.value(),
+							messages = messages.len(),
+							round,
 							"provider stream error (conversation {conversation_id}): {message}"
 						);
 						persist_assistant_reply(
@@ -677,7 +690,15 @@ fn spawn_reply_loop(
 			accumulated_reasoning.clear();
 
 			for call in &round_tool_calls {
-				let output = match chat_tools::execute_tool(call, &tool_ctx) {
+				// Tool execution does filesystem IO: keep it off the async
+				// workers.
+				let call_owned = call.clone();
+				let tool_ctx = tool_ctx.clone();
+				let executed =
+					spawn_blocking(move || chat_tools::execute_tool(&call_owned, &tool_ctx))
+						.await
+						.unwrap_or_else(|e| Err(Error::Chat(format!("tool task failed: {e}"))));
+				let output = match executed {
 					Ok(output) => output,
 					// errors go back to the model, not to the client
 					Err(e) => chat_tools::ToolOutput::Text(format!("tool error: {e}")),
@@ -743,22 +764,27 @@ fn reply_error(message: &str) -> ReplyEvent {
 /// live; the run only completes once this task has finished, so reconnecting
 /// clients still receive the title event.
 fn spawn_title_generation(ctx: ReplyContext, first_message: String, hub: Arc<HubStream>) {
-	tokio::spawn(async move {
+	spawn(async move {
 		let conversation_id = ctx.conversation.id;
 		let title = match generate_title(&ctx, &first_message).await {
-			Ok(title) => title,
+			Ok(text) => Title::try_new(&candidate_title(&text))
+				.ok()
+				.or_else(|| fallback_title(&first_message)),
 			Err(e) => {
 				tracing::debug!("title generation (conversation {conversation_id}): {e}");
 				fallback_title(&first_message)
 			},
 		};
-		if let Err(e) = ctx.db.execute(
-			schemas::CONVERSATIONS_UPDATE_TITLE,
-			vec![DbValue::Text(conversation_id.to_string()), DbValue::Text(title.clone())],
-		) {
-			tracing::error!("store title (conversation {conversation_id}): {e}");
+		// A title that does not even validate leaves the conversation untitled.
+		if let Some(title) = title {
+			if let Err(e) = ctx.db.execute(
+				schemas::CONVERSATIONS_UPDATE_TITLE,
+				vec![DbValue::Text(conversation_id.to_string()), DbValue::Text(title.to_string())],
+			) {
+				tracing::error!("store title (conversation {conversation_id}): {e}");
+			}
+			hub.emit(ReplyEvent::Title(title.to_string()));
 		}
-		hub.emit(ReplyEvent::Title(title));
 		hub.finish_one();
 	});
 }
@@ -769,8 +795,7 @@ async fn generate_title(ctx: &ReplyContext, first_message: &str) -> Result<Strin
 	let conversation = &ctx.conversation;
 	let model = instance_settings::load_compaction_model(&ctx.db, &conversation.provider)?
 		.unwrap_or_else(|| conversation.model.clone());
-	let api_key = provider_keys::load_key(&ctx.db, ctx.user_id, &conversation.provider)
-		.unwrap_or_else(|_| ProviderApiKey::new(String::new()));
+	let api_key = provider_keys::load_key_or_empty(&ctx.db, ctx.user_id, &conversation.provider)?;
 	let provider = providers::RegisteredProvider::for_id(
 		&conversation.provider,
 		&api_key,
@@ -800,14 +825,13 @@ async fn generate_title(ctx: &ReplyContext, first_message: &str) -> Result<Strin
 			_ => {},
 		}
 	}
-	Ok(sanitize_title(&text))
+	Ok(text)
 }
 
-/// Cleans a model-produced title: first line only, quotes stripped, bounded
-/// length.
-fn sanitize_title(raw: &str) -> String {
-	let mut title: String = raw
-		.trim()
+/// The model's first line as a title candidate: quotes stripped, truncated to
+/// a `Title`-length candidate. The type still validates the construction.
+fn candidate_title(raw: &str) -> String {
+	raw.trim()
 		.lines()
 		.next()
 		.unwrap_or_default()
@@ -815,18 +839,15 @@ fn sanitize_title(raw: &str) -> String {
 		.trim()
 		.chars()
 		.take(TITLE_MAX_CHARS)
-		.collect();
-	if title.is_empty() {
-		title = fallback_title(raw);
-	}
-	title
+		.collect()
 }
 
 /// Truncated first words of the message, for when the compacting model is not
-/// configured or fails.
-fn fallback_title(first_message: &str) -> String {
+/// configured or fails. `None` when even the message yields nothing — the
+/// conversation then stays untitled.
+fn fallback_title(first_message: &str) -> Option<Title> {
 	let words = first_message.split_whitespace().take(8).collect::<Vec<_>>().join(" ");
-	words.chars().take(TITLE_MAX_CHARS).collect()
+	Title::try_new(&words.chars().take(TITLE_MAX_CHARS).collect::<String>()).ok()
 }
 
 /// Per-conversation tool workspace: `{data_dir}/{user}/workspaces/{conversation}`.

@@ -9,7 +9,7 @@ use crate::{
 		models::{
 			auth::UserId,
 			config::{DataDir, LocalModelsUrl},
-			providers::{ProviderApiKey, ProviderId},
+			providers::ProviderId,
 			settings::AllowedModel,
 			user_settings::{SystemInstruction, UserSettings},
 		},
@@ -79,8 +79,7 @@ async fn run_gather(
 	local_models_url: Option<LocalModelsUrl>,
 ) -> Result<String> {
 	let (provider_id, model) = resolve_model(db, user_id)?;
-	let api_key = provider_keys::load_key(db, user_id, &provider_id)
-		.unwrap_or_else(|_| ProviderApiKey::new(String::new()));
+	let api_key = provider_keys::load_key_or_empty(db, user_id, &provider_id)?;
 	let provider =
 		providers::RegisteredProvider::for_id(&provider_id, &api_key, local_models_url.as_ref())?;
 

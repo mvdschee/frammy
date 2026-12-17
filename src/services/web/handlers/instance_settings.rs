@@ -59,7 +59,12 @@ pub async fn list_models_handler(
 ) -> Response {
 	tracing::trace!("GET /api/v1/providers/{provider}/models");
 
-	let api_key = providers::load_key(&state.db, claims.sub, &provider).ok();
+	// A missing key is fine (public listings); a storage error is not — it
+	// propagates instead of reading as "no key".
+	let api_key = match providers::load_key_or_empty(&state.db, claims.sub, &provider) {
+		Ok(api_key) => Some(api_key),
+		Err(e) => return map_error(e),
+	};
 	match core_settings::list_models(&provider, api_key.as_ref(), state.local_models_url.as_ref())
 		.await
 	{

@@ -545,11 +545,44 @@ mod effort_opt {
 	}
 }
 
-#[derive(Debug, Clone, Deserialize)]
+/// Most attachments one message may link. The composer mirrors this
+/// client-side.
+pub const MAX_ATTACHMENTS: usize = 4;
+
+#[derive(Debug, Clone)]
 pub struct SendMessagePayload {
 	pub content: String,
 	/// Uploaded images (by their upload id) riding along this message.
 	pub attachments: Option<Vec<AttachmentInput>>,
+}
+
+impl<'de> Deserialize<'de> for SendMessagePayload {
+	/// Construction is the validation: a message must carry text or at least
+	/// one attachment, and no more than [`MAX_ATTACHMENTS`] of them.
+	fn deserialize<D: serde::Deserializer<'de>>(
+		deserializer: D,
+	) -> std::result::Result<Self, D::Error> {
+		#[derive(Deserialize)]
+		struct Raw {
+			content: String,
+			attachments: Option<Vec<AttachmentInput>>,
+		}
+
+		let raw = Raw::deserialize(deserializer)?;
+		if raw.content.trim().is_empty() && raw.attachments.as_ref().is_none_or(Vec::is_empty) {
+			return Err(serde::de::Error::custom("message must not be empty"));
+		}
+		if raw.attachments.as_ref().is_some_and(|inputs| inputs.len() > MAX_ATTACHMENTS) {
+			return Err(serde::de::Error::custom(format!(
+				"at most {MAX_ATTACHMENTS} attachments per message"
+			)));
+		}
+
+		Ok(Self {
+			content: raw.content,
+			attachments: raw.attachments,
+		})
+	}
 }
 
 #[derive(Debug, Clone, Deserialize)]

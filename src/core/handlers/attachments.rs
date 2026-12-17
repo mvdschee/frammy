@@ -15,9 +15,9 @@ use crate::{
 	services::image_processing,
 };
 
-/// Per-message attachment limits, mirrored by the composer's client-side
-/// guards.
-pub const MAX_ATTACHMENTS: usize = 4;
+/// Per-message attachment byte limit, mirrored by the composer's client-side
+/// guards. The per-message count cap lives in `models/chat.rs`
+/// (`MAX_ATTACHMENTS`), where the send payload validates it.
 pub const MAX_ATTACHMENT_BYTES: usize = 25 * 1024 * 1024;
 /// Upload route body limit (a request carries one file plus multipart
 /// overhead); comfortably above the per-file cap.
@@ -59,11 +59,23 @@ pub async fn upload_attachment(
 
 	chat::load_owned_conversation(db, user_id, conversation_id)?;
 
-	// CPU-bound decode/encode: keep it off the async runtime's workers.
+	// CPU-bound decode/encode: keep it off the async runtime's workers. HEIC
+	// (iPhone photos) gets its own named rejection: the image crate cannot
+	// decode it, so the user is told what to do instead of guessing.
+	let heic = image_processing::is_heic(&raw);
 	let processed = tokio::task::spawn_blocking(move || image_processing::process_image(&raw))
 		.await
 		.map_err(|e| Error::Image(format!("attachment preprocessing: {e}")))?
-		.ok_or_else(|| Error::Chat("unsupported image format".to_string()))?;
+		.ok_or_else(|| {
+			if heic {
+				Error::Chat(
+					"HEIC images (iPhone photos) are not supported: convert to JPG or PNG"
+						.to_string(),
+				)
+			} else {
+				Error::Chat("unsupported image format".to_string())
+			}
+		})?;
 
 	let id = AttachmentId::new();
 	let path = pending_path(data_dir, user_id, conversation_id, id)?;

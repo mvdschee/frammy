@@ -9,7 +9,7 @@ use crate::{
 			settings::AllowedModel,
 			usage::{
 				ActiveMonths, CacheReadRate, CachedTokens, CompletionRate, CompletionTokens,
-				CostUsd, PricingPayload, PromptRate, PromptTokens,
+				CostUsd, Months, PricingPayload, PromptRate, PromptTokens,
 			},
 		},
 	},
@@ -158,7 +158,7 @@ fn report_groups_by_month_and_provider_and_scopes_to_the_caller() -> crate::Resu
 	insert_assistant_message(&db, runware, &this_month, None, None, None, Some(0.05))?;
 	insert_assistant_message(&db, foreign, &this_month, Some(999), Some(999), None, Some(9.9))?;
 
-	let report = usage::get_usage_report(&db, owner, Some(2))?;
+	let report = usage::get_usage_report(&db, owner, Some(Months::new(2)))?;
 	assert_eq!(report.months.len(), 2);
 
 	let current = &report.months[0];

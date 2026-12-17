@@ -18,8 +18,21 @@ const JPEG_QUALITY: u8 = 80;
 
 /// Sniffs the media type of stored image bytes; `None` for corrupt or
 /// unsupported data. Used at upload and when recording the attachment row.
+///
+/// HEIC (iPhone photos) deliberately has no [`MediaType`] variant: the
+/// `image` crate cannot decode it, so uploads are rejected — by name, via
+/// [`is_heic`], rather than as a generic unsupported format.
 pub fn sniff(bytes: &[u8]) -> Option<MediaType> {
 	from_format(image::guess_format(bytes).ok()?)
+}
+
+/// True for HEIC/HEIF bytes: an ISO BMFF container (4-byte size, `ftyp` at
+/// offset 4) whose brand at offset 8 is the iPhone photo family. Deliberately
+/// raw byte matching — the format is not part of the [`MediaType`] taxonomy.
+pub fn is_heic(bytes: &[u8]) -> bool {
+	bytes.len() >= 12
+		&& &bytes[4..8] == b"ftyp"
+		&& matches!(&bytes[8..12], b"heic" | b"heix" | b"heif" | b"hevc" | b"mif1" | b"msf1")
 }
 
 fn from_format(format: ImageFormat) -> Option<MediaType> {

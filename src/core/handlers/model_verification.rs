@@ -6,7 +6,7 @@ use crate::{
 			auth::UserId,
 			config::LocalModelsUrl,
 			model_verification::{ModelVerification, VerificationStatus},
-			providers::{ProviderApiKey, ProviderId},
+			providers::ProviderId,
 			settings::{AllowedModel, ZeroRetention},
 		},
 	},
@@ -35,8 +35,7 @@ pub async fn verify_models(
 	}
 
 	let zero_retention = instance_settings::provider_zero_retention(&db, provider)?;
-	let api_key = provider_keys::load_key(&db, user_id, provider)
-		.unwrap_or_else(|_| ProviderApiKey::new(String::new()));
+	let api_key = provider_keys::load_key_or_empty(&db, user_id, provider)?;
 	let registered =
 		providers::RegisteredProvider::for_id(provider, &api_key, local_models_url.as_ref())?;
 
@@ -111,7 +110,7 @@ async fn verify_one(
 				..
 			} => return ModelVerification::new(provider, model, VerificationStatus::Ok, None),
 			ProviderEvent::Error(message) => {
-				let status = if message.to_lowercase().contains("data policy") {
+				let status = if is_zdr_rejection(&message) {
 					VerificationStatus::ZdrUnsupported
 				} else {
 					VerificationStatus::Error
@@ -137,4 +136,12 @@ async fn verify_one(
 /// The single user message every verification request sends.
 fn verify_message() -> providers::ChatMessage {
 	providers::ChatMessage::user("Reply with the single word: OK")
+}
+
+/// A zero-data-retention rejection, recognized by its wording. Deliberately
+/// raw: the provider error is wire output with no structured kind, so the
+/// classification can only match on the text until the provider boundary
+/// carries a typed error.
+fn is_zdr_rejection(message: &str) -> bool {
+	message.to_lowercase().contains("data policy")
 }

@@ -45,6 +45,7 @@ pub enum ToolOutput {
 
 /// The confined directories tools work in: the conversation's workspace and
 /// the account's memory tree (the `save_memory` tool's base).
+#[derive(Clone)]
 pub struct ToolContext {
 	pub workspace: ConversationPath,
 	pub memories: SafePath,

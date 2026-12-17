@@ -15,17 +15,14 @@ use chrono::Utc;
 #[path = "providers.test.rs"]
 mod tests;
 
-/// Stores (or replaces) the key for `provider`.
+/// Stores (or replaces) the key for `provider`. The key arrives validated
+/// (`ProviderApiKey::try_new`); `new` is the internal no-key sentinel only.
 pub fn set_key(
 	db: &Database,
 	user_id: UserId,
 	provider: &ProviderId,
 	api_key: &ProviderApiKey,
 ) -> Result<()> {
-	if api_key.trim().is_empty() {
-		return Err(Error::Chat("api key must not be empty".to_string()));
-	}
-
 	db.execute(
 		schemas::PROVIDER_KEYS_UPSERT,
 		vec![
@@ -63,6 +60,22 @@ pub fn load_key(db: &Database, user_id: UserId, provider: &ProviderId) -> Result
 	record
 		.map(|r| r.api_key)
 		.ok_or_else(|| Error::NotFound(format!("no api key configured for provider {provider}")))
+}
+
+/// The stored key for the provider, or an empty key when none is set —
+/// providers that need no key (local models) still construct. Storage
+/// errors other than a missing key propagate, so a database problem is
+/// never mistaken for "no key".
+pub fn load_key_or_empty(
+	db: &Database,
+	user_id: UserId,
+	provider: &ProviderId,
+) -> Result<ProviderApiKey> {
+	match load_key(db, user_id, provider) {
+		Ok(key) => Ok(key),
+		Err(Error::NotFound(_)) => Ok(ProviderApiKey::new(String::new())),
+		Err(e) => Err(e),
+	}
 }
 
 /// Removes the stored key.

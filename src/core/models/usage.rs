@@ -102,6 +102,29 @@ impl ActiveMonths {
 	}
 }
 
+newtype!(
+	/// How many months back the usage report covers. Construction clamps:
+	/// zero collapses to one month, anything past the bound to the bound.
+	Months(u32),
+	derive(Serialize, Copy, Eq, Hash)
+);
+
+impl Months {
+	/// The widest window the report supports.
+	pub const MAX: u32 = 60;
+
+	/// The report's default window when the caller sends no `months`.
+	pub const DEFAULT: u32 = 6;
+
+	pub fn new(value: u32) -> Self {
+		Self(value.clamp(1, Self::MAX))
+	}
+
+	pub const fn value(self) -> u32 {
+		self.0
+	}
+}
+
 /// Defines a validated non-negative finite USD amount (cost, rate per 1M
 /// tokens, or account total).
 macro_rules! usd_newtype {
