@@ -18,6 +18,17 @@ For that reason, we need an open version. It should let us pick our own models a
 
 *Supporting every provider might not be possible, but the selection should be big. That's a long-term goal. We’ll start with OpenRouter and similar providers.
 
+## Calls to models
+
+Inference comes from your configured providers' APIs, so certain events trigger a call to a model.
+
+| Call type          | model                                                                        | Notes                                                                                                           |
+| ------------------ | ---------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| Chat message       | the conversation's selected model                                            |                                                                                                                 |
+| Title generation   | the compacting model, or the conversation's own model when none is set       | Runs in the background on a conversation's first message. Pick a cheap model from the same provider in the admin. |
+| Instruction gather | the compacting model of your default provider, or your default model         | Revises your system instruction from your memory files, on request from the settings page.                       |
+| Model verification | the model being tested                                                       | One minimal request when you press "Test" in the admin, using your own API key and preferences.                  |
+
 ## Quick start
 
 You need three tools on your machine:
