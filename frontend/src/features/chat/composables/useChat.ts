@@ -35,6 +35,8 @@ export interface PendingAttachment {
 // calls, text.
 export interface StreamRound {
     reasoning: string;
+    // Reasoning is still being streamed (or typed out) for this round.
+    thinking: boolean;
     text: string;
     // Calls as assembled by the round's `done` event.
     toolCalls: ToolCall[];
@@ -57,7 +59,15 @@ export interface StreamState {
 }
 
 function newRound(): StreamRound {
-    return { reasoning: "", text: "", toolCalls: [], toolRunning: false, runningToolName: null, done: false };
+    return {
+        reasoning: "",
+        thinking: false,
+        text: "",
+        toolCalls: [],
+        toolRunning: false,
+        runningToolName: null,
+        done: false,
+    };
 }
 
 function idleStream(): StreamState {
@@ -182,6 +192,9 @@ const pending = { text: "", reasoning: "" };
 const budgets = { text: 0, reasoning: 0 };
 let drainFrame: number | null = null;
 let onDrained: (() => void) | null = null;
+// A non-reasoning event has arrived for the current round, so no more
+// reasoning will stream once the queued text is typed out.
+let reasoningClosed = true;
 
 const MIN_FRAMES = 90; // short replies still animate (~1.5s at 60fps)
 const MAX_FRAMES = 360; // a long backlog never takes longer than this (~6s)
@@ -210,6 +223,7 @@ function drainStep(): void {
         pending[field] = queued.slice(n);
         budgets[field] -= 1;
     }
+    if (reasoningClosed && !pending.reasoning && round.thinking) round.thinking = false;
     if (pending.text || pending.reasoning) {
         drainFrame = requestAnimationFrame(drainStep);
     } else {
@@ -240,11 +254,20 @@ function flushPending(): void {
     const round = lastRound();
     round.text += pending.text;
     round.reasoning += pending.reasoning;
+    round.thinking = false;
+    reasoningClosed = true;
     pending.text = "";
     pending.reasoning = "";
     const done = onDrained;
     onDrained = null;
     done?.();
+}
+
+// The server moved on from reasoning in the current round; the thinking
+// state clears as soon as the queued reasoning has finished typing out.
+function closeReasoning(): void {
+    reasoningClosed = true;
+    if (!pending.reasoning && stream.value.rounds.length > 0) lastRound().thinking = false;
 }
 
 // Resolves once everything queued has been typed out.
@@ -268,19 +291,25 @@ function handleEvent(event: StreamEvent): void {
     if (startsRound && (!current || current.done)) {
         flushPending();
         stream.value.rounds.push(newRound());
+        reasoningClosed = true;
     }
     switch (event.type) {
         case "delta":
+            closeReasoning();
             queue("text", event.text);
             break;
         case "reasoning":
+            reasoningClosed = false;
+            lastRound().thinking = true;
             queue("reasoning", event.text);
             break;
         case "tool_delta":
+            closeReasoning();
             lastRound().toolRunning = true;
             if (event.tool_call.name) lastRound().runningToolName = event.tool_call.name;
             break;
         case "done": {
+            closeReasoning();
             // The round finished: its calls move from "running" to the
             // settled list. With calls, the tool runs next and a new round
             // follows; without, this is the end of the reply. With no round

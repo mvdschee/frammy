@@ -1,6 +1,6 @@
 <template>
     <li class="bubble" :class="role">
-        <ReasoningBlock v-if="role !== 'user' && message.reasoning" :text="message.reasoning" :live="live" />
+        <ReasoningBlock v-if="role !== 'user' && message.reasoning" :text="message.reasoning" :streaming="thinking" />
         <ToolIndicator
             :running="toolRunning ?? false"
             :running-name="runningToolName ?? null"
@@ -40,6 +40,7 @@ const props = defineProps<{
     message: Message;
     conversationId: string;
     live?: boolean;
+    thinking?: boolean;
     toolRunning?: boolean;
     runningToolName?: string | null;
 }>();

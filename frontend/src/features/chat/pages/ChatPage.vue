@@ -172,8 +172,12 @@ const follow = ref(true);
 function onScroll(): void {
     const el = scrollEl.value;
     if (!el) return;
-    nearBottom.value = el.scrollHeight - el.scrollTop - el.clientHeight < 120;
-    if (nearBottom.value) follow.value = true;
+    const distance = el.scrollHeight - el.scrollTop - el.clientHeight;
+    nearBottom.value = distance < 120;
+    // Only reaching the very bottom resumes following: the near-bottom band
+    // above would immediately re-pin after a small wheel up, pulling the
+    // view back down while the reply streams.
+    if (distance <= 2) follow.value = true;
 }
 
 function pauseFollow(): void {
@@ -303,10 +307,12 @@ onMounted(loadConversations);
 
 .topbar {
     display: flex;
-    align-items: baseline;
+    align-items: center;
     justify-content: space-between;
     gap: 1rem;
     padding: 0.9rem 1.4rem;
+    // Line the title up with the centered chat column on desktop.
+    padding-left: max(1rem, calc((100% - 52rem) / 2 + 1rem));
     border-bottom: 1px solid var(--border);
 
     .title {
@@ -335,6 +341,17 @@ onMounted(loadConversations);
         padding: 0.75rem 1rem;
         padding-left: 4.25rem;
         padding-top: calc(1.25rem + env(safe-area-inset-top, 0px));
+    }
+}
+
+// Desktop with the sidebar collapsed away: the reveal toggle floats in the
+// top-left, so the title clears it and sits centered on the toggle's row.
+@media all and (min-width: variables.$m + 0.02px) {
+    :global(.layout.sidebar-hidden .topbar) {
+        min-height: 4.75rem;
+        padding: 1rem 1.4rem;
+        padding-left: max(calc(3.5rem + max(1.25rem, env(safe-area-inset-left, 0px))), calc((100% - 52rem) / 2 + 1rem));
+        padding-top: calc(1rem + env(safe-area-inset-top, 0px));
     }
 }
 

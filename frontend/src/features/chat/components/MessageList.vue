@@ -10,6 +10,7 @@
             :message="asMessage(round, i)"
             :conversation-id="conversationId"
             :live="!round.done"
+            :thinking="round.thinking"
             :tool-running="round.toolRunning"
             :running-tool-name="round.runningToolName"
         />

@@ -24,5 +24,3 @@ if reviewing here are some rules that are commonly mistaken by agents and they s
 ## rules frotend (/frontend)
 
 ## rules migrations (/migrations)
-
-## rules prototypes (/prototypes)

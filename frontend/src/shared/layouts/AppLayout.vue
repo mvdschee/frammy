@@ -1,5 +1,9 @@
 <template>
-    <div class="layout" :style="{ height: `calc(var(--app-height, 100dvh) - ${kbInset}px)` }">
+    <div
+        class="layout"
+        :class="{ 'sidebar-hidden': sidebarHidden }"
+        :style="{ height: `calc(var(--app-height, 100dvh) - ${kbInset}px)` }"
+    >
         <button ref="menuToggle" class="menu-toggle" :aria-label="t('app.menu')" @click="sidebarOpen = true">
             <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
                 <path d="M3 6h18M3 12h18M3 18h18" />
@@ -131,7 +135,9 @@ onUnmounted(() => {
 // the way back is discoverable; same look as the mobile menu toggle
 .sidebar-reveal {
     position: fixed;
-    top: calc(1.25rem + env(safe-area-inset-top, 0px));
+    // Matches the hidden-sidebar topbar's padding so the button is centered
+    // vertically in the header.
+    top: calc(1rem + env(safe-area-inset-top, 0px));
     left: max(1.25rem, env(safe-area-inset-left, 0px));
     z-index: 50;
     display: none;
