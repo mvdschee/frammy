@@ -144,6 +144,41 @@ impl<'de> Deserialize<'de> for Name {
 	}
 }
 
+// --- Numbers ---
+
+newtype!(
+	/// A Unix timestamp in seconds, as a JWT `exp`/`iat` claim. Distinct
+	/// numbers cannot be swapped: an `exp` where an `iat` belongs does not
+	/// compile.
+	UnixSeconds(usize),
+	derive(Serialize, Deserialize, Copy, Eq)
+);
+
+impl UnixSeconds {
+	pub const fn new(value: usize) -> Self {
+		Self(value)
+	}
+
+	pub const fn value(self) -> usize {
+		self.0
+	}
+}
+
+newtype!(
+	/// The client IP the web layer resolved for one request: the socket
+	/// address, or the value a trusted reverse proxy reported (see
+	/// `middleware.rs::trusted_client_ip`). Construction goes through
+	/// [`ClientIp::from_ip`], which takes a parsed `IpAddr`, so the value is
+	/// always a real IP — never a client-supplied header string.
+	ClientIp(String)
+);
+
+impl ClientIp {
+	pub fn from_ip(ip: std::net::IpAddr) -> Self {
+		Self(ip.to_string())
+	}
+}
+
 // --- Domain structs ---
 
 /// Whitelist: invited emails. An entry is "consumed" by deleting it once the
@@ -258,8 +293,8 @@ pub struct Claims {
 	pub sub: UserId,
 	pub email: Email,
 	pub name: Option<Name>,
-	pub exp: usize,
-	pub iat: usize,
+	pub exp: UnixSeconds,
+	pub iat: UnixSeconds,
 	/// Per-token id (the JWT `jti` claim), denylisted on logout so a replayed
 	/// access token gets 401 instead of living out its TTL (see
 	/// `core::handlers::auth::logout`).

@@ -7,7 +7,7 @@ use crate::{
 			config::LocalModelsUrl,
 			model_verification::{ModelVerification, VerificationStatus},
 			providers::{ProviderApiKey, ProviderId},
-			settings::AllowedModel,
+			settings::{AllowedModel, ZeroRetention},
 		},
 	},
 	repository::{Database, DbValue, schemas},
@@ -56,7 +56,7 @@ pub async fn verify_models(
 				DbValue::Text(verification.model.to_string()),
 				DbValue::Text(verification.status.as_str().to_string()),
 				DbValue::from_option_text(verification.detail.clone()),
-				DbValue::Text(verification.verified_at.clone()),
+				DbValue::Text(verification.verified_at.to_rfc3339()),
 			],
 		)?;
 		results.push(verification);
@@ -83,7 +83,7 @@ async fn verify_one(
 	registered: &providers::RegisteredProvider,
 	provider: &ProviderId,
 	model: AllowedModel,
-	zero_retention: bool,
+	zero_retention: ZeroRetention,
 ) -> ModelVerification {
 	let request = ChatRequest {
 		model: model.to_string(),

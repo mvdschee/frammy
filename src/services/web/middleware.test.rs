@@ -58,7 +58,7 @@ fn without_trust_proxy_the_socket_address_wins() {
 		("X-Real-IP", "203.0.113.7"),
 	]);
 	let addr: SocketAddr = "10.0.0.1:50000".parse().unwrap();
-	assert_eq!(state.client_ip(&h, &addr), "10.0.0.1");
+	assert_eq!(state.client_ip(&h, &addr).to_string(), "10.0.0.1");
 }
 
 #[test]

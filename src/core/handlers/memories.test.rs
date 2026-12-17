@@ -2,7 +2,11 @@ use crate::{
 	Error,
 	core::{
 		handlers::memories,
-		models::{auth::UserId, filesystem::SafePath, memories::ImportedFile},
+		models::{
+			auth::UserId,
+			filesystem::SafePath,
+			memories::{ImportedFile, MemoryContent, MemoryFile, MemoryPath},
+		},
 	},
 	utils::TestDir,
 };
@@ -19,12 +23,25 @@ fn temp_root(name: &str) -> crate::Result<(TestDir, SafePath)> {
 	Ok((dir, SafePath::new(root_str)?))
 }
 
+fn write(root: &SafePath, path: &str, content: &str) -> Result<MemoryFile, Error> {
+	let path = MemoryPath::try_new(path)?;
+	let content = MemoryContent::try_new(content)?;
+	memories::write_memory_file(root, path, content)
+}
+
+fn read(root: &SafePath, path: &str) -> Result<MemoryFile, Error> {
+	memories::read_memory_file(root, MemoryPath::try_new(path)?)
+}
+
+fn delete(root: &SafePath, path: &str) -> Result<(), Error> {
+	memories::delete_memory_file(root, MemoryPath::try_new(path)?)
+}
+
 #[test]
 fn round_trips_a_memory_file() -> Result<(), Error> {
 	let (_dir, root) = temp_root("roundtrip")?;
 
-	let written =
-		memories::write_memory_file(&root, "people/jane.md", "# Jane\n\nColleague [[sam]]")?;
+	let written = write(&root, "people/jane.md", "# Jane\n\nColleague [[sam]]")?;
 	assert_eq!(written.path.as_str(), "people/jane.md");
 
 	let files = memories::list_memory_files(&root)?;
@@ -32,10 +49,10 @@ fn round_trips_a_memory_file() -> Result<(), Error> {
 	assert_eq!(files[0].path.as_str(), "people/jane.md");
 	assert!(files[0].content.contains("[[sam]]"));
 
-	let read = memories::read_memory_file(&root, "people/jane.md")?;
+	let read = read(&root, "people/jane.md")?;
 	assert_eq!(read.content, written.content);
 
-	memories::delete_memory_file(&root, "people/jane.md")?;
+	delete(&root, "people/jane.md")?;
 	assert!(memories::list_memory_files(&root)?.is_empty());
 	Ok(())
 }
@@ -44,8 +61,8 @@ fn round_trips_a_memory_file() -> Result<(), Error> {
 fn prunes_empty_directories_after_delete() -> Result<(), Error> {
 	let (_dir, root) = temp_root("prune")?;
 
-	memories::write_memory_file(&root, "people/jane.md", "colleague")?;
-	memories::delete_memory_file(&root, "people/jane.md")?;
+	write(&root, "people/jane.md", "colleague")?;
+	delete(&root, "people/jane.md")?;
 
 	// the people/ folder must be gone, not left empty
 	let people = root.as_str().to_string() + "/people";
@@ -67,12 +84,11 @@ fn rejects_traversal_and_bad_paths() -> Result<(), Error> {
 		"random.md",
 		"misc/note.md",
 		"people.md",
+		// deeper than the tree's depth bound
+		"topics/cooking/spicy.md",
 	] {
-		assert!(
-			memories::write_memory_file(&root, bad, "x").is_err(),
-			"expected {bad} to be rejected"
-		);
-		assert!(memories::delete_memory_file(&root, bad).is_err(), "expected {bad} to be rejected");
+		assert!(write(&root, bad, "x").is_err(), "expected {bad} to be rejected");
+		assert!(delete(&root, bad).is_err(), "expected {bad} to be rejected");
 	}
 	assert!(memories::list_memory_files(&root)?.is_empty());
 	Ok(())
@@ -86,13 +102,10 @@ fn accepts_the_full_taxonomy() -> Result<(), Error> {
 		"profile.md",
 		"people/jane.md",
 		"projects/alpha.md",
-		"topics/cooking/spicy.md",
+		"topics/cooking.md",
 		"areas/health.md",
 	] {
-		assert!(
-			memories::write_memory_file(&root, path, "x").is_ok(),
-			"expected {path} to be allowed"
-		);
+		assert!(write(&root, path, "x").is_ok(), "expected {path} to be allowed");
 	}
 	Ok(())
 }
@@ -110,8 +123,8 @@ fn an_absent_tree_reads_as_empty() -> Result<(), Error> {
 fn the_prompt_block_renders_paths_and_content() -> Result<(), Error> {
 	let (_dir, root) = temp_root("prompt")?;
 
-	memories::write_memory_file(&root, "people/jane.md", "The user's colleague")?;
-	memories::write_memory_file(&root, "profile.md", "A short self description")?;
+	write(&root, "people/jane.md", "The user's colleague")?;
+	write(&root, "profile.md", "A short self description")?;
 	let block = memories::content_block(&root, 10_000)?;
 
 	assert!(block.contains("### people/jane.md"));
@@ -134,8 +147,8 @@ fn the_profile_block_carries_profile_md_only() -> Result<(), Error> {
 	// no profile yet: empty, not an error
 	assert_eq!(memories::profile_block(&root, 10_000)?, "");
 
-	memories::write_memory_file(&root, "profile.md", "Short persona notes")?;
-	memories::write_memory_file(&root, "people/jane.md", "colleague")?;
+	write(&root, "profile.md", "Short persona notes")?;
+	write(&root, "people/jane.md", "colleague")?;
 	assert_eq!(memories::profile_block(&root, 10_000)?, "Short persona notes");
 	Ok(())
 }
@@ -144,13 +157,13 @@ fn the_profile_block_carries_profile_md_only() -> Result<(), Error> {
 fn the_index_block_lists_paths_with_frontmatter_descriptions() -> Result<(), Error> {
 	let (_dir, root) = temp_root("index")?;
 
-	memories::write_memory_file(
+	write(
 		&root,
 		"people/jane.md",
 		"---\nname: \"jane\"\ndescription: \"A colleague\"\n---\n\n- notes",
 	)?;
 	// no frontmatter: path only
-	memories::write_memory_file(&root, "topics/cooking.md", "- likes spicy food")?;
+	write(&root, "topics/cooking.md", "- likes spicy food")?;
 
 	let index = memories::index_block(&root)?;
 	assert!(index.contains("- people/jane.md — A colleague"));
@@ -190,7 +203,7 @@ fn import_maps_foreign_paths_into_the_taxonomy() -> Result<(), Error> {
 	let paths: Vec<&str> = files.iter().map(|f| f.path.as_str()).collect();
 	assert!(paths.contains(&"profile.md"));
 	assert!(paths.contains(&"people/Jane.md"));
-	assert!(paths.contains(&"topics/Work/notes.md"));
+	assert!(paths.contains(&"topics/notes.md"));
 	assert!(paths.contains(&"topics/loose.md"));
 	assert!(paths.contains(&"people/windows-style.md"));
 	Ok(())
@@ -205,15 +218,17 @@ fn import_skips_unusable_files_without_failing_the_batch() -> Result<(), Error> 
 		&[
 			imported("notes.txt", "not markdown"),
 			imported(".hidden.md", "dot file"),
-			imported("a/b/c/d/e.md", "too deep"),
 			imported("", "empty path"),
 			imported("good.md", "lands under topics/"),
+			// an over-deep foreign path still lands: flattened under topics/
+			imported("a/b/c/d/e.md", "flattened"),
 		],
 	)?;
 
-	assert_eq!(report.imported.len(), 1);
+	assert_eq!(report.imported.len(), 2);
 	assert_eq!(report.imported[0].path.as_str(), "topics/good.md");
-	assert_eq!(report.skipped.len(), 4);
+	assert_eq!(report.imported[1].path.as_str(), "topics/e.md");
+	assert_eq!(report.skipped.len(), 3);
 	Ok(())
 }
 
@@ -245,7 +260,7 @@ fn import_enforces_the_tree_caps() -> Result<(), Error> {
 fn import_overwrites_existing_paths_without_duplicates() -> Result<(), Error> {
 	let (_dir, root) = temp_root("import-overwrite")?;
 
-	memories::write_memory_file(&root, "people/jane.md", "old content")?;
+	write(&root, "people/jane.md", "old content")?;
 	let report =
 		memories::import_memory_files(&root, &[imported("people/jane.md", "new content")])?;
 
@@ -262,8 +277,8 @@ fn import_overwrites_existing_paths_without_duplicates() -> Result<(), Error> {
 fn export_zips_one_entry_per_memory_file() -> Result<(), Error> {
 	let (_dir, root) = temp_root("export")?;
 
-	memories::write_memory_file(&root, "profile.md", "self description")?;
-	memories::write_memory_file(&root, "people/jane.md", "colleague")?;
+	write(&root, "profile.md", "self description")?;
+	write(&root, "people/jane.md", "colleague")?;
 
 	let bytes = memories::export_memory_zip(&root)?;
 	assert!(bytes.starts_with(&[0x50, 0x4B]), "zip magic bytes");

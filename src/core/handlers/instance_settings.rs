@@ -2,7 +2,7 @@ use crate::{
 	Error, Result,
 	core::models::{
 		providers::ProviderId,
-		settings::{AllowedModel, InstanceSettingRecord, InstanceSettings},
+		settings::{AllowedModel, InstanceSettingRecord, InstanceSettings, ZeroRetention},
 	},
 	repository::{Database, DbValue, schemas},
 };
@@ -61,14 +61,14 @@ pub fn load_compaction_model(db: &Database, provider: &ProviderId) -> Result<Opt
 		.and_then(|p| p.compaction_model.clone()))
 }
 
-/// Zero-retention preference for `provider`: the stored flag, or `true` (the
-/// default) when the provider is unconfigured. Chat requests route on this.
-pub fn provider_zero_retention(db: &Database, provider: &ProviderId) -> Result<bool> {
+/// Zero-retention preference for `provider`: the stored flag, or the default
+/// (`true`) when the provider is unconfigured. Chat requests route on this.
+pub fn provider_zero_retention(db: &Database, provider: &ProviderId) -> Result<ZeroRetention> {
 	let settings = get_settings(db)?;
 	Ok(settings
 		.providers
 		.iter()
 		.find(|p| &p.provider == provider)
-		.map(|p| *p.zero_retention)
-		.unwrap_or(true))
+		.map(|p| p.zero_retention)
+		.unwrap_or(ZeroRetention::new(true)))
 }

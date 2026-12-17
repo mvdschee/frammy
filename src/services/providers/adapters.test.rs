@@ -1,5 +1,8 @@
 use super::{OpenAiAdapter, SseFrames, extract_error_message};
-use crate::{core::models::providers::ProviderApiKey, services::providers as p};
+use crate::{
+	core::models::{chat::MediaType, providers::ProviderApiKey, settings::ZeroRetention},
+	services::providers as p,
+};
 use futures_util::StreamExt;
 use std::{
 	io::{BufRead, BufReader, Read, Write},
@@ -57,7 +60,7 @@ fn request() -> p::ChatRequest {
 			parameters: serde_json::json!({ "type": "object", "properties": {} }),
 		}],
 		effort: None,
-		zero_retention: false,
+		zero_retention: ZeroRetention::new(false),
 	}
 }
 
@@ -102,7 +105,7 @@ async fn streams_deltas_and_assembles_tool_calls() {
 					name: "get_current_time".to_string(),
 					arguments_json: "{\"tz\":1}".to_string(),
 				}],
-				finish_reason: Some("tool_calls".to_string()),
+				finish_reason: Some(p::FinishReason::ToolCalls),
 				usage: None,
 			},
 		]
@@ -177,7 +180,7 @@ async fn usage_chunk_closes_the_round_with_tokens_and_cost() -> crate::Result<()
 			p::ProviderEvent::Delta("Hi".to_string()),
 			p::ProviderEvent::Done {
 				tool_calls: Vec::new(),
-				finish_reason: Some("stop".to_string()),
+				finish_reason: Some(p::FinishReason::Stop),
 				usage: Some(p::Usage {
 					prompt_tokens: crate::core::models::usage::PromptTokens::new(12),
 					completion_tokens: crate::core::models::usage::CompletionTokens::new(3),
@@ -208,7 +211,7 @@ async fn stream_without_usage_closes_on_done_marker() {
 			p::ProviderEvent::Delta("Hi".to_string()),
 			p::ProviderEvent::Done {
 				tool_calls: Vec::new(),
-				finish_reason: Some("stop".to_string()),
+				finish_reason: Some(p::FinishReason::Stop),
 				usage: None,
 			},
 		]
@@ -314,7 +317,7 @@ async fn crlf_stream_without_a_final_blank_line_is_parsed() {
 			p::ProviderEvent::Delta("Hello 👋".to_string()),
 			p::ProviderEvent::Done {
 				tool_calls: Vec::new(),
-				finish_reason: Some("stop".to_string()),
+				finish_reason: Some(p::FinishReason::Stop),
 				usage: None,
 			},
 		]
@@ -339,7 +342,7 @@ async fn data_line_without_a_space_is_parsed() {
 			p::ProviderEvent::Delta("Hi".to_string()),
 			p::ProviderEvent::Done {
 				tool_calls: Vec::new(),
-				finish_reason: Some("stop".to_string()),
+				finish_reason: Some(p::FinishReason::Stop),
 				usage: None,
 			},
 		]
@@ -353,7 +356,7 @@ fn multimodal_user_message_emits_openai_content_parts() {
 		content: p::ChatContent::Multimodal(vec![
 			p::ChatPart::Text("look at this".to_string()),
 			p::ChatPart::Image {
-				media_type: "image/jpeg".to_string(),
+				media_type: MediaType::Jpeg,
 				data: "QUJD".to_string(),
 			},
 		]),
@@ -425,7 +428,7 @@ async fn view_image_tool_result_serializes_as_content_parts() {
 		content: p::ChatContent::Multimodal(vec![
 			p::ChatPart::Text("image loaded: attachments/x.jpg (image/jpeg)".to_string()),
 			p::ChatPart::Image {
-				media_type: "image/jpeg".to_string(),
+				media_type: MediaType::Jpeg,
 				data: "aGVsbG8".to_string(),
 			},
 		]),

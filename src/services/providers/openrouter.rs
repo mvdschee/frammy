@@ -81,7 +81,7 @@ impl OpenRouterProvider {
 				// Zero retention: route only through ZDR endpoints; the
 				// request fails rather than silently landing on a provider
 				// that may train on it.
-				request.zero_retention.then(|| json!({ "provider": { "zdr": true } }))
+				request.zero_retention.value().then(|| json!({ "provider": { "zdr": true } }))
 			}),
 		}
 	}

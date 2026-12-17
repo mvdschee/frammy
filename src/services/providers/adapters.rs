@@ -270,7 +270,7 @@ fn content_part_body(part: &p::ChatPart) -> Value {
 			data,
 		} => json!({
 			"type": "image_url",
-			"image_url": { "url": format!("data:{media_type};base64,{data}") },
+			"image_url": { "url": format!("data:{};base64,{data}", media_type.as_str()) },
 		}),
 	}
 }
@@ -454,7 +454,7 @@ struct ParseState {
 	/// Tool-call fragments by delta index, kept in call order: `None` slots
 	/// are indexes we haven't seen a fragment for (parallel calls).
 	calls: Vec<Option<PartialCall>>,
-	finish_reason: Option<String>,
+	finish_reason: Option<p::FinishReason>,
 	/// A terminal event was already emitted for this stream.
 	done: bool,
 }
@@ -561,7 +561,7 @@ fn map_frame(v: &Value, state: &mut ParseState) -> Vec<p::ProviderEvent> {
 	}
 
 	if let Some(reason) = choice["finish_reason"].as_str() {
-		state.finish_reason = Some(reason.to_string());
+		state.finish_reason = Some(p::FinishReason::parse(reason));
 	}
 	// The usage-bearing chunk is the accounting frame; it repeats
 	// `finish_reason` on a content-free delta and always arrives after the

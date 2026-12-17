@@ -13,11 +13,13 @@ use crate::{
 			chat::{
 				AttachmentInput, ChatMessageId, ChatRole, Conversation, ConversationId,
 				CreateConversationPayload, Message, MessageAttachment, SendMessagePayload,
+				ServeMediaType, StoredBytes, TITLE_MAX_CHARS, Title, ToolCallId,
 				UpdateConversationPayload,
 			},
 			config::{DataDir, LocalModelsUrl},
 			filesystem::ConversationPath,
 			providers::ProviderApiKey,
+			settings::ZeroRetention,
 		},
 		prompts,
 	},
@@ -25,8 +27,8 @@ use crate::{
 	services::{
 		image_processing,
 		providers::{
-			self, ChatContent, ChatMessage, ChatPart, ChatRequest, Provider, ProviderEvent,
-			ToolCall, ToolDef, Usage,
+			self, ChatContent, ChatMessage, ChatPart, ChatRequest, FinishReason, Provider,
+			ProviderEvent, ToolCall, ToolDef, Usage,
 		},
 	},
 };
@@ -38,9 +40,6 @@ use std::sync::Arc;
 use super::stream_hub::{
 	HubStream, REPLY_LOOP_AND_TITLE_FINISHERS, REPLY_LOOP_FINISHERS, StreamRegistry,
 };
-
-/// Longest conversation title we store or display.
-const TITLE_MAX_CHARS: usize = 60;
 
 /// One event of the reply stream: whatever the provider emits, plus the
 /// title this handler generates.
@@ -73,7 +72,7 @@ pub fn create_conversation(
 		vec![
 			DbValue::Text(conversation.id.to_string()),
 			DbValue::Text(conversation.user_id.to_string()),
-			DbValue::Text(conversation.title.clone().unwrap_or_default()),
+			DbValue::Text(conversation.title.clone().map(|t| t.to_string()).unwrap_or_default()),
 			DbValue::Text(conversation.provider.to_string()),
 			DbValue::Text(conversation.model.to_string()),
 			DbValue::from_option_text(conversation.effort.map(|e| e.as_str().to_string())),
@@ -129,12 +128,10 @@ pub fn update_conversation(
 ) -> Result<Conversation> {
 	let mut conversation = load_owned_conversation(db, user_id, conversation_id)?;
 
+	// absent or null = unchanged, "" = clear, a value = set (payload fields
+	// carry Option<Option<Title>> / Option<Option<Effort>>)
 	if let Some(title) = payload.title {
-		conversation.title = if title.trim().is_empty() {
-			None
-		} else {
-			Some(title)
-		};
+		conversation.title = title;
 	}
 	if let Some(provider) = payload.provider {
 		conversation.provider = provider;
@@ -151,7 +148,7 @@ pub fn update_conversation(
 		schemas::CONVERSATIONS_UPDATE_SETTINGS,
 		vec![
 			DbValue::Text(conversation.id.to_string()),
-			DbValue::Text(conversation.title.clone().unwrap_or_default()),
+			DbValue::Text(conversation.title.clone().map(|t| t.to_string()).unwrap_or_default()),
 			DbValue::Text(conversation.provider.to_string()),
 			DbValue::Text(conversation.model.to_string()),
 			DbValue::from_option_text(conversation.effort.map(|e| e.as_str().to_string())),
@@ -187,7 +184,7 @@ fn insert_message(db: &Database, message: &Message) -> Result<()> {
 			DbValue::Text(message.role.as_str().to_string()),
 			DbValue::Text(message.content.clone()),
 			DbValue::Text(message.reasoning.clone()),
-			DbValue::from_option_text(message.tool_call_id.clone()),
+			DbValue::from_option_text(message.tool_call_id.clone().map(|id| id.to_string())),
 			DbValue::from_option_text(message.tool_calls_json.clone()),
 			DbValue::Text(message.created_at.to_rfc3339()),
 			DbValue::from_option_integer(message.prompt_tokens.map(|v| v.value() as i64)),
@@ -226,7 +223,7 @@ pub fn to_chat_message(m: &Message, data_dir: &DataDir, user_id: UserId) -> Resu
 	Ok(ChatMessage {
 		role: m.role.into(),
 		content,
-		tool_call_id: m.tool_call_id.clone(),
+		tool_call_id: m.tool_call_id.clone().map(|id| id.to_string()),
 		tool_calls,
 	})
 }
@@ -243,7 +240,7 @@ fn user_multimodal_parts(
 		let content = attachments::read_stored(data_dir, attachment)
 			.map_err(|e| Error::Database(format!("load attachment {}: {e}", attachment.id)))?;
 		parts.push(ChatPart::Image {
-			media_type: content.media_type.as_str().to_string(),
+			media_type: content.media_type,
 			data: BASE64.encode(&content.bytes),
 		});
 	}
@@ -317,7 +314,7 @@ fn insert_attachment_rows(
 				DbValue::Text(id.to_string()),
 				DbValue::Text(user_id.to_string()),
 				DbValue::Text(conversation_id.to_string()),
-				DbValue::Integer(size as i64),
+				DbValue::Integer(size.value() as i64),
 				DbValue::Text(Utc::now().to_rfc3339()),
 				DbValue::Text(media_type.as_str().to_string()),
 			],
@@ -337,7 +334,7 @@ struct ReplyContext {
 	/// attributable without the log carrying the full address or content.
 	actor: String,
 	conversation: Conversation,
-	zero_retention: bool,
+	zero_retention: ZeroRetention,
 	/// Config value the `local` provider streams from, threaded through from
 	/// the web state so the provider itself stays config-free.
 	local_models_url: Option<LocalModelsUrl>,
@@ -543,7 +540,7 @@ fn spawn_reply_loop(
 				);
 				hub.emit(ReplyEvent::Provider(ProviderEvent::Done {
 					tool_calls: Vec::new(),
-					finish_reason: Some("stop".to_string()),
+					finish_reason: Some(FinishReason::Stop),
 					usage: None,
 				}));
 				hub.finish_one();
@@ -632,7 +629,7 @@ fn spawn_reply_loop(
 				);
 				hub.emit(ReplyEvent::Provider(ProviderEvent::Done {
 					tool_calls: Vec::new(),
-					finish_reason: Some("stop".to_string()),
+					finish_reason: Some(FinishReason::Stop),
 					usage: None,
 				}));
 				hub.finish_one();
@@ -651,7 +648,7 @@ fn spawn_reply_loop(
 				);
 				hub.emit(ReplyEvent::Provider(ProviderEvent::Done {
 					tool_calls: Vec::new(),
-					finish_reason: Some("stop".to_string()),
+					finish_reason: Some(FinishReason::Stop),
 					usage: round_usage,
 				}));
 				hub.finish_one();
@@ -701,15 +698,17 @@ fn spawn_reply_loop(
 						ChatContent::Multimodal(vec![
 							ChatPart::Text(note.clone()),
 							ChatPart::Image {
-								media_type: media_type.as_str().to_string(),
+								media_type: *media_type,
 								data: BASE64.encode(data),
 							},
 						]),
 					),
 				};
-				if let Err(e) =
-					Message::try_new_tool_response(conversation_id, call.id.clone(), stored.clone())
-						.and_then(|message| insert_message(&db, &message))
+				if let Err(e) = ToolCallId::try_new(&call.id)
+					.and_then(|call_id| {
+						Message::try_new_tool_response(conversation_id, call_id, stored.clone())
+					})
+					.and_then(|message| insert_message(&db, &message))
 				{
 					tracing::error!("persist tool result (conversation {conversation_id}): {e}");
 				}
@@ -844,7 +843,7 @@ pub(crate) fn workspace_dir(
 /// A workspace file ready to serve to its owner.
 pub struct WorkspaceFile {
 	pub bytes: Vec<u8>,
-	pub media_type: String,
+	pub media_type: ServeMediaType,
 	pub filename: String,
 }
 

@@ -3,7 +3,10 @@
 use crate::{
 	Error, Result,
 	config::{DIR_PERMISSION, FILE_PERMISSION},
-	core::models::filesystem::{RelativePath, SafePath},
+	core::models::{
+		chat::{MediaType, ServeMediaType},
+		filesystem::{RelativePath, SafePath},
+	},
 	services::image_processing,
 };
 use std::{
@@ -179,20 +182,19 @@ pub fn safe_path(base: &str, file_path: &str) -> Result<SafePath> {
 /// Media type of stored bytes for serving: byte-sniffing first, then a
 /// filename-extension fallback for types the sniffer does not cover, then a
 /// generic default.
-pub fn sniff_media_type(bytes: &[u8], relative: &str) -> String {
+pub fn sniff_media_type(bytes: &[u8], relative: &str) -> ServeMediaType {
 	if let Some(media) = image_processing::sniff(bytes) {
-		return media.as_str().to_string();
+		return ServeMediaType::from(media);
 	}
 	let extension = relative.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
 	match extension.as_str() {
 		"txt" | "md" | "csv" | "json" | "rs" | "ts" | "js" | "py" | "html" | "css" | "toml"
-		| "yaml" | "yml" => "text/plain",
-		"pdf" => "application/pdf",
-		"zip" => "application/zip",
-		"svg" => "image/svg+xml",
-		"mp3" => "audio/mpeg",
-		"mp4" => "video/mp4",
-		_ => "application/octet-stream",
+		| "yaml" | "yml" => ServeMediaType::Text,
+		"pdf" => ServeMediaType::Pdf,
+		"zip" => ServeMediaType::Zip,
+		"svg" => ServeMediaType::Svg,
+		"mp3" => ServeMediaType::Audio,
+		"mp4" => ServeMediaType::Video,
+		_ => ServeMediaType::OctetStream,
 	}
-	.to_string()
 }

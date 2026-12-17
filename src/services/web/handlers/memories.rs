@@ -5,7 +5,7 @@ use crate::{
 		handlers::memories as core_memories,
 		models::{
 			auth::Claims,
-			memories::{ImportMemoriesPayload, MemoryFile, SaveMemoryPayload},
+			memories::{ImportMemoriesPayload, MemoryFile, MemoryPath, SaveMemoryPayload},
 		},
 	},
 	services::web::{HttpServerState, extractors::AppJson, middleware::map_error},
@@ -42,9 +42,10 @@ pub async fn save_memory_handler(
 ) -> Response {
 	tracing::trace!("PUT /api/v1/user/memories/{path}");
 
-	match core_memories::memories_dir(&state.data_dir, claims.sub)
-		.and_then(|root| core_memories::write_memory_file(&root, &path, &payload.content))
-	{
+	match core_memories::memories_dir(&state.data_dir, claims.sub).and_then(|root| {
+		MemoryPath::try_new(&path)
+			.and_then(|path| core_memories::write_memory_file(&root, path, payload.content))
+	}) {
 		Ok(file) => Json(file).into_response(),
 		Err(e) => map_error(e),
 	}
@@ -58,9 +59,9 @@ pub async fn delete_memory_handler(
 ) -> Response {
 	tracing::trace!("DELETE /api/v1/user/memories/{path}");
 
-	match core_memories::memories_dir(&state.data_dir, claims.sub)
-		.and_then(|root| core_memories::delete_memory_file(&root, &path))
-	{
+	match core_memories::memories_dir(&state.data_dir, claims.sub).and_then(|root| {
+		MemoryPath::try_new(&path).and_then(|path| core_memories::delete_memory_file(&root, path))
+	}) {
 		Ok(()) => StatusCode::OK.into_response(),
 		Err(e) => map_error(e),
 	}

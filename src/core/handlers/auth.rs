@@ -1,9 +1,9 @@
 use crate::{
 	Error, Result,
 	core::models::auth::{
-		AccessToken, Claims, Email, JwtId, JwtSecret, Name, Password, PasswordHash, RefreshToken,
-		RefreshTokenId, RefreshTokenRecord, ResetToken, Role, SuccessAuthResponse, TokenHash, User,
-		UserId, UserPayload, Whitelist,
+		AccessToken, Claims, ClientIp, Email, JwtId, JwtSecret, Name, Password, PasswordHash,
+		RefreshToken, RefreshTokenId, RefreshTokenRecord, ResetToken, Role, SuccessAuthResponse,
+		TokenHash, UnixSeconds, User, UserId, UserPayload, Whitelist,
 	},
 	repository::{CacheRepository, Database, DbValue, schemas},
 };
@@ -34,14 +34,18 @@ const RESET_TOKEN_TTL_SECS: u64 = 60 * 60;
 // The stored user id is the only field read downstream; the token itself is
 // never stored, only its hash.
 
-fn insert_reset_token(cache: &CacheRepository, user_id: UserId) -> Result<String> {
-	let token = Uuid::new_v4().to_string();
-	cache.set(&reset_token_key(&token_hash(&token)), &user_id.to_string(), RESET_TOKEN_TTL_SECS)?;
+fn insert_reset_token(cache: &CacheRepository, user_id: UserId) -> Result<ResetToken> {
+	let token = ResetToken::new(Uuid::new_v4().to_string());
+	cache.set(
+		&reset_token_key(&token_hash(token.expose())),
+		&user_id.to_string(),
+		RESET_TOKEN_TTL_SECS,
+	)?;
 	Ok(token)
 }
 
 /// One-time use: the token is consumed whether or not it is still valid.
-fn take_reset_token(cache: &CacheRepository, token: &str) -> Result<Option<UserId>> {
+fn take_reset_token(cache: &CacheRepository, token: &ResetToken) -> Result<Option<UserId>> {
 	let taken = cache.take(&reset_token_key(&token_hash(token)))?;
 	Ok(taken.as_deref().and_then(|v| UserId::parse(v).ok()))
 }
@@ -52,16 +56,16 @@ fn take_reset_token(cache: &CacheRepository, token: &str) -> Result<Option<UserI
 // user record exists (timing oracle for email enumeration, see spec 01-auth).
 // The input is a constant, so hashing cannot fail; a failed attempt is not
 // cached and the next call recomputes.
-static DUMMY_HASH: OnceLock<String> = OnceLock::new();
+static DUMMY_HASH: OnceLock<PasswordHash> = OnceLock::new();
 
-fn get_dummy_hash() -> Result<String> {
+fn get_dummy_hash() -> Result<PasswordHash> {
 	if let Some(hash) = DUMMY_HASH.get() {
 		return Ok(hash.clone());
 	}
 
 	let hash = Argon2::default()
 		.hash_password(b"frammy-dummy-constant-work")
-		.map(|h| h.to_string())
+		.map(|h| PasswordHash::new(h.to_string()))
 		.map_err(|e| Error::Auth(e.to_string()))?;
 
 	Ok(DUMMY_HASH.get_or_init(|| hash).clone())
@@ -74,17 +78,17 @@ fn hash_password(password: &Password) -> Result<PasswordHash> {
 		.map_err(|e| Error::Auth(e.to_string()))
 }
 
-fn verify_password(password: &Password, hash: &str) -> bool {
-	Argon2::default().verify_password(password.as_bytes(), hash).is_ok()
+fn verify_password(password: &Password, hash: &PasswordHash) -> bool {
+	Argon2::default().verify_password(password.as_bytes(), hash.expose()).is_ok()
 }
 
-fn token_hash(token: &str) -> String {
-	hex::encode(Sha256::digest(token.as_bytes()))
+fn token_hash(token: &str) -> TokenHash {
+	TokenHash::new(hex::encode(Sha256::digest(token.as_bytes())))
 }
 
 // Cache key: the hash of the token, so the raw token never appears in a key.
-fn reset_token_key(token_hash: &str) -> String {
-	format!("reset:{token_hash}")
+fn reset_token_key(token_hash: &TokenHash) -> String {
+	format!("reset:{}", token_hash.expose())
 }
 
 // --- Store parameters ---
@@ -109,8 +113,8 @@ fn create_access_token(user: &User, jwt_secret: &JwtSecret) -> Result<AccessToke
 		sub: user.id,
 		email: user.email.clone(),
 		name: user.name.clone(),
-		exp: now + ACCESS_TOKEN_TTL_SECS,
-		iat: now,
+		exp: UnixSeconds::new(now + ACCESS_TOKEN_TTL_SECS),
+		iat: UnixSeconds::new(now),
 		jti: JwtId::new(),
 	};
 	let key =
@@ -151,7 +155,7 @@ fn create_refresh_token(db: &Database, user_id: UserId) -> Result<RefreshToken> 
 	let record = RefreshTokenRecord {
 		id: RefreshTokenId::new(),
 		user_id,
-		token_hash: TokenHash::new(token_hash(&token)),
+		token_hash: token_hash(&token),
 		expires_at: Utc::now() + ChronoDuration::days(REFRESH_TOKEN_TTL_DAYS),
 		created_at: Utc::now(),
 	};
@@ -227,7 +231,7 @@ fn register_account(
 pub async fn login(
 	db: &Database,
 	jwt_secret: &JwtSecret,
-	client_ip: &str,
+	client_ip: &ClientIp,
 	email: &Email,
 	password: &Password,
 ) -> Result<SuccessAuthResponse> {
@@ -235,20 +239,16 @@ pub async fn login(
 	// latency and prevent user enumeration.
 	let stored_user =
 		db.get_record::<User>(schemas::USERS_FIND_BY_EMAIL, vec![email_param(email)])?;
-	let password_matches = verify_password(
-		password,
-		stored_user
-			.as_ref()
-			.map(|u| u.password_hash.to_string())
-			.as_deref()
-			.unwrap_or(&get_dummy_hash()?),
-	);
+	let password_matches = match &stored_user {
+		Some(user) => verify_password(password, &user.password_hash),
+		None => verify_password(password, &get_dummy_hash()?),
+	};
 
 	// First run: no account exists — the first login creates the admin
 	// account. The insert is conditional on the table still being empty, so
 	// two concurrent first logins cannot both become admin.
 	if db.count(schemas::USERS_COUNT, &[])? == 0 {
-		tracing::info!(client_ip = client_ip, "first login: creating admin account");
+		tracing::info!(client_ip = %client_ip, "first login: creating admin account");
 		let user = User {
 			id: UserId::new(),
 			email: email.clone(),
@@ -276,7 +276,7 @@ pub async fn login(
 
 	let user = stored_user.filter(|_| password_matches).ok_or(Error::InvalidCredentials)?;
 
-	tracing::info!(user_id = %user.id, client_ip = client_ip, "login");
+	tracing::info!(user_id = %user.id, client_ip = %client_ip, "login");
 	issue_tokens(db, &user, jwt_secret)
 }
 
@@ -285,7 +285,7 @@ pub async fn login(
 pub async fn register(
 	db: &Database,
 	jwt_secret: &JwtSecret,
-	client_ip: &str,
+	client_ip: &ClientIp,
 	payload: UserPayload,
 ) -> Result<SuccessAuthResponse> {
 	// Generic refusal for non-whitelisted emails.
@@ -298,7 +298,7 @@ pub async fn register(
 	// Consume the whitelist entry: the invite is used, the account exists.
 	db.execute(schemas::WHITELIST_REMOVE, vec![email_param(&payload.email)])?;
 
-	tracing::info!(user_id = %user.id, client_ip = client_ip, "registered");
+	tracing::info!(user_id = %user.id, client_ip = %client_ip, "registered");
 	issue_tokens(db, &user, jwt_secret)
 }
 
@@ -317,7 +317,10 @@ pub async fn logout(
 	refresh_token: Option<&RefreshToken>,
 ) -> Result<()> {
 	if let Some(refresh_token) = refresh_token {
-		db.execute(schemas::REFRESH_TOKENS_DELETE, vec![DbValue::Text(token_hash(refresh_token))])?;
+		db.execute(
+			schemas::REFRESH_TOKENS_DELETE,
+			vec![DbValue::Text(token_hash(refresh_token).to_string())],
+		)?;
 	}
 
 	// Expired/invalid tokens need no denylist entry; a valid one is denied for
@@ -325,7 +328,7 @@ pub async fn logout(
 	if let Some(access_token) = access_token
 		&& let Ok(claims) = verify_access_token(access_token, jwt_secret)
 	{
-		let remaining = claims.exp.saturating_sub(Utc::now().timestamp() as usize) as u64;
+		let remaining = claims.exp.value().saturating_sub(Utc::now().timestamp() as usize) as u64;
 		if remaining > 0 {
 			cache.set(&format!("deny:{}", claims.jti), "1", remaining)?;
 		}
@@ -344,7 +347,7 @@ pub async fn refresh(
 	let old = db
 		.get_record::<RefreshTokenRecord>(
 			schemas::REFRESH_TOKENS_TAKE_BY_HASH,
-			vec![DbValue::Text(token_hash(refresh_token))],
+			vec![DbValue::Text(token_hash(refresh_token).to_string())],
 		)?
 		.filter(|t| t.expires_at > Utc::now())
 		.ok_or(Error::InvalidToken)?;
@@ -369,9 +372,10 @@ pub async fn forgot_password(db: &Database, cache: &CacheRepository, email: &Ema
 		let token = insert_reset_token(cache, user.id)?;
 		// No email delivery in v1 — logged locally so a self-hosted admin can
 		// hand the token to the user. Logs live on the host machine only.
+		// The one plaintext escape: `expose`, so `grep expose` finds it.
 		tracing::info!(
 			user_email = %user.email,
-			reset_token = %token,
+			reset_token = token.expose(),
 			"password reset token created (no email delivery in v1)"
 		);
 	}

@@ -29,11 +29,28 @@ impl TryFrom<&rusqlite::Row<'_>> for ConfiguredProvider {
 	}
 }
 
+newtype!(
+	/// Whether a provider's API key is stored. Semantic bool: a swap with
+	/// any other boolean does not compile.
+	KeySet(bool),
+	derive(Serialize, Copy, Eq)
+);
+
+impl KeySet {
+	pub const fn new(value: bool) -> Self {
+		Self(value)
+	}
+
+	pub const fn value(self) -> bool {
+		self.0
+	}
+}
+
 /// Presence report returned by the API instead of the key itself.
 #[derive(Debug, Clone, Serialize)]
 pub struct ProviderKeyStatus {
 	pub provider: ProviderId,
-	pub set: bool,
+	pub set: KeySet,
 }
 
 /// One stored key row (internal; never serialized to the wire).

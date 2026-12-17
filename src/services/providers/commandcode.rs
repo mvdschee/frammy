@@ -54,6 +54,7 @@ impl CommandCodeProvider {
 				// landing on a provider that may train on it.
 				request
 					.zero_retention
+					.value()
 					.then(|| ("x-cmd-zdr".to_string(), "1".to_string()))
 					.into_iter()
 					.collect()

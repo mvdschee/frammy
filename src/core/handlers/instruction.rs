@@ -11,7 +11,7 @@ use crate::{
 			config::{DataDir, LocalModelsUrl},
 			providers::{ProviderApiKey, ProviderId},
 			settings::AllowedModel,
-			user_settings::UserSettings,
+			user_settings::{SystemInstruction, UserSettings},
 		},
 		prompts,
 	},
@@ -44,7 +44,7 @@ pub async fn gather_instruction(
 	local_models_url: Option<LocalModelsUrl>,
 ) -> Result<GatherResponse> {
 	let settings = user_settings_core::get_user_settings(db, user_id)?;
-	let current = settings.system_instruction.unwrap_or_default();
+	let current = settings.system_instruction.map(|s| s.to_string()).unwrap_or_default();
 
 	let memories_text = memories_block(data_dir, user_id)?;
 	let proposal = run_gather(db, user_id, &current, &memories_text, local_models_url).await?;
@@ -159,15 +159,14 @@ pub fn apply_instruction(
 	user_id: UserId,
 	payload: ApplyPayload,
 ) -> Result<UserSettings> {
-	// the length cap lives in update_user_settings, which both the apply
-	// route and the settings PUT go through
 	let instruction = payload.instruction.trim();
 
 	let mut settings = user_settings_core::get_user_settings(db, user_id)?;
 	settings.system_instruction = if instruction.is_empty() {
 		None
 	} else {
-		Some(instruction.to_string())
+		// the cap lives in the type: an over-length instruction cannot exist
+		Some(SystemInstruction::try_new(instruction)?)
 	};
 	user_settings_core::update_user_settings(db, user_id, &settings)?;
 	Ok(settings)

@@ -190,5 +190,5 @@ fn request_ip(state: &HttpServerState, req: &Request) -> String {
 		.get::<ConnectInfo<SocketAddr>>()
 		.map(|c| c.0)
 		.unwrap_or_else(|| SocketAddr::new(IpAddr::from([0, 0, 0, 0]), 0));
-	state.client_ip(req.headers(), &addr)
+	state.client_ip(req.headers(), &addr).to_string()
 }

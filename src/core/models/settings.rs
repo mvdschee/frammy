@@ -46,7 +46,20 @@ impl<'de> Deserialize<'de> for AllowedModel {
 newtype!(Enabled(bool), derive(Serialize, Deserialize));
 
 /// Request the provider not retain or train on our data. Default on.
-newtype!(ZeroRetention(bool), derive(Serialize, Deserialize));
+/// Distinct from `Enabled` and every other bool: a swap does not compile.
+newtype!(ZeroRetention(bool), derive(Serialize, Deserialize, Copy));
+
+impl ZeroRetention {
+	/// The instance's stored preference, or the default (`true`) when the
+	/// provider is unconfigured.
+	pub const fn new(value: bool) -> Self {
+		Self(value)
+	}
+
+	pub const fn value(self) -> bool {
+		self.0
+	}
+}
 
 /// The instance configuration for one provider: on/off, zero-retention
 /// preference, the models it allows, the compacting model and the

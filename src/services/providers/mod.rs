@@ -6,8 +6,10 @@
 use crate::{
 	Error, Result,
 	core::models::{
+		chat::MediaType,
 		config::LocalModelsUrl,
 		providers::{Effort, ProviderApiKey, ProviderId},
+		settings::ZeroRetention,
 		usage::{
 			AccountBalance, CachedTokens, CompletionTokens, CostUsd, PromptTokens, SpendLimit,
 			SpentMonth, SpentTotal,
@@ -196,7 +198,7 @@ impl ChatContent {
 pub enum ChatPart {
 	Text(String),
 	Image {
-		media_type: String,
+		media_type: MediaType,
 		data: String,
 	},
 }
@@ -259,7 +261,7 @@ pub struct ChatRequest {
 	/// Reasoning effort; `None` = provider default.
 	pub effort: Option<Effort>,
 	/// Route only through endpoints that promise zero data retention.
-	pub zero_retention: bool,
+	pub zero_retention: ZeroRetention,
 }
 
 // --- Event stream ---
@@ -283,6 +285,33 @@ pub struct AccountUsage {
 	pub limit: Option<SpendLimit>,
 }
 
+/// Why the provider ended the round (the `finish_reason` field of the
+/// OpenAI-style stream). Serializes as its lowercase wire form.
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FinishReason {
+	Stop,
+	ToolCalls,
+	Length,
+	ContentFilter,
+	/// Anything else the provider sends, verbatim.
+	Other(String),
+}
+
+impl FinishReason {
+	/// Parses the wire form; unknown values stay verbatim in `Other` rather
+	/// than breaking a provider that invents a reason.
+	pub fn parse(s: &str) -> Self {
+		match s {
+			"stop" => Self::Stop,
+			"tool_calls" => Self::ToolCalls,
+			"length" => Self::Length,
+			"content_filter" => Self::ContentFilter,
+			other => Self::Other(other.to_string()),
+		}
+	}
+}
+
 /// Provider events, in order. `Delta`s come first, then exactly one terminal
 /// event (`Done` or `Error`). Terminal `Done` carries the assembled tool calls.
 #[derive(Debug, Clone, PartialEq)]
@@ -302,7 +331,7 @@ pub enum ProviderEvent {
 	/// Terminal: round finished; tool calls are empty for a plain reply.
 	Done {
 		tool_calls: Vec<ToolCall>,
-		finish_reason: Option<String>,
+		finish_reason: Option<FinishReason>,
 		usage: Option<Usage>,
 	},
 	/// Terminal: transport or parsing failure.

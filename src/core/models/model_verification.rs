@@ -53,7 +53,7 @@ pub struct ModelVerification {
 	pub status: VerificationStatus,
 	/// The provider message on `Error`.
 	pub detail: Option<String>,
-	pub verified_at: String,
+	pub verified_at: chrono::DateTime<chrono::Utc>,
 }
 
 impl ModelVerification {
@@ -69,7 +69,7 @@ impl ModelVerification {
 			model,
 			status,
 			detail,
-			verified_at: chrono::Utc::now().to_rfc3339(),
+			verified_at: chrono::Utc::now(),
 		}
 	}
 }
@@ -83,7 +83,7 @@ impl TryFrom<&rusqlite::Row<'_>> for ModelVerification {
 			model: AllowedModel::try_new(&row.get::<_, String>("model")?)?,
 			status: row.get::<_, String>("status")?.parse()?,
 			detail: row.get("detail")?,
-			verified_at: row.get("verified_at")?,
+			verified_at: super::auth::row_datetime(row, "verified_at")?,
 		})
 	}
 }

@@ -3,7 +3,8 @@ use crate::{
 	core::models::{
 		auth::UserId,
 		providers::{
-			ConfiguredProviders, ProviderApiKey, ProviderId, ProviderKeyRecord, ProviderKeyStatus,
+			ConfiguredProviders, KeySet, ProviderApiKey, ProviderId, ProviderKeyRecord,
+			ProviderKeyStatus,
 		},
 	},
 	repository::{Database, DbValue, schemas},
@@ -47,7 +48,7 @@ pub fn key_status(db: &Database, user_id: UserId) -> Result<Vec<ProviderKeyStatu
 		.into_iter()
 		.map(|p| ProviderKeyStatus {
 			provider: p.0,
-			set: true,
+			set: KeySet::new(true),
 		})
 		.collect())
 }

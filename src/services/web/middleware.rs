@@ -5,7 +5,7 @@ use crate::{
 	Error,
 	core::{
 		handlers::auth::verify_access_token,
-		models::auth::{AccessToken, Claims, Role, User},
+		models::auth::{AccessToken, Claims, ClientIp, Role, User},
 	},
 	repository::{CacheRepository, Database, DbValue, schemas},
 	services::web::{HttpServerState, handlers::auth::JWT_COOKIE, rate_limit},
@@ -138,13 +138,13 @@ impl HttpServerState {
 	/// Client IP for rate limiting and the audit log: the socket address,
 	/// unless `TRUST_PROXY` is on and a reverse proxy reported the client.
 	/// See [`trusted_client_ip`] for which reported value is trusted and why.
-	pub fn client_ip(&self, headers: &HeaderMap, addr: &SocketAddr) -> String {
+	pub fn client_ip(&self, headers: &HeaderMap, addr: &SocketAddr) -> ClientIp {
 		if *self.trust_proxy
 			&& let Some(ip) = trusted_client_ip(headers)
 		{
-			return ip.to_string();
+			return ClientIp::from_ip(ip);
 		}
-		addr.ip().to_string()
+		ClientIp::from_ip(addr.ip())
 	}
 }
 

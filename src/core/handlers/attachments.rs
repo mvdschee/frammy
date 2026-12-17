@@ -6,7 +6,7 @@ use crate::{
 		handlers::{chat, filesystem},
 		models::{
 			auth::UserId,
-			chat::{AttachmentId, ConversationId, MediaType, MessageAttachment},
+			chat::{AttachmentId, ConversationId, MediaType, MessageAttachment, StoredBytes},
 			config::DataDir,
 			filesystem::SafePath,
 		},
@@ -27,7 +27,7 @@ pub const UPLOAD_BODY_LIMIT: usize = 30 * 1024 * 1024;
 pub struct SavedAttachment {
 	pub id: AttachmentId,
 	/// Stored (post-compression) byte count.
-	pub size: u64,
+	pub size: StoredBytes,
 }
 
 /// The bytes of a stored attachment plus the media type to serve them under.
@@ -77,7 +77,7 @@ pub async fn upload_attachment(
 
 	Ok(SavedAttachment {
 		id,
-		size: processed.bytes.len() as u64,
+		size: StoredBytes::new(processed.bytes.len() as u64),
 	})
 }
 
@@ -130,7 +130,7 @@ pub(crate) fn finalize_pending(
 	user_id: UserId,
 	conversation_id: ConversationId,
 	id: AttachmentId,
-) -> Result<(u64, MediaType)> {
+) -> Result<(StoredBytes, MediaType)> {
 	let pending = pending_path(data_dir, user_id, conversation_id, id)?;
 	if !filesystem::check_path_exists(&pending) {
 		return Err(Error::NotFound("attachment not uploaded".to_string()));
@@ -144,7 +144,7 @@ pub(crate) fn finalize_pending(
 		&attachment_path(data_dir, user_id, conversation_id, id, media_type)?,
 	)?;
 
-	Ok((bytes.len() as u64, media_type))
+	Ok((StoredBytes::new(bytes.len() as u64), media_type))
 }
 
 /// `{data_dir}/{user}/workspaces/{conversation}/attachments/{id}.{ext}` —

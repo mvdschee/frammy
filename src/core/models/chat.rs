@@ -8,7 +8,7 @@ use crate::{
 		settings::AllowedModel,
 		usage::{CachedTokens, CompletionTokens, CostUsd, PromptTokens},
 	},
-	id_newtype,
+	id_newtype, newtype,
 };
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -95,6 +95,149 @@ impl MediaType {
 	}
 }
 
+// --- Title ---
+
+/// Longest conversation title we store or display.
+pub const TITLE_MAX_CHARS: usize = 60;
+
+newtype!(
+	/// A conversation title: trimmed, non-empty, bounded. Construction is the
+	/// validation — user renames and generated titles both go through
+	/// `try_new`.
+	Title(String),
+	derive(Serialize)
+);
+
+impl Title {
+	pub fn try_new(raw: &str) -> Result<Self> {
+		let title = raw.trim();
+		if title.is_empty() {
+			return Err(Error::Chat("title must not be empty".to_string()));
+		}
+		if title.chars().count() > TITLE_MAX_CHARS {
+			return Err(Error::Chat(format!("title must not exceed {TITLE_MAX_CHARS} characters")));
+		}
+		Ok(Self(title.to_string()))
+	}
+}
+
+impl<'de> Deserialize<'de> for Title {
+	fn deserialize<D: serde::Deserializer<'de>>(
+		deserializer: D,
+	) -> std::result::Result<Self, D::Error> {
+		let s = String::deserialize(deserializer)?;
+		Title::try_new(&s).map_err(serde::de::Error::custom)
+	}
+}
+
+// --- Tool call id ---
+
+newtype!(
+	/// The provider's id for one tool call, round-tripped through the stored
+	/// `tool` message. Distinct from message content: a swap does not compile.
+	ToolCallId(String),
+	derive(Serialize, Eq)
+);
+
+impl ToolCallId {
+	pub fn try_new(id: &str) -> Result<Self> {
+		if id.trim().is_empty() {
+			return Err(Error::Chat("tool call id must not be empty".to_string()));
+		}
+		Ok(Self(id.to_string()))
+	}
+}
+
+impl<'de> Deserialize<'de> for ToolCallId {
+	fn deserialize<D: serde::Deserializer<'de>>(
+		deserializer: D,
+	) -> std::result::Result<Self, D::Error> {
+		let s = String::deserialize(deserializer)?;
+		ToolCallId::try_new(&s).map_err(serde::de::Error::custom)
+	}
+}
+
+// --- Byte counts ---
+
+newtype!(
+	/// A stored byte count (an attachment's size). Distinct from token counts
+	/// and every other number: a swap does not compile.
+	StoredBytes(u64),
+	derive(Serialize, Deserialize, Copy, Eq, Hash)
+);
+
+impl StoredBytes {
+	pub const fn new(value: u64) -> Self {
+		Self(value)
+	}
+
+	pub const fn value(self) -> u64 {
+		self.0
+	}
+}
+
+// --- Serving media types ---
+
+/// Media type for serving a stored file to a browser: the image types the
+/// sniffer detects, plus the extension-based fallbacks, plus the generic
+/// default. The serve-route inline/attachment decision lives on the type.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ServeMediaType {
+	Jpeg,
+	Png,
+	Gif,
+	Webp,
+	Bmp,
+	Tiff,
+	Text,
+	Pdf,
+	Zip,
+	Svg,
+	Audio,
+	Video,
+	OctetStream,
+}
+
+impl ServeMediaType {
+	pub fn as_str(&self) -> &'static str {
+		match self {
+			Self::Jpeg => "image/jpeg",
+			Self::Png => "image/png",
+			Self::Gif => "image/gif",
+			Self::Webp => "image/webp",
+			Self::Bmp => "image/bmp",
+			Self::Tiff => "image/tiff",
+			Self::Text => "text/plain",
+			Self::Pdf => "application/pdf",
+			Self::Zip => "application/zip",
+			Self::Svg => "image/svg+xml",
+			Self::Audio => "audio/mpeg",
+			Self::Video => "video/mp4",
+			Self::OctetStream => "application/octet-stream",
+		}
+	}
+
+	/// The workspace-file route's disposition: images render inline, SVG
+	/// downloads (browsers execute SVG on navigation), everything else
+	/// downloads.
+	pub fn inline_render(self) -> bool {
+		matches!(self, Self::Jpeg | Self::Png | Self::Gif | Self::Webp | Self::Bmp | Self::Tiff)
+	}
+}
+
+impl From<MediaType> for ServeMediaType {
+	fn from(media: MediaType) -> Self {
+		match media {
+			MediaType::Jpeg => Self::Jpeg,
+			MediaType::Png => Self::Png,
+			MediaType::Gif => Self::Gif,
+			MediaType::Webp => Self::Webp,
+			MediaType::Bmp => Self::Bmp,
+			MediaType::Tiff => Self::Tiff,
+		}
+	}
+}
+
 // --- Role ---
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -140,7 +283,7 @@ impl std::str::FromStr for ChatRole {
 pub struct Conversation {
 	pub id: ConversationId,
 	pub user_id: UserId,
-	pub title: Option<String>,
+	pub title: Option<Title>,
 	pub provider: ProviderId,
 	pub model: AllowedModel,
 	/// Reasoning effort; `None` = the provider's default.
@@ -163,7 +306,7 @@ pub struct Message {
 	pub content: String,
 	#[serde(default)]
 	pub reasoning: String,
-	pub tool_call_id: Option<String>,
+	pub tool_call_id: Option<ToolCallId>,
 	pub tool_calls_json: Option<String>,
 	pub created_at: DateTime<Utc>,
 	/// Usage reported for this assistant round, frozen at save time. Null on
@@ -189,7 +332,7 @@ pub struct MessageAttachment {
 	pub id: AttachmentId,
 	pub user_id: UserId,
 	pub conversation_id: ConversationId,
-	pub size: u64,
+	pub size: StoredBytes,
 	pub media_type: MediaType,
 	pub created_at: DateTime<Utc>,
 }
@@ -200,7 +343,7 @@ impl MessageAttachment {
 		id: AttachmentId,
 		user_id: UserId,
 		conversation_id: ConversationId,
-		size: u64,
+		size: StoredBytes,
 		media_type: MediaType,
 	) -> Result<Self> {
 		Ok(Self {
@@ -218,19 +361,15 @@ impl MessageAttachment {
 // --- Construction (validation lives here, not in handlers) ---
 
 impl Conversation {
+	/// `title` arrives validated (`Title`); `None` = untitled until the
+	/// background title generation lands.
 	pub fn try_new(
 		user_id: UserId,
-		title: Option<String>,
+		title: Option<Title>,
 		provider: ProviderId,
 		model: AllowedModel,
 		effort: Option<Effort>,
 	) -> Result<Self> {
-		if let Some(t) = &title
-			&& t.trim().is_empty()
-		{
-			return Err(Error::Chat("title must not be empty".to_string()));
-		}
-
 		let now = Utc::now();
 
 		Ok(Self {
@@ -286,7 +425,7 @@ impl Message {
 	/// Tool result message answering the call with `tool_call_id`.
 	pub fn try_new_tool_response(
 		conversation_id: ConversationId,
-		tool_call_id: String,
+		tool_call_id: ToolCallId,
 		content: String,
 	) -> Result<Self> {
 		Self::try_new(
@@ -304,7 +443,7 @@ impl Message {
 		role: ChatRole,
 		content: String,
 		reasoning: String,
-		tool_call_id: Option<String>,
+		tool_call_id: Option<ToolCallId>,
 		tool_calls_json: Option<String>,
 	) -> Result<Self> {
 		match role {
@@ -348,7 +487,7 @@ impl Message {
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct CreateConversationPayload {
-	pub title: Option<String>,
+	pub title: Option<Title>,
 	pub provider: ProviderId,
 	pub model: AllowedModel,
 	/// Reasoning effort; absent or null = provider default.
@@ -357,12 +496,53 @@ pub struct CreateConversationPayload {
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct UpdateConversationPayload {
-	pub title: Option<String>,
+	/// Double option (parsed by `title_opt`): absent or null = leave
+	/// unchanged, an empty string = clear, a value = set it (validated and
+	/// capped by `Title`).
+	#[serde(default, with = "title_opt")]
+	pub title: Option<Option<Title>>,
 	pub provider: Option<ProviderId>,
 	pub model: Option<AllowedModel>,
-	/// Double option: absent = leave unchanged, null = clear to provider
-	/// default, a value = set it.
+	/// Double option (parsed by `effort_opt`): absent = leave unchanged,
+	/// null (or "") = clear to provider default, a value = set it.
+	#[serde(default, with = "effort_opt")]
 	pub effort: Option<Option<Effort>>,
+}
+
+/// `Option<Option<Title>>` from the PATCH body: serde alone conflates a JSON
+/// `null` with an absent field, and the client clears the title by sending
+/// an empty string.
+mod title_opt {
+	use super::Title;
+	use serde::{Deserialize, Deserializer};
+
+	pub fn deserialize<'de, D: Deserializer<'de>>(
+		deserializer: D,
+	) -> Result<Option<Option<Title>>, D::Error> {
+		match Option::<String>::deserialize(deserializer)? {
+			None => Ok(None),
+			Some(s) if s.trim().is_empty() => Ok(Some(None)),
+			Some(s) => Title::try_new(&s).map(|t| Some(Some(t))).map_err(serde::de::Error::custom),
+		}
+	}
+}
+
+/// `Option<Option<Effort>>` from the PATCH body: serde alone conflates a
+/// JSON `null` with an absent field, and `null` is the client's "back to the
+/// provider's default".
+mod effort_opt {
+	use crate::core::models::providers::Effort;
+	use serde::{Deserialize, Deserializer};
+
+	pub fn deserialize<'de, D: Deserializer<'de>>(
+		deserializer: D,
+	) -> Result<Option<Option<Effort>>, D::Error> {
+		match Option::<String>::deserialize(deserializer)? {
+			None => Ok(None),
+			Some(s) if s.trim().is_empty() => Ok(Some(None)),
+			Some(s) => s.parse::<Effort>().map(|e| Some(Some(e))).map_err(serde::de::Error::custom),
+		}
+	}
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -388,7 +568,12 @@ impl TryFrom<&rusqlite::Row<'_>> for Conversation {
 		Ok(Conversation {
 			id: row_uuid(row, "id")?.into(),
 			user_id: row_uuid(row, "user_id")?.into(),
-			title: row.get("title")?,
+			// the insert writes "" for an untitled conversation: empty stays None
+			title: row
+				.get::<_, Option<String>>("title")?
+				.filter(|t| !t.trim().is_empty())
+				.map(|t| Title::try_new(&t))
+				.transpose()?,
 			provider: ProviderId::try_new(&row.get::<_, String>("provider")?)?,
 			model: AllowedModel::try_new(&row.get::<_, String>("model")?)?,
 			effort: row.get::<_, Option<String>>("effort")?.map(|s| s.parse()).transpose()?,
@@ -408,7 +593,10 @@ impl TryFrom<&rusqlite::Row<'_>> for Message {
 			role: row.get::<_, String>("role")?.parse()?,
 			content: row.get("content")?,
 			reasoning: row.get("reasoning")?,
-			tool_call_id: row.get("tool_call_id")?,
+			tool_call_id: row
+				.get::<_, Option<String>>("tool_call_id")?
+				.map(|id| ToolCallId::try_new(&id))
+				.transpose()?,
 			tool_calls_json: row.get("tool_calls_json")?,
 			created_at: row_datetime(row, "created_at")?,
 			prompt_tokens: row
@@ -436,7 +624,7 @@ impl TryFrom<&rusqlite::Row<'_>> for MessageAttachment {
 			id: row_uuid(row, "id")?.into(),
 			user_id: row_uuid(row, "user_id")?.into(),
 			conversation_id: row_uuid(row, "conversation_id")?.into(),
-			size: size.max(0) as u64,
+			size: StoredBytes::new(size.max(0) as u64),
 			media_type: MediaType::parse(&row.get::<_, String>("media_type")?).ok_or_else(
 				|| Error::Database("invalid media_type in attachment row".to_string()),
 			)?,

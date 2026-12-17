@@ -293,7 +293,7 @@ pub async fn upload_attachment_handler(
 		{
 			Ok(saved) => uploaded.push(UploadedAttachment {
 				id: saved.id,
-				size: saved.size,
+				size: saved.size.value(),
 			}),
 			Err(e) => return map_error(e),
 		}
@@ -350,15 +350,14 @@ pub async fn get_workspace_file_handler(
 		&raw_path,
 	) {
 		Ok(file) => {
-			let disposition =
-				if file.media_type.starts_with("image/") && file.media_type != "image/svg+xml" {
-					"inline"
-				} else {
-					"attachment"
-				};
+			let disposition = if file.media_type.inline_render() {
+				"inline"
+			} else {
+				"attachment"
+			};
 			(
 				[
-					(header::CONTENT_TYPE, file.media_type),
+					(header::CONTENT_TYPE, file.media_type.as_str().to_string()),
 					(
 						header::CONTENT_DISPOSITION,
 						format!("{disposition}; filename=\"{}\"", file.filename),

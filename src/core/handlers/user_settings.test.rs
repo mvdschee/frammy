@@ -8,7 +8,7 @@ use crate::{
 			filesystem::SafePath,
 			providers::{Effort, ProviderId},
 			settings::{AllowedModel, DefaultModel},
-			user_settings::UserSettings,
+			user_settings::{INSTRUCTION_MAX_CHARS, Language, SystemInstruction, UserSettings},
 		},
 	},
 	repository::Database,
@@ -118,7 +118,7 @@ fn round_trips_the_language_pick() -> Result<(), Error> {
 	let user = UserId::new();
 
 	let doc = UserSettings {
-		language: Some("nl".to_string()),
+		language: Some(Language::try_new("nl")?),
 		..Default::default()
 	};
 	user_settings::update_user_settings(&db, user, &doc)?;
@@ -133,11 +133,8 @@ fn rejects_an_unsupported_language() -> Result<(), Error> {
 	let db = Database::open(&db_path, &key_path).unwrap();
 	let user = UserId::new();
 
-	let doc = UserSettings {
-		language: Some("klingon".to_string()),
-		..Default::default()
-	};
-	assert!(user_settings::update_user_settings(&db, user, &doc).is_err());
+	// construction is the check: an unsupported code cannot exist
+	assert!(Language::try_new("klingon").is_err());
 	Ok(())
 }
 
@@ -148,16 +145,13 @@ fn rejects_an_oversized_system_instruction() -> Result<(), Error> {
 	let db = Database::open(&db_path, &key_path).unwrap();
 	let user = UserId::new();
 
-	let too_big = "x".repeat(user_settings::INSTRUCTION_MAX_CHARS + 1);
-	let settings = UserSettings {
-		system_instruction: Some(too_big),
-		..Default::default()
-	};
-	assert!(user_settings::update_user_settings(&db, user, &settings).is_err());
+	// construction is the check: the type cannot hold an over-cap instruction
+	let too_big = "x".repeat(INSTRUCTION_MAX_CHARS + 1);
+	assert!(SystemInstruction::try_new(&too_big).is_err());
 
 	// at the cap it stores, and blank still reads as absent
 	let at_cap = UserSettings {
-		system_instruction: Some("x".repeat(user_settings::INSTRUCTION_MAX_CHARS)),
+		system_instruction: Some(SystemInstruction::try_new(&"x".repeat(INSTRUCTION_MAX_CHARS))?),
 		..Default::default()
 	};
 	user_settings::update_user_settings(&db, user, &at_cap)?;

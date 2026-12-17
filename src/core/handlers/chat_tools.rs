@@ -5,6 +5,7 @@ use crate::{
 		models::{
 			chat::MediaType,
 			filesystem::{ConversationPath, RelativePath, SafePath},
+			memories::{MemoryContent, MemoryPath},
 		},
 	},
 	services::{
@@ -220,16 +221,16 @@ pub fn execute_tool(call: &ToolCall, ctx: &ToolContext) -> Result<ToolOutput> {
 		"view_image" => view_image(ctx, require_relative(&args, "path")?),
 		"share_file" => share_file(ctx, require_relative(&args, "path")?),
 		"read_memory" => {
-			read_memory(ctx, &require_string_arg(&args, "path")?).map(ToolOutput::Text)
+			read_memory(ctx, require_memory_path(&args, "path")?).map(ToolOutput::Text)
 		},
 		"save_memory" => save_memory(
 			ctx,
-			&require_string_arg(&args, "path")?,
-			&require_string_arg(&args, "content")?,
+			require_memory_path(&args, "path")?,
+			require_memory_content(&args, "content")?,
 		)
 		.map(ToolOutput::Text),
 		"delete_memory" => {
-			delete_memory(ctx, &require_string_arg(&args, "path")?).map(ToolOutput::Text)
+			delete_memory(ctx, require_memory_path(&args, "path")?).map(ToolOutput::Text)
 		},
 		other => Err(Error::Chat(format!("unknown tool {other}"))),
 	}
@@ -262,6 +263,23 @@ fn arg_relative(args: &Value, key: &str) -> Result<Option<RelativePath>> {
 
 fn require_relative(args: &Value, key: &str) -> Result<RelativePath> {
 	arg_relative(args, key)?.ok_or_else(|| Error::Chat(format!("missing tool argument {key}")))
+}
+
+/// Parses a model-supplied memory path argument and validates it into a
+/// `MemoryPath` (traversal, `.md`, taxonomy, depth) — the same gate the
+/// workspace path arguments go through at parse time.
+fn require_memory_path(args: &Value, key: &str) -> Result<MemoryPath> {
+	require_string_arg(args, key)
+		.and_then(|raw| MemoryPath::try_new(&raw))
+		.map_err(|e| Error::Chat(format!("tool argument {key}: {e}")))
+}
+
+/// Parses a model-supplied memory content argument into a `MemoryContent`
+/// (per-file byte cap), like the workspace `write_file` content cap.
+fn require_memory_content(args: &Value, key: &str) -> Result<MemoryContent> {
+	require_string_arg(args, key)
+		.and_then(|raw| MemoryContent::try_new(&raw))
+		.map_err(|e| Error::Chat(format!("tool argument {key}: {e}")))
 }
 
 // --- Tools ---
@@ -361,22 +379,23 @@ fn write_file(ctx: &ToolContext, relative: RelativePath, content: &str) -> Resul
 /// Reads one memory file in full, by its validated path. The counterpart to
 /// `save_memory`: the prompt only carries profile + index, so the agent
 /// pulls details on demand.
-fn read_memory(ctx: &ToolContext, raw_path: &str) -> Result<String> {
-	let file = memories::read_memory_file(&ctx.memories, raw_path)?;
+fn read_memory(ctx: &ToolContext, path: MemoryPath) -> Result<String> {
+	let file = memories::read_memory_file(&ctx.memories, path)?;
 	Ok(format!("### {}\n\n{}", file.path, file.content))
 }
 
 /// Saves a memory file under the account's memory tree (not the
 /// conversation workspace): durable knowledge that survives the chat.
-fn save_memory(ctx: &ToolContext, raw_path: &str, content: &str) -> Result<String> {
-	let file = memories::write_memory_file(&ctx.memories, raw_path, content)?;
+fn save_memory(ctx: &ToolContext, path: MemoryPath, content: MemoryContent) -> Result<String> {
+	let file = memories::write_memory_file(&ctx.memories, path, content)?;
 	Ok(format!("saved memory {} ({} bytes)", file.path, file.content.len()))
 }
 
 /// Removes one memory file, at the user's request: forgetting.
-fn delete_memory(ctx: &ToolContext, raw_path: &str) -> Result<String> {
-	memories::delete_memory_file(&ctx.memories, raw_path)?;
-	Ok(format!("deleted memory {raw_path}"))
+fn delete_memory(ctx: &ToolContext, path: MemoryPath) -> Result<String> {
+	let deleted = path.clone();
+	memories::delete_memory_file(&ctx.memories, path)?;
+	Ok(format!("deleted memory {deleted}"))
 }
 
 /// Reads an image file from the workspace and returns it as an image part
