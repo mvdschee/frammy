@@ -1,0 +1,28 @@
+# Rules of review
+
+if reviewing here are some rules that are commonly mistaken by agents and they should follow it to keep code consistant.
+
+## rules general
+
+- run `make check`. foxguard issues in `test.rs` can be ignored and can be added with `foxguard baseline` this should never be used to fix issues normale code.
+
+## rules backend (/src)
+
+- code in (/core) show never use use plain generic types (String, &str, u32..u64, usize,bool, and others) it needs to have a New type to prevent swapping args or having params that are un verified to be correct or safe to work with. its a bit of extra boilerplate but worth the trade off.
+- construction is the validation: a trusted type has exactly one way in (`try_new`) and any custom `Deserialize` impl must run that same check. no unchecked side doors like `From<String>` or a plain `new(String)` on a type whose whole point is the rule it enforces (see `JwtSecret`, `SafePath`, `MemoryPath`).
+- a rule that lives in a handler (a length cap, an allowlist, a taxonomy) can be bypassed by every other construction path; the same rule inside the type cannot. if you see a cap or allowlist checked inside a handler, that is the wrong place — move it into the type.
+- semantic booleans get a newtype too (`ZeroRetention`, `Enabled`, `KeySet`): a bare `bool` swaps with any other bool and compiles, which is exactly the bug class the newtypes exist to prevent.
+- don't strip a trusted type mid-flow, even in private helpers: `verify_password(&PasswordHash)` and `token_hash() -> TokenHash`, not `&str`/`String` with the caller doing `.to_string()` to get in. if a helper forces callers to unwrap a trusted type to pass it, the helper is the gap.
+- reuse the macros (`newtype!`, `safe_newtype!`, `id_newtype!`) instead of hand-rolled structs; secrets use `safe_newtype!` and leave only through `expose()` — `grep expose` must find every plaintext escape, and a log line printing a secret without `expose` in the chain is a finding.
+- serde gotcha: a plain `Option<Option<T>>` treats JSON `null` and an absent field the same, so a documented "null clears it" contract is silently broken. when the client clears by sending `null` or `""`, the field needs an explicit `#[serde(with = "...")]` deserializer (see `title_opt` / `effort_opt` in models/chat.rs).
+- raw wire values that have a domain enum (`finish_reason`, media types) parse into the enum at the parse boundary, with an `Other(String)` catch-all so a provider inventing a new value degrades instead of failing the stream.
+- deliberately-raw is fine, but name it: tool dispatch names, `tool_calls_json` blobs, `ImportedFile.path` stay plain strings because they are wire/edge formats mapped before use — say so in a comment, otherwise a reviewer will "fix" them or a reader will assume they were missed.
+- when you flag a convention gap, audit every analogous site in the codebase, not just the flagged one — the gap is a class, not an instance.
+- use:: aka imports should be at the top of the file no tokio::task::spawn_blocking, if there is overlap with something else in the current code use task::spawn_blocking but no full inline use imports
+- don't leak any sensetive user information or document things from a user, replace it with standard values that still convay the same esence.
+
+## rules frotend (/frontend)
+
+## rules migrations (/migrations)
+
+## rules prototypes (/prototypes)
