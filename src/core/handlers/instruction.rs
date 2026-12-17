@@ -1,8 +1,8 @@
 use crate::{
 	Error, Result,
 	core::{
-		diff::{DiffRow, line_diff},
 		handlers::{
+			diff::{DiffRow, line_diff},
 			instance_settings, memories, providers as provider_keys,
 			user_settings as user_settings_core,
 		},

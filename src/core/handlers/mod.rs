@@ -5,6 +5,7 @@ pub mod attachments;
 pub mod auth;
 pub mod chat;
 pub mod chat_tools;
+pub mod diff;
 pub mod filesystem;
 pub mod instance_settings;
 pub mod instruction;
