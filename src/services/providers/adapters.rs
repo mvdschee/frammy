@@ -117,10 +117,17 @@ impl OpenAiAdapter {
 		if !self.api_key.expose().is_empty() {
 			builder = builder.bearer_auth(self.api_key.expose());
 		}
-		let response = builder.send().await.map_err(|e| {
-			Error::Provider(format!("{path} request: cannot reach {}: {e}", self.base_url))
-		})?;
-		let body = read_provider_body(path, &self.base_url, response).await?;
+		let body = builder
+			.send()
+			.await
+			.map_err(|e| {
+				Error::Provider(format!("{path} request: cannot reach {}: {e}", self.base_url))
+			})?
+			.error_for_status()
+			.map_err(|e| Error::Provider(format!("{path} status: {e}")))?
+			.text()
+			.await
+			.map_err(|e| Error::Provider(format!("{path} body: {e}")))?;
 		serde_json::from_str(&body).map_err(|e| Error::Provider(format!("{path} parse: {e}")))
 	}
 
@@ -131,10 +138,17 @@ impl OpenAiAdapter {
 		if !self.api_key.expose().is_empty() {
 			builder = builder.bearer_auth(self.api_key.expose());
 		}
-		let response = builder.send().await.map_err(|e| {
-			Error::Provider(format!("post request: cannot reach {}: {e}", self.base_url))
-		})?;
-		let text = read_provider_body("post", &self.base_url, response).await?;
+		let text = builder
+			.send()
+			.await
+			.map_err(|e| {
+				Error::Provider(format!("post request: cannot reach {}: {e}", self.base_url))
+			})?
+			.error_for_status()
+			.map_err(|e| Error::Provider(format!("post status: {e}")))?
+			.text()
+			.await
+			.map_err(|e| Error::Provider(format!("post body: {e}")))?;
 		serde_json::from_str(&text).map_err(|e| Error::Provider(format!("post parse: {e}")))
 	}
 
@@ -173,11 +187,6 @@ impl OpenAiAdapter {
 	}
 }
 
-/// Cap on a raw error body kept for the server log. The full error envelope
-/// (code, param, upstream detail, request id) is what an admin needs to
-/// diagnose a rejection; only `extract_error_message` reaches the client.
-const LOG_BODY_LIMIT: usize = 2000;
-
 /// Pulls the human-readable message out of an error body. Providers disagree
 /// on the envelope — OpenAI-style `{"error":{"message":..}}`, Z.ai-style
 /// `{"message":..}`, or a plain-text body — so fall back to a truncated raw
@@ -188,61 +197,12 @@ fn extract_error_message(body: &str) -> String {
 	{
 		return msg.to_string();
 	}
-	truncate(body.trim(), 300)
-}
-
-fn truncate(text: &str, max: usize) -> String {
-	if text.chars().count() <= max {
-		text.to_string()
+	let raw = body.trim();
+	if raw.chars().count() <= 300 {
+		raw.to_string()
 	} else {
-		format!("{}…", text.chars().take(max).collect::<String>())
+		format!("{}…", raw.chars().take(300).collect::<String>())
 	}
-}
-
-/// Reads a text response body, logging a non-success status with the raw
-/// body and useful response headers server-side before returning the
-/// client-safe error.
-async fn read_provider_body(
-	context: &str,
-	base_url: &str,
-	response: reqwest::Response,
-) -> Result<String> {
-	if !response.status().is_success() {
-		return Err(log_rejection(context, base_url, response).await);
-	}
-	response.text().await.map_err(|e| Error::Provider(format!("{context} body: {e}")))
-}
-
-/// Logs what the provider actually said (raw body, headers, status) and
-/// returns the client-safe error carrying only `extract_error_message`. The
-/// full envelope — code, param, upstream detail, request id — stays in the
-/// log, where the admin can see why a request was rejected.
-async fn log_rejection(context: &str, base_url: &str, response: reqwest::Response) -> Error {
-	let status = response.status();
-	let headers = error_headers(response.headers());
-	let body = response.text().await.unwrap_or_default();
-	tracing::error!(
-		base_url = %base_url,
-		status = status.as_u16(),
-		headers = %headers,
-		body = ?truncate(body.trim(), LOG_BODY_LIMIT),
-		"{context} rejected by provider"
-	);
-	Error::Provider(format!("{context} failed ({status}): {}", extract_error_message(&body)))
-}
-
-/// Response headers worth keeping on a failed provider call: request/trace
-/// ids and throttling hints. Cookies and auth headers never make it here.
-fn error_headers(headers: &reqwest::header::HeaderMap) -> String {
-	headers
-		.iter()
-		.filter(|(name, _)| {
-			name.as_str().starts_with("x-")
-				|| matches!(name.as_str(), "cf-ray" | "retry-after" | "server")
-		})
-		.map(|(name, value)| format!("{name}: {}", value.to_str().unwrap_or("<non-utf8>")))
-		.collect::<Vec<_>>()
-		.join("; ")
 }
 
 /// The only field the standard guarantees on a `/models` entry.
@@ -336,7 +296,13 @@ impl p::Provider for OpenAiAdapter {
 			))
 		})?;
 		if !response.status().is_success() {
-			return Err(log_rejection("chat completions", &self.base_url, response).await);
+			let status = response.status();
+			let text = response.text().await.unwrap_or_default();
+			tracing::error!("provider error response body: {}", text.trim());
+			return Err(Error::Provider(format!(
+				"chat completions failed ({status}): {}",
+				extract_error_message(&text)
+			)));
 		}
 
 		let (tx, rx) = tokio::sync::mpsc::channel::<p::ProviderEvent>(32);
@@ -427,13 +393,7 @@ async fn send_frame(
 
 		for event in map_frame(&v, state) {
 			let terminal =
-				matches!(&event, p::ProviderEvent::Done { .. } | p::ProviderEvent::Error(_));
-			if matches!(&event, p::ProviderEvent::Error(_)) {
-				tracing::error!(
-					body = ?truncate(data, LOG_BODY_LIMIT),
-					"provider error frame in stream"
-				);
-			}
+				matches!(event, p::ProviderEvent::Done { .. } | p::ProviderEvent::Error(_));
 			if tx.send(event).await.is_err() {
 				return true;
 			}

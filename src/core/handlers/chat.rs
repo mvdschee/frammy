@@ -318,28 +318,6 @@ fn insert_attachment_rows(
 
 // --- Message send + tool-call loop ---
 
-/// Content-free summary of the request's message and tool shape for error
-/// logs: role sequence with multimodal part counts, plus tool names. Content
-/// itself never appears here.
-fn request_shape(messages: &[ChatMessage], tools: &[ToolDef]) -> String {
-	let role = |role: providers::ChatRole| match role {
-		providers::ChatRole::System => "system",
-		providers::ChatRole::User => "user",
-		providers::ChatRole::Assistant => "assistant",
-		providers::ChatRole::Tool => "tool",
-	};
-	let messages = messages
-		.iter()
-		.map(|m| match &m.content {
-			ChatContent::Text(_) => role(m.role).to_string(),
-			ChatContent::Multimodal(parts) => format!("{}({} parts)", role(m.role), parts.len()),
-		})
-		.collect::<Vec<_>>()
-		.join(",");
-	let tools = tools.iter().map(|t| t.name.as_str()).collect::<Vec<_>>().join(",");
-	format!("messages=[{messages}] tools=[{tools}]")
-}
-
 /// Everything the spawned reply and title tasks need about one send.
 #[derive(Clone)]
 struct ReplyContext {
@@ -585,7 +563,6 @@ fn spawn_reply_loop(
 						effort = conversation.effort.map(|e| e.as_str()).unwrap_or("default"),
 						zero_retention = zero_retention.value(),
 						messages = messages.len(),
-						shape = %request_shape(&messages, &tools),
 						round,
 						"provider stream start (conversation {conversation_id}): {e}"
 					);
@@ -631,7 +608,6 @@ fn spawn_reply_loop(
 							effort = conversation.effort.map(|e| e.as_str()).unwrap_or("default"),
 							zero_retention = zero_retention.value(),
 							messages = messages.len(),
-							shape = %request_shape(&messages, &tools),
 							round,
 							"provider stream error (conversation {conversation_id}): {message}"
 						);
