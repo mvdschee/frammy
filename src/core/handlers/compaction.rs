@@ -10,7 +10,9 @@ use crate::{
 	core::{
 		handlers::{
 			chat::{attach_rows, to_chat_message},
-			instance_settings::{list_models, load_compaction_model, provider_zero_retention},
+			instance_settings::{
+				load_compaction_model, load_context_window, provider_zero_retention,
+			},
 			providers::load_key_or_empty,
 			user_settings::background_compaction,
 		},
@@ -23,7 +25,7 @@ use crate::{
 		prompts,
 	},
 	repository::{
-		CacheRepository, Database, DbValue,
+		Database, DbValue,
 		schemas::{
 			COMPACTIONS_INSERT, COMPACTIONS_LATEST_BY_CONVERSATION,
 			CONVERSATIONS_LIST_COMPACTION_CANDIDATES, CONVERSATIONS_RETURNS_INC,
@@ -82,18 +84,10 @@ pub const EST_CHARS_PER_TOKEN: u64 = 4;
 /// prompt; the middle of a long payload rarely decides anything.
 pub const TOOL_RESULT_TOKENS: u64 = 512;
 
-/// Context windows barely move: cache the per-model listing for a day.
-pub const CONTEXT_WINDOW_CACHE_SECS: u64 = 24 * 60 * 60;
-
-/// A miss ("no window") is cached for an hour: a local model that gains a
-/// window should not stay compaction-disabled for a day.
-pub const CONTEXT_WINDOW_MISS_CACHE_SECS: u64 = 60 * 60;
-
 /// Everything the scheduler job needs. Built once at startup.
 #[derive(Clone)]
 pub struct CompactionContext {
 	pub db: Arc<Database>,
-	pub cache: Arc<CacheRepository>,
 	pub local_models_url: Option<LocalModelsUrl>,
 }
 
@@ -164,11 +158,11 @@ async fn compact_if_eligible(ctx: &CompactionContext, conversation: &Conversatio
 		return Ok(());
 	}
 
-	let budget = match context_window(ctx, conversation).await? {
+	let budget = match context_window(ctx, conversation)? {
 		Some(window) => budget_tokens(window),
 		None => {
 			tracing::debug!(
-				"background compaction (conversation {}): {} has no context window; skipping",
+				"background compaction (conversation {}): {} has no saved context window; skipping",
 				conversation.id,
 				conversation.model
 			);
@@ -425,37 +419,13 @@ fn recency_start(messages: &[Message], turns: usize) -> usize {
 
 // --- Context window lookup ---
 
-/// The conversation model's context window, cached per provider+model: the
-/// listing is a network call and windows barely move. `None` (models without
-/// a window, e.g. local ones) disables compaction for the conversation.
-async fn context_window(
-	ctx: &CompactionContext,
-	conversation: &Conversation,
-) -> Result<Option<u64>> {
-	let key = format!("ctx-window:{}:{}", conversation.provider, conversation.model);
-	if let Some(cached) = ctx.cache.get(&key)? {
-		return Ok(parse_window(&cached));
-	}
-
-	let api_key = load_key_or_empty(&ctx.db, conversation.user_id, &conversation.provider)?;
-	let models =
-		list_models(&conversation.provider, Some(&api_key), ctx.local_models_url.as_ref()).await?;
-	let window =
-		models.iter().find(|m| m.id == conversation.model.as_str()).and_then(|m| m.context_length);
-
-	let (cached, ttl) = match window {
-		Some(window) => (window.to_string(), CONTEXT_WINDOW_CACHE_SECS),
-		None => ("none".to_string(), CONTEXT_WINDOW_MISS_CACHE_SECS),
-	};
-	ctx.cache.set(&key, &cached, ttl)?;
-	Ok(window)
-}
-
-fn parse_window(cached: &str) -> Option<u64> {
-	match cached.trim() {
-		"none" => None,
-		other => other.parse().ok(),
-	}
+/// The conversation model's context window, read only from the instance
+/// settings (filled by the admin picker, including manually for local
+/// models). No provider lookup: a missing window disables compaction for the
+/// conversation.
+fn context_window(ctx: &CompactionContext, conversation: &Conversation) -> Result<Option<u64>> {
+	Ok(load_context_window(&ctx.db, &conversation.provider, &conversation.model)?
+		.map(|window| window.value()))
 }
 
 // --- Rendering ---

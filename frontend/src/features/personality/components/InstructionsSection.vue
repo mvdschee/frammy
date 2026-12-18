@@ -19,10 +19,24 @@
                 </button>
             </div>
             <p class="gather-hint">{{ t("settings.gatherHint") }}</p>
+            <div v-if="gatherModel" class="gather-model">
+                <ModelBadge
+                    :provider="gatherModel.provider"
+                    :model="gatherModel.model"
+                    :label="t('settings.gatherModelLabel')"
+                />
+            </div>
         </template>
 
         <template v-else>
             <p class="hint">{{ t("settings.reviewing") }}</p>
+            <p v-if="gatherModel" class="hint">
+                <ModelBadge
+                    :provider="gatherModel.provider"
+                    :model="gatherModel.model"
+                    :label="t('settings.proposedBy')"
+                />
+            </p>
             <LineDiff ref="diff" :rows="rows" />
             <div class="actions">
                 <button class="btn btn-primary" type="button" :disabled="busy" @click="apply">
@@ -42,12 +56,19 @@
 // The account's personal instruction: written by hand, or revised by the
 // gather flow — the model proposes a new instruction from the memory files,
 // shown as a line diff for review before it is stored.
-import { onMounted, ref } from "vue";
+import { computed, onMounted, ref } from "vue";
 import { t } from "@/i18n";
 import { toErrorKey } from "@/shared/utils";
 import { toastSuccess } from "@/shared/composables/useToast";
 import StatusNote from "@/shared/components/StatusNote.vue";
-import { applyUserSettings, saveSystemInstruction, systemInstruction } from "@/features/settings/api/userSettings";
+import ModelBadge from "@/shared/components/ModelBadge.vue";
+import {
+    applyUserSettings,
+    saveSystemInstruction,
+    systemInstruction,
+    useSettings,
+} from "@/features/settings/api/userSettings";
+import { getSettings, type SettingsDto } from "@/features/admin/api/settings";
 import LineDiff from "@/shared/components/LineDiff.vue";
 import { applyInstruction, gatherInstruction } from "../api/instruction";
 import type { DiffRowDto } from "../api/instruction";
@@ -62,8 +83,22 @@ const busy = ref(false);
 const error = ref<string | null>(null);
 const saving = ref(false);
 
+// What a gather call uses right now, mirroring the server's resolution: the
+// default provider's compacting model, else the default model itself. Null
+// when no default is set (the call would fail with the same message).
+const { provider: defaultProvider, model: defaultModel } = useSettings();
+const settings = ref<SettingsDto | null>(null);
+const gatherModel = computed(() => {
+    if (!defaultProvider.value || !defaultModel.value) return null;
+    const compaction = settings.value?.providers.find((p) => p.provider === defaultProvider.value)?.compaction_model;
+    return { provider: defaultProvider.value, model: compaction ?? defaultModel.value };
+});
+
 onMounted(() => {
     draft.value = systemInstruction();
+    void getSettings()
+        .then((saved) => (settings.value = saved))
+        .catch(() => (settings.value = null));
 });
 
 function mapError(e: unknown, fallback: string): void {
@@ -170,6 +205,7 @@ function backToEdit(): void {
 .actions {
     display: flex;
     align-items: center;
+    flex-wrap: wrap;
     gap: 0.6rem;
     margin-top: 0.8rem;
 }
@@ -178,5 +214,11 @@ function backToEdit(): void {
     color: var(--muted);
     font-size: 0.85rem;
     margin: 0.5rem 0 0;
+}
+
+.gather-model {
+    display: flex;
+    align-items: center;
+    margin-top: 0.6rem;
 }
 </style>

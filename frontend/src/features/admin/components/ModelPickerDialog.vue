@@ -86,7 +86,18 @@
                                 <span class="cells">
                                     <span class="metric">
                                         <span class="metric-label">{{ t("settings.contextLabel") }}</span>
-                                        <span class="metric-value">
+                                        <input
+                                            v-if="selected.includes(m.id)"
+                                            class="context-input"
+                                            type="number"
+                                            min="1"
+                                            step="1"
+                                            inputmode="numeric"
+                                            :aria-label="`${t('settings.contextLabel')} ${t('settings.tokens')}`"
+                                            :value="contextText(m)"
+                                            @change="onContextChange(m.id, $event)"
+                                        />
+                                        <span v-else class="metric-value">
                                             {{ m.context_length !== null ? contextLabel(m.context_length) : "—" }}
                                         </span>
                                     </span>
@@ -160,6 +171,7 @@ const props = defineProps<{
     loading: boolean;
     error: boolean;
     selected: string[];
+    contextWindows: Record<string, number>;
     verifications: Record<string, ModelVerificationDto>;
     verifying: boolean;
 }>();
@@ -168,6 +180,7 @@ const emit = defineEmits<{
     close: [];
     toggle: [id: string];
     verify: [models: string[]];
+    contextChange: [id: string, value: number | null];
 }>();
 
 type Filter = "all" | "selected" | "free";
@@ -219,6 +232,20 @@ function cacheLine(m: ModelInfoDto): string | null {
 function contextLabel(tokens: number): string {
     if (tokens >= 1_000_000) return `${Math.round(tokens / 1_000_000)}M`;
     return `${Math.round(tokens / 1_000)}K`;
+}
+
+// The editable value for a selected model: the locally saved window, or the
+// provider's live value when nothing is saved yet.
+function contextText(m: ModelInfoDto): string {
+    const value = props.contextWindows[m.id] ?? m.context_length;
+    return value === null || value === undefined ? "" : String(value);
+}
+
+// Empty or invalid clears the local override (the live value then applies).
+function onContextChange(id: string, event: Event): void {
+    const raw = (event.target as HTMLInputElement).value.trim();
+    const value = raw === "" ? Number.NaN : Number(raw);
+    emit("contextChange", id, Number.isInteger(value) && value > 0 ? value : null);
 }
 
 function badge(v: ModelVerificationDto): { cls: string; label: string } {
@@ -597,6 +624,19 @@ onUnmounted(() => {
     font-size: 0.82rem;
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
+}
+
+.context-input {
+    width: 100%;
+    padding: 0.15rem 0.35rem;
+    border: 1px solid var(--border);
+    border-radius: 0.4rem;
+    background: var(--bg);
+    color: var(--text);
+    font: inherit;
+    font-size: 0.78rem;
+    font-variant-numeric: tabular-nums;
+    text-align: right;
 }
 
 .cache-line {

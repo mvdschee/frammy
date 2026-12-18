@@ -2,7 +2,9 @@ use crate::{
 	Error, Result,
 	core::models::{
 		providers::ProviderId,
-		settings::{AllowedModel, InstanceSettingRecord, InstanceSettings, ZeroRetention},
+		settings::{
+			AllowedModel, ContextWindow, InstanceSettingRecord, InstanceSettings, ZeroRetention,
+		},
 	},
 	repository::{Database, DbValue, schemas},
 };
@@ -48,6 +50,21 @@ pub fn update_settings(db: &Database, settings: &InstanceSettings) -> Result<()>
 /// Live model list from the provider. The user's key is passed when stored;
 /// providers whose listing is not public (Runware) require it.
 pub use crate::services::providers::list_models;
+
+/// The locally saved context window for `model` on `provider`, filled by the
+/// admin model picker (live listing or manual entry for local models).
+pub fn load_context_window(
+	db: &Database,
+	provider: &ProviderId,
+	model: &AllowedModel,
+) -> Result<Option<ContextWindow>> {
+	let settings = get_settings(db)?;
+	Ok(settings
+		.providers
+		.iter()
+		.find(|p| &p.provider == provider)
+		.and_then(|p| p.context_windows.get(model).copied()))
+}
 
 /// Loads the compacting model configured for `provider`, if any. Compaction
 /// and title generation read this so a conversation on one provider is

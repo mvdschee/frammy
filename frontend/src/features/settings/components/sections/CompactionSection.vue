@@ -2,6 +2,20 @@
     <section class="compaction">
         <h3 class="block-title">{{ t("settings.compactionTitle") }}</h3>
         <p class="section-hint">{{ t("settings.compactionSectionHint") }}</p>
+
+        <template v-if="defaultProvider && compactionModel">
+            <div class="row">
+                <div class="copy">
+                    <span class="label">{{ t("settings.compactionModel") }}</span>
+                    <span class="hint">{{ t("settings.compactionModelRule") }}</span>
+                </div>
+                <ModelBadge :provider="defaultProvider" :model="compactionModel" />
+            </div>
+        </template>
+        <p v-else-if="defaultProvider" class="hint">
+            {{ t("settings.compactionFallback").replace("{p}", defaultProvider) }}
+        </p>
+
         <div class="row">
             <div class="copy">
                 <span class="label">{{ t("settings.backgroundCompaction") }}</span>
@@ -21,14 +35,34 @@
 </template>
 
 <script lang="ts" setup>
-import { ref } from "vue";
+import { onMounted, ref } from "vue";
 import { t } from "@/i18n";
-import { backgroundCompaction, saveBackgroundCompaction } from "@/features/settings/api/userSettings";
+import { backgroundCompaction, saveBackgroundCompaction, useSettings } from "@/features/settings/api/userSettings";
+import { getSettings } from "@/features/admin/api/settings";
+import ModelBadge from "@/shared/components/ModelBadge.vue";
 import { toastError, toastSuccess } from "@/shared/composables/useToast";
 
 // The stored choice, refreshed from the document each time the section
 // mounts: other devices may have flipped it since.
 const allowed = ref(backgroundCompaction());
+
+// The compacting model of the default provider — the one the account's
+// chats usually run on — straight from the instance settings. Chats on other
+// providers use their own provider's model or their own model; the rule
+// text under the row says so.
+const { provider: defaultProvider } = useSettings();
+const compactionModel = ref<string | null>(null);
+
+onMounted(() => {
+    void getSettings()
+        .then(
+            (saved) =>
+                (compactionModel.value =
+                    saved.providers.find((p) => p.provider === defaultProvider.value && p.enabled)?.compaction_model ??
+                    null),
+        )
+        .catch(() => (compactionModel.value = null));
+});
 
 // Optimistic like the language pick: applied locally first, a failed write
 // rolls the switch back and the server keeps the previous value.
@@ -62,12 +96,14 @@ async function toggle(): Promise<void> {
 .row {
     display: flex;
     align-items: center;
+    flex-wrap: wrap;
     justify-content: space-between;
     gap: 1rem;
     padding: 0.6rem 0;
 }
 
 .copy {
+    flex: 1 1 14rem;
     display: flex;
     flex-direction: column;
     gap: 0.2rem;

@@ -6,13 +6,14 @@ use crate::{
 	newtype,
 };
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 /// One allowed model id for a provider: trimmed, non-empty. Construction is
 /// the validation.
 newtype!(
 	/// A model id the provider offers, e.g. `"openai/gpt-4o-mini"`.
 	AllowedModel(String),
-	derive(Serialize)
+	derive(Serialize, Eq, PartialOrd, Ord)
 );
 
 impl AllowedModel {
@@ -39,6 +40,32 @@ impl<'de> Deserialize<'de> for AllowedModel {
 	) -> std::result::Result<Self, D::Error> {
 		let s = String::deserialize(deserializer)?;
 		AllowedModel::try_new(&s).map_err(serde::de::Error::custom)
+	}
+}
+
+/// A model's context window in tokens. Non-zero: a window of zero cannot
+/// run a turn and must not silence budget checks by accident.
+newtype!(ContextWindow(u64), derive(Serialize, Copy, Eq, PartialOrd, Ord));
+
+impl ContextWindow {
+	pub fn try_new(value: u64) -> Result<Self> {
+		if value == 0 {
+			return Err(Error::Chat("context window must be greater than zero".to_string()));
+		}
+		Ok(Self(value))
+	}
+
+	pub const fn value(self) -> u64 {
+		self.0
+	}
+}
+
+impl<'de> Deserialize<'de> for ContextWindow {
+	fn deserialize<D: serde::Deserializer<'de>>(
+		deserializer: D,
+	) -> std::result::Result<Self, D::Error> {
+		let value = u64::deserialize(deserializer)?;
+		ContextWindow::try_new(value).map_err(serde::de::Error::custom)
 	}
 }
 
@@ -71,6 +98,11 @@ pub struct ProviderSettings {
 	/// Request the provider not retain or train on our data. Default on.
 	pub zero_retention: ZeroRetention,
 	pub models: Vec<AllowedModel>,
+	/// Context windows per selected model, filled from the live listing by
+	/// the admin picker or by hand for providers that don't publish one
+	/// (local). Compaction reads this before asking the provider.
+	#[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+	pub context_windows: BTreeMap<AllowedModel, ContextWindow>,
 	/// Compacts long conversations and generates titles via this provider.
 	/// None = the conversation's own model is used.
 	pub compaction_model: Option<AllowedModel>,

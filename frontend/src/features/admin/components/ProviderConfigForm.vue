@@ -111,10 +111,12 @@
             :loading="pickerCard ? !!modelState[pickerCard.provider]?.loading : false"
             :error="pickerCard ? !!modelState[pickerCard.provider]?.error : false"
             :selected="pickerCard ? pickerCard.models : []"
+            :context-windows="pickerCard ? (pickerCard.context_windows ?? {}) : {}"
             :verifications="pickerCard ? (verifications[pickerCard.provider] ?? {}) : {}"
             :verifying="pickerCard ? !!verifying[pickerCard.provider] : false"
             @toggle="onPickerToggle"
             @verify="onPickerVerify"
+            @context-change="onContextChange"
             @close="closePicker"
         />
 
@@ -154,15 +156,20 @@ interface ModelState {
     list: ModelInfoDto[];
 }
 
-const state = reactive<{ providers: ProviderSettingsDto[] }>({
-    providers: PROVIDER_OPTIONS.map((p) => ({
-        provider: p.id,
+function blankCard(provider: string): ProviderSettingsDto {
+    return {
+        provider,
         enabled: false,
         zero_retention: true,
         models: [],
+        context_windows: {},
         compaction_model: null,
         default_model: null,
-    })),
+    };
+}
+
+const state = reactive<{ providers: ProviderSettingsDto[] }>({
+    providers: PROVIDER_OPTIONS.map((p) => blankCard(p.id)),
 });
 const modelState = reactive<Record<string, ModelState>>({});
 // Which provider's model list is expanded for editing. Null = all collapsed.
@@ -191,29 +198,22 @@ onMounted(async () => {
     try {
         const saved = await getSettings();
         if (saved.providers.length > 0) {
+            const cards = saved.providers.map((s) => ({
+                ...s,
+                context_windows: s.context_windows ?? {},
+            }));
             // Stored rows keep their data, in PROVIDER_OPTIONS order; providers
             // added since they saved join as fresh disabled cards.
-            state.providers = PROVIDER_OPTIONS.map((p) => {
-                const existing = saved.providers.find((s) => s.provider === p.id);
-                return (
-                    existing ?? {
-                        provider: p.id,
-                        enabled: false,
-                        zero_retention: true,
-                        models: [],
-                        compaction_model: null,
-                        default_model: null,
-                    }
-                );
-            });
+            state.providers = PROVIDER_OPTIONS.map((p) => cards.find((s) => s.provider === p.id) ?? blankCard(p.id));
             // Stored ids that are no longer in the options stay editable too.
-            const extras = saved.providers.filter((s) => !PROVIDER_OPTIONS.some((p) => p.id === s.provider));
+            const extras = cards.filter((s) => !PROVIDER_OPTIONS.some((p) => p.id === s.provider));
             state.providers.push(...extras);
-            const enabled = saved.providers.filter((p) => p.enabled);
+            const enabled = state.providers.filter((p) => p.enabled);
             await Promise.all(enabled.flatMap((p) => [loadModelList(p.provider), loadVerifications(p.provider)]));
             // Restore the pre-selected defaults chosen earlier (server-stored
             // settings), keeping only pairs still allowed by the provider.
             for (const card of enabled) {
+                seedContext(card);
                 if (card.default_model && card.models.includes(card.default_model)) {
                     defaults[card.provider] = card.default_model;
                 }
@@ -270,6 +270,17 @@ async function loadVerifications(provider: string): Promise<void> {
     }
 }
 
+// Fills in the live context window for selected models that have none saved
+// yet; providers that don't publish one (local) stay open for manual entry.
+function seedContext(card: ProviderSettingsDto): void {
+    const windows = (card.context_windows ??= {});
+    for (const id of card.models) {
+        if (windows[id] !== undefined) continue;
+        const context = modelState[card.provider]?.list.find((m) => m.id === id)?.context_length;
+        if (context !== null && context !== undefined) windows[id] = context;
+    }
+}
+
 // Sends the test request for `models` and merges the results in. The server
 // applies the requester's own key and zero-retention preference.
 async function verify(card: ProviderSettingsDto, models: string[]): Promise<void> {
@@ -303,6 +314,13 @@ function onPickerVerify(models: string[]): void {
     if (pickerCard.value) void verify(pickerCard.value, models);
 }
 
+function onContextChange(id: string, value: number | null): void {
+    if (!pickerCard.value) return;
+    const windows = (pickerCard.value.context_windows ??= {});
+    if (value === null) delete windows[id];
+    else windows[id] = value;
+}
+
 function modelLabel(provider: string, id: string): string {
     return modelState[provider]?.list.find((m) => m.id === id)?.name ?? id;
 }
@@ -323,7 +341,7 @@ function providerLabel(id: string): string {
 async function toggle(card: ProviderSettingsDto): Promise<void> {
     card.enabled = !card.enabled;
     if (card.enabled) {
-        void loadModelList(card.provider);
+        void loadModelList(card.provider).then(() => seedContext(card));
         if (!verifications[card.provider]) void loadVerifications(card.provider);
         openId.value = card.provider;
     }
@@ -347,14 +365,28 @@ function setCompactionFor(card: ProviderSettingsDto, event: Event): void {
 }
 
 function toggleModel(card: ProviderSettingsDto, id: string): void {
+    const windows = (card.context_windows ??= {});
     const i = card.models.indexOf(id);
     if (i >= 0) {
         card.models.splice(i, 1);
+        delete windows[id];
         if (defaults[card.provider] === id) defaults[card.provider] = "";
         if (card.compaction_model === id) card.compaction_model = null;
     } else {
         card.models.push(id);
+        seedContext(card);
     }
+}
+
+// The provider entry as it is sent to the server: sorted context windows,
+// only for models still selected.
+function cardSnapshot(card: ProviderSettingsDto): ProviderSettingsDto {
+    const windows = Object.fromEntries(
+        Object.entries(card.context_windows ?? {})
+            .filter(([id]) => card.models.includes(id))
+            .sort(([a], [b]) => a.localeCompare(b)),
+    );
+    return { ...card, context_windows: windows, default_model: defaults[card.provider] || null };
 }
 
 /**
@@ -370,7 +402,7 @@ function submit(): ProviderConfigSnapshot | null {
     }
     error.value = "";
     return {
-        providers: state.providers.map((p) => ({ ...p, default_model: defaults[p.provider] || null })),
+        providers: state.providers.map(cardSnapshot),
     };
 }
 
@@ -386,7 +418,7 @@ const baseline = ref<string | null>(null);
 function snapshotJson(): string {
     return JSON.stringify(
         state.providers
-            .map((p) => ({ ...p, default_model: defaults[p.provider] || null }))
+            .map(cardSnapshot)
             // Model order is not semantic; sorting keeps an unchanged set clean.
             .map((p) => ({ ...p, models: [...p.models].sort() })),
     );

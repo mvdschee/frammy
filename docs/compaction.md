@@ -31,9 +31,9 @@ budget = context_window − response_reserve − system_prompt_overhead
 
 Two thresholds on the estimated token count:
 
-- **Soft cap: 70% of budget.** Background compaction becomes *eligible*.
+- **Soft cap: 70% of budget.** Background compaction becomes _eligible_.
   Nothing user-visible; the chat is not slowed down.
-- **Hard cap: 90% of budget.** Compaction is *required* before the next turn.
+- **Hard cap: 90% of budget.** Compaction is _required_ before the next turn.
   The user is told explicitly that the chat needs compaction, with a
   "Compact now" action. A conversation at the hard cap never sends an
   un-compacted turn to the provider.
@@ -88,9 +88,9 @@ Scheduler rules:
 - **Skip anything under the soft cap.** A conversation below 70% of its budget
   is never compacted, whatever its age. Most conversations never pay for
   compaction at all.
-- A conversation is *stale* when `updated_at` is older than the idle threshold
+- A conversation is _stale_ when `updated_at` is older than the idle threshold
   (default: 30 min) and its last message is an assistant turn.
-- A *finished* conversation (explicit done state, or closed by the user) is
+- A _finished_ conversation (explicit done state, or closed by the user) is
   compacted once, at the moment it finishes, and never again.
 
 Worked example:
@@ -146,11 +146,23 @@ A compaction is lossy by design, so the compaction model also emits a
 
 ```json
 [
-  { "kind": "decision",   "text": "chose Vue for the frontend because..." },
-  { "kind": "constraint", "text": "no external CDNs, everything is self-hosted" },
-  { "kind": "preference", "text": "user wants inline tool calls, shown as text" },
-  { "kind": "artifact",   "text": "added src/core/rate_limit.rs — the rate limiter" },
-  { "kind": "open",       "text": "the user hasn't confirmed whether this plan is good" }
+   { "kind": "decision", "text": "chose Vue for the frontend because..." },
+   {
+      "kind": "constraint",
+      "text": "no external CDNs, everything is self-hosted"
+   },
+   {
+      "kind": "preference",
+      "text": "user wants inline tool calls, shown as text"
+   },
+   {
+      "kind": "artifact",
+      "text": "added src/core/rate_limit.rs — the rate limiter"
+   },
+   {
+      "kind": "open",
+      "text": "the user hasn't confirmed whether this plan is good"
+   }
 ]
 ```
 
@@ -166,12 +178,12 @@ Rules:
 These flags are the bridge to the planned long-term memory feature.
 Promotion policy:
 
-- Moments *referenced by later user turns* ("remember when we decided…") rank
+- Moments _referenced by later user turns_ ("remember when we decided…") rank
   highest: the user is still acting on them.
 - Moments attached to an artifact (a file, a decision, a known bug) rank above
   moments attached to a feeling or context, because the former are
   reconstructible.
-- Moments from a *stale and unfinished* conversation (Path A's input) are the
+- Moments from a _stale and unfinished_ conversation (Path A's input) are the
   first promotion candidates: that is where detail gets dropped silently.
 
 Storage is a future `conversation_moments` table (`conversation_id`,
@@ -209,8 +221,8 @@ The user never sees the summary message, the token counts, or any
 
 - the conversation history, un-compacted, as before;
 - when a compaction happens mid-chat, a single assistant-style line
-  acknowledging it (*"Context compacted — the conversation is now under the
-  token budget; I remember the decisions above."*);
+  acknowledging it (_"Context compacted — the conversation is now under the
+  token budget; I remember the decisions above."_);
 - on the hard cap, an explicit notice before their next turn that the chat
   needs compaction, with a "Compact now" button that runs Path B
   immediately.
@@ -238,14 +250,14 @@ summarized away stays recoverable: the model just has to ask for it.
 
 So the model gets one extra tool, `search_messages`:
 
-- **In the base system prompt** of *every* conversation, including compacted
+- **In the base system prompt** of _every_ conversation, including compacted
   ones, so the model always knows it exists. Tool definitions and the
   system prompt are themselves subject to the overhead line in the budget.
 - **Takes a query string.** Searches `messages.content` with trigram matching
   plus camelCase splitting (`"rateLimitService"` → `rate limit service`,
   `rate_limit`, `rate`), case-insensitive, over user messages only:
   the assistant's own earlier summaries don't match the search,
-  they *are* the summary.
+  they _are_ the summary.
 - **Returns up to 25 matches**, each with message id and created at,
   snippet-limited and capped by tokens.
 - **Defined and executed in the same handler** as the other conversation
@@ -263,7 +275,7 @@ On results:
 scoped to one conversation (`user_id` + `conversation_id`), which is the
 case that matters: a compacted chat stays fully searchable from the summary
 plus retrieval, so nothing is truly lost. The summary is a pointer back,
-not just a replacement. Searching across *all* of the user's conversations
+not just a replacement. Searching across _all_ of the user's conversations
 is covered in [cross-chat-search.md](cross-chat-search.md).
 
 ## Cost controls, summarized
@@ -286,6 +298,11 @@ is covered in [cross-chat-search.md](cross-chat-search.md).
   migration 0015).
 - Compaction model selection: `src/core/handlers/instance_settings.rs::
   load_compaction_model`, backed by `provider_settings.compaction_model`.
+- Context windows: `ProviderSettings.context_windows` in the instance settings
+  blob, filled by the admin model picker (live listing, or by hand for local
+  models that publish none). `instance_settings::load_context_window` is the
+  only source for `compaction::context_window`: no provider lookup, and a
+  model without a saved window is skipped (compaction disabled).
 - Background path (A) lives in `src/core/handlers/compaction.rs`: the
   scheduler job (`tick`, spawned by the multi-job runner
   `src/core/handlers/tasks.rs` from `HandleServer::run`), `compact_conversation`,
@@ -326,3 +343,4 @@ is covered in [cross-chat-search.md](cross-chat-search.md).
 - **Fast-tier active compaction (hard cap).** The strategy table names an
   "active at the hard cap" tier (fast, single call, terse). Only the
   background path exists.
+- set up local only compaction so no takes no money

@@ -41,7 +41,6 @@ fn jobs() -> Vec<BackgroundJob> {
 			Box::pin(async move {
 				tick(CompactionContext {
 					db: ctx.db.clone(),
-					cache: ctx.cache.clone(),
 					local_models_url: ctx.local_models_url.clone(),
 				})
 				.await

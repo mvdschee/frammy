@@ -2,10 +2,10 @@
   "version": 1,
   "entries": [
     {
-      "fingerprint": "7becbdf23e97b41f9e87b919a3941a6250de2d680574d1af698659d68c9893e4",
+      "fingerprint": "ce45bc3bb3f2c345ac7a3a4f374d6e8864bdc8bd05d2486f0c2566e72396bb9f",
       "rule_id": "rs/no-unwrap-in-lib",
       "file": "src/core/handlers/compaction.test.rs",
-      "line": 164
+      "line": 173
     },
     {
       "fingerprint": "ebda337eeee196e50ac30cda77facf3316525548d4560589af8e0874d63ed2a1",

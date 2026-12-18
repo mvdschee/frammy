@@ -2,12 +2,20 @@ use crate::{
 	Error, Result,
 	config::{STORE_DB_FILE, STORE_KEY_FILE},
 	core::{
-		handlers::compaction::{COMPACTION_IDLE_THRESHOLD_SECS, get_compacted_history},
+		handlers::{
+			compaction::{
+				COMPACTION_IDLE_THRESHOLD_SECS, CompactionContext, context_window,
+				get_compacted_history,
+			},
+			instance_settings::{load_context_window, update_settings},
+		},
 		models::{
 			auth::UserId,
 			chat::{ChatRole, Conversation, ConversationId, Message, ToolCallId},
 			config::DataDir,
 			filesystem::SafePath,
+			providers::ProviderId,
+			settings::{AllowedModel, ContextWindow, InstanceSettings},
 		},
 	},
 	repository::{
@@ -20,6 +28,7 @@ use crate::{
 	utils::TestDir,
 };
 use chrono::{Duration, Utc};
+use std::sync::Arc;
 use uuid::Uuid;
 
 use super::{budget_tokens, estimate_tokens, normalize_json, note_return, recency_start};
@@ -164,6 +173,44 @@ fn open_db(name: &str) -> Result<(Database, TestDir)> {
 	let dir = TestDir::named(name).unwrap();
 	let (db_path, key_path) = temp_paths(dir.path())?;
 	Ok((Database::open(&db_path, &key_path)?, dir))
+}
+
+#[test]
+fn context_window_is_read_from_the_saved_settings() -> Result<()> {
+	let (db, _dir) = open_db("frammy-compaction-test-saved-window")?;
+	let settings: InstanceSettings = serde_json::from_str(
+		r#"{"providers":[{"provider":"local","enabled":true,"zero_retention":true,"models":["llama3"],"context_windows":{"llama3":32768},"compaction_model":null,"default_model":null}]}"#,
+	)
+	.map_err(|e| Error::Database(format!("settings json: {e}")))?;
+	update_settings(&db, &settings)?;
+
+	// The map survives the settings round-trip: keys are model ids.
+	let stored = serde_json::to_string(&settings)
+		.map_err(|e| Error::Database(format!("settings json: {e}")))?;
+	let reloaded: InstanceSettings = serde_json::from_str(&stored)
+		.map_err(|e| Error::Database(format!("settings json: {e}")))?;
+	let provider = ProviderId::try_new("local")?;
+	let model = AllowedModel::try_new("llama3")?;
+	assert_eq!(
+		reloaded.providers[0].context_windows.get(&model),
+		Some(&ContextWindow::try_new(32768)?)
+	);
+
+	// Compaction reads it without asking the provider; a miss stays None.
+	assert_eq!(load_context_window(&db, &provider, &model)?.map(ContextWindow::value), Some(32768));
+	let other = AllowedModel::try_new("other")?;
+	assert_eq!(load_context_window(&db, &provider, &other)?, None);
+	assert_eq!(
+		context_window(
+			&CompactionContext {
+				db: Arc::new(db),
+				local_models_url: None
+			},
+			&Conversation::try_new(UserId::new(), None, provider, other, None)?
+		)?,
+		None
+	);
+	Ok(())
 }
 
 #[test]

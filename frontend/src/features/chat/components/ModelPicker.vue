@@ -5,6 +5,10 @@
             <span v-if="model" class="effort">{{ effort || "—" }}</span>
         </summary>
         <div class="panel">
+            <div v-if="!conversation" class="caption">
+                <span class="caption-title">{{ t("settings.defaultForNewChats") }}</span>
+                <span class="caption-hint">{{ t("settings.defaultForNewChatsHint") }}</span>
+            </div>
             <div class="list">
                 <template v-for="p in enabledProviders" :key="p">
                     <p class="group">
@@ -259,6 +263,27 @@ onUnmounted(() => {
         border-radius: 0.9rem;
         background: var(--raised);
         box-shadow: 0 12px 32px rgb(0 0 0 / 0.35);
+
+        .caption {
+            display: flex;
+            flex-direction: column;
+            gap: 0.15rem;
+            padding: 0.35rem 0.55rem 0.55rem;
+            border-bottom: 1px solid var(--border);
+            margin-bottom: 0.35rem;
+
+            .caption-title {
+                color: var(--text);
+                font-size: 0.85rem;
+                font-weight: 600;
+            }
+
+            .caption-hint {
+                color: var(--muted);
+                font-size: 0.78rem;
+                line-height: 1.4;
+            }
+        }
 
         hr {
             border: none;
