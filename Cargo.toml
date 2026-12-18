@@ -1,6 +1,6 @@
 [package]
 name = "frammy"
-version = "0.3.6"
+version = "0.4.0"
 edition = "2024"
 default-run = "frammy"
 
@@ -20,7 +20,12 @@ unused = { level = "allow", priority = -1 }
 
 [dependencies]
 # Async
-tokio = { version = "1.54.2", features = ["macros", "rt-multi-thread", "time", "sync"] }
+tokio = { version = "1.54.2", features = [
+   "macros",
+   "rt-multi-thread",
+   "time",
+   "sync",
+] }
 
 # Json
 serde = { version = "1.0.230", features = ["derive"] }
@@ -31,7 +36,7 @@ zip = { version = "9.9.0", default-features = false, features = ["deflate"] }
 
 # Logging
 tracing = "0.1.44"
-tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
+tracing-subscriber = { version = "0.3.24", features = ["env-filter"] }
 
 # HTTP server (services/web); multipart: attachment upload route
 axum = { version = "0.8.9", features = ["macros", "multipart"] }
@@ -42,7 +47,7 @@ tower-http = { version = "0.7.1", features = ["cors", "fs", "set-header"] }
 time = "0.3.55"
 
 # Database
-rusqlite = { version = "0.43.0", features = [
+rusqlite = { version = "0.44.0", features = [
    "bundled-sqlcipher-vendored-openssl",
 ] }
 getrandom = { version = "0.4.4", features = ["sys_rng"] }
@@ -71,7 +76,7 @@ base64 = "0.23.1"
 image = "0.25.10"
 
 # Prototypes (prototypes/)
-openrouter-rs = { version = "0.27.0", features = ["reqwest"] }
+openrouter-rs = { version = "0.28.0", features = ["reqwest"] }
 
 [[bin]]
 name = "openrouter_demo"
