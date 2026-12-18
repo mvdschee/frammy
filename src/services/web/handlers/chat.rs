@@ -3,7 +3,9 @@
 use crate::{
 	Error,
 	core::{
-		handlers::{attachments, chat as core_chat, chat::ReplyEvent},
+		handlers::{
+			attachments, chat as core_chat, chat::ReplyEvent, compaction as core_compaction,
+		},
 		models::{
 			auth::{Caller, Claims},
 			chat::{
@@ -171,6 +173,43 @@ pub async fn send_message_handler(
 		// The run starts at sequence 0 for the sending client: the hub has
 		// buffered anything the reply loop emitted meanwhile.
 		Ok(hub) => as_sse(hub.stream_from(None)).into_response(),
+		Err(e) => map_error(e),
+	}
+}
+
+/// GET /api/v1/conversations/{id}/compaction — the chat-UI compaction status:
+/// what the next turn would send and whether "compact now" should show.
+pub async fn compaction_status_handler(
+	State(state): State<HttpServerState>,
+	Extension(claims): Extension<Claims>,
+	Path(conversation_id): Path<ConversationId>,
+) -> Response {
+	tracing::trace!("GET /api/v1/conversations/{conversation_id}/compaction");
+
+	match core_compaction::conversation_compaction_status(&state.db, claims.sub, conversation_id) {
+		Ok(status) => Json(status).into_response(),
+		Err(e) => map_error(e),
+	}
+}
+
+/// POST /api/v1/conversations/{id}/compact — the manual "compact now" run:
+/// skips the background eligibility gates, runs one compaction now.
+pub async fn compact_handler(
+	State(state): State<HttpServerState>,
+	Extension(claims): Extension<Claims>,
+	Path(conversation_id): Path<ConversationId>,
+) -> Response {
+	tracing::trace!("POST /api/v1/conversations/{conversation_id}/compact");
+
+	match core_compaction::compact_conversation_now(
+		state.db.clone(),
+		state.local_models_url.clone(),
+		claims.sub,
+		conversation_id,
+	)
+	.await
+	{
+		Ok(compaction) => Json(compaction).into_response(),
 		Err(e) => map_error(e),
 	}
 }

@@ -4,8 +4,8 @@ use crate::{
 	core::{
 		handlers::{
 			compaction::{
-				COMPACTION_IDLE_THRESHOLD_SECS, CompactionContext, context_window,
-				get_compacted_history,
+				COMPACTION_IDLE_THRESHOLD_SECS, compact_conversation_now, context_window,
+				conversation_compaction_status, get_compacted_history,
 			},
 			instance_settings::{load_context_window, update_settings},
 		},
@@ -28,7 +28,6 @@ use crate::{
 	utils::TestDir,
 };
 use chrono::{Duration, Utc};
-use std::sync::Arc;
 use uuid::Uuid;
 
 use super::{budget_tokens, estimate_tokens, normalize_json, note_return, recency_start};
@@ -128,13 +127,13 @@ fn json_peels_code_fences() {
 	assert_eq!(normalize_json("Here you go: {\"goal\":\"x\"}"), "Here you go: {\"goal\":\"x\"}");
 }
 
-/// Seeds a conversation row.
-fn seed_conversation(db: &Database, id: &str) -> Result<()> {
+/// Seeds a conversation row owned by `user`.
+fn seed_conversation(db: &Database, id: &str, user: &UserId) -> Result<()> {
 	db.execute(
 		CONVERSATIONS_INSERT,
 		vec![
 			DbValue::Text(id.to_string()),
-			DbValue::Text(Uuid::new_v4().to_string()),
+			DbValue::Text(user.to_string()),
 			DbValue::Text(String::new()),
 			DbValue::Text("openrouter".to_string()),
 			DbValue::Text("openai/gpt-4o-mini".to_string()),
@@ -170,7 +169,7 @@ fn seed_message(db: &Database, conversation_id: &str, role: &str, content: &str)
 }
 
 fn open_db(name: &str) -> Result<(Database, TestDir)> {
-	let dir = TestDir::named(name).unwrap();
+	let dir = TestDir::named(name)?;
 	let (db_path, key_path) = temp_paths(dir.path())?;
 	Ok((Database::open(&db_path, &key_path)?, dir))
 }
@@ -201,13 +200,7 @@ fn context_window_is_read_from_the_saved_settings() -> Result<()> {
 	let other = AllowedModel::try_new("other")?;
 	assert_eq!(load_context_window(&db, &provider, &other)?, None);
 	assert_eq!(
-		context_window(
-			&CompactionContext {
-				db: Arc::new(db),
-				local_models_url: None
-			},
-			&Conversation::try_new(UserId::new(), None, provider, other, None)?
-		)?,
+		context_window(&db, &Conversation::try_new(UserId::new(), None, provider, other, None)?)?,
 		None
 	);
 	Ok(())
@@ -219,7 +212,7 @@ fn history_without_a_compaction_is_the_full_raw_list() -> Result<()> {
 	let data_dir = DataDir::from(SafePath::new(dir.path().to_str().unwrap())?);
 	let user = UserId::new();
 	let conversation_id = Uuid::new_v4().to_string();
-	seed_conversation(&db, &conversation_id)?;
+	seed_conversation(&db, &conversation_id, &user)?;
 	seed_message(&db, &conversation_id, "user", "first")?;
 	seed_message(&db, &conversation_id, "assistant", "second")?;
 	seed_message(&db, &conversation_id, "user", "third")?;
@@ -238,7 +231,7 @@ fn history_with_a_compaction_is_summary_then_recency_window() -> Result<()> {
 	let data_dir = DataDir::from(SafePath::new(dir.path().to_str().unwrap())?);
 	let user = UserId::new();
 	let conversation_id = Uuid::new_v4().to_string();
-	seed_conversation(&db, &conversation_id)?;
+	seed_conversation(&db, &conversation_id, &user)?;
 	seed_message(&db, &conversation_id, "user", "first")?;
 	seed_message(&db, &conversation_id, "assistant", "second")?;
 	seed_message(&db, &conversation_id, "user", "third")?;
@@ -281,7 +274,7 @@ fn history_window_never_reaches_back_into_the_summarized_range() -> Result<()> {
 	let data_dir = DataDir::from(SafePath::new(dir.path().to_str().unwrap())?);
 	let user = UserId::new();
 	let conversation_id = Uuid::new_v4().to_string();
-	seed_conversation(&db, &conversation_id)?;
+	seed_conversation(&db, &conversation_id, &user)?;
 	let first = seed_message(&db, &conversation_id, "user", "first")?;
 	seed_message(&db, &conversation_id, "assistant", "second")?;
 	seed_message(&db, &conversation_id, "user", "third")?;
@@ -345,8 +338,8 @@ fn a_send_after_the_idle_threshold_counts_a_return() -> Result<()> {
 	let (db, _dir) = open_db("frammy-compaction-test-returns")?;
 	let returned = Uuid::new_v4().to_string();
 	let active = Uuid::new_v4().to_string();
-	seed_conversation(&db, &returned)?;
-	seed_conversation(&db, &active)?;
+	seed_conversation(&db, &returned, &UserId::new())?;
+	seed_conversation(&db, &active, &UserId::new())?;
 
 	// Idle longer than the threshold: the send is a return.
 	let mut conversation = load_conversation(&db, &returned)?;
@@ -366,5 +359,198 @@ fn a_send_after_the_idle_threshold_counts_a_return() -> Result<()> {
 	conversation.updated_at = Utc::now();
 	note_return(&db, &conversation)?;
 	assert_eq!(returns_of(&db, &returned)?, 1);
+	Ok(())
+}
+
+// --- Manual compaction (compact now) ---
+
+/// Saves an instance settings blob that gives the seeded conversation model
+/// (`openrouter` / `openai/gpt-4o-mini`) a context window.
+fn seed_window(db: &Database, window: u64) -> Result<()> {
+	let settings: InstanceSettings = serde_json::from_str(&format!(
+		r#"{{"providers":[{{"provider":"openrouter","enabled":true,"zero_retention":false,"models":["openai/gpt-4o-mini"],"context_windows":{{"openai/gpt-4o-mini":{window}}},"compaction_model":null,"default_model":null}}]}}"#
+	))
+	.map_err(|e| Error::Database(format!("settings json: {e}")))?;
+	update_settings(db, &settings)
+}
+
+/// The COMPACTIONS_INSERT row with a fixed created_at.
+fn seed_compaction(
+	db: &Database,
+	conversation_id: &str,
+	covered_through: Option<&str>,
+) -> Result<()> {
+	db.execute(
+		COMPACTIONS_INSERT,
+		vec![
+			DbValue::Text(Uuid::new_v4().to_string()),
+			DbValue::Text(conversation_id.to_string()),
+			DbValue::Text("GOAL: the test".to_string()),
+			DbValue::Text("[]".to_string()),
+			DbValue::Integer(100),
+			DbValue::Integer(40),
+			DbValue::Text("openai/gpt-4o-mini".to_string()),
+			covered_through.map_or(DbValue::Null, |id| DbValue::Text(id.to_string())),
+			DbValue::Text("2026-05-31T00:00:00+00:00".to_string()),
+		],
+	)?;
+	Ok(())
+}
+
+/// A window of 32,768; the button shows at 80% of it = 26,214 tokens.
+const TEST_WINDOW: u64 = 32_768;
+
+#[tokio::test]
+async fn status_suggests_only_past_the_button_ratio() -> Result<()> {
+	let (db, _dir) = open_db("frammy-compaction-test-status-ratio")?;
+	seed_window(&db, TEST_WINDOW)?;
+	let user = UserId::new();
+	let conversation_id = Uuid::new_v4().to_string();
+	seed_conversation(&db, &conversation_id, &user)?;
+	// 6 × 20,000 chars = 30,000 estimated tokens: past 80% of the 32,768
+	// window (26,214).
+	for _ in 0..6 {
+		seed_message(&db, &conversation_id, "user", &"x".repeat(20_000))?;
+	}
+
+	let conversation = load_conversation(&db, &conversation_id)?;
+	let status = conversation_compaction_status(&db, user, conversation.id)?;
+	assert_eq!(status.context_window, Some(ContextWindow::try_new(TEST_WINDOW)?));
+	assert!(status.suggested);
+
+	// Below the ratio: 3 × 20,000 chars = 15,000 tokens.
+	let small = Uuid::new_v4().to_string();
+	seed_conversation(&db, &small, &user)?;
+	for _ in 0..3 {
+		seed_message(&db, &small, "user", &"x".repeat(20_000))?;
+	}
+	let small_conversation = load_conversation(&db, &small)?;
+	let status = conversation_compaction_status(&db, user, small_conversation.id)?;
+	assert!(!status.suggested);
+	assert!(status.latest.is_none());
+
+	// Another user's conversation reads as not found.
+	assert!(matches!(
+		conversation_compaction_status(&db, UserId::new(), conversation.id),
+		Err(Error::NotFound(_))
+	));
+	Ok(())
+}
+
+#[tokio::test]
+async fn status_hides_the_button_once_compacted() -> Result<()> {
+	let (db, _dir) = open_db("frammy-compaction-test-status-compacted")?;
+	seed_window(&db, TEST_WINDOW)?;
+	let user = UserId::new();
+	let conversation_id = Uuid::new_v4().to_string();
+	seed_conversation(&db, &conversation_id, &user)?;
+	let first = seed_message(&db, &conversation_id, "user", &"x".repeat(20_000))?;
+	for _ in 0..3 {
+		seed_message(&db, &conversation_id, "user", &"x".repeat(20_000))?;
+	}
+
+	// The row covers the first message: what the next send would carry is
+	// summary + tail after it (3 × 5,000 + a few) — well under the ratio.
+	seed_compaction(&db, &conversation_id, Some(&first))?;
+	let conversation = load_conversation(&db, &conversation_id)?;
+	let status = conversation_compaction_status(&db, user, conversation.id)?;
+	assert_eq!(status.estimated_tokens.value(), 15_003);
+	assert!(!status.suggested);
+	assert!(status.latest.is_some());
+	Ok(())
+}
+
+#[tokio::test]
+async fn status_reports_no_window_without_a_saved_window() -> Result<()> {
+	let (db, _dir) = open_db("frammy-compaction-test-status-no-window")?;
+	let user = UserId::new();
+	let conversation_id = Uuid::new_v4().to_string();
+	seed_conversation(&db, &conversation_id, &user)?;
+	seed_message(&db, &conversation_id, "user", &"x".repeat(20_000))?;
+
+	let conversation = load_conversation(&db, &conversation_id)?;
+	let status = conversation_compaction_status(&db, user, conversation.id)?;
+	assert_eq!(status.context_window, None);
+	assert!(!status.suggested);
+	Ok(())
+}
+
+#[tokio::test]
+async fn compact_now_returns_the_stored_row_when_nothing_is_new() -> Result<()> {
+	let (db, _dir) = open_db("frammy-compaction-test-compact-idempotent")?;
+	let user = UserId::new();
+	let conversation_id = Uuid::new_v4().to_string();
+	seed_conversation(&db, &conversation_id, &user)?;
+	seed_message(&db, &conversation_id, "user", "first")?;
+	seed_compaction(&db, &conversation_id, None)?;
+
+	// The row is newer than the conversation: the run returns it without a
+	// model call (no key is configured, so a provider call would fail).
+	let conversation = load_conversation(&db, &conversation_id)?;
+	let compaction =
+		compact_conversation_now(std::sync::Arc::new(db), None, user, conversation.id).await?;
+	assert_eq!(compaction.summary.as_str(), "GOAL: the test");
+	Ok(())
+}
+
+#[tokio::test]
+async fn compact_now_requires_a_saved_context_window() -> Result<()> {
+	let (db, _dir) = open_db("frammy-compaction-test-compact-no-window")?;
+	let user = UserId::new();
+	let conversation_id = Uuid::new_v4().to_string();
+	seed_conversation(&db, &conversation_id, &user)?;
+	seed_message(&db, &conversation_id, "user", "first")?;
+
+	let conversation = load_conversation(&db, &conversation_id)?;
+	assert!(matches!(
+		compact_conversation_now(std::sync::Arc::new(db), None, user, conversation.id).await,
+		Err(Error::Chat(message)) if message.contains("no saved context window")
+	));
+	Ok(())
+}
+
+#[tokio::test]
+async fn compact_now_refuses_when_the_recency_window_covers_everything() -> Result<()> {
+	let (db, _dir) = open_db("frammy-compaction-test-compact-nothing")?;
+	seed_window(&db, TEST_WINDOW)?;
+	let user = UserId::new();
+	let conversation_id = Uuid::new_v4().to_string();
+	seed_conversation(&db, &conversation_id, &user)?;
+	seed_message(&db, &conversation_id, "user", "first")?;
+	seed_message(&db, &conversation_id, "assistant", "second")?;
+	seed_message(&db, &conversation_id, "user", "third")?;
+
+	// Three short messages: the 6-turn recency window covers everything, so
+	// there is nothing older to summarize.
+	let conversation = load_conversation(&db, &conversation_id)?;
+	assert!(matches!(
+		compact_conversation_now(std::sync::Arc::new(db), None, user, conversation.id).await,
+		Err(Error::Chat(message)) if message.contains("nothing older")
+	));
+	Ok(())
+}
+
+#[tokio::test]
+async fn compact_now_skips_the_scheduler_gates() -> Result<()> {
+	let (db, _dir) = open_db("frammy-compaction-test-compact-bypass")?;
+	seed_window(&db, TEST_WINDOW)?;
+	let user = UserId::new();
+	let conversation_id = Uuid::new_v4().to_string();
+	seed_conversation(&db, &conversation_id, &user)?;
+	// 10 × 5,000 chars = 12,500 tokens: under the soft cap (16,250), zero
+	// returns, background compaction never enabled — none of it may gate a
+	// manual run. The oldest messages must still be summarized.
+	for _ in 0..5 {
+		seed_message(&db, &conversation_id, "user", &"x".repeat(5_000))?;
+		seed_message(&db, &conversation_id, "assistant", &"y".repeat(5_000))?;
+	}
+
+	let conversation = load_conversation(&db, &conversation_id)?;
+	// The run gets past every gate and fails where the test harness ends:
+	// at the provider, which has no api key in this fresh database.
+	assert!(matches!(
+		compact_conversation_now(std::sync::Arc::new(db), None, user, conversation.id).await,
+		Err(Error::NotFound(message)) if message.contains("no api key configured for provider openrouter")
+	));
 	Ok(())
 }

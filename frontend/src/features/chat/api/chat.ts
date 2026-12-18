@@ -36,6 +36,31 @@ export interface UploadedAttachment {
     size: number;
 }
 
+// The compaction status the chat UI shows the "compact now" button from
+// (core/models/compaction.rs CompactionStatus). Compared against the model's
+// full context window, the way other tools show context usage.
+// `context_window` is null when the model has no saved window: compaction is
+// unavailable, not merely unneeded.
+export interface CompactionStatus {
+    conversation_id: string;
+    estimated_tokens: number;
+    context_window: number | null;
+    suggested: boolean;
+    latest: CompactionRow | null;
+}
+
+export interface CompactionRow {
+    id: string;
+    conversation_id: string;
+    summary: string;
+    key_moments: { kind: string; text: string; message_ref: string | null }[];
+    tokens_before: number;
+    tokens_after: number;
+    model: string;
+    covered_through: string | null;
+    created_at: string;
+}
+
 export interface ToolCall {
     id: string;
     name: string;
@@ -124,6 +149,15 @@ export function updateConversation(
     payload: { title?: string | null; provider?: string; model?: string; effort?: string | null },
 ): Promise<Conversation> {
     return request(`/conversations/${id}`, { method: "PATCH", body: JSON.stringify(payload) });
+}
+
+export function getCompactionStatus(id: string): Promise<CompactionStatus> {
+    return request(`/conversations/${id}/compaction`);
+}
+
+// Runs one compaction on demand; skips the background eligibility gates.
+export function compactConversation(id: string): Promise<CompactionRow> {
+    return request(`/conversations/${id}/compact`, { method: "POST" });
 }
 
 export async function getMessages(conversationId: string): Promise<Message[]> {

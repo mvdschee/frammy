@@ -58,3 +58,11 @@ function apiError(path: string, status: number): ApiError {
     if (status === 429) toastError("settings.tooManyRequests");
     return err;
 }
+
+/** A token count the way tooltips show it: 9167 → "9.2K", 157000 → "157K". */
+export function formatTokenCount(value: number): string {
+    const short = (n: number): string => (n < 10 ? n.toFixed(1) : String(Math.round(n))).replace(/\.0$/, "");
+    if (value < 1000) return String(value);
+    if (value < 1_000_000) return `${short(value / 1000)}K`;
+    return `${short(value / 1_000_000)}M`;
+}

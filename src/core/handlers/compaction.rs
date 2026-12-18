@@ -9,7 +9,7 @@ use crate::{
 	Error, Result,
 	core::{
 		handlers::{
-			chat::{attach_rows, to_chat_message},
+			chat::{attach_rows, load_owned_conversation, to_chat_message},
 			instance_settings::{
 				load_compaction_model, load_context_window, provider_zero_retention,
 			},
@@ -19,8 +19,11 @@ use crate::{
 		models::{
 			auth::UserId,
 			chat::{ChatRole, Conversation, ConversationId, Message},
-			compaction::{Compaction, CompactionSummary, EstimatedTokens, KeyMoment},
+			compaction::{
+				Compaction, CompactionStatus, CompactionSummary, EstimatedTokens, KeyMoment,
+			},
 			config::{DataDir, LocalModelsUrl},
+			settings::ContextWindow,
 		},
 		prompts,
 	},
@@ -63,6 +66,11 @@ pub const MIN_RETURNS: i64 = 2;
 /// Soft cap on the estimated budget share: below it, do nothing — the
 /// cheapest token is the one never sent.
 pub const SOFT_CAP_RATIO: f64 = 0.70;
+
+/// The chat-UI "compact now" button's threshold, against the model's full
+/// context window (the way other tools show context usage): the button
+/// appears at 80% of the window, before the turn actually hits the limit.
+pub const COMPACT_BUTTON_RATIO: f64 = 0.80;
 
 /// Response reserve: 20% of the window, floored at 4k tokens.
 pub const RESPONSE_RESERVE_RATIO: f64 = 0.20;
@@ -158,8 +166,8 @@ async fn compact_if_eligible(ctx: &CompactionContext, conversation: &Conversatio
 		return Ok(());
 	}
 
-	let budget = match context_window(ctx, conversation)? {
-		Some(window) => budget_tokens(window),
+	let budget = match context_window(&ctx.db, conversation)? {
+		Some(window) => budget_tokens(window.value()),
 		None => {
 			tracing::debug!(
 				"background compaction (conversation {}): {} has no saved context window; skipping",
@@ -185,15 +193,7 @@ async fn compact_if_eligible(ctx: &CompactionContext, conversation: &Conversatio
 
 	// Recency window: the last turns, shrunk until it fits the budget share,
 	// never below one turn (the live question is never summarized).
-	let budget_share = (budget.value() as f64 * RECENCY_BUDGET_RATIO) as u64;
-	let mut turns = RECENCY_TURNS;
-	let start = loop {
-		let candidate = recency_start(&history, turns);
-		if turns == 1 || estimate_tokens(&history[candidate..]).value() <= budget_share {
-			break candidate;
-		}
-		turns -= 1;
-	};
+	let start = recency_split(&history, budget);
 
 	if start == 0 {
 		// Nothing older than the recency window: the estimate must include
@@ -223,6 +223,106 @@ async fn compact_if_eligible(ctx: &CompactionContext, conversation: &Conversatio
 		compaction.model
 	);
 	Ok(())
+}
+
+// --- Manual compaction (the "compact now" action) ---
+
+/// The chat-UI status for one conversation: what the next turn would send
+/// under the current compaction state, and whether the "compact now" button
+/// should show. Ownership is the caller's gate (`load_owned_conversation`,
+/// the same check every conversation route uses).
+pub fn compaction_status(db: &Database, conversation: &Conversation) -> Result<CompactionStatus> {
+	let latest: Option<Compaction> = db.get_record(
+		COMPACTIONS_LATEST_BY_CONVERSATION,
+		vec![DbValue::Text(conversation.id.to_string())],
+	)?;
+	let history = load_history(db, conversation.id)?;
+	let estimated = would_send_estimate(&history, latest.as_ref());
+	let window = context_window(db, conversation)?;
+	// The button reads against the model's full window, the way other tools
+	// show context usage: at 80% of the window the user should decide.
+	let suggested = window.is_some_and(|window| {
+		estimated.value() >= (window.value() as f64 * COMPACT_BUTTON_RATIO) as u64
+	});
+	Ok(CompactionStatus {
+		conversation_id: conversation.id,
+		estimated_tokens: estimated,
+		context_window: window,
+		suggested,
+		latest,
+	})
+}
+
+/// The manual path: the explicit "compact now" run. It skips the scheduler's
+/// eligibility gates — idle, returns, soft cap and the owner's background
+/// toggle are not consulted — but keeps the correctness checks: nothing-new
+/// returns the stored row without a model call, a saved context window is
+/// required, and a conversation that fits its recency window has nothing to
+/// compact.
+pub async fn compact_now(
+	ctx: &CompactionContext,
+	conversation: &Conversation,
+) -> Result<Compaction> {
+	let latest: Option<Compaction> = ctx.db.get_record(
+		COMPACTIONS_LATEST_BY_CONVERSATION,
+		vec![DbValue::Text(conversation.id.to_string())],
+	)?;
+	// Already compacted in this state: the button is idempotent.
+	if let Some(latest) = latest.as_ref().filter(|c| c.created_at >= conversation.updated_at) {
+		return Ok(latest.clone());
+	}
+
+	let window = context_window(&ctx.db, conversation)?.ok_or_else(|| {
+		Error::Chat(format!(
+			"{} has no saved context window; set one to compact this conversation",
+			conversation.model
+		))
+	})?;
+	let budget = budget_tokens(window.value());
+
+	let history = load_history(&ctx.db, conversation.id)?;
+	let estimated = estimate_tokens(&history);
+	let start = recency_split(&history, budget);
+	if start == 0 {
+		return Err(Error::Chat("nothing older than the recency window to compact".to_string()));
+	}
+
+	compact_conversation(
+		ctx,
+		conversation,
+		&history[..start],
+		&history[start..],
+		estimated,
+		latest.as_ref(),
+	)
+	.await
+}
+
+/// Core entry point for `POST /conversations/{id}/compact`: ownership, then
+/// the manual run.
+pub async fn compact_conversation_now(
+	db: Arc<Database>,
+	local_models_url: Option<LocalModelsUrl>,
+	user_id: UserId,
+	conversation_id: ConversationId,
+) -> Result<Compaction> {
+	let conversation = load_owned_conversation(&db, user_id, conversation_id)?;
+	let ctx = CompactionContext {
+		db,
+		local_models_url,
+	};
+	compact_now(&ctx, &conversation).await
+}
+
+/// Core entry point for `GET /conversations/{id}/compaction`: ownership, then
+/// the status.
+pub fn conversation_compaction_status(
+	db: &Database,
+	user_id: UserId,
+	conversation_id: ConversationId,
+) -> Result<CompactionStatus> {
+	let conversation = load_owned_conversation(db, user_id, conversation_id)?;
+	compaction_status(db, &conversation)
 }
 
 /// One compaction run: renders the older messages into the prompt, asks the
@@ -321,6 +421,20 @@ async fn compact_conversation(
 
 // --- History injection ---
 
+/// Where the verbatim tail starts for the next send: the row's recorded
+/// boundary (`covered_through`), else the default recency window. The
+/// run-time window cannot be re-derived identically, so the row carries the
+/// boundary.
+fn tail_start(history: &[Message], compaction: &Compaction) -> usize {
+	match compaction.covered_through {
+		Some(covered) => history
+			.iter()
+			.position(|message| message.id == covered)
+			.map_or(recency_start(history, RECENCY_TURNS), |covered_idx| covered_idx + 1),
+		None => recency_start(history, RECENCY_TURNS),
+	}
+}
+
 /// The provider-facing history for the next turn: with a compaction, the
 /// summary system message stands in for everything before the recency
 /// window, which follows verbatim (so cached prefixes stay valid: system
@@ -347,16 +461,7 @@ pub fn get_compacted_history(
 		None => history.iter().map(|m| to_chat_message(m, data_dir, user_id)).collect(),
 		Some(compaction) => {
 			let mut messages = vec![ChatMessage::system(compaction.summary_block())];
-			// The window never reaches back into the summarized range: the
-			// row records the last covered message, and the run-time window
-			// (shrunk to the budget) cannot be re-derived identically here.
-			let start = match compaction.covered_through {
-				Some(covered) => history
-					.iter()
-					.position(|message| message.id == covered)
-					.map_or(recency_start(&history, RECENCY_TURNS), |covered_idx| covered_idx + 1),
-				None => recency_start(&history, RECENCY_TURNS),
-			};
+			let start = tail_start(&history, &compaction);
 			messages.extend(
 				history[start..]
 					.iter()
@@ -400,6 +505,36 @@ fn est_tokens_str(text: &str) -> u64 {
 	text.chars().count() as u64 / EST_CHARS_PER_TOKEN
 }
 
+/// The recency split: the last turns, shrunk until the window fits the
+/// budget share, never below one turn.
+fn recency_split(history: &[Message], budget: EstimatedTokens) -> usize {
+	let budget_share = (budget.value() as f64 * RECENCY_BUDGET_RATIO) as u64;
+	let mut turns = RECENCY_TURNS;
+	loop {
+		let candidate = recency_start(history, turns);
+		if turns == 1 || estimate_tokens(&history[candidate..]).value() <= budget_share {
+			return candidate;
+		}
+		turns -= 1;
+	}
+}
+
+/// What the next turn would send under the current compaction state: the
+/// full history without a row, else the latest summary plus the tail after
+/// its boundary. The raw `messages` estimate never drops — the view does.
+fn would_send_estimate(history: &[Message], latest: Option<&Compaction>) -> EstimatedTokens {
+	match latest {
+		None => estimate_tokens(history),
+		Some(latest) => {
+			let start = tail_start(history, latest);
+			EstimatedTokens::new(
+				estimate_tokens(&history[start..]).value()
+					+ est_tokens_str(latest.summary.as_str()),
+			)
+		},
+	}
+}
+
 /// The index where the recency window starts: the `turns`-th user turn
 /// counting back, so the window always begins at a turn boundary (tool
 /// results stay attached to their assistant round). Fewer user turns than
@@ -423,9 +558,8 @@ fn recency_start(messages: &[Message], turns: usize) -> usize {
 /// settings (filled by the admin picker, including manually for local
 /// models). No provider lookup: a missing window disables compaction for the
 /// conversation.
-fn context_window(ctx: &CompactionContext, conversation: &Conversation) -> Result<Option<u64>> {
-	Ok(load_context_window(&ctx.db, &conversation.provider, &conversation.model)?
-		.map(|window| window.value()))
+fn context_window(db: &Database, conversation: &Conversation) -> Result<Option<ContextWindow>> {
+	load_context_window(db, &conversation.provider, &conversation.model)
 }
 
 // --- Rendering ---

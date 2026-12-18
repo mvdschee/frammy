@@ -52,7 +52,11 @@
         "noConversations": "Belum ada percakapan.",
         "deleted": "Percakapan dihapus.",
         "deleteFailed": "Tidak bisa menghapus percakapan.",
-        "renameFailed": "Tidak bisa mengubah nama percakapan."
+        "renameFailed": "Tidak bisa mengubah nama percakapan.",
+        "compactNow": "Ringkas konteks",
+        "contextTooltip": "{used} dari {total} konteks dipakai\n{p}% mendekati batas maksimum",
+        "compacted": "Konteks diringkas — pesan yang lebih lama telah dirangkum.",
+        "compactFailed": "Tidak bisa meringkas percakapan."
     },
     "auth": {
         "title": "Masuk ke Frammy",

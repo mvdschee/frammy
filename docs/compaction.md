@@ -316,7 +316,26 @@ is covered in [cross-chat-search.md](cross-chat-search.md).
   of `send_message` (before the message insert touches `updated_at`) into
   `conversations.returns`; the candidates query filters on it. A one-off
   long session is never compacted — its durable content belongs to the
-  memory flow instead.
+  memory flow instead. For those sessions the manual path exists:
+- **Manual "compact now"** (`compact_now`, owned via
+  `chat::load_owned_conversation`, route
+  `POST /api/v1/conversations/{id}/compact`). It skips the scheduler's
+  eligibility gates — idle, `MIN_RETURNS`, the soft cap and the owner's
+  `background_compaction` toggle are not consulted — but keeps the
+  correctness checks: nothing-new returns the stored row without a model
+  call (idempotent button), a saved context window is required (error,
+  not skip), and a conversation whose everything fits the recency window
+  has nothing to compact.
+- **The button is status-driven** (`GET /api/v1/conversations/{id}/compaction`
+  → `CompactionStatus`): the estimate is of what the next turn would
+  actually send — full history without a row, summary + tail after
+  `covered_through` with one — because the raw message estimate never
+  drops. Like other tools, the comparison runs against the model's full
+  context window, not the budget: `suggested` is
+  `estimated >= COMPACT_BUTTON_RATIO × window`
+  (`COMPACT_BUTTON_RATIO = 0.80`); the donut and tooltip in the chat show
+  the same window share. `context_window` is `None` without a saved
+  context window and never suggests.
 - Prompts (titles, compaction): `src/core/prompts.rs`.
 - Provider-facing message shape: `services/providers::ChatMessage`.
 - Conversation tools (and where `search_messages` would register):
@@ -327,12 +346,6 @@ is covered in [cross-chat-search.md](cross-chat-search.md).
 
 ## Follow-ups (not built yet)
 
-- **Manual "compact now" for one-off sessions.** The settings copy
-  (`compactionSectionHint`, all languages) already promises this; nothing
-  is built. Needs: a route (admin of the conversation? owner of it) that
-  runs `compact_conversation` on demand regardless of the idle/returns
-  gates, plus a chat-UI action. The stored rows and `get_compacted_history`
-  already support it as-is.
 - **Chat-side compaction notice with token numbers.** Compaction is
   invisible today: the summary goes to the provider only; the chat shows
   nothing. `tokens_before` / `tokens_after` are stored on the row but no

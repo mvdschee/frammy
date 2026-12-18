@@ -52,7 +52,11 @@
         "noConversations": "Nog geen gesprekken.",
         "deleted": "Gesprek verwijderd.",
         "deleteFailed": "Kon het gesprek niet verwijderen.",
-        "renameFailed": "Kon het gesprek niet hernoemen."
+        "renameFailed": "Kon het gesprek niet hernoemen.",
+        "compactNow": "Context samenvatten",
+        "contextTooltip": "{used} van {total} context gebruikt\n{p}% dicht bij het maximum",
+        "compacted": "Context samengevat — de oudere berichten zijn opgesomd.",
+        "compactFailed": "Kon het gesprek niet samenvatten."
     },
     "auth": {
         "title": "Log in bij Frammy",

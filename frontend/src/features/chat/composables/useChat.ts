@@ -1,9 +1,12 @@
 import { computed, ref } from "vue";
 import { ApiError } from "@/shared/utils";
 import type { Conversation, Message, MessageAttachment, StreamEvent, ToolCall } from "@/features/chat/api/chat";
+import type { CompactionStatus } from "@/features/chat/api/chat";
 import {
+    compactConversation,
     createConversation,
     deleteConversation,
+    getCompactionStatus,
     getMessages,
     listConversations,
     updateConversation,
@@ -17,6 +20,7 @@ import {
     readSse,
     stopStream,
 } from "@/features/chat/api/stream";
+import { toastError, toastSuccess } from "@/shared/composables/useToast";
 
 // Client-side limits, mirroring the server's (core/handlers/attachments.rs).
 export const MAX_ATTACHMENTS = 4;
@@ -88,6 +92,10 @@ const errorDetail = ref<string | null>(null);
 // Files chosen (or dropped) but not yet sent; they upload with the next send.
 const pendingAttachments = ref<PendingAttachment[]>([]);
 const attachmentError = ref<string | null>(null);
+// Compaction status of the active conversation: drives the "compact now"
+// button in the topbar. Refreshed on open and after every send; null when
+// the conversation is closed, not owned, or the fetch failed.
+const compactionStatus = ref<CompactionStatus | null>(null);
 
 // The reply loop runs server-side (stream hub): a run survives refreshes,
 // tab switches and disconnects, and any client re-attaches with the last
@@ -175,6 +183,8 @@ async function followActiveStream(conversationId: string): Promise<void> {
                 } catch {
                     error.value = "chat.loadMessagesFailed";
                 }
+                // The estimate moved; the button may appear or disappear.
+                void refreshCompaction(conversationId);
             }
             streamConversation = null;
             stream.value = idleStream();
@@ -345,6 +355,31 @@ function newChat(): void {
     // The run keeps going server-side; reopening the chat follows it.
     stopController?.abort();
     activeId.value = null;
+    compactionStatus.value = null;
+}
+
+/** The server's compaction view of one conversation, for the button. */
+async function refreshCompaction(id: string): Promise<void> {
+    try {
+        const status = await getCompactionStatus(id);
+        // The fetch can outlive a conversation switch; only the active
+        // conversation's status may land.
+        if (activeId.value === id) compactionStatus.value = status;
+    } catch {
+        if (activeId.value === id) compactionStatus.value = null;
+    }
+}
+
+// Runs one compaction now; the re-fetched status drops below the button
+// threshold, so the button disappears (raw messages are never touched).
+async function compact(id: string): Promise<void> {
+    try {
+        await compactConversation(id);
+        await refreshCompaction(id);
+        toastSuccess("chat.compacted");
+    } catch {
+        toastError("chat.compactFailed");
+    }
 }
 
 export function useChat() {
@@ -400,11 +435,14 @@ export function useChat() {
         stopController?.abort();
         flushPending();
         stream.value = idleStream();
+        compactionStatus.value = null;
         try {
             messages.value = await getMessages(id);
         } catch {
             error.value = "chat.loadMessagesFailed";
         }
+        // The button's visibility comes from the server's own estimate.
+        void refreshCompaction(id);
         // A run may be live for this conversation (another tab sent, or this
         // tab refreshed mid-reply): attach quietly and follow it.
         void followActiveStream(id);
@@ -531,6 +569,8 @@ export function useChat() {
                 } catch {
                     error.value = "chat.loadMessagesFailed";
                 }
+                // The estimate moved; the button may appear or disappear.
+                void refreshCompaction(conversationId);
             }
             if (streamConversation === conversationId) {
                 streamConversation = null;
@@ -564,12 +604,14 @@ export function useChat() {
         errorDetail,
         pendingAttachments,
         attachmentError,
+        compactionStatus,
         loadConversations,
         select,
         create,
         remove,
         rename,
         updateModel,
+        compact,
         attach,
         removePending,
         send,

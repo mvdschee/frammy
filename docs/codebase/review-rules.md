@@ -8,6 +8,7 @@ if reviewing here are some rules that are commonly mistaken by agents and they s
 
 ## rules backend (/src)
 
+- every new endpoint must be added to the rate-limit rule table (`rule_for` in `src/services/web/rate_limit.rs`) with the right tier — unlisted routes silently fall back to `Minimal` (30/min), which is wrong for anything expensive (an LLM round trip wants `High`, an automatic poll `Minimal`). The limiter should never key an endpoint by omission.
 - code in (/core) show never use use plain generic types (String, &str, u32..u64, usize,bool, and others) it needs to have a New type to prevent swapping args or having params that are un verified to be correct or safe to work with. its a bit of extra boilerplate but worth the trade off.
 - construction is the validation: a trusted type has exactly one way in (`try_new`) and any custom `Deserialize` impl must run that same check. no unchecked side doors like `From<String>` or a plain `new(String)` on a type whose whole point is the rule it enforces (see `JwtSecret`, `SafePath`, `MemoryPath`).
 - a rule that lives in a handler (a length cap, an allowlist, a taxonomy) can be bypassed by every other construction path; the same rule inside the type cannot. if you see a cap or allowlist checked inside a handler, that is the wrong place — move it into the type.

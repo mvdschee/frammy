@@ -57,6 +57,17 @@
             </Transition>
 
             <div ref="composerEl" class="composer-wrap">
+                <!-- Shown only once the server's estimate crosses the
+                     compaction threshold (80% of the model's context
+                     window); the donut is the share of the window the next
+                     send would carry. -->
+                <div v-if="compactionStatus?.suggested" class="composer-actions">
+                    <CompactButton
+                        :status="compactionStatus"
+                        :disabled="stream.active || compacting"
+                        @compact="onCompact"
+                    />
+                </div>
                 <p v-if="stream.reconnecting" class="reconnecting">{{ t("chat.reconnecting") }}</p>
                 <p v-if="error" role="alert" class="error">
                     <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
@@ -84,6 +95,7 @@
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import ModelPicker from "@/features/chat/components/ModelPicker.vue";
+import CompactButton from "@/features/chat/components/CompactButton.vue";
 import { useSettings } from "@/features/settings/api/userSettings";
 import Composer from "../components/Composer.vue";
 import Lightbox from "../components/Lightbox.vue";
@@ -100,15 +112,30 @@ const {
     stream,
     error,
     errorDetail,
+    compactionStatus,
     loadConversations,
     create,
     select,
     newChat,
     send,
     updateModel,
+    compact,
     attach,
 } = useChat();
 const { provider, model, effort } = useSettings();
+
+// Disables the button for the click's duration so a double-click cannot
+// start two compaction runs.
+const compacting = ref(false);
+async function onCompact(): Promise<void> {
+    if (!activeId.value || compacting.value) return;
+    compacting.value = true;
+    try {
+        await compact(activeId.value);
+    } finally {
+        compacting.value = false;
+    }
+}
 
 // The active conversation lives in the URL (/chat/:id): a refresh or a
 // shared link reopens the same chat, and the deep link picks the in-flight
@@ -483,6 +510,14 @@ onMounted(loadConversations);
 .reconnecting {
     color: var(--muted);
     font-size: 0.8rem;
+    margin: 0 0 0.4rem;
+}
+
+// The compaction button sits above the composer, right-aligned; the note
+// rows below it use the same bottom margin to keep the stack even.
+.composer-actions {
+    display: flex;
+    justify-content: flex-end;
     margin: 0 0 0.4rem;
 }
 

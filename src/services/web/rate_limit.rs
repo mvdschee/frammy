@@ -103,6 +103,12 @@ fn rule_for(method: &str, path: &str) -> Limit {
 		("GET", "/conversations/{id}/stream") | ("POST", "/conversations/{id}/stream/stop") => {
 			Limit::Minimal
 		},
+		// Compaction status: one local query per conversation open and after
+		// every send — automatic, never throttles normal use.
+		("GET", "/conversations/{id}/compaction") => Limit::Minimal,
+		// Compact now: a full LLM round trip per click (the compaction model),
+		// so it shares the external-call cap with instruction gather.
+		("POST", "/conversations/{id}/compact") => Limit::High,
 		// Shared workspace files: fired per file card (render or download) —
 		// a handful per reply, so interactive use stays far under the cap.
 		("GET", "/conversations/{id}/files/{*path}") => Limit::Minimal,

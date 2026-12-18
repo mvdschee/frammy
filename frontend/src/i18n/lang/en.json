@@ -52,7 +52,11 @@
         "noConversations": "No conversations yet.",
         "deleted": "Conversation deleted.",
         "deleteFailed": "Could not delete the conversation.",
-        "renameFailed": "Could not rename the conversation."
+        "renameFailed": "Could not rename the conversation.",
+        "compactNow": "Compact context",
+        "contextTooltip": "{used} of {total} context used\n{p}% near the max",
+        "compacted": "Context compacted — the older messages are summarized.",
+        "compactFailed": "Could not compact the conversation."
     },
     "auth": {
         "title": "Sign in to Frammy",

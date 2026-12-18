@@ -8,7 +8,7 @@ use crate::{
 	core::models::{
 		auth::{row_datetime, row_uuid},
 		chat::{ChatMessageId, ConversationId},
-		settings::AllowedModel,
+		settings::{AllowedModel, ContextWindow},
 	},
 	id_newtype,
 };
@@ -20,6 +20,22 @@ id_newtype!(
 	CompactionId
 );
 
+/// The chat-UI compaction status for one conversation: what the next turn
+/// would send under the current compaction state (the raw message list never
+/// shrinks — the sent view does), and whether the manual "compact now" button
+/// should show. The comparison runs against the model's full context window,
+/// the way other tools show context usage. `context_window` is `None` when
+/// the model has no saved window: compaction is then unavailable, not merely
+/// unneeded.
+#[derive(Debug, Serialize)]
+pub struct CompactionStatus {
+	pub conversation_id: ConversationId,
+	pub estimated_tokens: EstimatedTokens,
+	pub context_window: Option<ContextWindow>,
+	pub suggested: bool,
+	pub latest: Option<Compaction>,
+}
+
 /// At most 8 moments per compaction; more and the flags stop being signals.
 /// Enforced in this type so every construction path keeps the cap, not just
 /// the one that happens to remember it.
@@ -27,7 +43,7 @@ pub const MAX_KEY_MOMENTS: usize = 8;
 
 /// The summary document: the fixed template sections, non-empty. Construction
 /// is the validation.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize)]
 pub struct CompactionSummary(String);
 
 impl CompactionSummary {
@@ -129,7 +145,7 @@ fn message_ref_opt<'de, D: Deserializer<'de>>(
 /// doc-approved estimate until a tokenizer exists). One type for both
 /// columns: they are estimates of the same unit, not independently
 /// validated values.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct EstimatedTokens(u64);
 
 impl EstimatedTokens {
@@ -144,7 +160,7 @@ impl EstimatedTokens {
 
 /// One stored compaction run. `key_moments` is the JSON array column, at
 /// most 8 entries.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize)]
 pub struct Compaction {
 	pub id: CompactionId,
 	pub conversation_id: ConversationId,
