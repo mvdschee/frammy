@@ -99,6 +99,28 @@ impl<'de> Deserialize<'de> for SystemInstruction {
 	}
 }
 
+/// Whether background compaction may summarize this account's idle
+/// conversations. Distinct from every other bool: a swap does not compile.
+/// Default off (bool's `Default`) — sending conversations to the compaction
+/// model is opt-in.
+newtype!(BackgroundCompaction(bool), derive(Serialize, Deserialize, Copy, Default));
+
+impl BackgroundCompaction {
+	pub const fn new(value: bool) -> Self {
+		Self(value)
+	}
+
+	pub const fn on(self) -> bool {
+		self.0
+	}
+
+	/// `skip_serializing_if` target: an off toggle is the default and is not
+	/// stored.
+	pub fn is_default(value: &Self) -> bool {
+		!value.0
+	}
+}
+
 /// The per-user settings document: one JSON blob in `user_kv` (key
 /// "settings"), the account's own choices, followed to every device. New
 /// settings are added as a field with `#[serde(default)]`; neither storage
@@ -121,6 +143,12 @@ pub struct UserSettings {
 	/// language applies.
 	#[serde(default, with = "language_opt", skip_serializing_if = "Option::is_none")]
 	pub language: Option<Language>,
+	/// Allow automatic background compacting: idle conversations over the
+	/// soft cap are summarized by the compaction model. Default off —
+	/// opt-in, because summarization sends conversation content to the
+	/// compaction model.
+	#[serde(default, skip_serializing_if = "BackgroundCompaction::is_default")]
+	pub background_compaction: BackgroundCompaction,
 }
 
 impl UserSettings {
@@ -129,6 +157,7 @@ impl UserSettings {
 			&& !self.welcome_dismissed
 			&& self.system_instruction.as_ref().is_none_or(|s| s.0.trim().is_empty())
 			&& self.language.is_none()
+			&& !self.background_compaction.on()
 	}
 }
 

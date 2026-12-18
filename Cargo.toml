@@ -20,7 +20,7 @@ unused = { level = "allow", priority = -1 }
 
 [dependencies]
 # Async
-tokio = { version = "1.54.2", features = ["macros", "rt-multi-thread"] }
+tokio = { version = "1.54.2", features = ["macros", "rt-multi-thread", "time", "sync"] }
 
 # Json
 serde = { version = "1.0.230", features = ["derive"] }

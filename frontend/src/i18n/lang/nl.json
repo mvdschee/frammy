@@ -130,6 +130,10 @@
     "settings": {
         "languageTitle": "Taal",
         "languageHint": "De taal van de interface. Deze keuze geldt op elk apparaat.",
+        "compactionTitle": "Comprimeren",
+        "compactionSectionHint": "Lange gesprekken waar je telkens op terugkomt krijgen hun oudere context automatisch samengevat, zodat ze snel weer openen. Eénmalige sessies comprimeer je zelf; de ruwe berichten blijven altijd bewaard.",
+        "backgroundCompaction": "Automatisch comprimeren",
+        "backgroundCompactionHint": "Uit: er wordt niets op de achtergrond samengevat.",
         "provider": "Provider",
         "model": "Model",
         "modelPlaceholder": "kies een model",

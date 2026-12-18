@@ -22,6 +22,9 @@ export interface UserSettingsDto {
     system_instruction?: string | null;
     // The user's interface language; null = follow the browser.
     language?: string | null;
+    // Allow automatic background compacting; the server omits it when off
+    // (the default), so readers fall back to false.
+    background_compaction?: boolean;
 }
 
 // Scalar part of the instance settings document, declared locally so this
@@ -125,6 +128,18 @@ export async function saveSystemInstruction(instruction: string): Promise<void> 
 // Reads the stored system instruction.
 export function systemInstruction(): string {
     return doc.value.system_instruction ?? "";
+}
+
+// Whether this account allows automatic background compacting; off is the
+// default and is not stored.
+export function backgroundCompaction(): boolean {
+    return doc.value.background_compaction ?? false;
+}
+
+// Persists the allow/deny for automatic background compacting: idle
+// conversations over the soft cap get summarized by the compaction model.
+export async function saveBackgroundCompaction(on: boolean): Promise<void> {
+    await putUserSettings({ ...doc.value, background_compaction: on });
 }
 
 // Persists the interface language on the account, so every device opens in

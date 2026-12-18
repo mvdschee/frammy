@@ -8,7 +8,10 @@ use crate::{
 			filesystem::SafePath,
 			providers::{Effort, ProviderId},
 			settings::{AllowedModel, DefaultModel},
-			user_settings::{INSTRUCTION_MAX_CHARS, Language, SystemInstruction, UserSettings},
+			user_settings::{
+				BackgroundCompaction, INSTRUCTION_MAX_CHARS, Language, SystemInstruction,
+				UserSettings,
+			},
 		},
 	},
 	repository::Database,
@@ -156,5 +159,32 @@ fn rejects_an_oversized_system_instruction() -> Result<(), Error> {
 	};
 	user_settings::update_user_settings(&db, user, &at_cap)?;
 	assert_eq!(user_settings::get_user_settings(&db, user)?, at_cap);
+	Ok(())
+}
+
+#[test]
+fn background_compaction_is_opt_in() -> Result<(), Error> {
+	let dir = TestDir::named("frammy-user-settings-test-background-compaction").unwrap();
+	let (db_path, key_path) = temp_paths(dir.path())?;
+	let db = Database::open(&db_path, &key_path).unwrap();
+	let user = UserId::new();
+
+	// Nothing stored: the loader reads the default (off).
+	assert!(!user_settings::background_compaction(&db, user)?.on());
+
+	// Turning it on stores it and the loader reads it back.
+	let on = UserSettings {
+		background_compaction: BackgroundCompaction::new(true),
+		..Default::default()
+	};
+	user_settings::update_user_settings(&db, user, &on)?;
+	assert!(user_settings::background_compaction(&db, user)?.on());
+	assert_eq!(user_settings::get_user_settings(&db, user)?, on);
+
+	// The on toggle is not "empty": reverting to all-defaults removes the row.
+	assert!(!on.is_empty());
+	assert!(UserSettings::default().is_empty());
+	user_settings::update_user_settings(&db, user, &UserSettings::default())?;
+	assert!(!user_settings::background_compaction(&db, user)?.on());
 	Ok(())
 }

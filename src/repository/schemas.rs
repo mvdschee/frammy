@@ -41,11 +41,23 @@ pub const CONVERSATIONS_UPDATE_SETTINGS: &str = "UPDATE conversations SET title 
 pub const CONVERSATIONS_UPDATE_TITLE: &str = "UPDATE conversations SET title = ?2 WHERE id = ?1";
 pub const CONVERSATIONS_TOUCH: &str = "UPDATE conversations SET updated_at = ?2 WHERE id = ?1";
 pub const CONVERSATIONS_DELETE: &str = "DELETE FROM conversations WHERE id = ?1";
+/// Counts one "return": a send arriving after the idle threshold (see
+/// `compaction::note_return`).
+pub const CONVERSATIONS_RETURNS_INC: &str =
+	"UPDATE conversations SET returns = returns + 1 WHERE id = ?1";
+/// Background compaction candidates: stale (updated_at before ?1), last
+/// message is an assistant turn (nobody is mid-turn), the user has come
+/// back to it at least ?3 times (returns), oldest first, bounded by ?2.
+pub const CONVERSATIONS_LIST_COMPACTION_CANDIDATES: &str = "SELECT id, user_id, title, provider, model, effort, created_at, updated_at FROM conversations WHERE updated_at < ?1 AND (SELECT role FROM messages WHERE conversation_id = conversations.id ORDER BY rowid DESC LIMIT 1) = 'assistant' AND returns >= ?3 ORDER BY updated_at LIMIT ?2";
 
 // --- MESSAGES ---
 pub const MESSAGES_INSERT: &str = "INSERT INTO messages (id, conversation_id, role, content, reasoning, tool_call_id, tool_calls_json, created_at, prompt_tokens, completion_tokens, cached_tokens, cost_usd) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)";
 pub const MESSAGES_LIST_BY_CONVERSATION: &str = "SELECT id, conversation_id, role, content, reasoning, tool_call_id, tool_calls_json, created_at, prompt_tokens, completion_tokens, cached_tokens, cost_usd FROM messages WHERE conversation_id = ?1 ORDER BY created_at, rowid";
 pub const MESSAGES_DELETE_BY_CONVERSATION: &str = "DELETE FROM messages WHERE conversation_id = ?1";
+
+// --- CONVERSATION COMPACTIONS ---
+pub const COMPACTIONS_INSERT: &str = "INSERT INTO conversation_compactions (id, conversation_id, summary, key_moments, tokens_before, tokens_after, model, covered_through, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)";
+pub const COMPACTIONS_LATEST_BY_CONVERSATION: &str = "SELECT id, conversation_id, summary, key_moments, tokens_before, tokens_after, model, covered_through, created_at FROM conversation_compactions WHERE conversation_id = ?1 ORDER BY created_at DESC, rowid DESC LIMIT 1";
 
 // --- USAGE ---
 /// Per month × provider totals over the caller's assistant rows that carry

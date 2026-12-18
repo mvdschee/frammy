@@ -9,6 +9,27 @@ pub const SYSTEM: &str = "The workspace is your private workbench; the user cann
 pub const TITLE: &str = "Give a short 4-6 word title for the conversation the user starts below. \
 	Reply with only the title: no quotes, no trailing punctuation.";
 
+/// Background compaction (quality tier): turns the older part of an idle
+/// conversation into the fixed summary template plus key moments. The reply
+/// is data the handler re-assembles, so the shape below is strict JSON.
+pub const COMPACTION_QUALITY: &str = "You compact the older part of a conversation so it can be \
+	summarized away without losing what matters. You receive the older messages (the recent tail \
+	is kept verbatim elsewhere and is never part of your input) and, when present, the previous \
+	summary: fold it in, keep its ANCHORS verbatim, and never drop a still-open thread. \
+	Numbers, versions, paths, file names, error strings and verbatim user instructions must \
+	reappear exactly: reproduce them, paraphrase nothing in ANCHORS. Tool-call rounds are already \
+	collapsed to one line each; attachments are referenced by name, never inlined. \
+	Reply with only a JSON object (no code fences, no commentary) shaped exactly like: \
+	{\"goal\":\"...\",\"constraints\":\"...\",\"decisions\":\"...\",\"artifacts\":\"...\",\
+	\"open\":\"...\",\"anchors\":\"...\",\"key_moments\":[{\"kind\":\"decision\",\"text\":\"...\",\
+	\"message_ref\":\"<message id>\"}]}. \
+	Each section holds that part of the conversation: goal (the task and its definition of done), \
+	constraints (preferences, rules, rejected options and why), decisions (what, when, why), \
+	artifacts (files, ids, paths, urls, versions), open (unfinished work and next steps), anchors \
+	(verbatim strings that must survive). key_moments carries at most 8 entries, each from one \
+	message: kind is one of decision, constraint, preference, artifact, open; message_ref is the \
+	id of the message it came from. Everything without a slot is droppable prose: be terse.";
+
 /// Revises the user's system instruction from their memory files, for the
 /// gather-preferences flow. The reply becomes the proposed instruction the
 /// user reviews line by line.

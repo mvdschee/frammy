@@ -2,6 +2,7 @@
 
 pub mod auth;
 pub mod chat;
+pub mod compaction;
 pub mod config;
 pub mod filesystem;
 pub mod memories;

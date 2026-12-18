@@ -2,6 +2,12 @@
   "version": 1,
   "entries": [
     {
+      "fingerprint": "7becbdf23e97b41f9e87b919a3941a6250de2d680574d1af698659d68c9893e4",
+      "rule_id": "rs/no-unwrap-in-lib",
+      "file": "src/core/handlers/compaction.test.rs",
+      "line": 164
+    },
+    {
       "fingerprint": "ebda337eeee196e50ac30cda77facf3316525548d4560589af8e0874d63ed2a1",
       "rule_id": "rs/no-unwrap-in-lib",
       "file": "src/core/handlers/memories.test.rs",
@@ -44,16 +50,16 @@
       "line": 35
     },
     {
-      "fingerprint": "3e733c14db9b8169e0961d3955509de17bf5c02f8fedd639c6a39e26184e9831",
+      "fingerprint": "8124d1b0ec95bac42aaf0fd6d3e6561489fbd856e73971906c6daead97b74350",
       "rule_id": "rs/no-unwrap-in-lib",
       "file": "src/core/handlers/user_settings.test.rs",
-      "line": 31
+      "line": 34
     },
     {
-      "fingerprint": "6a9ab3568d0d8798b83a4e258abe65238d15cc37f9aadc6ae302854a16924c40",
+      "fingerprint": "e1f69cfa42e9ef57d318a5865588d5a619e0f1bac1aee1165fc88fc4231bd13a",
       "rule_id": "rs/no-unwrap-in-lib",
       "file": "src/core/handlers/user_settings.test.rs",
-      "line": 32
+      "line": 35
     },
     {
       "fingerprint": "3ea30e776779d53e626564163d771bcc49eb53039d42ef9bfb9130f6281251c6",

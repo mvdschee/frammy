@@ -4,6 +4,7 @@ use crate::{
 		handlers::{
 			attachments,
 			chat_tools::{self, MAX_TOOL_ROUNDS, SHARE_MAX_BYTES},
+			compaction::{get_compacted_history, note_return},
 			filesystem::{self, sanitize_filename},
 			instance_settings, memories, providers as provider_keys, usage as usage_accounting,
 			user_settings as user_settings_core,
@@ -250,7 +251,7 @@ fn user_multimodal_parts(
 
 /// Fills `Message.attachments` in from the message_attachments table; row
 /// decoding starts every message with an empty list.
-fn attach_rows(
+pub(crate) fn attach_rows(
 	db: &Database,
 	conversation_id: ConversationId,
 	messages: &mut [Message],
@@ -354,6 +355,12 @@ pub async fn send_message(
 ) -> Result<Arc<HubStream>> {
 	let user_id = caller.id;
 	let conversation = load_owned_conversation(&db, user_id, conversation_id)?;
+
+	// A send after the idle threshold is a return (the user came back to
+	// this conversation later); the count gates background compaction. Must
+	// run before the message insert, which touches `updated_at`.
+	note_return(&db, &conversation)?;
+
 	let api_key = provider_keys::load_key_or_empty(&db, user_id, &conversation.provider)?;
 	let provider = providers::RegisteredProvider::for_id(
 		&conversation.provider,
@@ -383,12 +390,10 @@ pub async fn send_message(
 			conversation_id,
 			inputs,
 		)?;
-		let mut history: Vec<Message> = db_io.get_records(
-			schemas::MESSAGES_LIST_BY_CONVERSATION,
-			vec![DbValue::Text(conversation_id.to_string())],
-		)?;
-		attach_rows(&db_io, conversation_id, &mut history)?;
-		history.iter().map(|m| to_chat_message(m, &data_dir_io, user_id)).collect()
+		// Compacted conversations send the summary system message plus the
+		// recency window verbatim; without a compaction this is the full
+		// history, unchanged.
+		get_compacted_history(&db_io, &data_dir_io, user_id, conversation_id)
 	})
 	.await
 	.map_err(|e| Error::Chat(format!("prepare chat history: {e}")))??;

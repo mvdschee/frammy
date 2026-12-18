@@ -130,6 +130,10 @@
     "settings": {
         "languageTitle": "Bahasa",
         "languageHint": "Bahasa antarmuka. Pilihan ini mengikuti Anda di setiap perangkat.",
+        "compactionTitle": "Kompaksi",
+        "compactionSectionHint": "Percakapan panjang yang sering Anda buka kembali mendapatkan konteks lamanya diringkas otomatis, sehingga cepat dibuka lagi. Sesi sekali jalan Anda ringkas sendiri; pesan aslinya selalu tersimpan.",
+        "backgroundCompaction": "Kompaksi otomatis",
+        "backgroundCompactionHint": "Nonaktif: tidak ada yang diringkas di latar belakang.",
         "provider": "Provider",
         "model": "Model",
         "modelPlaceholder": "pilih model",

@@ -7,6 +7,7 @@ use crate::{
 		handlers::{
 			filesystem::{check_path_exists, create_dir},
 			stream_hub::StreamRegistry,
+			tasks::{JobContext, spawn as spawn_tasks},
 		},
 		models::{
 			auth::JwtSecret,
@@ -152,8 +153,11 @@ impl HandleServer {
 			tracing::warn!("ALLOWED_ORIGINS mixes http and https; auth cookies will not be Secure");
 		}
 
+		// The database handle is shared with the background task workers, so
+		// the Arc is built here, before it moves into the server state.
+		let db = Arc::new(self.db);
 		let server_state = HttpServerState {
-			db: Arc::new(self.db),
+			db: Arc::clone(&db),
 			cache: Arc::new(self.cache),
 			data_dir: Arc::new(self.config.data_dir.clone()),
 			jwt_secret: self.jwt_secret.clone(),
@@ -164,6 +168,14 @@ impl HandleServer {
 			local_models_url: self.config.local_models_url.clone(),
 			streams: Arc::new(StreamRegistry::default()),
 		};
+
+		// Periodic workers start with the server: compaction and future
+		// maintenance jobs run for the process's lifetime.
+		spawn_tasks(JobContext {
+			db,
+			cache: Arc::clone(&server_state.cache),
+			local_models_url: self.config.local_models_url.clone(),
+		});
 
 		let server = HttpServer::new(
 			HttpServerConfig {

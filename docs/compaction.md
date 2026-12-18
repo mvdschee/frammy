@@ -281,13 +281,48 @@ is covered in [cross-chat-search.md](cross-chat-search.md).
 ## Implementation pointers
 
 - Message and conversation shapes: `src/core/models/chat.rs`
-  (`Conversation`, `Message`, `MessageAttachment`).
+  (`Conversation`, `Message`, `MessageAttachment`); compaction rows:
+  `src/core/models/compaction.rs` (table `conversation_compactions`,
+  migration 0015).
 - Compaction model selection: `src/core/handlers/instance_settings.rs::
   load_compaction_model`, backed by `provider_settings.compaction_model`.
+- Background path (A) lives in `src/core/handlers/compaction.rs`: the
+  scheduler job (`tick`, spawned by the multi-job runner
+  `src/core/handlers/tasks.rs` from `HandleServer::run`), `compact_conversation`,
+  and `get_compacted_history` (wired into `send_message`'s history build).
+  The per-user "allow automatic background compacting" toggle is
+  `UserSettings.background_compaction` (default off), read each tick via
+  `user_settings::background_compaction`.
+- Eligibility is resume-gated: only conversations the user has come back
+  to at least `MIN_RETURNS` times are compacted. A return is a send
+  arriving after the idle threshold, counted by `note_return` at the top
+  of `send_message` (before the message insert touches `updated_at`) into
+  `conversations.returns`; the candidates query filters on it. A one-off
+  long session is never compacted — its durable content belongs to the
+  memory flow instead.
 - Prompts (titles, compaction): `src/core/prompts.rs`.
 - Provider-facing message shape: `services/providers::ChatMessage`.
 - Conversation tools (and where `search_messages` would register):
   `src/core/handlers/chat_tools.rs::registered_tools` /
   `execute_tool`; message rows via `schemas::MESSAGES_LIST_BY_CONVERSATION`.
 - Schema changes go through a new numbered file in `migrations/`
-  (the next free number is 0014).
+  (the next free number is 0018).
+
+## Follow-ups (not built yet)
+
+- **Manual "compact now" for one-off sessions.** The settings copy
+  (`compactionSectionHint`, all languages) already promises this; nothing
+  is built. Needs: a route (admin of the conversation? owner of it) that
+  runs `compact_conversation` on demand regardless of the idle/returns
+  gates, plus a chat-UI action. The stored rows and `get_compacted_history`
+  already support it as-is.
+- **Chat-side compaction notice with token numbers.** Compaction is
+  invisible today: the summary goes to the provider only; the chat shows
+  nothing. `tokens_before` / `tokens_after` are stored on the row but no
+  route exposes compaction info to the chat UI. Show a subtle system-style
+  line in the conversation ("older messages summarized — context ~12.4k →
+  ~3.1k tokens"), fed by the latest compaction row; the boundary clamping
+  (`covered_through`) already guarantees nothing is sent twice.
+- **Fast-tier active compaction (hard cap).** The strategy table names an
+  "active at the hard cap" tier (fast, single call, terse). Only the
+  background path exists.

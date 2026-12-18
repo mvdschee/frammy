@@ -130,6 +130,10 @@
     "settings": {
         "languageTitle": "Language",
         "languageHint": "The language the interface speaks. It follows your pick on every device.",
+        "compactionTitle": "Compaction",
+        "compactionSectionHint": "Long conversations you keep coming back to get their older context summarized automatically, so they stay fast to reopen. One-off sessions you compact yourself; the raw messages are always kept.",
+        "backgroundCompaction": "Automatic compacting",
+        "backgroundCompactionHint": "When off, nothing is summarized in the background.",
         "provider": "Provider",
         "model": "Model",
         "modelPlaceholder": "pick a model",

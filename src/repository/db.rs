@@ -30,6 +30,9 @@ const MIGRATIONS: &[&str] = &[
 	include_str!("../../migrations/0012_message_attachments_media_type.sql"),
 	include_str!("../../migrations/0013_message_reasoning.sql"),
 	include_str!("../../migrations/0014_usage_accounting.sql"),
+	include_str!("../../migrations/0015_create_conversation_compactions.sql"),
+	include_str!("../../migrations/0016_add_conversation_returns.sql"),
+	include_str!("../../migrations/0017_add_compaction_covered_through.sql"),
 ];
 
 pub enum DbValue {

@@ -2,9 +2,12 @@ use crate::{
 	Error, Result,
 	core::models::{
 		auth::UserId,
-		user_settings::{UserSettingRecord, UserSettings},
+		user_settings::{BackgroundCompaction, UserSettingRecord, UserSettings},
 	},
-	repository::{Database, DbValue, schemas},
+	repository::{
+		Database, DbValue,
+		schemas::{USER_KV_DELETE, USER_KV_FIND, USER_KV_UPSERT},
+	},
 };
 
 /// The single `user_kv` row holding the user's settings JSON.
@@ -19,7 +22,7 @@ fn parse_user_settings(json: &str) -> Result<UserSettings> {
 /// The account's own settings document; the default when nothing is stored.
 pub fn get_user_settings(db: &Database, user_id: UserId) -> Result<UserSettings> {
 	let record: Option<UserSettingRecord> = db.get_record(
-		schemas::USER_KV_FIND,
+		USER_KV_FIND,
 		vec![DbValue::Text(user_id.to_string()), DbValue::Text(SETTINGS_KEY.to_string())],
 	)?;
 
@@ -27,6 +30,12 @@ pub fn get_user_settings(db: &Database, user_id: UserId) -> Result<UserSettings>
 		Some(row) => parse_user_settings(&row.value),
 		None => Ok(UserSettings::default()),
 	}
+}
+
+/// The account's background compaction choice: the stored flag, or off when
+/// nothing is stored (allowing background compacting is opt-in).
+pub fn background_compaction(db: &Database, user_id: UserId) -> Result<BackgroundCompaction> {
+	Ok(get_user_settings(db, user_id)?.background_compaction)
 }
 
 /// Replaces the account's settings document. Full replace, mirroring the
@@ -37,7 +46,7 @@ pub fn get_user_settings(db: &Database, user_id: UserId) -> Result<UserSettings>
 pub fn update_user_settings(db: &Database, user_id: UserId, settings: &UserSettings) -> Result<()> {
 	if settings.is_empty() {
 		db.execute(
-			schemas::USER_KV_DELETE,
+			USER_KV_DELETE,
 			vec![DbValue::Text(user_id.to_string()), DbValue::Text(SETTINGS_KEY.to_string())],
 		)?;
 		return Ok(());
@@ -46,7 +55,7 @@ pub fn update_user_settings(db: &Database, user_id: UserId, settings: &UserSetti
 	let json = serde_json::to_string(settings)
 		.map_err(|e| Error::Database(format!("serialize settings: {e}")))?;
 	db.execute(
-		schemas::USER_KV_UPSERT,
+		USER_KV_UPSERT,
 		vec![
 			DbValue::Text(user_id.to_string()),
 			DbValue::Text(SETTINGS_KEY.to_string()),

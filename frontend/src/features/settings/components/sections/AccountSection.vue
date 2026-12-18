@@ -32,6 +32,7 @@
         </dl>
 
         <LanguageSection class="language" />
+        <CompactionSection class="compaction" />
     </div>
 </template>
 
@@ -42,6 +43,7 @@ import { useAuth } from "@/features/auth/composables/useAuth";
 import { toastSuccess } from "@/shared/composables/useToast";
 import StatusNote from "@/shared/components/StatusNote.vue";
 import LanguageSection from "./LanguageSection.vue";
+import CompactionSection from "./CompactionSection.vue";
 
 // Account info from the session (/auth/me); the name is editable, the rest
 // is read-only.
@@ -91,6 +93,10 @@ async function save(): Promise<void> {
 }
 
 .language {
+    margin-top: 1.6rem;
+}
+
+.compaction {
     margin-top: 1.6rem;
 }
 
