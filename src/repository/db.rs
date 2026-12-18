@@ -8,10 +8,7 @@ use crate::{
 	Error, Result,
 	core::{handlers::filesystem::check_path_exists, models::filesystem::SafePath},
 };
-use rusqlite::{
-	Connection, Row, ToSql, params_from_iter,
-	types::{ToSqlOutput, Value},
-};
+use rusqlite::{Connection, Row, ToSql, params_from_iter, types::Assign};
 use std::sync::Mutex;
 
 /// applied in order; the index + 1 is stored in `PRAGMA user_version`
@@ -68,12 +65,12 @@ impl DbValue {
 }
 
 impl ToSql for DbValue {
-	fn to_sql(&self) -> rusqlite::Result<ToSqlOutput<'_>> {
+	fn to_sql(&self, a: Assign) -> rusqlite::Result<()> {
 		match self {
-			DbValue::Text(s) => Ok(ToSqlOutput::Owned(Value::Text(s.clone()))),
-			DbValue::Integer(i) => Ok(ToSqlOutput::Owned(Value::Integer(*i))),
-			DbValue::Real(f) => Ok(ToSqlOutput::Owned(Value::Real(*f))),
-			DbValue::Null => Ok(ToSqlOutput::Owned(Value::Null)),
+			DbValue::Text(s) => a.assign_transient_text(s.clone()),
+			DbValue::Integer(i) => a.assign_int(*i),
+			DbValue::Real(f) => a.assign_real(*f),
+			DbValue::Null => a.assign_null(),
 		}
 	}
 }
