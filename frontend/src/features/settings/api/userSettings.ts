@@ -1,5 +1,5 @@
 import { ref } from "vue";
-import { changeLanguage, type AcceptedLanguages } from "@/i18n";
+import { changeLanguage, resetStoredLanguage, type AcceptedLanguages } from "@/i18n";
 import { request, requestVoid } from "@/shared/utils";
 
 // App-wide settings, shared across features (not scoped to one slice): the
@@ -84,6 +84,20 @@ function firstDefault(providers: { provider: string; default_model: string | nul
 // The account's document as this session knows it, so writers PUT the whole
 // document without a re-read; the load fills it, the writers extend it.
 const doc = ref<UserSettingsDto>({ default_model: null, welcome_dismissed: false });
+
+// Wipes every module-level pick this session holds. Called on logout: an
+// account switch must not serve the previous account's settings and — worse —
+// writers PUT the whole doc, so a stale one would copy that account's
+// settings onto the next one's account.
+export function resetSessionState(): void {
+    doc.value = { default_model: null, welcome_dismissed: false };
+    provider.value = "";
+    model.value = "";
+    effort.value = "";
+    hasInstanceDefault.value = false;
+    welcomeDismissed.value = false;
+    resetStoredLanguage();
+}
 
 // Reflects the account's own document; the pick wins over the instance
 // fallback, so it must be applied after applyInstanceSettings.

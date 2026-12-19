@@ -67,6 +67,14 @@ export function currentLanguage(): AcceptedLanguages {
     return stored ?? browserLanguage();
 }
 
+// Back to the browser's language: on logout the stored pick belongs to the
+// account that just left, and an account without a pick of its own must not
+// inherit it (applyUserSettings only changes the language when one is set).
+export function resetStoredLanguage(): void {
+    stored = null;
+    language.value = browserLanguage();
+}
+
 export function t(keys: string): string {
     return extractTranslation(keys, language.value);
 }

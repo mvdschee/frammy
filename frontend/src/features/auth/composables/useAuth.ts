@@ -1,6 +1,8 @@
 import { computed, ref } from "vue";
 import * as authApi from "@/features/auth/api/auth";
 import type { Me } from "@/features/auth/api/auth";
+import { resetChatState } from "@/features/chat/composables/useChat";
+import { resetSessionState } from "@/features/settings/api/userSettings";
 
 // Module-level refs: one shared auth state for the whole app (the useSettings
 // pattern). App.vue is the consumer that gates the UI on it.
@@ -134,6 +136,11 @@ export function useAuth() {
         await authApi.logout().catch(() => undefined);
         me.value = null;
         state.value = "guest";
+        // The server session is gone, so this session's copies go with it:
+        // the next account must not see — or write — the previous account's
+        // state.
+        resetSessionState();
+        resetChatState();
     }
 
     return { state, me, isAdmin, init, ensureSession, startSessionWatch, recover, login, register, updateName, logout };

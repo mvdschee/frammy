@@ -18,20 +18,23 @@ import ChatPage from "@/features/chat/pages/ChatPage.vue";
 // App-level composition: the guard wires auth (who) + admin (keys) into the
 // URL structure. Features stay isolated; the wiring lives here.
 
-// Server-stored state is the source of truth; loaded once per session into
-// memory only (no localStorage): the account's settings document (pick and
-// welcome dismissal) plus the instance document the welcome gate reads.
-let loaded = false;
+// Server-stored state is the source of truth; loaded into memory only (no
+// localStorage): the account's settings document (pick and welcome dismissal)
+// plus the instance document the welcome gate reads. Keyed by the account, so
+// a switch (logout → another login) re-reads instead of serving the previous
+// account's session copy.
+let loadedFor: string | null = null;
 
 async function loadServerState(): Promise<void> {
-    if (loaded) return;
+    const account = useAuth().me.value?.email ?? null;
+    if (loadedFor === account) return;
     try {
         // One parallel round trip; the instance doc is applied first because
         // it seeds the fallback the account's own pick may override.
         const [instance, user] = await Promise.all([getSettings(), getUserSettings()]);
         applyInstanceSettings(instance);
         applyUserSettings(user);
-        loaded = true;
+        loadedFor = account;
     } catch {
         // Server unreachable or nothing stored yet: retry on the next navigation.
     }
@@ -78,6 +81,10 @@ router.beforeEach(async (to) => {
     await auth.ensureSession();
 
     if (auth.state.value === "guest") {
+        // Logout invalidated the loaded session copy; the next authed
+        // navigation re-reads it for whoever signs in.
+        loadedFor = null;
+
         // First run: the app has no account yet — /setup creates the admin.
         if (await isFirstRun()) {
             firstRun = null; // probe again next navigation (setup may finish)
@@ -99,16 +106,16 @@ router.beforeEach(async (to) => {
     // Every session starts on the account's server-stored settings, so a
     // fresh device opens exactly where this account left off. Chats live on
     // their own URL now (/chat/:id), so a refresh or deep link must load the
-    // same state the home and welcome routes would, it is cached per
-    // session, so this is one round trip.
-    if (!loaded) await loadServerState();
+    // same state the home and welcome routes would; the load self-skips once
+    // it holds the current account's copy, so this is one round trip.
+    await loadServerState();
 
     // Admin lands on the welcome form until the instance default model is
     // chosen, or until they dismissed it on this account (remembered across
     // devices). Their own pick is account state, not instance policy, so it
     // is not the trigger here; provider keys are personal and live in the
     // Settings modal either way.
-    if (to.path === "/" && auth.isAdmin.value && loaded) {
+    if (to.path === "/" && auth.isAdmin.value && loadedFor !== null) {
         const { hasInstanceDefault, welcomeDismissed } = useSettings();
         if (!hasInstanceDefault.value && !welcomeDismissed.value) return { path: "/welcome" };
     }

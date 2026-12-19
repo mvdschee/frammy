@@ -290,6 +290,49 @@ function drained(): Promise<void> {
 
 const activeConversation = computed(() => conversations.value.find((c) => c.id === activeId.value) ?? null);
 
+// Revokes the pending attachments' object URLs and clears the strip. Shared,
+// so the session reset below reuses it.
+function clearPending(): void {
+    for (const file of pendingAttachments.value) URL.revokeObjectURL(file.url);
+    pendingAttachments.value = [];
+    attachmentError.value = null;
+}
+
+/**
+ * Clears every shared chat ref. Called on logout: the next account must open
+ * on an empty sidebar, not the previous account's conversations, messages
+ * and live stream.
+ */
+export function resetChatState(): void {
+    // The server-side run keeps going; a reopen just follows it again.
+    stopController?.abort();
+    stopController = null;
+    streamConversation = null;
+    conversations.value = [];
+    activeId.value = null;
+    messages.value = [];
+    stream.value = idleStream();
+    error.value = null;
+    errorDetail.value = null;
+    compactionStatus.value = null;
+    clearPending();
+
+    // The typewriter's queue and scheduled frame belong to the discarded
+    // stream: a live drainStep would crash on the now-empty round list.
+    if (drainFrame !== null) {
+        cancelAnimationFrame(drainFrame);
+        drainFrame = null;
+    }
+    const waiter = onDrained;
+    onDrained = null;
+    pending.text = "";
+    pending.reasoning = "";
+    budgets.text = 0;
+    budgets.reasoning = 0;
+    reasoningClosed = true;
+    waiter?.();
+}
+
 // Feeds one stream event into the live rounds. Module-level: only touches
 // shared state. Text or a tool call after a round's `done` (or into an empty
 // round list, e.g. a replay right after a refresh) opens a new round; a late
@@ -410,12 +453,6 @@ export function useChat() {
     function removePending(index: number): void {
         const [removed] = pendingAttachments.value.splice(index, 1);
         if (removed) URL.revokeObjectURL(removed.url);
-        attachmentError.value = null;
-    }
-
-    function clearPending(): void {
-        for (const pending of pendingAttachments.value) URL.revokeObjectURL(pending.url);
-        pendingAttachments.value = [];
         attachmentError.value = null;
     }
 
