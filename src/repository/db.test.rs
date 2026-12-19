@@ -172,10 +172,10 @@ fn migration_0010_folds_the_settings_blob_and_moves_the_preselected_defaults() -
 	assert_eq!(openrouter.models.len(), 2);
 	assert!(*openrouter.enabled);
 	assert!(!*openrouter.zero_retention);
-	assert_eq!(openrouter.compaction_model.as_ref().unwrap().as_str(), "openai/gpt-4o-mini");
+	assert_eq!(openrouter.task_model.as_ref().unwrap().as_str(), "openai/gpt-4o-mini");
 	let anthropic = doc.providers.iter().find(|p| p.provider.as_str() == "anthropic").unwrap();
 	assert!(anthropic.models.is_empty());
-	assert_eq!(anthropic.compaction_model, None);
+	assert_eq!(anthropic.task_model, None);
 	assert_eq!(anthropic.default_model, None);
 	assert_eq!(doc.default_model.as_ref().unwrap().model.as_str(), "openai/gpt-4o-mini");
 	assert_eq!(openrouter.default_model.as_ref().unwrap().as_str(), "openai/gpt-4.1");

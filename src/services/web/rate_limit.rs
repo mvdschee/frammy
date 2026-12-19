@@ -106,6 +106,8 @@ fn rule_for(method: &str, path: &str) -> Limit {
 		// Compaction status: one local query per conversation open and after
 		// every send — automatic, never throttles normal use.
 		("GET", "/conversations/{id}/compaction") => Limit::Minimal,
+		// Recent compaction runs: one local query per settings open.
+		("GET", "/compactions") => Limit::Minimal,
 		// Compact now: a full LLM round trip per click (the compaction model),
 		// so it shares the external-call cap with instruction gather.
 		("POST", "/conversations/{id}/compact") => Limit::High,

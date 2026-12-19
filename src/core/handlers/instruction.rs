@@ -123,8 +123,9 @@ async fn run_gather(
 
 /// The provider and model for the gather call: the user's default model's
 /// provider, or the instance default when the user has not picked one, and
-/// that provider's compacting model (cheap) when configured, else the
-/// default model itself.
+/// that provider's task model (cheap) when configured, else the default
+/// model itself. The account's run-tasks-locally setting overrides both
+/// (`resolve_task_model`).
 fn resolve_model(db: &Database, user_id: UserId) -> Result<(ProviderId, AllowedModel)> {
 	let default = user_settings_core::get_user_settings(db, user_id)?
 		.default_model
@@ -134,9 +135,7 @@ fn resolve_model(db: &Database, user_id: UserId) -> Result<(ProviderId, AllowedM
 				"pick a default model in the settings before gathering preferences".to_string(),
 			)
 		})?;
-	let model =
-		instance_settings::load_compaction_model(db, &default.provider)?.unwrap_or(default.model);
-	Ok((default.provider, model))
+	instance_settings::resolve_task_model(db, user_id, &default.provider, default.model)
 }
 
 /// Strips a wrapping code fence the model may add despite the prompt, plus

@@ -794,15 +794,21 @@ fn spawn_title_generation(ctx: ReplyContext, first_message: String, hub: Arc<Hub
 	});
 }
 
-/// One small request (collected from the stream) asking the compacting model
-/// for a title.
+/// One small request (collected from the stream) asking the task model
+/// for a title. The model follows the account's run-tasks-locally setting
+/// (`resolve_task_model`).
 async fn generate_title(ctx: &ReplyContext, first_message: &str) -> Result<String> {
 	let conversation = &ctx.conversation;
-	let model = instance_settings::load_compaction_model(&ctx.db, &conversation.provider)?
-		.unwrap_or_else(|| conversation.model.clone());
-	let api_key = provider_keys::load_key_or_empty(&ctx.db, ctx.user_id, &conversation.provider)?;
-	let provider = providers::RegisteredProvider::for_id(
+	let (provider_id, model) = instance_settings::resolve_task_model(
+		&ctx.db,
+		ctx.user_id,
 		&conversation.provider,
+		conversation.model.clone(),
+	)?;
+	let api_key = provider_keys::load_key_or_empty(&ctx.db, ctx.user_id, &provider_id)?;
+	let zero_retention = instance_settings::provider_zero_retention(&ctx.db, &provider_id)?;
+	let provider = providers::RegisteredProvider::for_id(
+		&provider_id,
 		&api_key,
 		ctx.local_models_url.as_ref(),
 	)?;
@@ -815,7 +821,7 @@ async fn generate_title(ctx: &ReplyContext, first_message: &str) -> Result<Strin
 		],
 		tools: Vec::new(),
 		effort: None,
-		zero_retention: ctx.zero_retention,
+		zero_retention,
 	};
 
 	let mut stream = provider.stream_chat(request).await?;

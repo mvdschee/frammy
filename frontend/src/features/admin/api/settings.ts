@@ -14,9 +14,9 @@ export interface ProviderSettingsDto {
     // Context window per selected model, in tokens; filled from the live
     // listing or by hand for providers that don't publish one.
     context_windows?: Record<string, number>;
-    // Compacts long conversations and generates titles on this provider;
-    // null = the conversation's own model is used.
-    compaction_model: string | null;
+    // Runs this provider's background tasks (compaction, chat titles,
+    // instruction gathering); null = the conversation's own model is used.
+    task_model: string | null;
     // The model pre-selected in the picker for this provider; also the
     // fallback when the instance has no default model.
     default_model: string | null;

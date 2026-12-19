@@ -61,6 +61,18 @@ export interface CompactionRow {
     created_at: string;
 }
 
+// One compaction run as the settings status list shows it (GET /compactions):
+// which chat, when, and what the window shrank to. No summary — that stays
+// internal.
+export interface CompactionRun {
+    conversation_id: string;
+    conversation_title: string | null;
+    tokens_before: number;
+    tokens_after: number;
+    model: string;
+    created_at: string;
+}
+
 export interface ToolCall {
     id: string;
     name: string;
@@ -158,6 +170,11 @@ export function getCompactionStatus(id: string): Promise<CompactionStatus> {
 // Runs one compaction on demand; skips the background eligibility gates.
 export function compactConversation(id: string): Promise<CompactionRow> {
     return request(`/conversations/${id}/compact`, { method: "POST" });
+}
+
+// The account's most recent compaction runs, newest first (settings status).
+export function recentCompactions(): Promise<CompactionRun[]> {
+    return request("/compactions");
 }
 
 export async function getMessages(conversationId: string): Promise<Message[]> {

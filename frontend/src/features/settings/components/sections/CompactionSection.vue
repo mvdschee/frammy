@@ -3,19 +3,6 @@
         <h3 class="block-title">{{ t("settings.compactionTitle") }}</h3>
         <p class="section-hint">{{ t("settings.compactionSectionHint") }}</p>
 
-        <template v-if="defaultProvider && compactionModel">
-            <div class="row">
-                <div class="copy">
-                    <span class="label">{{ t("settings.compactionModel") }}</span>
-                    <span class="hint">{{ t("settings.compactionModelRule") }}</span>
-                </div>
-                <ModelBadge :provider="defaultProvider" :model="compactionModel" />
-            </div>
-        </template>
-        <p v-else-if="defaultProvider" class="hint">
-            {{ t("settings.compactionFallback").replace("{p}", defaultProvider) }}
-        </p>
-
         <div class="row">
             <div class="copy">
                 <span class="label">{{ t("settings.backgroundCompaction") }}</span>
@@ -31,38 +18,60 @@
                 <span class="track" aria-hidden="true"><span class="thumb" /></span>
             </button>
         </div>
+
+        <!-- Status: whether the background (or manual) compaction actually
+             ran — the most recent runs, newest first. -->
+        <p class="status-title">{{ t("settings.compactionStatusTitle") }}</p>
+        <ul v-if="runs.length" class="runs">
+            <li v-for="run in runs" :key="`${run.conversation_id}-${run.created_at}`">
+                <span class="run-title">{{ run.conversation_title ?? t("settings.untitledChat") }}</span>
+                <span class="run-meta">
+                    {{ formatTime(run.created_at) }} · {{ formatTokenCount(run.tokens_before) }} →
+                    {{ formatTokenCount(run.tokens_after) }}
+                </span>
+            </li>
+        </ul>
+        <p v-else class="hint">{{ t("settings.compactionStatusEmpty") }}</p>
     </section>
 </template>
 
 <script lang="ts" setup>
-import { onMounted, ref } from "vue";
-import { t } from "@/i18n";
-import { backgroundCompaction, saveBackgroundCompaction, useSettings } from "@/features/settings/api/userSettings";
-import { getSettings } from "@/features/admin/api/settings";
-import ModelBadge from "@/shared/components/ModelBadge.vue";
+import { computed, onMounted, ref } from "vue";
+import { t, useLang } from "@/i18n";
+import { formatTokenCount } from "@/shared/utils";
+import type { CompactionRun } from "@/features/chat/api/chat";
+import { recentCompactions } from "@/features/chat/api/chat";
+import { backgroundCompaction, saveBackgroundCompaction } from "@/features/settings/api/userSettings";
 import { toastError, toastSuccess } from "@/shared/composables/useToast";
 
 // The stored choice, refreshed from the document each time the section
 // mounts: other devices may have flipped it since.
 const allowed = ref(backgroundCompaction());
 
-// The compacting model of the default provider — the one the account's
-// chats usually run on — straight from the instance settings. Chats on other
-// providers use their own provider's model or their own model; the rule
-// text under the row says so.
-const { provider: defaultProvider } = useSettings();
-const compactionModel = ref<string | null>(null);
+// The most recent runs across the account's conversations; a fetch failure
+// reads as "nothing yet" rather than an error — the list is a status glance,
+// not critical data.
+const runs = ref<CompactionRun[]>([]);
 
 onMounted(() => {
-    void getSettings()
-        .then(
-            (saved) =>
-                (compactionModel.value =
-                    saved.providers.find((p) => p.provider === defaultProvider.value && p.enabled)?.compaction_model ??
-                    null),
-        )
-        .catch(() => (compactionModel.value = null));
+    void recentCompactions()
+        .then((recent) => (runs.value = recent))
+        .catch(() => (runs.value = []));
 });
+
+const language = useLang();
+const dateFormat = computed(
+    () =>
+        new Intl.DateTimeFormat(language.value, {
+            month: "short",
+            day: "numeric",
+            hour: "2-digit",
+            minute: "2-digit",
+        }),
+);
+function formatTime(iso: string): string {
+    return dateFormat.value.format(new Date(iso));
+}
 
 // Optimistic like the language pick: applied locally first, a failed write
 // rolls the switch back and the server keeps the previous value.
@@ -113,6 +122,45 @@ async function toggle(): Promise<void> {
 .label {
     font-size: 0.9rem;
     color: var(--text);
+}
+
+.status-title {
+    font-size: 0.9rem;
+    color: var(--text);
+    margin: 0.8rem 0 0;
+}
+
+.runs {
+    list-style: none;
+    margin: 0.2rem 0 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+
+    li {
+        display: flex;
+        align-items: baseline;
+        justify-content: space-between;
+        flex-wrap: wrap;
+        gap: 0.2rem 1rem;
+        padding: 0.35rem 0;
+        font-size: 0.85rem;
+        border-bottom: 1px solid var(--border);
+
+        &:last-child {
+            border-bottom: none;
+        }
+    }
+
+    .run-title {
+        color: var(--text);
+        overflow-wrap: anywhere;
+    }
+
+    .run-meta {
+        color: var(--muted);
+        white-space: nowrap;
+    }
 }
 
 .hint {

@@ -10,9 +10,7 @@ use crate::{
 	core::{
 		handlers::{
 			chat::{attach_rows, load_owned_conversation, to_chat_message},
-			instance_settings::{
-				load_compaction_model, load_context_window, provider_zero_retention,
-			},
+			instance_settings::{load_context_window, provider_zero_retention, resolve_task_model},
 			providers::load_key_or_empty,
 			user_settings::background_compaction,
 		},
@@ -20,7 +18,8 @@ use crate::{
 			auth::UserId,
 			chat::{ChatRole, Conversation, ConversationId, Message},
 			compaction::{
-				Compaction, CompactionStatus, CompactionSummary, EstimatedTokens, KeyMoment,
+				Compaction, CompactionRun, CompactionStatus, CompactionSummary, EstimatedTokens,
+				KeyMoment,
 			},
 			config::{DataDir, LocalModelsUrl},
 			settings::ContextWindow,
@@ -30,7 +29,7 @@ use crate::{
 	repository::{
 		Database, DbValue,
 		schemas::{
-			COMPACTIONS_INSERT, COMPACTIONS_LATEST_BY_CONVERSATION,
+			COMPACTIONS_INSERT, COMPACTIONS_LATEST_BY_CONVERSATION, COMPACTIONS_RECENT_FOR_USER,
 			CONVERSATIONS_LIST_COMPACTION_CANDIDATES, CONVERSATIONS_RETURNS_INC,
 			MESSAGES_LIST_BY_CONVERSATION,
 		},
@@ -91,6 +90,9 @@ pub const EST_CHARS_PER_TOKEN: u64 = 4;
 /// Tool results are truncated to head + tail before they enter the summary
 /// prompt; the middle of a long payload rarely decides anything.
 pub const TOOL_RESULT_TOKENS: u64 = 512;
+
+/// How many recent compaction runs the settings status list shows.
+pub const RECENT_RUNS_LIMIT: usize = 5;
 
 /// Everything the scheduler job needs. Built once at startup.
 #[derive(Clone)]
@@ -258,7 +260,7 @@ pub fn compaction_status(db: &Database, conversation: &Conversation) -> Result<C
 /// toggle are not consulted — but keeps the correctness checks: nothing-new
 /// returns the stored row without a model call, a saved context window is
 /// required, and a conversation that fits its recency window has nothing to
-/// compact.
+/// compact. The model follows the account's run-tasks-locally setting.
 pub async fn compact_now(
 	ctx: &CompactionContext,
 	conversation: &Conversation,
@@ -325,9 +327,20 @@ pub fn conversation_compaction_status(
 	compaction_status(db, &conversation)
 }
 
+/// The account's most recent compaction runs, newest first — the settings
+/// status list ("has background compaction run?"). Scoped by the caller's
+/// user id through the conversations join; bounded to a handful of rows.
+pub fn recent_compactions(db: &Database, user_id: UserId) -> Result<Vec<CompactionRun>> {
+	db.get_records(
+		COMPACTIONS_RECENT_FOR_USER,
+		vec![DbValue::Text(user_id.to_string()), DbValue::Integer(RECENT_RUNS_LIMIT as i64)],
+	)
+}
+
 /// One compaction run: renders the older messages into the prompt, asks the
 /// compaction model once, and stores the record. The tail passes through
-/// untouched.
+/// untouched. The provider and model follow the account's
+/// run-tasks-locally setting (`resolve_task_model`).
 async fn compact_conversation(
 	ctx: &CompactionContext,
 	conversation: &Conversation,
@@ -336,15 +349,15 @@ async fn compact_conversation(
 	tokens_before: EstimatedTokens,
 	previous: Option<&Compaction>,
 ) -> Result<Compaction> {
-	let model = load_compaction_model(&ctx.db, &conversation.provider)?
-		.unwrap_or_else(|| conversation.model.clone());
-	let api_key = load_key_or_empty(&ctx.db, conversation.user_id, &conversation.provider)?;
-	let zero_retention = provider_zero_retention(&ctx.db, &conversation.provider)?;
-	let provider = RegisteredProvider::for_id(
+	let (provider, model) = resolve_task_model(
+		&ctx.db,
+		conversation.user_id,
 		&conversation.provider,
-		&api_key,
-		ctx.local_models_url.as_ref(),
+		conversation.model.clone(),
 	)?;
+	let api_key = load_key_or_empty(&ctx.db, conversation.user_id, &provider)?;
+	let zero_retention = provider_zero_retention(&ctx.db, &provider)?;
+	let client = RegisteredProvider::for_id(&provider, &api_key, ctx.local_models_url.as_ref())?;
 
 	let mut input = String::new();
 	if let Some(previous) = previous {
@@ -366,7 +379,7 @@ async fn compact_conversation(
 		zero_retention,
 	};
 
-	let mut stream = provider.stream_chat(request).await?;
+	let mut stream = client.stream_chat(request).await?;
 	let mut text = String::new();
 	while let Some(event) = stream.next().await {
 		match event {

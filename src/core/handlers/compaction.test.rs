@@ -5,9 +5,10 @@ use crate::{
 		handlers::{
 			compaction::{
 				COMPACTION_IDLE_THRESHOLD_SECS, compact_conversation_now, context_window,
-				conversation_compaction_status, get_compacted_history,
+				conversation_compaction_status, get_compacted_history, recent_compactions,
 			},
-			instance_settings::{load_context_window, update_settings},
+			instance_settings::{load_context_window, resolve_task_model, update_settings},
+			user_settings::update_user_settings,
 		},
 		models::{
 			auth::UserId,
@@ -16,6 +17,7 @@ use crate::{
 			filesystem::SafePath,
 			providers::ProviderId,
 			settings::{AllowedModel, ContextWindow, InstanceSettings},
+			user_settings::{LocalTasks, UserSettings},
 		},
 	},
 	repository::{
@@ -374,6 +376,16 @@ fn seed_window(db: &Database, window: u64) -> Result<()> {
 	update_settings(db, &settings)
 }
 
+/// Saves an instance settings blob that makes the local provider ready for
+/// the local-only run: enabled, with a compaction model (`llama3`).
+fn seed_local_ready(db: &Database) -> Result<()> {
+	let settings: InstanceSettings = serde_json::from_str(
+		r#"{"providers":[{"provider":"local","enabled":true,"zero_retention":true,"models":["llama3"],"compaction_model":"llama3","default_model":null}]}"#,
+	)
+	.map_err(|e| Error::Database(format!("settings json: {e}")))?;
+	update_settings(db, &settings)
+}
+
 /// The COMPACTIONS_INSERT row with a fixed created_at.
 fn seed_compaction(
 	db: &Database,
@@ -552,5 +564,90 @@ async fn compact_now_skips_the_scheduler_gates() -> Result<()> {
 		compact_conversation_now(std::sync::Arc::new(db), None, user, conversation.id).await,
 		Err(Error::NotFound(message)) if message.contains("no api key configured for provider openrouter")
 	));
+	Ok(())
+}
+
+// --- Local tasks (the account setting) ---
+
+/// Turns the account's run-tasks-locally toggle on.
+fn seed_local_tasks(db: &Database, user: UserId) -> Result<()> {
+	let settings = UserSettings {
+		local_tasks: LocalTasks::new(true),
+		..UserSettings::default()
+	};
+	update_user_settings(db, user, &settings)
+}
+
+#[tokio::test]
+async fn local_tasks_setting_picks_the_local_provider() -> Result<()> {
+	let (db, _dir) = open_db("frammy-compaction-test-local-setting")?;
+	seed_local_ready(&db)?;
+	let user = UserId::new();
+	let provider = ProviderId::try_new("openrouter")?;
+	let fallback = AllowedModel::try_new("openai/gpt-4o-mini")?;
+
+	// Off (the default): the conversation's own provider and model.
+	let (resolved, model) = resolve_task_model(&db, user, &provider, fallback.clone())?;
+	assert_eq!(resolved, provider);
+	assert_eq!(model, fallback);
+
+	// On: always the local provider and its configured task model.
+	seed_local_tasks(&db, user)?;
+	let (resolved, model) = resolve_task_model(&db, user, &provider, fallback.clone())?;
+	assert_eq!(resolved, ProviderId::try_new("local")?);
+	assert_eq!(model, AllowedModel::try_new("llama3")?);
+	Ok(())
+}
+
+#[tokio::test]
+async fn local_tasks_require_a_local_task_model() -> Result<()> {
+	let (db, _dir) = open_db("frammy-compaction-test-local-unconfigured")?;
+	seed_window(&db, TEST_WINDOW)?;
+	let user = UserId::new();
+	let conversation_id = Uuid::new_v4().to_string();
+	seed_conversation(&db, &conversation_id, &user)?;
+	// Enough history that the run gets past the "nothing older" check and
+	// fails exactly at the forced-local model selection.
+	for _ in 0..5 {
+		seed_message(&db, &conversation_id, "user", &"x".repeat(5_000))?;
+		seed_message(&db, &conversation_id, "assistant", &"y".repeat(5_000))?;
+	}
+	seed_local_tasks(&db, user)?;
+
+	let conversation = load_conversation(&db, &conversation_id)?;
+	// The "run tasks locally" choice has no fallback to a paid provider: an
+	// unconfigured local provider fails the run instead.
+	assert!(matches!(
+		compact_conversation_now(std::sync::Arc::new(db), None, user, conversation.id).await,
+		Err(Error::Chat(message)) if message.contains("local tasks are on")
+	));
+	Ok(())
+}
+
+// --- Recent compaction runs (the settings status list) ---
+
+#[tokio::test]
+async fn recent_compactions_scope_to_the_user_and_list_newest_first() -> Result<()> {
+	let (db, _dir) = open_db("frammy-compaction-test-recent")?;
+	let user = UserId::new();
+	let other = UserId::new();
+	let mine = Uuid::new_v4().to_string();
+	let other_chat = Uuid::new_v4().to_string();
+	seed_conversation(&db, &mine, &user)?;
+	seed_conversation(&db, &other_chat, &other)?;
+
+	// Two runs on the account's chat, one on another user's: only the first
+	// two may come back, and the last-inserted run reads first.
+	seed_compaction(&db, &mine, None)?;
+	seed_compaction(&db, &mine, None)?;
+	seed_compaction(&db, &other_chat, None)?;
+
+	let runs = recent_compactions(&db, user)?;
+	assert_eq!(runs.len(), 2);
+	assert!(runs.iter().all(|run| run.conversation_id.to_string() == mine));
+	assert!(runs[0].created_at >= runs[1].created_at);
+
+	// The other user sees only their own run.
+	assert_eq!(recent_compactions(&db, other)?.len(), 1);
 	Ok(())
 }

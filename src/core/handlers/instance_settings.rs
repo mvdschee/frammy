@@ -1,9 +1,13 @@
 use crate::{
 	Error, Result,
-	core::models::{
-		providers::ProviderId,
-		settings::{
-			AllowedModel, ContextWindow, InstanceSettingRecord, InstanceSettings, ZeroRetention,
+	core::{
+		handlers::user_settings as user_settings_core,
+		models::{
+			auth::UserId,
+			providers::{LOCAL_PROVIDER_ID, ProviderId},
+			settings::{
+				AllowedModel, ContextWindow, InstanceSettingRecord, InstanceSettings, ZeroRetention,
+			},
 		},
 	},
 	repository::{Database, DbValue, schemas},
@@ -66,16 +70,42 @@ pub fn load_context_window(
 		.and_then(|p| p.context_windows.get(model).copied()))
 }
 
-/// Loads the compacting model configured for `provider`, if any. Compaction
-/// and title generation read this so a conversation on one provider is
-/// compacted by that provider's own model.
-pub fn load_compaction_model(db: &Database, provider: &ProviderId) -> Result<Option<AllowedModel>> {
+/// Loads the task model configured for `provider`, if any. Compaction, chat
+/// titles and instruction gathering read this so a conversation on one
+/// provider gets its tasks run by that provider's own cheap model.
+pub fn load_task_model(db: &Database, provider: &ProviderId) -> Result<Option<AllowedModel>> {
 	let settings = get_settings(db)?;
 	Ok(settings
 		.providers
 		.iter()
 		.find(|p| &p.provider == provider)
-		.and_then(|p| p.compaction_model.clone()))
+		.and_then(|p| p.task_model.clone()))
+}
+
+/// The provider and model a background task run uses (compaction, chat
+/// titles, instruction gathering), resolved before the run is built. The
+/// user's "run tasks locally" choice wins: always the local provider and its
+/// configured task model, with no fallback to a paid provider — an
+/// unconfigured local setup is an error, not a silent charge. Otherwise the
+/// given provider: its task model, else `fallback` (usually the
+/// conversation's own model).
+pub fn resolve_task_model(
+	db: &Database,
+	user_id: UserId,
+	provider: &ProviderId,
+	fallback: AllowedModel,
+) -> Result<(ProviderId, AllowedModel)> {
+	if user_settings_core::local_tasks(db, user_id)?.on() {
+		let local = ProviderId::try_new(LOCAL_PROVIDER_ID)?;
+		let model = load_task_model(db, &local)?.ok_or_else(|| {
+			Error::Chat(
+				"local tasks are on, but the local provider has no task model; pick one in the admin settings"
+					.to_string(),
+			)
+		})?;
+		return Ok((local, model));
+	}
+	Ok((provider.clone(), load_task_model(db, provider)?.unwrap_or(fallback)))
 }
 
 /// Zero-retention preference for `provider`: the stored flag, or the default

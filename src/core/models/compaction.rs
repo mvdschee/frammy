@@ -258,3 +258,32 @@ impl TryFrom<&rusqlite::Row<'_>> for Compaction {
 		})
 	}
 }
+
+/// One compaction run as the settings status list shows it: which chat, when,
+/// and what the window shrank to. The summary itself is internal — the user
+/// never reads it here.
+#[derive(Debug, Clone, Serialize)]
+pub struct CompactionRun {
+	pub conversation_id: ConversationId,
+	/// The chat's title; `None` while it is still untitled.
+	pub conversation_title: Option<String>,
+	pub tokens_before: EstimatedTokens,
+	pub tokens_after: EstimatedTokens,
+	pub model: AllowedModel,
+	pub created_at: DateTime<Utc>,
+}
+
+impl TryFrom<&rusqlite::Row<'_>> for CompactionRun {
+	type Error = Error;
+
+	fn try_from(row: &rusqlite::Row<'_>) -> Result<Self> {
+		Ok(Self {
+			conversation_id: row_uuid(row, "conversation_id")?.into(),
+			conversation_title: row.get("conversation_title")?,
+			tokens_before: EstimatedTokens::new(row.get::<_, i64>("tokens_before")?.max(0) as u64),
+			tokens_after: EstimatedTokens::new(row.get::<_, i64>("tokens_after")?.max(0) as u64),
+			model: AllowedModel::try_new(&row.get::<_, String>("model")?)?,
+			created_at: row_datetime(row, "created_at")?,
+		})
+	}
+}

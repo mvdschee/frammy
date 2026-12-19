@@ -372,6 +372,7 @@ async function refreshCompaction(id: string): Promise<void> {
 
 // Runs one compaction now; the re-fetched status drops below the button
 // threshold, so the button disappears (raw messages are never touched).
+// The model follows the account's local-only setting on the server.
 async function compact(id: string): Promise<void> {
     try {
         await compactConversation(id);

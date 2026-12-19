@@ -114,6 +114,11 @@ impl ProviderId {
 	}
 }
 
+/// The provider id of the locally served models (the `LOCAL_MODELS_URL`
+/// endpoint, OpenAI-compatible; no api key required). The manual local-only
+/// compaction always picks this provider.
+pub const LOCAL_PROVIDER_ID: &str = "local";
+
 impl std::str::FromStr for ProviderId {
 	type Err = Error;
 

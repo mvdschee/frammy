@@ -214,6 +214,20 @@ pub async fn compact_handler(
 	}
 }
 
+/// GET /api/v1/compactions — the account's most recent compaction runs, for
+/// the settings status list ("has background compaction run?").
+pub async fn recent_compactions_handler(
+	State(state): State<HttpServerState>,
+	Extension(claims): Extension<Claims>,
+) -> Response {
+	tracing::trace!("GET /api/v1/compactions");
+
+	match core_compaction::recent_compactions(&state.db, claims.sub) {
+		Ok(runs) => Json(runs).into_response(),
+		Err(e) => map_error(e),
+	}
+}
+
 #[derive(serde::Deserialize)]
 pub struct StreamQuery {
 	/// The last sequence number the client saw; events past it are replayed.

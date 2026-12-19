@@ -121,6 +121,30 @@ impl BackgroundCompaction {
 	}
 }
 
+/// Whether the background tasks (compaction, chat titles, instruction
+/// gathering) run on the local provider's model. Distinct from every other
+/// bool: a swap does not compile. Default off (bool's `Default`) — opting
+/// the account's task runs onto the local model is the user's choice.
+/// Stored as `local_compaction` before the rename; the alias keeps those
+/// blobs reading.
+newtype!(LocalTasks(bool), derive(Serialize, Deserialize, Copy, Default));
+
+impl LocalTasks {
+	pub const fn new(value: bool) -> Self {
+		Self(value)
+	}
+
+	pub const fn on(self) -> bool {
+		self.0
+	}
+
+	/// `skip_serializing_if` target: an off toggle is the default and is not
+	/// stored.
+	pub fn is_default(value: &Self) -> bool {
+		!value.0
+	}
+}
+
 /// The per-user settings document: one JSON blob in `user_kv` (key
 /// "settings"), the account's own choices, followed to every device. New
 /// settings are added as a field with `#[serde(default)]`; neither storage
@@ -149,6 +173,12 @@ pub struct UserSettings {
 	/// compaction model.
 	#[serde(default, skip_serializing_if = "BackgroundCompaction::is_default")]
 	pub background_compaction: BackgroundCompaction,
+	/// Run the background tasks (compaction, chat titles, instruction
+	/// gathering) on the local provider's model instead of a paid one.
+	/// Default off — opt-in, and it requires the admin to have picked a task
+	/// model for the local provider.
+	#[serde(default, alias = "local_compaction", skip_serializing_if = "LocalTasks::is_default")]
+	pub local_tasks: LocalTasks,
 }
 
 impl UserSettings {
@@ -158,6 +188,7 @@ impl UserSettings {
 			&& self.system_instruction.as_ref().is_none_or(|s| s.0.trim().is_empty())
 			&& self.language.is_none()
 			&& !self.background_compaction.on()
+			&& !self.local_tasks.on()
 	}
 }
 

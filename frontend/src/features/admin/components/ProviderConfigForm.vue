@@ -71,14 +71,14 @@
                             </label>
 
                             <label class="field">
-                                <span class="field-label">{{ t("settings.compactionModel") }}</span>
-                                <select :value="compactionFor(card)" @change="setCompactionFor(card, $event)">
+                                <span class="field-label">{{ t("settings.taskModel") }}</span>
+                                <select :value="taskFor(card)" @change="setTaskFor(card, $event)">
                                     <option value="">{{ t("settings.noneOption") }}</option>
                                     <option v-for="id in card.models" :key="id" :value="id">
-                                        {{ compactionOption(card, id) }}
+                                        {{ taskOption(card, id) }}
                                     </option>
                                 </select>
-                                <span class="hint">{{ t("settings.compactionHint") }}</span>
+                                <span class="hint">{{ t("settings.taskHint") }}</span>
                             </label>
                         </div>
                     </section>
@@ -163,7 +163,7 @@ function blankCard(provider: string): ProviderSettingsDto {
         zero_retention: true,
         models: [],
         context_windows: {},
-        compaction_model: null,
+        task_model: null,
         default_model: null,
     };
 }
@@ -329,7 +329,7 @@ function modelSummary(card: ProviderSettingsDto): string {
     return card.models.map((id) => modelLabel(card.provider, id)).join(", ");
 }
 
-function compactionOption(card: ProviderSettingsDto, id: string): string {
+function taskOption(card: ProviderSettingsDto, id: string): string {
     const label = modelLabel(card.provider, id);
     return verifications[card.provider]?.[id]?.status === "zdr" ? `${label} — ${t("settings.noZdr")}` : label;
 }
@@ -356,12 +356,12 @@ function setDefaultFor(card: ProviderSettingsDto, event: Event): void {
     defaults[card.provider] = (event.target as HTMLSelectElement).value;
 }
 
-function compactionFor(card: ProviderSettingsDto): string {
-    return card.compaction_model ?? "";
+function taskFor(card: ProviderSettingsDto): string {
+    return card.task_model ?? "";
 }
 
-function setCompactionFor(card: ProviderSettingsDto, event: Event): void {
-    card.compaction_model = (event.target as HTMLSelectElement).value || null;
+function setTaskFor(card: ProviderSettingsDto, event: Event): void {
+    card.task_model = (event.target as HTMLSelectElement).value || null;
 }
 
 function toggleModel(card: ProviderSettingsDto, id: string): void {
@@ -371,7 +371,7 @@ function toggleModel(card: ProviderSettingsDto, id: string): void {
         card.models.splice(i, 1);
         delete windows[id];
         if (defaults[card.provider] === id) defaults[card.provider] = "";
-        if (card.compaction_model === id) card.compaction_model = null;
+        if (card.task_model === id) card.task_model = null;
     } else {
         card.models.push(id);
         seedContext(card);

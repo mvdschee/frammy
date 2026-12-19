@@ -133,11 +133,12 @@ Fast tier rules:
 - **Never summarize the live question.** The turn the user is mid-way through
   stays in the message list, so compaction never breaks the train of thought.
 
-The compaction model is a per-provider setting, not hardcoded. It is stored as
-`provider_settings.compaction_model`
+The task model (formerly the compaction model) is a per-provider setting, not
+hardcoded. It is stored as `provider_settings.task_model`
 (`migrations/0007_add_provider_compaction.sql`), loaded by
-`src/core/handlers/instance_settings.rs::load_compaction_model`. `NULL` means
-the conversation's own model is used.
+`src/core/handlers/instance_settings.rs::load_task_model`. `NULL` means
+the conversation's own model is used. Besides compaction it runs the other
+background tasks: chat titles and instruction gathering.
 
 ## Key moments → memory
 
@@ -297,7 +298,9 @@ is covered in [cross-chat-search.md](cross-chat-search.md).
   `src/core/models/compaction.rs` (table `conversation_compactions`,
   migration 0015).
 - Compaction model selection: `src/core/handlers/instance_settings.rs::
-  load_compaction_model`, backed by `provider_settings.compaction_model`.
+  resolve_task_model`, backed by `provider_settings.task_model` per
+  provider; the account's `UserSettings.local_tasks` toggle forces the local
+  provider's task model.
 - Context windows: `ProviderSettings.context_windows` in the instance settings
   blob, filled by the admin model picker (live listing, or by hand for local
   models that publish none). `instance_settings::load_context_window` is the
@@ -326,6 +329,21 @@ is covered in [cross-chat-search.md](cross-chat-search.md).
   call (idempotent button), a saved context window is required (error,
   not skip), and a conversation whose everything fits the recency window
   has nothing to compact.
+- **Local tasks** (the account setting `UserSettings.local_tasks`, toggled in
+  the settings page's Tasks section): when on, every task-model run —
+  background compaction, manual "compact now", title generation and
+  instruction gather — resolves to the local provider and its configured
+  task model (`instance_settings::resolve_task_model`, called at each model
+  selection). There is deliberately no fallback to a paid provider: an
+  unconfigured local provider fails the run with an error instead of
+  silently spending money. The settings UI shows the toggle only when the
+  admin has allowed a local model (the local provider enabled with a task
+  model picked). Off (the default) changes nothing.
+- **The status list** (`GET /api/v1/compactions` → `CompactionRun`): the
+  account's most recent runs — conversation title, time, tokens before →
+  after — shown in the settings' compaction section, so the user can see
+  whether background compaction has run at all. Minimal rate tier; the
+  summary text itself never leaves the server here.
 - **The button is status-driven** (`GET /api/v1/conversations/{id}/compaction`
   → `CompactionStatus`): the estimate is of what the next turn would
   actually send — full history without a row, summary + tail after
@@ -356,4 +374,3 @@ is covered in [cross-chat-search.md](cross-chat-search.md).
 - **Fast-tier active compaction (hard cap).** The strategy table names an
   "active at the hard cap" tier (fast, single call, terse). Only the
   background path exists.
-- set up local only compaction so no takes no money

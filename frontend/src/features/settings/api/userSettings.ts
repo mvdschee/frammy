@@ -25,6 +25,10 @@ export interface UserSettingsDto {
     // Allow automatic background compacting; the server omits it when off
     // (the default), so readers fall back to false.
     background_compaction?: boolean;
+    // Run the background tasks (compaction, chat titles, instruction
+    // gathering) on the local provider's model; the server omits it when off
+    // (the default), so readers fall back to false.
+    local_tasks?: boolean;
 }
 
 // Scalar part of the instance settings document, declared locally so this
@@ -140,6 +144,19 @@ export function backgroundCompaction(): boolean {
 // conversations over the soft cap get summarized by the compaction model.
 export async function saveBackgroundCompaction(on: boolean): Promise<void> {
     await putUserSettings({ ...doc.value, background_compaction: on });
+}
+
+// Whether this account runs the background tasks on the local provider's
+// model; off is the default and is not stored.
+export function localTasks(): boolean {
+    return doc.value.local_tasks ?? false;
+}
+
+// Persists the run-tasks-locally choice: compaction, chat titles and
+// instruction gathering then always pick the local provider's task model (no
+// fallback to a paid provider).
+export async function saveLocalTasks(on: boolean): Promise<void> {
+    await putUserSettings({ ...doc.value, local_tasks: on });
 }
 
 // Persists the interface language on the account, so every device opens in

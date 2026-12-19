@@ -62,6 +62,8 @@ pub fn chat_routes() -> Router<HttpServerState> {
 		// "compact now" run.
 		.route("/conversations/{id}/compaction", get(chat::compaction_status_handler))
 		.route("/conversations/{id}/compact", post(chat::compact_handler))
+		// The account's recent compaction runs (the settings status list).
+		.route("/compactions", get(chat::recent_compactions_handler))
 		// Workspace files shared into the chat by the `share_file` tool.
 		.route("/conversations/{id}/files/{*path}", get(chat::get_workspace_file_handler))
 		// Reconnect to a conversation's live reply run (SSE), and stop it.

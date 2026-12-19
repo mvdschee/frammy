@@ -2,7 +2,7 @@ use crate::{
 	Error, Result,
 	core::models::{
 		auth::UserId,
-		user_settings::{BackgroundCompaction, UserSettingRecord, UserSettings},
+		user_settings::{BackgroundCompaction, LocalTasks, UserSettingRecord, UserSettings},
 	},
 	repository::{
 		Database, DbValue,
@@ -36,6 +36,13 @@ pub fn get_user_settings(db: &Database, user_id: UserId) -> Result<UserSettings>
 /// nothing is stored (allowing background compacting is opt-in).
 pub fn background_compaction(db: &Database, user_id: UserId) -> Result<BackgroundCompaction> {
 	Ok(get_user_settings(db, user_id)?.background_compaction)
+}
+
+/// The account's run-tasks-locally choice: the stored flag, or off when
+/// nothing is stored (running the background tasks on the local model is
+/// opt-in).
+pub fn local_tasks(db: &Database, user_id: UserId) -> Result<LocalTasks> {
+	Ok(get_user_settings(db, user_id)?.local_tasks)
 }
 
 /// Replaces the account's settings document. Full replace, mirroring the

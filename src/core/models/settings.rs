@@ -103,9 +103,12 @@ pub struct ProviderSettings {
 	/// (local). Compaction reads this before asking the provider.
 	#[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
 	pub context_windows: BTreeMap<AllowedModel, ContextWindow>,
-	/// Compacts long conversations and generates titles via this provider.
-	/// None = the conversation's own model is used.
-	pub compaction_model: Option<AllowedModel>,
+	/// Runs this provider's background tasks: compacting long conversations,
+	/// chat titles and instruction gathering. None = the conversation's own
+	/// model is used. Stored as `compaction_model` before the rename; the
+	/// alias keeps those blobs reading.
+	#[serde(default, alias = "compaction_model")]
+	pub task_model: Option<AllowedModel>,
 	/// The model pre-selected in the picker for this provider. Also the
 	/// fallback when the instance has no default model: the first provider
 	/// with a pre-selection wins.
@@ -177,8 +180,7 @@ mod effort_opt {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct InstanceSettings {
 	/// The provider configuration: on/off, zero-retention preference,
-	/// allowed models, compacting model and pre-selected default, per
-	/// provider.
+	/// allowed models, task model and pre-selected default, per provider.
 	#[serde(default)]
 	pub providers: Vec<ProviderSettings>,
 	/// Default model for new conversations. None = none chosen yet.

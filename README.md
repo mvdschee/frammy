@@ -25,8 +25,9 @@ Inference comes from your configured providers' APIs, so certain events trigger 
 | Call type          | model                                                                        | Notes                                                                                                           |
 | ------------------ | ---------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
 | Chat message       | the conversation's selected model                                            |                                                                                                                 |
-| Title generation   | the compacting model, or the conversation's own model when none is set       | Runs in the background on a conversation's first message. Pick a cheap model from the same provider in the admin. |
-| Instruction gather | the compacting model of your default provider, or your default model         | Revises your system instruction from your memory files, on request from the settings page.                       |
+| Tasks (compaction, titles) | the provider's task model, or the chat's own model when none is set | Compaction runs in the background on a conversation's first message. Pick a cheap task model per provider in the admin. |
+| Instruction gather | the task model of your default provider, or your default model               | Revises your system instruction from your memory files, on request from the settings page.                       |
+| Local tasks toggle | always the local provider's task model                                       | The account's "Run tasks on your local model" toggle in the settings: the tasks above cost nothing. Shown only when the admin picked a task model for the local provider. |
 | Model verification | the model being tested                                                       | One minimal request when you press "Test" in the admin, using your own API key and preferences.                  |
 
 ## Quick start

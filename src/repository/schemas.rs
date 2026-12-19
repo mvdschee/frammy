@@ -58,6 +58,9 @@ pub const MESSAGES_DELETE_BY_CONVERSATION: &str = "DELETE FROM messages WHERE co
 // --- CONVERSATION COMPACTIONS ---
 pub const COMPACTIONS_INSERT: &str = "INSERT INTO conversation_compactions (id, conversation_id, summary, key_moments, tokens_before, tokens_after, model, covered_through, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)";
 pub const COMPACTIONS_LATEST_BY_CONVERSATION: &str = "SELECT id, conversation_id, summary, key_moments, tokens_before, tokens_after, model, covered_through, created_at FROM conversation_compactions WHERE conversation_id = ?1 ORDER BY created_at DESC, rowid DESC LIMIT 1";
+/// The account's most recent compaction runs, newest first, with the
+/// conversation's title for the settings status list. Bounded by ?2.
+pub const COMPACTIONS_RECENT_FOR_USER: &str = "SELECT k.id, k.conversation_id, c.title AS conversation_title, k.tokens_before, k.tokens_after, k.model, k.created_at FROM conversation_compactions k JOIN conversations c ON c.id = k.conversation_id WHERE c.user_id = ?1 ORDER BY k.created_at DESC, k.rowid DESC LIMIT ?2";
 
 // --- USAGE ---
 /// Per month × provider totals over the caller's assistant rows that carry

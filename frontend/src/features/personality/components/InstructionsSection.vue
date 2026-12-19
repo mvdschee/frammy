@@ -64,6 +64,7 @@ import StatusNote from "@/shared/components/StatusNote.vue";
 import ModelBadge from "@/shared/components/ModelBadge.vue";
 import {
     applyUserSettings,
+    localTasks,
     saveSystemInstruction,
     systemInstruction,
     useSettings,
@@ -84,14 +85,19 @@ const error = ref<string | null>(null);
 const saving = ref(false);
 
 // What a gather call uses right now, mirroring the server's resolution: the
-// default provider's compacting model, else the default model itself. Null
-// when no default is set (the call would fail with the same message).
+// account's run-tasks-locally choice wins (the local provider's task model),
+// else the default provider's task model, else the default model itself.
+// Null when nothing usable is set (the call would fail with a message).
 const { provider: defaultProvider, model: defaultModel } = useSettings();
 const settings = ref<SettingsDto | null>(null);
 const gatherModel = computed(() => {
     if (!defaultProvider.value || !defaultModel.value) return null;
-    const compaction = settings.value?.providers.find((p) => p.provider === defaultProvider.value)?.compaction_model;
-    return { provider: defaultProvider.value, model: compaction ?? defaultModel.value };
+    if (localTasks()) {
+        const localTask = settings.value?.providers.find((p) => p.provider === "local")?.task_model;
+        return localTask ? { provider: "local", model: localTask } : null;
+    }
+    const task = settings.value?.providers.find((p) => p.provider === defaultProvider.value)?.task_model;
+    return { provider: defaultProvider.value, model: task ?? defaultModel.value };
 });
 
 onMounted(() => {
