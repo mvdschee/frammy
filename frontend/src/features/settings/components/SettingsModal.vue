@@ -23,6 +23,9 @@
                             <button class="item" :class="{ active: active === 'account' }" @click="active = 'account'">
                                 {{ t("settings.account") }}
                             </button>
+                            <button class="item" :class="{ active: active === 'tasks' }" @click="active = 'tasks'">
+                                {{ t("settings.taskTitle") }}
+                            </button>
                             <button
                                 class="item"
                                 :class="{ active: active === 'instruction' }"
@@ -49,6 +52,10 @@
 
                         <div class="content">
                             <AccountSection v-if="active === 'account'" />
+                            <template v-else-if="active === 'tasks'">
+                                <TaskSection />
+                                <CompactionSection class="compaction" />
+                            </template>
                             <PersonalisationSection v-else-if="active === 'instruction'" />
                             <ApiKeysSection v-else-if="active === 'keys'" />
                             <UsageSection v-else-if="active === 'usage'" />
@@ -66,6 +73,8 @@ import { nextTick, onUnmounted, ref, watch } from "vue";
 import { t } from "@/i18n";
 import { useAuth } from "@/features/auth/composables/useAuth";
 import AccountSection from "@/features/settings/components/sections/AccountSection.vue";
+import TaskSection from "@/features/settings/components/sections/TaskSection.vue";
+import CompactionSection from "@/features/settings/components/sections/CompactionSection.vue";
 import ApiKeysSection from "@/features/settings/components/sections/ApiKeysSection.vue";
 import AdminSection from "@/features/admin/components/AdminSection.vue";
 import PersonalisationSection from "@/features/personality/components/PersonalisationSection.vue";
@@ -76,7 +85,7 @@ import UsageSection from "@/features/usage/components/UsageSection.vue";
 // The dialog traps keyboard focus and restores it to the trigger on close.
 const open = defineModel<boolean>("open", { default: false });
 
-type Section = "account" | "instruction" | "keys" | "usage" | "admin";
+type Section = "account" | "tasks" | "instruction" | "keys" | "usage" | "admin";
 const active = ref<Section>("account");
 const { isAdmin } = useAuth();
 
@@ -268,6 +277,10 @@ function close(): void {
     overflow-y: auto;
     overscroll-behavior: contain;
     padding: 1.2rem 1.4rem;
+
+    .compaction {
+        margin-top: 1.6rem;
+    }
 }
 
 // Entrance: short functional fade, panel rises a few pixels

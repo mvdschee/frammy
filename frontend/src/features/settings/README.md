@@ -38,6 +38,9 @@ memory browser does this.
 - `AccountSection.vue` — identity; name editable via `PATCH /auth/me`, email
   and role read-only, with the interface language underneath it
   (`LanguageSection.vue`, persisted on the account — not its own tab).
+- `TaskSection.vue` — which model background tasks run on, and the
+  local-tasks toggle; the same tab renders `CompactionSection.vue` under it
+  (the background-compaction toggle and the recent compaction runs).
 - `ApiKeysSection.vue` — personal provider keys via `features/admin/api`
   (keys are per account; see the admin README).
 - `UsageSection.vue` (from `features/usage/`) — the caller's per-month token
