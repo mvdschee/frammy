@@ -56,6 +56,8 @@
         "compactNow": "Compact context",
         "contextTooltip": "{used} of {total} context used\n{p}% near the max",
         "compacted": "Context compacted — the older messages are summarized.",
+        "compactedNotice": "Older messages summarized — ~{before} → ~{after} tokens",
+        "contextFull": "This chat is at the context limit. Compact to continue.",
         "compactFailed": "Could not compact the conversation."
     },
     "auth": {
@@ -135,7 +137,7 @@
         "languageTitle": "Language",
         "languageHint": "The language the interface speaks. It follows your pick on every device.",
         "compactionTitle": "Compaction",
-        "compactionSectionHint": "Long conversations you keep coming back to get their older context summarized automatically, so they stay fast to reopen. One-off sessions you compact yourself; the raw messages are always kept.",
+        "compactionSectionHint": "Long conversations you keep coming back to get their older context summarized automatically, so they stay fast to reopen. One-off sessions you compact yourself; the raw messages are always kept. The background run triggers once a chat has used 50% of its model's context window.",
         "backgroundCompaction": "Automatic compacting",
         "backgroundCompactionHint": "When off, nothing is summarized in the background.",
         "compactionStatusTitle": "Recent runs",

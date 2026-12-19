@@ -56,6 +56,8 @@
         "compactNow": "Ringkas konteks",
         "contextTooltip": "{used} dari {total} konteks dipakai\n{p}% mendekati batas maksimum",
         "compacted": "Konteks diringkas — pesan yang lebih lama telah dirangkum.",
+        "compactedNotice": "Pesan lebih lama dirangkum — ~{before} → ~{after} token",
+        "contextFull": "Obrolan ini mencapai batas konteks. Rangkum untuk melanjutkan.",
         "compactFailed": "Tidak bisa meringkas percakapan."
     },
     "auth": {
@@ -135,7 +137,7 @@
         "languageTitle": "Bahasa",
         "languageHint": "Bahasa antarmuka. Pilihan ini mengikuti Anda di setiap perangkat.",
         "compactionTitle": "Kompaksi",
-        "compactionSectionHint": "Percakapan panjang yang sering Anda buka kembali mendapatkan konteks lamanya diringkas otomatis, sehingga cepat dibuka lagi. Sesi sekali jalan Anda ringkas sendiri; pesan aslinya selalu tersimpan.",
+        "compactionSectionHint": "Percakapan panjang yang sering Anda buka kembali mendapatkan konteks lamanya diringkas otomatis, sehingga cepat dibuka lagi. Sesi sekali jalan Anda ringkas sendiri; pesan aslinya selalu tersimpan. Proses latar belakang berjalan begitu sebuah obrolan memakai 50% dari jendela konteks modelnya.",
         "backgroundCompaction": "Kompaksi otomatis",
         "backgroundCompactionHint": "Nonaktif: tidak ada yang diringkas di latar belakang.",
         "compactionStatusTitle": "Run terbaru",

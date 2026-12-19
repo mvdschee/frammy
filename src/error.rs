@@ -67,6 +67,13 @@ pub enum Error {
 	#[error("chat error: {0}")]
 	Chat(String),
 
+	/// The next send would exceed the conversation's hard cap: compaction is
+	/// required before the turn (docs/compaction.md, Path B). The envelope
+	/// carries code `context_hard_cap` so the chat UI can offer the compact
+	/// action instead of a generic failure. Client: 400 with the reason.
+	#[error("chat context is full: {0}")]
+	ContextHardCap(String),
+
 	/// Attachment image preprocessing failure. Client: generic 500 — the
 	/// upload flow passes such files through untouched, so this only fires on
 	/// unexpected internal conditions.

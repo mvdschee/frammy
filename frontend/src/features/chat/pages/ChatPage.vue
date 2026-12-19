@@ -29,7 +29,12 @@
                 @touchstart.passive="pauseFollow"
             >
                 <div class="thread-inner">
-                    <MessageList :messages="messages" :conversation-id="activeId ?? ''" :live="stream.rounds" />
+                    <MessageList
+                        :messages="messages"
+                        :conversation-id="activeId ?? ''"
+                        :live="stream.rounds"
+                        :compaction="compactionStatus?.latest ?? null"
+                    />
 
                     <p v-if="messages.length === 0 && stream.rounds.length === 0" class="empty">
                         {{ t("chat.emptyConversation") }}
@@ -57,11 +62,11 @@
             </Transition>
 
             <div ref="composerEl" class="composer-wrap">
-                <!-- Shown only once the server's estimate crosses the
-                     compaction threshold (80% of the model's context
-                     window); the donut is the share of the window the next
+                <!-- Shown once the server's estimate crosses the compaction
+                     threshold (50% of the model's context window) or the
+                     hard cap; the donut is the share of the window the next
                      send would carry. -->
-                <div v-if="compactionStatus?.suggested" class="composer-actions">
+                <div v-if="compactionStatus?.suggested || compactionStatus?.hard_capped" class="composer-actions">
                     <CompactButton
                         :status="compactionStatus"
                         :disabled="stream.active || compacting"
@@ -69,6 +74,11 @@
                     />
                 </div>
                 <p v-if="stream.reconnecting" class="reconnecting">{{ t("chat.reconnecting") }}</p>
+                <!-- The send gate: the next send would exceed the hard cap;
+                     compaction is required before the composer unlocks. -->
+                <p v-if="compactionStatus?.hard_capped" role="status" class="reconnecting">
+                    {{ t("chat.contextFull") }}
+                </p>
                 <p v-if="error" role="alert" class="error">
                     <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
                         <circle cx="12" cy="12" r="9" />
@@ -81,7 +91,7 @@
                         <button @click="send(lastContent)">{{ t("chat.tryAgain") }}</button>
                     </span>
                 </p>
-                <Composer :busy="stream.active" @send="onSend" />
+                <Composer :busy="stream.active" :locked="compactionStatus?.hard_capped ?? false" @send="onSend" />
                 <div class="under-row">
                     <p class="disclaimer">{{ t("chat.disclaimer") }}</p>
                     <ModelPicker :conversation="activeConversation" @change="onModelChange" />

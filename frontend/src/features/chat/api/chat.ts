@@ -46,6 +46,9 @@ export interface CompactionStatus {
     estimated_tokens: number;
     context_window: number | null;
     suggested: boolean;
+    // The send gate: the next send would carry ≥ 90% of the context window,
+    // so the composer is locked until the conversation is compacted.
+    hard_capped: boolean;
     latest: CompactionRow | null;
 }
 

@@ -56,6 +56,8 @@
         "compactNow": "Context samenvatten",
         "contextTooltip": "{used} van {total} context gebruikt\n{p}% dicht bij het maximum",
         "compacted": "Context samengevat — de oudere berichten zijn opgesomd.",
+        "compactedNotice": "Oudere berichten samengevat — ~{before} → ~{after} tokens",
+        "contextFull": "Dit gesprek zit aan de contextlimiet. Vat samen om door te gaan.",
         "compactFailed": "Kon het gesprek niet samenvatten."
     },
     "auth": {
@@ -135,7 +137,7 @@
         "languageTitle": "Taal",
         "languageHint": "De taal van de interface. Deze keuze geldt op elk apparaat.",
         "compactionTitle": "Comprimeren",
-        "compactionSectionHint": "Lange gesprekken waar je telkens op terugkomt krijgen hun oudere context automatisch samengevat, zodat ze snel weer openen. Eénmalige sessies comprimeer je zelf; de ruwe berichten blijven altijd bewaard.",
+        "compactionSectionHint": "Lange gesprekken waar je telkens op terugkomt krijgen hun oudere context automatisch samengevat, zodat ze snel weer openen. Eénmalige sessies comprimeer je zelf; de ruwe berichten blijven altijd bewaard. De achtergrondrun start zodra een gesprek 50% van het contextvenster van het model heeft gebruikt.",
         "backgroundCompaction": "Automatisch comprimeren",
         "backgroundCompactionHint": "Uit: er wordt niets op de achtergrond samengevat.",
         "compactionStatusTitle": "Recente runs",

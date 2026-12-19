@@ -5,7 +5,8 @@ use crate::{
 		handlers::{
 			compaction::{
 				COMPACTION_IDLE_THRESHOLD_SECS, compact_conversation_now, context_window,
-				conversation_compaction_status, get_compacted_history, recent_compactions,
+				conversation_compaction_status, get_compacted_history, hard_cap_check,
+				recent_compactions,
 			},
 			instance_settings::{load_context_window, resolve_task_model, update_settings},
 			user_settings::update_user_settings,
@@ -13,12 +14,14 @@ use crate::{
 		models::{
 			auth::UserId,
 			chat::{ChatRole, Conversation, ConversationId, Message, ToolCallId},
+			compaction::EstimatedTokens,
 			config::DataDir,
 			filesystem::SafePath,
-			providers::ProviderId,
+			providers::{Effort, ProviderId},
 			settings::{AllowedModel, ContextWindow, InstanceSettings},
 			user_settings::{LocalTasks, UserSettings},
 		},
+		prompts,
 	},
 	repository::{
 		Database, DbValue,
@@ -32,7 +35,7 @@ use crate::{
 use chrono::{Duration, Utc};
 use uuid::Uuid;
 
-use super::{budget_tokens, estimate_tokens, normalize_json, note_return, recency_start};
+use super::{CompactionTier, estimate_tokens, normalize_json, note_return, recency_start};
 
 /// SafePath pair the way config builds them, inside the temp data dir
 fn temp_paths(dir: &std::path::Path) -> Result<(SafePath, SafePath)> {
@@ -51,16 +54,6 @@ fn text_of(message: &ChatMessage) -> String {
 		ChatContent::Text(text) => text.clone(),
 		_ => panic!("test messages must be plain text"),
 	}
-}
-
-#[test]
-fn budget_floors_the_reserve_at_4k() -> Result<()> {
-	// 20% of the window, floored at 4k, minus the overhead allowance.
-	assert_eq!(budget_tokens(1_000_000).value(), 1_000_000 - 200_000 - 3_000);
-	assert_eq!(budget_tokens(10_000).value(), 10_000 - 4_000 - 3_000);
-	// A window smaller than reserve + allowance saturates to zero.
-	assert_eq!(budget_tokens(5_000).value(), 0);
-	Ok(())
 }
 
 #[test]
@@ -409,7 +402,7 @@ fn seed_compaction(
 	Ok(())
 }
 
-/// A window of 32,768; the button shows at 80% of it = 26,214 tokens.
+/// A window of 32,768; the button shows at 50% of it = 16,384 tokens.
 const TEST_WINDOW: u64 = 32_768;
 
 #[tokio::test]
@@ -419,8 +412,8 @@ async fn status_suggests_only_past_the_button_ratio() -> Result<()> {
 	let user = UserId::new();
 	let conversation_id = Uuid::new_v4().to_string();
 	seed_conversation(&db, &conversation_id, &user)?;
-	// 6 × 20,000 chars = 30,000 estimated tokens: past 80% of the 32,768
-	// window (26,214).
+	// 6 × 20,000 chars = 30,000 estimated tokens: past 50% of the 32,768
+	// window (16,384).
 	for _ in 0..6 {
 		seed_message(&db, &conversation_id, "user", &"x".repeat(20_000))?;
 	}
@@ -549,12 +542,13 @@ async fn compact_now_skips_the_scheduler_gates() -> Result<()> {
 	let user = UserId::new();
 	let conversation_id = Uuid::new_v4().to_string();
 	seed_conversation(&db, &conversation_id, &user)?;
-	// 10 × 5,000 chars = 12,500 tokens: under the soft cap (16,250), zero
+	// 14 × 2,500 chars = 8,750 tokens: under the soft cap (9,830), zero
 	// returns, background compaction never enabled — none of it may gate a
-	// manual run. The oldest messages must still be summarized.
-	for _ in 0..5 {
-		seed_message(&db, &conversation_id, "user", &"x".repeat(5_000))?;
-		seed_message(&db, &conversation_id, "assistant", &"y".repeat(5_000))?;
+	// manual run. The 6-turn tail is 7,500 tokens, under its 8,192 window
+	// share, so something older remains to summarize.
+	for _ in 0..7 {
+		seed_message(&db, &conversation_id, "user", &"x".repeat(2_500))?;
+		seed_message(&db, &conversation_id, "assistant", &"y".repeat(2_500))?;
 	}
 
 	let conversation = load_conversation(&db, &conversation_id)?;
@@ -564,6 +558,91 @@ async fn compact_now_skips_the_scheduler_gates() -> Result<()> {
 		compact_conversation_now(std::sync::Arc::new(db), None, user, conversation.id).await,
 		Err(Error::NotFound(message)) if message.contains("no api key configured for provider openrouter")
 	));
+	Ok(())
+}
+
+// --- Tiers (Path A quality, Path B fast) ---
+
+#[test]
+fn tiers_map_to_prompt_and_effort() -> Result<()> {
+	// Fast is the live tier: terse prompt, minimum effort. Quality is the
+	// background tier: full template, provider default.
+	assert_eq!(CompactionTier::Fast.prompt(), prompts::COMPACTION_FAST);
+	assert_eq!(CompactionTier::Quality.prompt(), prompts::COMPACTION_QUALITY);
+	assert_eq!(CompactionTier::Fast.effort(), Some(Effort::Minimal));
+	assert_eq!(CompactionTier::Quality.effort(), None);
+	Ok(())
+}
+
+// --- The hard-cap gate (Path B trigger) ---
+
+/// A window of 32,768 → hard cap 29,491 tokens (90% of the window).
+#[tokio::test]
+async fn hard_cap_passes_under_and_blocks_over_the_window() -> Result<()> {
+	let (db, _dir) = open_db("frammy-compaction-test-hard-cap")?;
+	seed_window(&db, TEST_WINDOW)?;
+	let user = UserId::new();
+	let conversation_id = Uuid::new_v4().to_string();
+	seed_conversation(&db, &conversation_id, &user)?;
+	// 3 × 5,000 chars = 3,750 estimated tokens: far under the hard cap.
+	for _ in 0..3 {
+		seed_message(&db, &conversation_id, "user", &"x".repeat(5_000))?;
+	}
+	let conversation = load_conversation(&db, &conversation_id)?;
+	hard_cap_check(&db, &conversation, EstimatedTokens::new(100))?;
+
+	// 3 × 20,000 chars = 15,000 tokens; a 15,000-token incoming message
+	// pushes the would-send estimate over the cap — it counts.
+	let conversation_id = Uuid::new_v4().to_string();
+	seed_conversation(&db, &conversation_id, &user)?;
+	for _ in 0..3 {
+		seed_message(&db, &conversation_id, "user", &"x".repeat(20_000))?;
+	}
+	let conversation = load_conversation(&db, &conversation_id)?;
+	assert!(matches!(
+		hard_cap_check(&db, &conversation, EstimatedTokens::new(15_000)),
+		Err(Error::ContextHardCap(message)) if message.contains("hard cap")
+	));
+	Ok(())
+}
+
+#[tokio::test]
+async fn hard_cap_gate_needs_a_saved_window() -> Result<()> {
+	let (db, _dir) = open_db("frammy-compaction-test-hard-cap-no-window")?;
+	let user = UserId::new();
+	let conversation_id = Uuid::new_v4().to_string();
+	seed_conversation(&db, &conversation_id, &user)?;
+	// No window saved for this model: compaction is disabled, no gate.
+	for _ in 0..6 {
+		seed_message(&db, &conversation_id, "user", &"x".repeat(20_000))?;
+	}
+	let conversation = load_conversation(&db, &conversation_id)?;
+	hard_cap_check(&db, &conversation, EstimatedTokens::new(0))?;
+	Ok(())
+}
+
+#[tokio::test]
+async fn status_flags_the_hard_cap() -> Result<()> {
+	let (db, _dir) = open_db("frammy-compaction-test-status-hard-capped")?;
+	seed_window(&db, TEST_WINDOW)?;
+	let user = UserId::new();
+	let conversation_id = Uuid::new_v4().to_string();
+	seed_conversation(&db, &conversation_id, &user)?;
+	// 6 × 20,000 chars = 30,000 tokens: past the 20,893 hard cap.
+	for _ in 0..6 {
+		seed_message(&db, &conversation_id, "user", &"x".repeat(20_000))?;
+	}
+	let conversation = load_conversation(&db, &conversation_id)?;
+	assert!(conversation_compaction_status(&db, user, conversation.id)?.hard_capped);
+
+	// 3 × 5,000 chars = 3,750 tokens: under it.
+	let small = Uuid::new_v4().to_string();
+	seed_conversation(&db, &small, &user)?;
+	for _ in 0..3 {
+		seed_message(&db, &small, "user", &"x".repeat(5_000))?;
+	}
+	let small_conversation = load_conversation(&db, &small)?;
+	assert!(!conversation_compaction_status(&db, user, small_conversation.id)?.hard_capped);
 	Ok(())
 }
 

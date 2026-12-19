@@ -26,13 +26,16 @@ id_newtype!(
 /// should show. The comparison runs against the model's full context window,
 /// the way other tools show context usage. `context_window` is `None` when
 /// the model has no saved window: compaction is then unavailable, not merely
-/// unneeded.
+/// unneeded. `hard_capped` is the gate the next send enforces (90% of the
+/// window, the same ruler the chat UI's donut shows): the UI blocks the
+/// composer on it.
 #[derive(Debug, Serialize)]
 pub struct CompactionStatus {
 	pub conversation_id: ConversationId,
 	pub estimated_tokens: EstimatedTokens,
 	pub context_window: Option<ContextWindow>,
 	pub suggested: bool,
+	pub hard_capped: bool,
 	pub latest: Option<Compaction>,
 }
 

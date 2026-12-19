@@ -3,13 +3,16 @@
 
 import { toastError } from "@/shared/composables/useToast";
 
-/** A failed API call that carries the HTTP status, so callers can act on it (401, 429, …). */
+/** A failed API call that carries the HTTP status, so callers can act on it (401, 429, …), plus the
+ * machine-readable error `code` for the few failures the client branches on (e.g. `context_hard_cap`). */
 export class ApiError extends Error {
     readonly status: number;
+    readonly code: string | null;
 
-    constructor(path: string, status: number) {
+    constructor(path: string, status: number, code: string | null = null) {
         super(`API ${path}: ${status}`);
         this.status = status;
+        this.code = code;
     }
 }
 
@@ -23,14 +26,15 @@ export async function request<T>(path: string, init?: RequestInit): Promise<T> {
         headers: { "Content-Type": "application/json", ...init?.headers },
     });
     if (!res.ok) {
-        throw apiError(path, res.status);
+        throw apiError(path, res.status, await errorBody(res));
     }
     return (await res.json()) as T;
 }
 
 // Status → i18n key for failed calls, shared by every error site: the
 // backend redacts and maps errors to statuses, so the client shows one
-// generic key per status and never reads the body. The fallback is the
+// generic key per status; the body is read only for the coded `code` field
+// (e.g. `context_hard_cap`), never to show text. The fallback is the
 // caller's own message key for everything but the shared cases.
 export function toErrorKey(err: unknown, fallback: string): string {
     return err instanceof ApiError && err.status === 429 ? "settings.tooManyRequests" : fallback;
@@ -46,15 +50,31 @@ export async function requestVoid(path: string, init?: RequestInit): Promise<voi
         headers: { "Content-Type": "application/json", ...init?.headers },
     });
     if (!res.ok) {
-        throw apiError(path, res.status);
+        throw apiError(path, res.status, await errorBody(res));
+    }
+}
+
+// The error envelope's `code` field, when there is one and it parses.
+async function errorBody(res: Response): Promise<unknown> {
+    try {
+        return await res.json();
+    } catch {
+        return null;
     }
 }
 
 // Single failure path for both wrappers: a rate-limited call is surfaced to
 // the user once, globally, so no call site can forget it; everything else
 // stays silent and is handled (or not) by the caller.
-function apiError(path: string, status: number): ApiError {
-    const err = new ApiError(path, status);
+function apiError(path: string, status: number, body: unknown): ApiError {
+    const code =
+        typeof body === "object" &&
+        body !== null &&
+        "code" in body &&
+        typeof (body as { code: unknown }).code === "string"
+            ? (body as { code: string }).code
+            : null;
+    const err = new ApiError(path, status, code);
     if (status === 429) toastError("settings.tooManyRequests");
     return err;
 }

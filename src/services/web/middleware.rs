@@ -35,6 +35,13 @@ pub fn error_json(message: &str) -> Json<Value> {
 	Json(json!({ "error": message }))
 }
 
+/// The envelope with a machine-readable code, for the few failures the
+/// client is meant to branch on (e.g. `context_hard_cap` → offer the compact
+/// action).
+pub fn error_json_with_code(message: &str, code: &str) -> Json<Value> {
+	Json(json!({ "error": message, "code": code }))
+}
+
 /// Logs the full error server-side, returns the generic 500 envelope. Every
 /// 500 path goes through here; DB causes and stack traces never reach the wire.
 pub fn internal_error(context: &str, error: &dyn std::fmt::Display) -> Response {
@@ -46,20 +53,27 @@ pub fn internal_error(context: &str, error: &dyn std::fmt::Display) -> Response 
 /// their reason (see `error.rs` doc comments); anything else becomes a generic
 /// 500 via [`internal_error`].
 pub fn map_error(error: Error) -> Response {
-	let (status, message) = match &error {
-		Error::InvalidCredentials => (StatusCode::UNAUTHORIZED, "invalid credentials".to_string()),
-		Error::InvalidToken | Error::Jwt(_) => {
-			(StatusCode::UNAUTHORIZED, "invalid or expired token".to_string())
+	let (status, message, code) = match &error {
+		Error::InvalidCredentials => {
+			(StatusCode::UNAUTHORIZED, "invalid credentials".to_string(), None)
 		},
-		Error::Auth(reason) => (StatusCode::BAD_REQUEST, reason.clone()),
-		Error::Chat(reason) => (StatusCode::BAD_REQUEST, reason.clone()),
-		Error::NotFound(reason) => (StatusCode::NOT_FOUND, reason.clone()),
+		Error::InvalidToken | Error::Jwt(_) => {
+			(StatusCode::UNAUTHORIZED, "invalid or expired token".to_string(), None)
+		},
+		Error::Auth(reason) => (StatusCode::BAD_REQUEST, reason.clone(), None),
+		Error::Chat(reason) => (StatusCode::BAD_REQUEST, reason.clone(), None),
+		// The one failure the client branches on: the chat UI offers the
+		// compact action instead of a generic error line.
+		Error::ContextHardCap(reason) => {
+			(StatusCode::BAD_REQUEST, reason.clone(), Some("context_hard_cap"))
+		},
+		Error::NotFound(reason) => (StatusCode::NOT_FOUND, reason.clone(), None),
 		// The provider's own message, so the user can act on it (rate limit,
 		// unknown model, ...) instead of guessing behind a generic 502.
-		Error::Provider(reason) => (StatusCode::BAD_GATEWAY, reason.clone()),
-		Error::EmailExists => (StatusCode::CONFLICT, "email already exists".to_string()),
+		Error::Provider(reason) => (StatusCode::BAD_GATEWAY, reason.clone(), None),
+		Error::EmailExists => (StatusCode::CONFLICT, "email already exists".to_string(), None),
 		Error::RateLimited => {
-			(StatusCode::TOO_MANY_REQUESTS, "too many requests, try again later".to_string())
+			(StatusCode::TOO_MANY_REQUESTS, "too many requests, try again later".to_string(), None)
 		},
 		Error::Cache(_)
 		| Error::FileSystem(_)
@@ -75,7 +89,12 @@ pub fn map_error(error: Error) -> Response {
 		},
 	};
 
-	(status, error_json(&message)).into_response()
+	let body = match code {
+		Some(code) => error_json_with_code(&message, code),
+		None => error_json(&message),
+	};
+
+	(status, body).into_response()
 }
 
 // --- Security headers ---

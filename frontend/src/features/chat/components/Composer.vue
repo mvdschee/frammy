@@ -13,7 +13,7 @@
             v-model="draft"
             :placeholder="t('chat.messagePlaceholder')"
             rows="1"
-            :disabled="busy"
+            :disabled="busy || locked"
             @input="resize"
             @keydown.enter.exact.prevent="submit"
         />
@@ -43,7 +43,12 @@
                         <rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor" />
                     </svg>
                 </button>
-                <button v-else-if="draft.trim() !== '' || pendingAttachments.length" type="submit" class="send">
+                <button
+                    v-else-if="draft.trim() !== '' || pendingAttachments.length"
+                    type="submit"
+                    class="send"
+                    :disabled="locked"
+                >
                     ↑
                 </button>
             </div>
@@ -56,7 +61,9 @@ import { nextTick, ref, watch } from "vue";
 import { t } from "@/i18n";
 import { useChat } from "@/features/chat/composables/useChat";
 
-const props = defineProps<{ busy: boolean }>();
+// `locked` blocks the composer without the busy state's stop button: the
+// conversation is hard-capped and must be compacted before the next send.
+const props = defineProps<{ busy: boolean; locked?: boolean }>();
 const emit = defineEmits<{ send: [content: string] }>();
 
 const { pendingAttachments, attachmentError, attach, removePending, stop } = useChat();
@@ -88,7 +95,7 @@ function onPicked(): void {
 function submit(): void {
     const content = draft.value.trim();
     // An image-only message is valid: text may be empty while files wait.
-    if ((!content && !pendingAttachments.value.length) || props.busy) return;
+    if ((!content && !pendingAttachments.value.length) || props.busy || props.locked) return;
     emit("send", content);
     draft.value = "";
 }

@@ -1,10 +1,10 @@
 # Context compaction
 
 How large conversations are kept affordable without losing the details that
-matter. Read this before touching compaction code. Defines the budget model,
-what survives a compaction, the two execution paths, key-moment flagging,
-what the model and the user see afterwards, and the retrieval tool that
-makes the loss recoverable.
+matter. Read this before touching compaction code. Defines the three
+thresholds, what survives a compaction, the two execution paths, key-moment
+flagging, what the model and the user see afterwards, and the retrieval tool
+that makes the loss recoverable.
 
 ## Why
 
@@ -19,32 +19,32 @@ compaction is therefore re-doable and auditable.
 
 ## Token accounting
 
-```
-budget = context_window − response_reserve − system_prompt_overhead
-```
+No budgets, no reserves, no overhead allowances: every threshold compares the
+same estimate — the would-send token count (`chars / 4` until a provider
+tokenizer exists) — against one ruler, the model's saved context window.
+Three window-relative ratios, the only knobs:
 
-- `response_reserve`: 20% of the context window, floored at 4k tokens.
-- `system_prompt_overhead`: system prompt, tool definitions and the summary
-  template. Measured, not guessed, once tool schemas are fixed.
-- Without a provider tokenizer, estimate the live message list as `chars / 4`.
-  Good enough for threshold decisions.
+- **Soft cap: 50% of the window.** Background compaction becomes _eligible_.
+  Nothing user-visible; the chat is not slowed down. Equal to the button on
+  purpose: a background-eligible chat is compacted by the time the button
+  would ask the user.
+- **Compact button: 50% of the window.** The chat UI shows the "Compact now"
+  button and asks the user to decide.
+- **Hard cap: 90% of the window.** Compaction is _required_ before the next
+  turn. The user is told explicitly that the chat needs compaction; a
+  conversation at the hard cap never sends an un-compacted turn to the
+  provider.
 
-Two thresholds on the estimated token count:
-
-- **Soft cap: 70% of budget.** Background compaction becomes _eligible_.
-  Nothing user-visible; the chat is not slowed down.
-- **Hard cap: 90% of budget.** Compaction is _required_ before the next turn.
-  The user is told explicitly that the chat needs compaction, with a
-  "Compact now" action. A conversation at the hard cap never sends an
-  un-compacted turn to the provider.
+One ruler everywhere means the gate can never contradict what the donut and
+the tooltip show.
 
 ## What gets preserved
 
 Two rules govern everything:
 
 1. **Never summarize the load-bearing tail.** The recency window (the last 6
-   turns, or the last 25% of the budget, whichever is smaller) plus the system
-   prompt pass through verbatim.
+   turns, or the last 25% of the model's window, whichever is smaller) plus
+   the system prompt pass through verbatim.
 2. **The summary is a structured document, not prose.** The compaction model
    fills a fixed template:
 
@@ -85,9 +85,9 @@ tier**: full template, normal effort, no time pressure.
 
 Scheduler rules:
 
-- **Skip anything under the soft cap.** A conversation below 70% of its budget
-  is never compacted, whatever its age. Most conversations never pay for
-  compaction at all.
+- **Skip anything under the soft cap.** A conversation below 50% of its
+  window is never compacted, whatever its age. Most conversations never pay
+  for compaction at all.
 - A conversation is _stale_ when `updated_at` is older than the idle threshold
   (default: 30 min) and its last message is an assistant turn.
 - A _finished_ conversation (explicit done state, or closed by the user) is
@@ -98,14 +98,14 @@ Worked example:
 ```
 example_chat — model context window: 200,000 tokens
 
-budget            = 200,000 − 40,000 (reserve) − 3,000 (overhead)
-                  = 157,000 tokens
-soft cap (70%)   = 109,900 tokens
-hard cap (90%)   = 141,300 tokens
-recency window   = min(last 6 turns, 39,250 tokens)
+soft cap (50%)   = 100,000 tokens
+button (50%)     = 100,000 tokens
+hard cap (90%)   = 180,000 tokens
+recency window   = min(last 6 turns, 50,000 tokens)
 
-a 35-message technical session quickly reaches ~100k tokens: right at the
-soft cap, where this algorithm kicks in.
+a 35-message technical session reaches ~100k tokens — 50% of the window:
+exactly where the background path becomes eligible for it, and where the
+chat UI would ask the user were it not eligible.
 ```
 
 The scheduler is the only actor here: it picks stale conversations over the
@@ -117,10 +117,10 @@ below; nothing they wrote is lost.
 
 The fast path, because someone is waiting. Triggers:
 
-- A turn hits the hard cap: the provider rejected the request, or the token
-  count is over 90% of the budget.
-- The user hits "Compact now". The fast tier is the default; the user can
-  still wait for a quality compaction.
+- The user hits "Compact now" — always the fast tier; someone is waiting.
+- A send at the hard cap is blocked by the gate (`send_message` →
+  `hard_cap_check`), so the turn cannot go out un-compacted; the notice
+  points the user at the "Compact now" action, which runs this path.
 
 Fast tier rules:
 
@@ -221,12 +221,13 @@ The user never sees the summary message, the token counts, or any
 "COMPACTED CONTEXT" marker; that is internal. What they see:
 
 - the conversation history, un-compacted, as before;
-- when a compaction happens mid-chat, a single assistant-style line
-  acknowledging it (_"Context compacted — the conversation is now under the
-  token budget; I remember the decisions above."_);
-- on the hard cap, an explicit notice before their next turn that the chat
-  needs compaction, with a "Compact now" button that runs Path B
-  immediately.
+- when a compaction exists, a single subtle line in the thread at the
+  summary's boundary (`covered_through`): _"Older messages summarized —
+  ~12.4k → ~3.1k tokens"_, fed by the latest compaction row's
+  `tokens_before` / `tokens_after` (`MessageList.vue`);
+- on the hard cap, a notice above the composer that the chat needs
+  compaction, with the "Compact now" button; the composer stays locked until
+  the status refreshes below the cap.
 
 ### Transform mechanics
 
@@ -253,7 +254,7 @@ So the model gets one extra tool, `search_messages`:
 
 - **In the base system prompt** of _every_ conversation, including compacted
   ones, so the model always knows it exists. Tool definitions and the
-  system prompt are themselves subject to the overhead line in the budget.
+  system prompt count toward the window the thresholds measure against.
 - **Takes a query string.** Searches `messages.content` with trigram matching
   plus camelCase splitting (`"rateLimitService"` → `rate limit service`,
   `rate_limit`, `rate`), case-insensitive, over user messages only:
@@ -348,12 +349,26 @@ is covered in [cross-chat-search.md](cross-chat-search.md).
   → `CompactionStatus`): the estimate is of what the next turn would
   actually send — full history without a row, summary + tail after
   `covered_through` with one — because the raw message estimate never
-  drops. Like other tools, the comparison runs against the model's full
-  context window, not the budget: `suggested` is
+  drops. `suggested` is
   `estimated >= COMPACT_BUTTON_RATIO × window`
-  (`COMPACT_BUTTON_RATIO = 0.80`); the donut and tooltip in the chat show
+  (`COMPACT_BUTTON_RATIO = 0.50`); the donut and tooltip in the chat show
   the same window share. `context_window` is `None` without a saved
-  context window and never suggests.
+  context window and never suggests. The status also carries `hard_capped`
+  — the same estimate against `HARD_CAP_RATIO × window` — which the chat
+  UI mirrors (locked composer, notice) before a send hits the gate.
+- **The hard-cap gate** (`compaction::hard_cap_check`, called by
+  `send_message` before the message insert): the next send's would-carry
+  estimate plus the incoming message against 90% of the context window
+  (the same ruler the UI shows); over it, `Error::ContextHardCap` → 400
+  with `code: "context_hard_cap"`, and the message is not persisted (so
+  "try again" after compacting is a clean resend). No saved context window
+  means no gate — compaction is disabled there anyway. A conversation at
+  the hard cap never sends an un-compacted turn to the provider.
+- **The tier** (`compaction::CompactionTier`): `Quality` (the full template,
+  provider-default effort) for the background path; `Fast`
+  (`prompts::COMPACTION_FAST`, terse, `Effort::Minimal`) for the manual
+  "compact now" run — same strict-JSON output shape, so the parsing and the
+  stored record are tier-independent.
 - Prompts (titles, compaction): `src/core/prompts.rs`.
 - Provider-facing message shape: `services/providers::ChatMessage`.
 - Conversation tools (and where `search_messages` would register):
@@ -362,15 +377,8 @@ is covered in [cross-chat-search.md](cross-chat-search.md).
 - Schema changes go through a new numbered file in `migrations/`
   (the next free number is 0018).
 
-## Follow-ups (not built yet)
+## Follow-ups
 
-- **Chat-side compaction notice with token numbers.** Compaction is
-  invisible today: the summary goes to the provider only; the chat shows
-  nothing. `tokens_before` / `tokens_after` are stored on the row but no
-  route exposes compaction info to the chat UI. Show a subtle system-style
-  line in the conversation ("older messages summarized — context ~12.4k →
-  ~3.1k tokens"), fed by the latest compaction row; the boundary clamping
-  (`covered_through`) already guarantees nothing is sent twice.
-- **Fast-tier active compaction (hard cap).** The strategy table names an
-  "active at the hard cap" tier (fast, single call, terse). Only the
-  background path exists.
+None currently: Path B (hard-cap gate + fast tier) and the chat-side
+compaction notice are built. Long-term memory is covered in
+[memories.md](memories.md).

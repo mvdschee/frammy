@@ -553,7 +553,12 @@ export function useChat() {
             await streamLoop(conversationId, res, stopController.signal);
         } catch (e) {
             if (activeId.value === conversationId) {
-                error.value = e instanceof ApiError && e.status === 429 ? "chat.rateLimited" : "chat.streamFailed";
+                error.value =
+                    e instanceof ApiError && e.code === "context_hard_cap"
+                        ? "chat.contextFull"
+                        : e instanceof ApiError && e.status === 429
+                          ? "chat.rateLimited"
+                          : "chat.streamFailed";
             }
         } finally {
             // Let the typewriter finish before swapping in the persisted

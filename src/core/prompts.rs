@@ -30,6 +30,23 @@ pub const COMPACTION_QUALITY: &str = "You compact the older part of a conversati
 	message: kind is one of decision, constraint, preference, artifact, open; message_ref is the \
 	id of the message it came from. Everything without a slot is droppable prose: be terse.";
 
+/// Fast tier (Path B, docs/compaction.md): the single terse call for a live
+/// conversation — the hard-cap check and the manual "compact now" default.
+/// Same strict-JSON output shape as the quality tier, minimum output.
+pub const COMPACTION_FAST: &str = "You compact the older part of a live conversation in one terse call. \
+	You receive the older messages (the recent tail is kept verbatim elsewhere and is never part of \
+	your input) and, when present, the previous summary: fold it in, keep its ANCHORS verbatim, and \
+	never drop a still-open thread. Preserve every ANCHOR and every OPEN item exactly: numbers, \
+	versions, paths, file names, error strings and verbatim user instructions must reappear \
+	character for character. Everything else is a floor on safety, not a goal: one dense sentence \
+	per section at most, drop all prose. \
+	Reply with only a JSON object (no code fences, no commentary) shaped exactly like: \
+	{\"goal\":\"...\",\"constraints\":\"...\",\"decisions\":\"...\",\"artifacts\":\"...\",\
+	\"open\":\"...\",\"anchors\":\"...\",\"key_moments\":[{\"kind\":\"decision\",\"text\":\"...\",\
+	\"message_ref\":\"<message id>\"}]}. key_moments carries at most 8 entries: kind is one of \
+	decision, constraint, preference, artifact, open; message_ref is the id of the message it \
+	came from.";
+
 /// Revises the user's system instruction from their memory files, for the
 /// gather-preferences flow. The reply becomes the proposed instruction the
 /// user reviews line by line.

@@ -4,7 +4,7 @@ use crate::{
 		handlers::{
 			attachments,
 			chat_tools::{self, MAX_TOOL_ROUNDS, SHARE_MAX_BYTES},
-			compaction::{get_compacted_history, note_return},
+			compaction::{EST_CHARS_PER_TOKEN, get_compacted_history, hard_cap_check, note_return},
 			filesystem::{self, sanitize_filename},
 			instance_settings, memories, providers as provider_keys, usage as usage_accounting,
 			user_settings as user_settings_core,
@@ -17,6 +17,7 @@ use crate::{
 				ServeMediaType, StoredBytes, TITLE_MAX_CHARS, Title, ToolCallId,
 				UpdateConversationPayload,
 			},
+			compaction::EstimatedTokens,
 			config::{DataDir, LocalModelsUrl},
 			filesystem::ConversationPath,
 			settings::ZeroRetention,
@@ -360,6 +361,16 @@ pub async fn send_message(
 	// this conversation later); the count gates background compaction. Must
 	// run before the message insert, which touches `updated_at`.
 	note_return(&db, &conversation)?;
+
+	// The hard-cap gate (docs/compaction.md Path B): at 90% of the window the
+	// turn never reaches the provider un-compacted. Runs before the insert so
+	// a rejected send persists nothing and "try again" after compacting is a
+	// clean resend.
+	hard_cap_check(
+		&db,
+		&conversation,
+		EstimatedTokens::new(payload.content.chars().count() as u64 / EST_CHARS_PER_TOKEN),
+	)?;
 
 	let api_key = provider_keys::load_key_or_empty(&db, user_id, &conversation.provider)?;
 	let provider = providers::RegisteredProvider::for_id(
