@@ -30,6 +30,7 @@ const MIGRATIONS: &[&str] = &[
 	include_str!("../../migrations/0015_create_conversation_compactions.sql"),
 	include_str!("../../migrations/0016_add_conversation_returns.sql"),
 	include_str!("../../migrations/0017_add_compaction_covered_through.sql"),
+	include_str!("../../migrations/0018_memory_extraction.sql"),
 ];
 
 pub enum DbValue {

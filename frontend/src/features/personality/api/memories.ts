@@ -67,3 +67,17 @@ export async function exportMemories(): Promise<Blob> {
     }
     return await res.blob();
 }
+
+// --- Background extraction status ---
+
+// When the background memory extraction job last ran and last succeeded;
+// all null when it has never run. Backend: core MemoryRunStatus.
+export interface MemoryRunStatusDto {
+    last_success_at: string | null;
+    last_attempt_at: string | null;
+    last_error: string | null;
+}
+
+export function memoryRuns(): Promise<MemoryRunStatusDto> {
+    return request("/user/memories/runs");
+}

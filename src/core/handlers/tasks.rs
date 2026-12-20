@@ -5,8 +5,11 @@
 use crate::{
 	Result,
 	core::{
-		handlers::compaction::{COMPACTION_TASK_INTERVAL_SECS, CompactionContext, tick},
-		models::config::LocalModelsUrl,
+		handlers::{
+			compaction::{COMPACTION_TASK_INTERVAL_SECS, CompactionContext, tick},
+			memory_extract::{MEMORY_TASK_INTERVAL_SECS, MemoryContext, tick as memory_tick},
+		},
+		models::config::{DataDir, LocalModelsUrl},
 	},
 	repository::{CacheRepository, Database},
 };
@@ -28,25 +31,42 @@ struct BackgroundJob {
 pub struct JobContext {
 	pub db: Arc<Database>,
 	pub cache: Arc<CacheRepository>,
+	pub data_dir: Arc<DataDir>,
 	pub local_models_url: Option<LocalModelsUrl>,
 }
 
 /// The registered jobs. A new periodic job is one more entry here plus its
 /// module's constants — nothing else changes.
 fn jobs() -> Vec<BackgroundJob> {
-	vec![BackgroundJob {
-		name: "compaction",
-		interval: Duration::from_secs(COMPACTION_TASK_INTERVAL_SECS),
-		run: Arc::new(|ctx| {
-			Box::pin(async move {
-				tick(CompactionContext {
-					db: ctx.db.clone(),
-					local_models_url: ctx.local_models_url.clone(),
+	vec![
+		BackgroundJob {
+			name: "compaction",
+			interval: Duration::from_secs(COMPACTION_TASK_INTERVAL_SECS),
+			run: Arc::new(|ctx| {
+				Box::pin(async move {
+					tick(CompactionContext {
+						db: ctx.db.clone(),
+						local_models_url: ctx.local_models_url.clone(),
+					})
+					.await
 				})
-				.await
-			})
-		}),
-	}]
+			}),
+		},
+		BackgroundJob {
+			name: "memory_extraction",
+			interval: Duration::from_secs(MEMORY_TASK_INTERVAL_SECS),
+			run: Arc::new(|ctx| {
+				Box::pin(async move {
+					memory_tick(MemoryContext {
+						db: ctx.db.clone(),
+						data_dir: ctx.data_dir.clone(),
+						local_models_url: ctx.local_models_url.clone(),
+					})
+					.await
+				})
+			}),
+		},
+	]
 }
 
 /// Spawns every registered job off the startup stack. Called once, from

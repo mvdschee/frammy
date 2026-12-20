@@ -149,6 +149,30 @@ The frontend shows, all through i18n keys:
 Empty states say what is missing and why ("this provider does not report
 spend; rates are set in admin settings"), never a silent zero.
 
+## Background tasks: the usage_events ledger
+
+Chat usage rides on `messages` because a chat round has a message row. The
+background model calls do not — title generation, compaction, instruction
+gathering, model verification and memory extraction consume a `stream_chat`
+round and produce no row to hang tokens on. Their usage is recorded in the
+`usage_events` ledger (migration 0018): one row per call with the provider,
+model, tokens, cost (same `resolve_cost` priority: reported → pricing table
+→ none) and a `task_type` tag — `chat`, `compaction`, `title`, `memories`,
+`instruction`, `verification`.
+
+- The capture point is the same `ProviderEvent::Done` usage object; before
+  the ledger these callers read the stream and threw it away.
+- A stream that ends without a usage object records nothing (the
+  failed-round rule).
+- Chat rows keep no tag on `messages`; the report labels them `chat` at
+  query time. The ledger only ever holds the other five, so nothing is
+  counted twice.
+- The usage panel's stacked charts segment by `task_type` (the
+  `USAGE_MONTHLY_BY_TASK` query: `messages` rows labeled `chat` UNION ALL
+  the ledger, grouped month × task); the provider totals list below stays
+  as it was. The task query filters on the `YYYY-MM` month key itself, so
+  its window parameter is a month key, not an RFC-3339 timestamp.
+
 ## Later: image generations
 
 Not built now — image models are filtered out of the model lists today.

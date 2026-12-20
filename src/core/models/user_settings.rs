@@ -145,6 +145,28 @@ impl LocalTasks {
 	}
 }
 
+/// Whether background memory extraction may read this account's new chat
+/// messages into the memory files. Distinct from every other bool: a swap
+/// does not compile. Default off (bool's `Default`) — extracting memories
+/// sends conversation content to the task model, so it is opt-in.
+newtype!(BackgroundMemories(bool), derive(Serialize, Deserialize, Copy, Default));
+
+impl BackgroundMemories {
+	pub const fn new(value: bool) -> Self {
+		Self(value)
+	}
+
+	pub const fn on(self) -> bool {
+		self.0
+	}
+
+	/// `skip_serializing_if` target: an off toggle is the default and is not
+	/// stored.
+	pub fn is_default(value: &Self) -> bool {
+		!value.0
+	}
+}
+
 /// The per-user settings document: one JSON blob in `user_kv` (key
 /// "settings"), the account's own choices, followed to every device. New
 /// settings are added as a field with `#[serde(default)]`; neither storage
@@ -179,6 +201,13 @@ pub struct UserSettings {
 	/// model for the local provider.
 	#[serde(default, alias = "local_compaction", skip_serializing_if = "LocalTasks::is_default")]
 	pub local_tasks: LocalTasks,
+	/// Allow automatic background memory extraction: the task model reads the
+	/// account's new messages once a day (every few days on a paid provider)
+	/// and updates the memory files, skipping anything sensitive, very
+	/// private, or not useful later. Default off — opt-in, like background
+	/// compaction.
+	#[serde(default, skip_serializing_if = "BackgroundMemories::is_default")]
+	pub background_memories: BackgroundMemories,
 }
 
 impl UserSettings {
@@ -189,6 +218,7 @@ impl UserSettings {
 			&& self.language.is_none()
 			&& !self.background_compaction.on()
 			&& !self.local_tasks.on()
+			&& !self.background_memories.on()
 	}
 }
 

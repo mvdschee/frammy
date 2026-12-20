@@ -29,6 +29,9 @@ export interface UserSettingsDto {
     // gathering) on the local provider's model; the server omits it when off
     // (the default), so readers fall back to false.
     local_tasks?: boolean;
+    // Allow automatic background memory extraction; the server omits it when
+    // off (the default), so readers fall back to false.
+    background_memories?: boolean;
 }
 
 // Scalar part of the instance settings document, declared locally so this
@@ -171,6 +174,19 @@ export function localTasks(): boolean {
 // fallback to a paid provider).
 export async function saveLocalTasks(on: boolean): Promise<void> {
     await putUserSettings({ ...doc.value, local_tasks: on });
+}
+
+// Whether this account allows automatic background memory extraction; off is
+// the default and is not stored.
+export function backgroundMemories(): boolean {
+    return doc.value.background_memories ?? false;
+}
+
+// Persists the allow/deny for automatic background memory extraction: the
+// task model reads the account's new messages once a day (every few days on
+// a paid provider) and updates the memory files.
+export async function saveBackgroundMemories(on: boolean): Promise<void> {
+    await putUserSettings({ ...doc.value, background_memories: on });
 }
 
 // Persists the interface language on the account, so every device opens in

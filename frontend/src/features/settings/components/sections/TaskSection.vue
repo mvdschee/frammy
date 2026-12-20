@@ -38,20 +38,52 @@
                 <span class="track" aria-hidden="true"><span class="thumb" /></span>
             </button>
         </div>
+
+        <div class="row">
+            <div class="copy">
+                <span class="label">{{ t("settings.backgroundMemories") }}</span>
+                <span class="hint">{{ t("settings.backgroundMemoriesHint") }}</span>
+            </div>
+            <button
+                class="toggle"
+                role="switch"
+                :aria-checked="memories"
+                :aria-label="t('settings.backgroundMemories')"
+                @click="toggleMemories"
+            >
+                <span class="track" aria-hidden="true"><span class="thumb" /></span>
+            </button>
+        </div>
+        <p v-if="memories" class="hint run-status" :class="{ failed: Boolean(run?.last_error) }">
+            {{ runStatusLine }}
+        </p>
     </section>
 </template>
 
 <script lang="ts" setup>
 import { computed, onMounted, ref } from "vue";
-import { t } from "@/i18n";
-import { localTasks, saveLocalTasks, useSettings } from "@/features/settings/api/userSettings";
+import { t, useLang } from "@/i18n";
+import {
+    backgroundMemories,
+    localTasks,
+    saveBackgroundMemories,
+    saveLocalTasks,
+    useSettings,
+} from "@/features/settings/api/userSettings";
 import { getSettings } from "@/features/admin/api/settings";
+import { memoryRuns, type MemoryRunStatusDto } from "@/features/personality/api/memories";
 import ModelBadge from "@/shared/components/ModelBadge.vue";
 import { toastError, toastSuccess } from "@/shared/composables/useToast";
 
 // The stored choice, refreshed from the document each time the section
 // mounts: other devices may have flipped it since.
 const local = ref(localTasks());
+
+// Background memory extraction: the stored choice, plus the job's status
+// line once the toggle is on. A fetch failure reads as "never ran" — the
+// status is a glance, not critical data.
+const memories = ref(backgroundMemories());
+const run = ref<MemoryRunStatusDto | null>(null);
 
 // The task model of the default provider — the one the account's chats
 // usually run on — straight from the instance settings. Chats on other
@@ -91,6 +123,9 @@ onMounted(() => {
             localAllowed.value = false;
             localTaskModel.value = null;
         });
+    void memoryRuns()
+        .then((status) => (run.value = status))
+        .catch(() => (run.value = null));
 });
 
 // Optimistic like the language pick: applied locally first, a failed write
@@ -106,6 +141,49 @@ async function toggleLocal(): Promise<void> {
         toastError("settings.saveFailed");
     }
 }
+
+// Same optimistic pattern for the background-memory toggle; switching on
+// also (re)fetches the job's status so the line below appears immediately.
+async function toggleMemories(): Promise<void> {
+    const next = !memories.value;
+    memories.value = next;
+    try {
+        await saveBackgroundMemories(next);
+        toastSuccess("settings.saved");
+        if (next) {
+            void memoryRuns()
+                .then((status) => (run.value = status))
+                .catch(() => (run.value = null));
+        }
+    } catch {
+        memories.value = !next;
+        toastError("settings.saveFailed");
+    }
+}
+
+const language = useLang();
+const timeFormat = computed(
+    () =>
+        new Intl.DateTimeFormat(language.value, {
+            month: "short",
+            day: "numeric",
+            hour: "2-digit",
+            minute: "2-digit",
+        }),
+);
+
+// One line under the toggle: never ran, last success, or the last attempt's
+// failure. The job skips a failed day and retries tomorrow, so the error is
+// transient by design.
+const runStatusLine = computed(() => {
+    if (!run.value || !run.value.last_attempt_at) return t("settings.memoriesRunNever");
+    const attempt = timeFormat.value.format(new Date(run.value.last_attempt_at));
+    if (run.value.last_error) {
+        return t("settings.memoriesRunFailed").replace("{time}", attempt) + " " + run.value.last_error;
+    }
+    if (!run.value.last_success_at) return t("settings.memoriesRunNever");
+    return t("settings.memoriesRunOk").replace("{time}", attempt);
+});
 </script>
 
 <style lang="scss" scoped>
@@ -147,6 +225,16 @@ async function toggleLocal(): Promise<void> {
 .hint {
     color: var(--muted);
     font-size: 0.8rem;
+}
+
+// The background-memory job's status line; a failure is highlighted because
+// it means nothing was collected today.
+.run-status {
+    margin: 0;
+
+    &.failed {
+        color: var(--hz-2);
+    }
 }
 
 // On/off switch, the same pill the provider forms use: the state is the

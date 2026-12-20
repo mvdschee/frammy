@@ -61,6 +61,55 @@ impl CachedTokens {
 	}
 }
 
+/// What a model call was for: the closed set of purposes usage is accounted
+/// under. An enum, not a string, so an unknown purpose cannot be recorded
+/// or aggregated; the stored/wire form is the lowercase variant name.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TaskType {
+	/// Ordinary chat rounds (usage rides on the `messages` table).
+	Chat,
+	/// Background or manual conversation compaction.
+	Compaction,
+	/// Generated chat titles.
+	Title,
+	/// Background memory extraction.
+	Memories,
+	/// The instruction-gather flow.
+	Instruction,
+	/// The admin's per-model verification requests.
+	Verification,
+}
+
+impl TaskType {
+	pub fn as_str(&self) -> &'static str {
+		match self {
+			Self::Chat => "chat",
+			Self::Compaction => "compaction",
+			Self::Title => "title",
+			Self::Memories => "memories",
+			Self::Instruction => "instruction",
+			Self::Verification => "verification",
+		}
+	}
+}
+
+impl std::str::FromStr for TaskType {
+	type Err = Error;
+
+	fn from_str(s: &str) -> Result<Self> {
+		match s {
+			"chat" => Ok(Self::Chat),
+			"compaction" => Ok(Self::Compaction),
+			"title" => Ok(Self::Title),
+			"memories" => Ok(Self::Memories),
+			"instruction" => Ok(Self::Instruction),
+			"verification" => Ok(Self::Verification),
+			other => Err(Error::Chat(format!("unknown task type: {other}"))),
+		}
+	}
+}
+
 newtype!(
 	/// Calendar month key, `YYYY-MM`.
 	YearMonth(String),
@@ -310,6 +359,51 @@ impl TryFrom<&rusqlite::Row<'_>> for UsageAggregateRow {
 	}
 }
 
+/// One aggregated `month × task-type` row from the task usage query
+/// (`messages` rows labeled `chat` unioned with the `usage_events` ledger).
+#[derive(Debug, Clone)]
+pub struct UsageTaskAggregateRow {
+	pub month: YearMonth,
+	pub task_type: TaskType,
+	pub prompt_tokens: Option<PromptTokens>,
+	pub completion_tokens: Option<CompletionTokens>,
+	pub cached_tokens: Option<CachedTokens>,
+	pub cost_usd: Option<CostUsd>,
+}
+
+impl TryFrom<&rusqlite::Row<'_>> for UsageTaskAggregateRow {
+	type Error = Error;
+
+	fn try_from(row: &rusqlite::Row<'_>) -> Result<Self> {
+		Ok(UsageTaskAggregateRow {
+			month: YearMonth::try_new(&row.get::<_, String>("month")?)?,
+			task_type: row.get::<_, String>("task_type")?.parse()?,
+			prompt_tokens: optional_token_sum(row.get("prompt_tokens")?).map(PromptTokens::new),
+			completion_tokens: optional_token_sum(row.get("completion_tokens")?)
+				.map(CompletionTokens::new),
+			cached_tokens: optional_token_sum(row.get("cached_tokens")?).map(CachedTokens::new),
+			cost_usd: row.get::<_, Option<f64>>("cost_usd")?.map(CostUsd::try_new).transpose()?,
+		})
+	}
+}
+
+/// One task type's totals in one month, as returned by GET /usage.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct UsageMonthTask {
+	pub task_type: TaskType,
+	pub prompt_tokens: Option<PromptTokens>,
+	pub completion_tokens: Option<CompletionTokens>,
+	pub cached_tokens: Option<CachedTokens>,
+	pub cost_usd: Option<CostUsd>,
+}
+
+/// One month's activity across task types.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct UsageTaskMonth {
+	pub month: YearMonth,
+	pub tasks: Vec<UsageMonthTask>,
+}
+
 /// One provider's totals in one month, as returned by GET /usage.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct UsageMonthProvider {
@@ -343,9 +437,15 @@ pub struct UsageProviderTotal {
 	pub estimated: EstimatedCost,
 }
 
-/// The GET /usage response: month × provider rows plus per-provider totals.
+/// The GET /usage response: month × provider rows, month × task-type rows
+/// (the stacked-bar dimension: where the tokens went) and per-provider
+/// totals.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct UsageReport {
 	pub months: Vec<UsageMonth>,
+	/// The same window grouped by what the calls were for. Chat usage comes
+	/// from the `messages` table; every background task from the
+	/// `usage_events` ledger.
+	pub task_months: Vec<UsageTaskMonth>,
 	pub providers: Vec<UsageProviderTotal>,
 }

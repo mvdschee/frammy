@@ -174,6 +174,7 @@ impl HandleServer {
 		spawn_tasks(JobContext {
 			db,
 			cache: Arc::clone(&server_state.cache),
+			data_dir: Arc::clone(&server_state.data_dir),
 			local_models_url: self.config.local_models_url.clone(),
 		});
 

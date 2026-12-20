@@ -54,6 +54,13 @@ pub struct ToolContext {
 /// Tools offered to the model, in a stable order. Path tools are scoped to
 /// the session workspace; `save_memory` to the account's memory tree.
 pub fn registered_tools(_ctx: &ToolContext) -> Vec<ToolDef> {
+	let mut tools = workspace_tools();
+	tools.extend(memory_tools());
+	tools
+}
+
+/// The session-workspace tools: files, images and sharing.
+fn workspace_tools() -> Vec<ToolDef> {
 	vec![
 		ToolDef {
 			name: "get_current_time".to_string(),
@@ -147,6 +154,14 @@ pub fn registered_tools(_ctx: &ToolContext) -> Vec<ToolDef> {
 				"additionalProperties": false
 			}),
 		},
+	]
+}
+
+/// The memory tools alone (`read_memory`, `save_memory`, `delete_memory`),
+/// for callers that have an account's memory tree but no conversation
+/// workspace — the background memory extraction job.
+pub fn memory_tools() -> Vec<ToolDef> {
+	vec![
 		ToolDef {
 			name: "read_memory".to_string(),
 			description: crate::core::prompts::READ_MEMORY_TOOL.to_string(),
@@ -185,13 +200,13 @@ pub fn registered_tools(_ctx: &ToolContext) -> Vec<ToolDef> {
 			name: "delete_memory".to_string(),
 			description: crate::core::prompts::DELETE_MEMORY_TOOL.to_string(),
 			parameters: serde_json::json!({
-				"type": "object",
-				"properties": {
-					"path": {
-						"type": "string",
-						"description": "Memory path relative to the memory root, ending in .md."
-					}
-				},
+					"type": "object",
+					"properties": {
+						"path": {
+							"type": "string",
+							"description": "Memory path relative to the memory root, ending in .md."
+						}
+					},
 				"required": ["path"],
 				"additionalProperties": false
 			}),
@@ -202,12 +217,7 @@ pub fn registered_tools(_ctx: &ToolContext) -> Vec<ToolDef> {
 /// Executes one tool call inside the tool context.
 /// Returns the tool output (or a tool error) for the model.
 pub fn execute_tool(call: &ToolCall, ctx: &ToolContext) -> Result<ToolOutput> {
-	let args = if call.arguments_json.trim().is_empty() {
-		Value::Object(serde_json::Map::new())
-	} else {
-		serde_json::from_str(&call.arguments_json)
-			.map_err(|e| Error::Chat(format!("tool {} arguments: {e}", call.name)))?
-	};
+	let args = parse_arguments(call)?;
 
 	match call.name.as_str() {
 		"get_current_time" => get_current_time().map(ToolOutput::Text),
@@ -221,20 +231,42 @@ pub fn execute_tool(call: &ToolCall, ctx: &ToolContext) -> Result<ToolOutput> {
 		.map(ToolOutput::Text),
 		"view_image" => view_image(ctx, require_relative(&args, "path")?),
 		"share_file" => share_file(ctx, require_relative(&args, "path")?),
+		"read_memory" | "save_memory" | "delete_memory" => execute_memory_tool(call, &ctx.memories),
+		other => Err(Error::Chat(format!("unknown tool {other}"))),
+	}
+}
+
+/// Executes one memory tool call against an account's memory tree. Needs no
+/// conversation workspace, so background jobs can run the memory tools
+/// without a `ToolContext`.
+pub fn execute_memory_tool(call: &ToolCall, memories: &SafePath) -> Result<ToolOutput> {
+	let args = parse_arguments(call)?;
+
+	match call.name.as_str() {
 		"read_memory" => {
-			read_memory(ctx, require_memory_path(&args, "path")?).map(ToolOutput::Text)
+			read_memory(memories, require_memory_path(&args, "path")?).map(ToolOutput::Text)
 		},
 		"save_memory" => save_memory(
-			ctx,
+			memories,
 			require_memory_path(&args, "path")?,
 			require_memory_content(&args, "content")?,
 		)
 		.map(ToolOutput::Text),
 		"delete_memory" => {
-			delete_memory(ctx, require_memory_path(&args, "path")?).map(ToolOutput::Text)
+			delete_memory(memories, require_memory_path(&args, "path")?).map(ToolOutput::Text)
 		},
 		other => Err(Error::Chat(format!("unknown tool {other}"))),
 	}
+}
+
+/// The JSON object a tool call carries, or an empty object when the model
+/// sent none.
+fn parse_arguments(call: &ToolCall) -> Result<Value> {
+	if call.arguments_json.trim().is_empty() {
+		return Ok(Value::Object(serde_json::Map::new()));
+	}
+	serde_json::from_str(&call.arguments_json)
+		.map_err(|e| Error::Chat(format!("tool {} arguments: {e}", call.name)))
 }
 
 // --- Argument helpers ---
@@ -380,22 +412,22 @@ fn write_file(ctx: &ToolContext, relative: RelativePath, content: &str) -> Resul
 /// Reads one memory file in full, by its validated path. The counterpart to
 /// `save_memory`: the prompt only carries profile + index, so the agent
 /// pulls details on demand.
-fn read_memory(ctx: &ToolContext, path: MemoryPath) -> Result<String> {
-	let file = memories::read_memory_file(&ctx.memories, path)?;
+fn read_memory(memories: &SafePath, path: MemoryPath) -> Result<String> {
+	let file = memories::read_memory_file(memories, path)?;
 	Ok(format!("### {}\n\n{}", file.path, file.content))
 }
 
 /// Saves a memory file under the account's memory tree (not the
 /// conversation workspace): durable knowledge that survives the chat.
-fn save_memory(ctx: &ToolContext, path: MemoryPath, content: MemoryContent) -> Result<String> {
-	let file = memories::write_memory_file(&ctx.memories, path, content)?;
+fn save_memory(memories: &SafePath, path: MemoryPath, content: MemoryContent) -> Result<String> {
+	let file = memories::write_memory_file(memories, path, content)?;
 	Ok(format!("saved memory {} ({} bytes)", file.path, file.content.len()))
 }
 
 /// Removes one memory file, at the user's request: forgetting.
-fn delete_memory(ctx: &ToolContext, path: MemoryPath) -> Result<String> {
+fn delete_memory(memories: &SafePath, path: MemoryPath) -> Result<String> {
 	let deleted = path.clone();
-	memories::delete_memory_file(&ctx.memories, path)?;
+	memories::delete_memory_file(memories, path)?;
 	Ok(format!("deleted memory {deleted}"))
 }
 

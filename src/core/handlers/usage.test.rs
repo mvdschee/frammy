@@ -297,3 +297,99 @@ fn pricing_rejects_negative_rates() {
 	assert!(CostUsd::try_new(-0.01).is_err());
 	assert!(PromptRate::try_new(0.0).is_ok());
 }
+
+#[test]
+fn task_type_is_a_closed_set() -> crate::Result<()> {
+	use std::str::FromStr as _;
+	assert_eq!(crate::core::models::usage::TaskType::from_str("memories")?.as_str(), "memories");
+	assert!(crate::core::models::usage::TaskType::from_str("everything").is_err());
+	// the wire form round-trips through serde's lowercase rename
+	let json = serde_json::to_string(&crate::core::models::usage::TaskType::Memories)
+		.expect("serializable");
+	assert_eq!(json, "\"memories\"");
+	Ok(())
+}
+
+#[test]
+fn report_splits_chat_from_background_tasks() -> crate::Result<()> {
+	let (db, _dir) = test_db()?;
+	let owner: UserId = Uuid::new_v4().into();
+	let now = Utc::now();
+
+	// One chat round on the messages table.
+	let conversation = insert_conversation(&db, owner, "openrouter", "openai/gpt-4o-mini")?;
+	insert_assistant_message(
+		&db,
+		conversation,
+		&now.to_rfc3339(),
+		Some(100),
+		Some(20),
+		None,
+		Some(0.5),
+	)?;
+
+	// Two background-task calls recorded through the ledger, one with
+	// pricing so the cost is computed.
+	usage::set_pricing(&db, &payload("commandcode", "deepseek/deepseek-v4-flash", 0.1, 0.4)?)?;
+	let commandcode = provider("commandcode")?;
+	let deepseek = model("deepseek/deepseek-v4-flash")?;
+	let reported = Usage {
+		prompt_tokens: PromptTokens::new(1000),
+		completion_tokens: CompletionTokens::new(500),
+		cached_tokens: None,
+		cost: None,
+	};
+	usage::record_task_usage(
+		&db,
+		owner,
+		&commandcode,
+		&deepseek,
+		crate::core::models::usage::TaskType::Memories,
+		&reported,
+	)?;
+	db.execute(
+		schemas::USAGE_EVENTS_INSERT,
+		vec![
+			DbValue::Text(Uuid::new_v4().to_string()),
+			DbValue::Text(owner.to_string()),
+			DbValue::Text("commandcode".to_string()),
+			DbValue::Text("deepseek/deepseek-v4-flash".to_string()),
+			DbValue::Text("compaction".to_string()),
+			DbValue::from_option_integer(Some(300)),
+			DbValue::from_option_integer(Some(50)),
+			DbValue::Null,
+			DbValue::from_option_real(Some(0.02)),
+			DbValue::Text(now.to_rfc3339()),
+		],
+	)?;
+
+	let report = usage::get_usage_report(&db, owner, Some(Months::new(1)))?;
+	let current = report.task_months.first().ok_or_else(|| missing("task month"))?;
+	assert_eq!(current.tasks.len(), 3);
+
+	let chat = current
+		.tasks
+		.iter()
+		.find(|t| t.task_type.as_str() == "chat")
+		.ok_or_else(|| missing("chat row"))?;
+	assert_eq!(chat.prompt_tokens, Some(PromptTokens::new(100)));
+	assert_eq!(chat.cost_usd, Some(CostUsd::try_new(0.5)?));
+
+	let memories = current
+		.tasks
+		.iter()
+		.find(|t| t.task_type.as_str() == "memories")
+		.ok_or_else(|| missing("memories row"))?;
+	// 1000 * 0.1 / 1M + 500 * 0.4 / 1M = 0.0003
+	let cost = memories.cost_usd.ok_or_else(|| missing("memories cost"))?.value();
+	assert!((cost - 0.0003).abs() < 1e-9);
+
+	let compaction = current
+		.tasks
+		.iter()
+		.find(|t| t.task_type.as_str() == "compaction")
+		.ok_or_else(|| missing("compaction row"))?;
+	assert_eq!(compaction.prompt_tokens, Some(PromptTokens::new(300)));
+	assert_eq!(compaction.cost_usd, Some(CostUsd::try_new(0.02)?));
+	Ok(())
+}

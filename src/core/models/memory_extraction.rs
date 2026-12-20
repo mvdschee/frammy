@@ -1,0 +1,82 @@
+//! Memory extraction: the per-conversation cursor the background job advances
+//! and the per-account run bookkeeping.
+
+use crate::{
+	Error, Result,
+	core::models::{
+		auth::{UserId, row_datetime, row_uuid},
+		chat::{ChatMessageId, ConversationId},
+	},
+};
+use chrono::{DateTime, Utc};
+use serde::Serialize;
+
+/// The extraction cursor for one conversation: the last message id folded
+/// into the account's memory files, plus its created_at so the "messages
+/// after the cursor" query needs no rowid. Only advanced after a successful
+/// run, so a failure retries tomorrow over the same window.
+#[derive(Debug, Clone)]
+pub struct MemoryProgress {
+	pub conversation_id: ConversationId,
+	pub user_id: UserId,
+	pub last_message_id: ChatMessageId,
+	pub last_message_created_at: DateTime<Utc>,
+	pub updated_at: DateTime<Utc>,
+}
+
+impl TryFrom<&rusqlite::Row<'_>> for MemoryProgress {
+	type Error = Error;
+
+	fn try_from(row: &rusqlite::Row<'_>) -> Result<Self> {
+		Ok(MemoryProgress {
+			conversation_id: row_uuid(row, "conversation_id")?.into(),
+			user_id: row_uuid(row, "user_id")?.into(),
+			last_message_id: row_uuid(row, "last_message_id")?.into(),
+			last_message_created_at: row_datetime(row, "last_message_created_at")?,
+			updated_at: row_datetime(row, "updated_at")?,
+		})
+	}
+}
+
+/// One account's memory-extraction bookkeeping: when the job last ran and
+/// last succeeded. A failed run records the attempt only, so the due rule
+/// ("skip today, try again tomorrow") holds.
+#[derive(Debug, Clone, Serialize)]
+pub struct MemoryRun {
+	pub last_success_at: Option<DateTime<Utc>>,
+	pub last_attempt_at: DateTime<Utc>,
+	pub last_error: Option<String>,
+}
+
+impl TryFrom<&rusqlite::Row<'_>> for MemoryRun {
+	type Error = Error;
+
+	fn try_from(row: &rusqlite::Row<'_>) -> Result<Self> {
+		Ok(MemoryRun {
+			last_success_at: row
+				.get::<_, Option<String>>("last_success_at")?
+				.map(|raw| row_datetime_value(&raw))
+				.transpose()?,
+			last_attempt_at: row_datetime_value(&row.get::<_, String>("last_attempt_at")?)?,
+			last_error: row.get("last_error")?,
+		})
+	}
+}
+
+/// RFC-3339 timestamp out of an already-fetched string (the run row's
+/// nullable success column decodes through the same path as row_datetime).
+fn row_datetime_value(raw: &str) -> Result<DateTime<Utc>> {
+	DateTime::parse_from_rfc3339(raw)
+		.map(|dt| dt.with_timezone(&Utc))
+		.map_err(|e| Error::Database(format!("invalid timestamp in memory run: {e}")))
+}
+
+/// The settings status line for the memory job: when it last ran and last
+/// succeeded, and why the last attempt failed. All `None` when it has never
+/// run.
+#[derive(Debug, Clone, Serialize)]
+pub struct MemoryRunStatus {
+	pub last_success_at: Option<DateTime<Utc>>,
+	pub last_attempt_at: Option<DateTime<Utc>>,
+	pub last_error: Option<String>,
+}

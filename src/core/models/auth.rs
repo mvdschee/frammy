@@ -286,6 +286,22 @@ pub struct User {
 	pub created_at: DateTime<Utc>,
 }
 
+/// A bare user id row, for background jobs that iterate every account.
+#[derive(Debug, Clone)]
+pub struct UserRow {
+	pub id: UserId,
+}
+
+impl TryFrom<&rusqlite::Row<'_>> for UserRow {
+	type Error = Error;
+
+	fn try_from(row: &rusqlite::Row<'_>) -> Result<Self> {
+		Ok(UserRow {
+			id: row_uuid(row, "id")?.into(),
+		})
+	}
+}
+
 // Clone: the web middleware inserts Claims into request extensions (http
 // crate requires Clone + Send + Sync + 'static).
 #[derive(Clone, Serialize, Deserialize)]

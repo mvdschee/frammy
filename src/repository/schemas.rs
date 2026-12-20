@@ -17,6 +17,8 @@ pub const USERS_UPDATE_PASSWORD: &str = "UPDATE users SET password_hash = ?1 WHE
 pub const USERS_UPDATE_NAME: &str = "UPDATE users SET name = ?1 WHERE id = ?2";
 pub const USERS_COUNT: &str = "SELECT count(*) FROM users";
 pub const USERS_DELETE: &str = "DELETE FROM users WHERE id = ?1";
+/// Bare id list for background jobs that iterate every account.
+pub const USERS_LIST_IDS: &str = "SELECT id FROM users";
 
 // --- WHITELIST ---
 pub const WHITELIST_ADD: &str =
@@ -67,6 +69,32 @@ pub const COMPACTIONS_RECENT_FOR_USER: &str = "SELECT k.id, k.conversation_id, c
 /// usage. Providers without tokens (future image generations) sum to NULL,
 /// which reads as "not reported" instead of a silent zero.
 pub const USAGE_MONTHLY_BY_PROVIDER: &str = "SELECT strftime('%Y-%m', m.created_at) AS month, c.provider AS provider, SUM(m.prompt_tokens) AS prompt_tokens, SUM(m.completion_tokens) AS completion_tokens, SUM(m.cached_tokens) AS cached_tokens, SUM(m.cost_usd) AS cost_usd FROM messages m JOIN conversations c ON c.id = m.conversation_id WHERE c.user_id = ?1 AND m.role = 'assistant' AND (m.prompt_tokens IS NOT NULL OR m.completion_tokens IS NOT NULL OR m.cached_tokens IS NOT NULL OR m.cost_usd IS NOT NULL) AND m.created_at >= ?2 GROUP BY month, c.provider ORDER BY month DESC, c.provider";
+
+// --- USAGE EVENTS ---
+// Token and cost rows for background-task model calls (no message row). The
+// report unions these with the messages table, which contributes chat usage
+// labeled `chat`.
+pub const USAGE_EVENTS_INSERT: &str = "INSERT INTO usage_events (id, user_id, provider, model, task_type, prompt_tokens, completion_tokens, cached_tokens, cost_usd, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)";
+/// Per month × task-type totals over the caller's usage: assistant rows on
+/// `messages` labeled `chat`, plus the background-task ledger. Providers
+/// without tokens sum to NULL, which reads as "not reported" instead of a
+/// silent zero.
+pub const USAGE_MONTHLY_BY_TASK: &str = "SELECT month, task_type, SUM(prompt_tokens) AS prompt_tokens, SUM(completion_tokens) AS completion_tokens, SUM(cached_tokens) AS cached_tokens, SUM(cost_usd) AS cost_usd FROM (SELECT strftime('%Y-%m', m.created_at) AS month, 'chat' AS task_type, m.prompt_tokens AS prompt_tokens, m.completion_tokens AS completion_tokens, m.cached_tokens AS cached_tokens, m.cost_usd AS cost_usd FROM messages m JOIN conversations c ON c.id = m.conversation_id WHERE c.user_id = ?1 AND m.role = 'assistant' AND (m.prompt_tokens IS NOT NULL OR m.completion_tokens IS NOT NULL OR m.cached_tokens IS NOT NULL OR m.cost_usd IS NOT NULL) UNION ALL SELECT strftime('%Y-%m', created_at) AS month, task_type, prompt_tokens, completion_tokens, cached_tokens, cost_usd FROM usage_events WHERE user_id = ?1) WHERE month >= ?2 GROUP BY month, task_type ORDER BY month DESC, task_type";
+
+// --- MEMORY EXTRACTION ---
+// The per-conversation cursor and run bookkeeping for the background memory
+// extraction job. Messages load from the cursor's created_at inclusive; the
+// runner skips up to and including the cursor message id, so two messages
+// with the same created_at cannot skip one or replay one.
+pub const MESSAGES_LIST_FROM: &str = "SELECT id, conversation_id, role, content, reasoning, tool_call_id, tool_calls_json, created_at, prompt_tokens, completion_tokens, cached_tokens, cost_usd FROM messages WHERE conversation_id = ?1 AND created_at >= ?2 ORDER BY created_at, rowid";
+pub const MEMORY_PROGRESS_GET: &str = "SELECT conversation_id, user_id, last_message_id, last_message_created_at, updated_at FROM memory_progress WHERE conversation_id = ?1";
+pub const MEMORY_PROGRESS_LIST_BY_USER: &str = "SELECT conversation_id, user_id, last_message_id, last_message_created_at, updated_at FROM memory_progress WHERE user_id = ?1";
+pub const MEMORY_PROGRESS_UPSERT: &str = "INSERT INTO memory_progress (conversation_id, user_id, last_message_id, last_message_created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5) ON CONFLICT (conversation_id) DO UPDATE SET user_id = excluded.user_id, last_message_id = excluded.last_message_id, last_message_created_at = excluded.last_message_created_at, updated_at = excluded.updated_at";
+/// Cursor rows whose conversation was deleted (no foreign_keys pragma, so no
+/// cascade fires).
+pub const MEMORY_PROGRESS_DELETE_MISSING: &str = "DELETE FROM memory_progress WHERE user_id = ?1 AND conversation_id NOT IN (SELECT id FROM conversations)";
+pub const MEMORY_RUNS_GET: &str = "SELECT user_id, last_success_at, last_attempt_at, last_error FROM memory_runs WHERE user_id = ?1";
+pub const MEMORY_RUNS_UPSERT: &str = "INSERT INTO memory_runs (user_id, last_success_at, last_attempt_at, last_error) VALUES (?1, ?2, ?3, ?4) ON CONFLICT (user_id) DO UPDATE SET last_success_at = excluded.last_success_at, last_attempt_at = excluded.last_attempt_at, last_error = excluded.last_error";
 
 // --- MODEL PRICING ---
 pub const MODEL_PRICING_LIST: &str = "SELECT provider, model, prompt, completion, cache_read, cache_write, manual, updated_at FROM model_pricing ORDER BY provider, model";

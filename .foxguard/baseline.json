@@ -2,12 +2,6 @@
   "version": 1,
   "entries": [
     {
-      "fingerprint": "ce45bc3bb3f2c345ac7a3a4f374d6e8864bdc8bd05d2486f0c2566e72396bb9f",
-      "rule_id": "rs/no-unwrap-in-lib",
-      "file": "src/core/handlers/compaction.test.rs",
-      "line": 173
-    },
-    {
       "fingerprint": "ebda337eeee196e50ac30cda77facf3316525548d4560589af8e0874d63ed2a1",
       "rule_id": "rs/no-unwrap-in-lib",
       "file": "src/core/handlers/memories.test.rs",
@@ -18,6 +12,18 @@
       "rule_id": "rs/no-unwrap-in-lib",
       "file": "src/core/handlers/memories.test.rs",
       "line": 20
+    },
+    {
+      "fingerprint": "6c6d4f4a1a5be71ba7b2433ad5452789eaefdcdfced1b69901c484f62e71d5a7",
+      "rule_id": "rs/no-unwrap-in-lib",
+      "file": "src/core/handlers/memory_extract.test.rs",
+      "line": 66
+    },
+    {
+      "fingerprint": "5cbbc336cb833c92f171deb51080aeef707fe7b135560fcc939849c8aaf88b21",
+      "rule_id": "rs/no-unwrap-in-lib",
+      "file": "src/core/handlers/memory_extract.test.rs",
+      "line": 68
     },
     {
       "fingerprint": "b1464fb803ecaf19848057951f29fbe3452caf1d25c144eadbbb2ab13af40b2d",

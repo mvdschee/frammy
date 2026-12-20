@@ -3,7 +3,7 @@ use crate::{
 	core::{
 		handlers::{
 			diff::{DiffRow, line_diff},
-			instance_settings, memories, providers as provider_keys,
+			instance_settings, memories, providers as provider_keys, usage as usage_accounting,
 			user_settings as user_settings_core,
 		},
 		models::{
@@ -11,6 +11,7 @@ use crate::{
 			config::{DataDir, LocalModelsUrl},
 			providers::ProviderId,
 			settings::AllowedModel,
+			usage::TaskType,
 			user_settings::{SystemInstruction, UserSettings},
 		},
 		prompts,
@@ -107,8 +108,22 @@ async fn run_gather(
 		match event {
 			ProviderEvent::Delta(delta) => text.push_str(&delta),
 			ProviderEvent::Done {
+				usage,
 				..
-			} => break,
+			} => {
+				if let Some(usage) = usage
+					&& let Err(e) = usage_accounting::record_task_usage(
+						db,
+						user_id,
+						&provider_id,
+						&model,
+						TaskType::Instruction,
+						&usage,
+					) {
+					tracing::warn!("record gather usage: {e}");
+				}
+				break;
+			},
 			ProviderEvent::Error(message) => return Err(Error::Chat(message)),
 			_ => {},
 		}
@@ -125,8 +140,9 @@ async fn run_gather(
 /// provider, or the instance default when the user has not picked one, and
 /// that provider's task model (cheap) when configured, else the default
 /// model itself. The account's run-tasks-locally setting overrides both
-/// (`resolve_task_model`).
-fn resolve_model(db: &Database, user_id: UserId) -> Result<(ProviderId, AllowedModel)> {
+/// (`resolve_task_model`). Shared with the background memory extraction
+/// job, which has no conversation to take its provider from.
+pub(crate) fn resolve_model(db: &Database, user_id: UserId) -> Result<(ProviderId, AllowedModel)> {
 	let default = user_settings_core::get_user_settings(db, user_id)?
 		.default_model
 		.or(instance_settings::get_settings(db)?.default_model)

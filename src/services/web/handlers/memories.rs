@@ -2,7 +2,7 @@
 
 use crate::{
 	core::{
-		handlers::memories as core_memories,
+		handlers::{memories as core_memories, memory_extract},
 		models::{
 			auth::Claims,
 			memories::{ImportMemoriesPayload, MemoryFile, MemoryPath, SaveMemoryPayload},
@@ -103,6 +103,20 @@ pub async fn export_memories_handler(
 			];
 			(headers, bytes).into_response()
 		},
+		Err(e) => map_error(e),
+	}
+}
+
+/// GET /api/v1/user/memories/runs — when the background memory extraction
+/// last ran and last succeeded (the settings status line).
+pub async fn memory_runs_handler(
+	State(state): State<HttpServerState>,
+	Extension(claims): Extension<Claims>,
+) -> Response {
+	tracing::trace!("GET /api/v1/user/memories/runs");
+
+	match memory_extract::last_run(&state.db, claims.sub) {
+		Ok(status) => Json(status).into_response(),
 		Err(e) => map_error(e),
 	}
 }

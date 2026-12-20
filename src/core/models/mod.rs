@@ -6,6 +6,7 @@ pub mod compaction;
 pub mod config;
 pub mod filesystem;
 pub mod memories;
+pub mod memory_extraction;
 pub mod model_verification;
 pub mod providers;
 pub mod settings;

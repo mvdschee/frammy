@@ -7,14 +7,16 @@ use crate::{
 		usage::{
 			ActiveMonths, CacheReadRate, CacheWriteRate, CachedTokens, CompletionRate,
 			CompletionTokens, CostUsd, EstimatedCost, ManualPricing, Months, PricingEntry,
-			PricingPayload, PromptRate, PromptTokens, UsageAggregateRow, UsageMonth,
-			UsageMonthProvider, UsageProviderTotal, UsageReport,
+			PricingPayload, PromptRate, PromptTokens, TaskType, UsageAggregateRow, UsageMonth,
+			UsageMonthProvider, UsageMonthTask, UsageProviderTotal, UsageReport,
+			UsageTaskAggregateRow, UsageTaskMonth,
 		},
 	},
 	repository::{Database, DbValue, schemas},
 	services::providers::{self, Usage},
 };
 use chrono::{DateTime, Datelike, NaiveDate, Utc};
+use uuid::Uuid;
 
 const TOKENS_PER_MILLION: f64 = 1_000_000.0;
 
@@ -29,7 +31,18 @@ pub fn get_usage_report(
 		schemas::USAGE_MONTHLY_BY_PROVIDER,
 		vec![DbValue::Text(user_id.to_string()), DbValue::Text(cutoff.to_rfc3339())],
 	)?;
-	Ok(build_report(rows))
+	let task_rows: Vec<UsageTaskAggregateRow> = db.get_records(
+		schemas::USAGE_MONTHLY_BY_TASK,
+		// the task query groups by the 'YYYY-MM' key itself, so the window
+		// filter compares month keys, not timestamps
+		vec![DbValue::Text(user_id.to_string()), DbValue::Text(month_key(cutoff))],
+	)?;
+	Ok(build_report(rows, task_rows))
+}
+
+/// The `YYYY-MM` key of a window-start timestamp (the task query's filter).
+fn month_key(start: DateTime<Utc>) -> String {
+	format!("{:04}-{:02}", start.year(), start.month())
 }
 
 /// First day (UTC) of the oldest month in a window of `months` including the
@@ -44,7 +57,10 @@ fn month_window_start(now: DateTime<Utc>, months: u32) -> DateTime<Utc> {
 		.unwrap_or(now)
 }
 
-fn build_report(rows: Vec<UsageAggregateRow>) -> UsageReport {
+fn build_report(
+	rows: Vec<UsageAggregateRow>,
+	task_rows: Vec<UsageTaskAggregateRow>,
+) -> UsageReport {
 	let mut months: Vec<UsageMonth> = Vec::new();
 	let mut totals: Vec<ProviderAccum> = Vec::new();
 
@@ -100,8 +116,63 @@ fn build_report(rows: Vec<UsageAggregateRow>) -> UsageReport {
 
 	UsageReport {
 		months,
+		task_months: build_task_months(task_rows),
 		providers,
 	}
+}
+
+/// The month × task-type grouping: where the tokens went. Chat usage rides
+/// on `messages` rows; every background task on the `usage_events` ledger.
+fn build_task_months(rows: Vec<UsageTaskAggregateRow>) -> Vec<UsageTaskMonth> {
+	let mut months: Vec<UsageTaskMonth> = Vec::new();
+	for row in rows {
+		let task = UsageMonthTask {
+			task_type: row.task_type,
+			prompt_tokens: row.prompt_tokens,
+			completion_tokens: row.completion_tokens,
+			cached_tokens: row.cached_tokens,
+			cost_usd: row.cost_usd,
+		};
+		match months.last_mut() {
+			Some(month) if month.month == row.month => month.tasks.push(task),
+			_ => months.push(UsageTaskMonth {
+				month: row.month,
+				tasks: vec![task],
+			}),
+		}
+	}
+	months
+}
+
+/// Records one background-task call's usage in the `usage_events` ledger:
+/// tokens as reported, cost via [`resolve_cost`], tagged with what the call
+/// was for. A stream that carried no usage object records nothing (the
+/// failed-round rule of docs/usage-accounting.md).
+pub fn record_task_usage(
+	db: &Database,
+	user_id: UserId,
+	provider: &ProviderId,
+	model: &AllowedModel,
+	task_type: TaskType,
+	usage: &Usage,
+) -> Result<()> {
+	let cost = resolve_cost(db, provider, model, usage)?;
+	db.execute(
+		schemas::USAGE_EVENTS_INSERT,
+		vec![
+			DbValue::Text(Uuid::new_v4().to_string()),
+			DbValue::Text(user_id.to_string()),
+			DbValue::Text(provider.to_string()),
+			DbValue::Text(model.to_string()),
+			DbValue::Text(task_type.as_str().to_string()),
+			DbValue::from_option_integer(Some(usage.prompt_tokens.value() as i64)),
+			DbValue::from_option_integer(Some(usage.completion_tokens.value() as i64)),
+			DbValue::from_option_integer(usage.cached_tokens.map(|tokens| tokens.value() as i64)),
+			DbValue::from_option_real(cost.map(CostUsd::value)),
+			DbValue::Text(Utc::now().to_rfc3339()),
+		],
+	)?;
+	Ok(())
 }
 
 struct ProviderAccum {

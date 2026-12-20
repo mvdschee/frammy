@@ -116,6 +116,9 @@ fn rule_for(method: &str, path: &str) -> Limit {
 		("GET", "/conversations/{id}/files/{*path}") => Limit::Minimal,
 		// The memory export is a local zip build per click — local IO only.
 		("GET", "/user/memories/export") => Limit::Critical,
+		// Background memory extraction status: one local query per settings
+		// open.
+		("GET", "/user/memories/runs") => Limit::Minimal,
 		// Occasional authenticated writes and admin actions.
 		("PATCH", "/auth/me")
 		| ("PUT" | "DELETE", "/providers/{provider}/key")

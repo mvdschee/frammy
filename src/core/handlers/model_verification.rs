@@ -1,13 +1,14 @@
 use crate::{
 	Result,
 	core::{
-		handlers::{instance_settings, providers as provider_keys},
+		handlers::{instance_settings, providers as provider_keys, usage as usage_accounting},
 		models::{
 			auth::UserId,
 			config::LocalModelsUrl,
 			model_verification::{ModelVerification, VerificationStatus},
 			providers::ProviderId,
 			settings::{AllowedModel, ZeroRetention},
+			usage::TaskType,
 		},
 	},
 	repository::{Database, DbValue, schemas},
@@ -40,7 +41,8 @@ pub async fn verify_models(
 		providers::RegisteredProvider::for_id(provider, &api_key, local_models_url.as_ref())?;
 
 	for model in models {
-		let verification = verify_one(&registered, provider, model, zero_retention).await;
+		let (verification, usage) =
+			verify_one(&registered, provider, model.clone(), zero_retention).await;
 		tracing::debug!(
 			"model verification {provider}/{}: {}",
 			verification.model,
@@ -58,6 +60,17 @@ pub async fn verify_models(
 				DbValue::Text(verification.verified_at.to_rfc3339()),
 			],
 		)?;
+		if let Some(usage) = usage
+			&& let Err(e) = usage_accounting::record_task_usage(
+				&db,
+				user_id,
+				provider,
+				&model,
+				TaskType::Verification,
+				&usage,
+			) {
+			tracing::warn!("record verification usage ({provider}): {e}");
+		}
 		results.push(verification);
 	}
 
@@ -77,13 +90,14 @@ pub fn list_verifications(
 }
 
 /// One test request: a tiny user message, no tools, no effort override. The
-/// stream is read until its terminal event.
+/// stream is read until its terminal event. Returns the verification plus
+/// the usage the provider reported, for the usage ledger.
 async fn verify_one(
 	registered: &providers::RegisteredProvider,
 	provider: &ProviderId,
 	model: AllowedModel,
 	zero_retention: ZeroRetention,
-) -> ModelVerification {
+) -> (ModelVerification, Option<providers::Usage>) {
 	let request = ChatRequest {
 		model: model.to_string(),
 		messages: vec![verify_message()],
@@ -95,11 +109,14 @@ async fn verify_one(
 	let mut stream = match registered.stream_chat(request).await {
 		Ok(stream) => stream,
 		Err(e) => {
-			return ModelVerification::new(
-				provider,
-				model,
-				VerificationStatus::Error,
-				Some(e.to_string()),
+			return (
+				ModelVerification::new(
+					provider,
+					model,
+					VerificationStatus::Error,
+					Some(e.to_string()),
+				),
+				None,
 			);
 		},
 	};
@@ -107,8 +124,14 @@ async fn verify_one(
 	while let Some(event) = stream.next().await {
 		match event {
 			ProviderEvent::Done {
+				usage,
 				..
-			} => return ModelVerification::new(provider, model, VerificationStatus::Ok, None),
+			} => {
+				return (
+					ModelVerification::new(provider, model, VerificationStatus::Ok, None),
+					usage,
+				);
+			},
 			ProviderEvent::Error(message) => {
 				let status = if is_zdr_rejection(&message) {
 					VerificationStatus::ZdrUnsupported
@@ -116,7 +139,7 @@ async fn verify_one(
 					VerificationStatus::Error
 				};
 				let detail = (status == VerificationStatus::Error).then_some(message);
-				return ModelVerification::new(provider, model, status, detail);
+				return (ModelVerification::new(provider, model, status, detail), None);
 			},
 			ProviderEvent::Delta(_)
 			| ProviderEvent::ReasoningDelta(_)
@@ -125,11 +148,14 @@ async fn verify_one(
 	}
 
 	// Stream ended without a terminal event: treat as a transport failure.
-	ModelVerification::new(
-		provider,
-		model,
-		VerificationStatus::Error,
-		Some("provider stream ended without a result".to_string()),
+	(
+		ModelVerification::new(
+			provider,
+			model,
+			VerificationStatus::Error,
+			Some("provider stream ended without a result".to_string()),
+		),
+		None,
 	)
 }
 

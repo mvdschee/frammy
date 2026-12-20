@@ -11,51 +11,67 @@
                 <section class="chart-section">
                     <h4 class="chart-title">{{ t("usage.tokens") }}</h4>
                     <p v-if="!tokenChart.hasData" class="empty">{{ t("usage.noTokens") }}</p>
-                    <div v-else class="chart" role="img" :aria-label="t('usage.chartTokensAria')">
-                        <div v-for="col in tokenChart.columns" :key="col.month" class="column">
-                            <span class="col-total">{{ formatTokens(col.total) }}</span>
-                            <div class="track">
-                                <div class="stack" :style="{ height: `${col.height}%` }">
-                                    <span
-                                        v-for="seg in col.segments"
-                                        :key="seg.provider"
-                                        class="segment"
-                                        :style="{
-                                            height: `${seg.share}%`,
-                                            background: colorFor(seg.provider),
-                                        }"
-                                        :title="`${providerLabel(seg.provider)} · ${formatTokens(seg.value)}`"
-                                    />
+                    <template v-else>
+                        <div class="chart" role="img" :aria-label="t('usage.chartTokensAria')">
+                            <div v-for="col in tokenChart.columns" :key="col.month" class="column">
+                                <span class="col-total">{{ formatTokens(col.total) }}</span>
+                                <div class="track">
+                                    <div class="stack" :style="{ height: `${col.height}%` }">
+                                        <span
+                                            v-for="seg in col.segments"
+                                            :key="seg.task"
+                                            class="segment"
+                                            :style="{
+                                                height: `${seg.share}%`,
+                                                background: taskColor(seg.task),
+                                            }"
+                                            :title="`${taskLabel(seg.task)} · ${formatTokens(seg.value)}`"
+                                        />
+                                    </div>
                                 </div>
+                                <span class="month">{{ formatMonth(col.month) }}</span>
                             </div>
-                            <span class="month">{{ formatMonth(col.month) }}</span>
                         </div>
-                    </div>
+                        <div class="legend">
+                            <span v-for="task in tokenChart.tasks" :key="task" class="legend-item">
+                                <span class="swatch" :style="{ background: taskColor(task) }"></span>
+                                {{ taskLabel(task) }}
+                            </span>
+                        </div>
+                    </template>
                 </section>
 
                 <section class="chart-section">
                     <h4 class="chart-title">{{ t("usage.spend") }}</h4>
                     <p v-if="!spendChart.hasData" class="empty">{{ t("usage.noSpend") }}</p>
-                    <div v-else class="chart" role="img" :aria-label="t('usage.chartSpendAria')">
-                        <div v-for="col in spendChart.columns" :key="col.month" class="column">
-                            <span class="col-total">{{ formatUsd(col.total) }}</span>
-                            <div class="track">
-                                <div class="stack" :style="{ height: `${col.height}%` }">
-                                    <span
-                                        v-for="seg in col.segments"
-                                        :key="seg.provider"
-                                        class="segment"
-                                        :style="{
-                                            height: `${seg.share}%`,
-                                            background: colorFor(seg.provider),
-                                        }"
-                                        :title="`${providerLabel(seg.provider)} · ${formatUsd(seg.value)}`"
-                                    />
+                    <template v-else>
+                        <div class="chart" role="img" :aria-label="t('usage.chartSpendAria')">
+                            <div v-for="col in spendChart.columns" :key="col.month" class="column">
+                                <span class="col-total">{{ formatUsd(col.total) }}</span>
+                                <div class="track">
+                                    <div class="stack" :style="{ height: `${col.height}%` }">
+                                        <span
+                                            v-for="seg in col.segments"
+                                            :key="seg.task"
+                                            class="segment"
+                                            :style="{
+                                                height: `${seg.share}%`,
+                                                background: taskColor(seg.task),
+                                            }"
+                                            :title="`${taskLabel(seg.task)} · ${formatUsd(seg.value)}`"
+                                        />
+                                    </div>
                                 </div>
+                                <span class="month">{{ formatMonth(col.month) }}</span>
                             </div>
-                            <span class="month">{{ formatMonth(col.month) }}</span>
                         </div>
-                    </div>
+                        <div class="legend">
+                            <span v-for="task in spendChart.tasks" :key="task" class="legend-item">
+                                <span class="swatch" :style="{ background: taskColor(task) }"></span>
+                                {{ taskLabel(task) }}
+                            </span>
+                        </div>
+                    </template>
                 </section>
 
                 <section class="provider-section">
@@ -131,7 +147,7 @@ async function load(): Promise<void> {
 }
 
 interface Segment {
-    provider: string;
+    task: string;
     value: number;
     share: number;
 }
@@ -143,28 +159,30 @@ interface ChartColumn {
     segments: Segment[];
 }
 
-type Chart = { columns: ChartColumn[]; hasData: boolean };
+type Chart = { columns: ChartColumn[]; hasData: boolean; tasks: string[] };
 
 // Months arrive newest-first; draw left-to-right chronologically.
-const months = computed(() => [...(report.value?.months ?? [])].reverse());
+const taskMonths = computed(() => [...(report.value?.task_months ?? [])].reverse());
 
 function chartFor(kind: "tokens" | "spend"): Chart {
     let hasData = false;
-    const raw = months.value.map((month) => {
-        const segments = month.providers.flatMap((p) => {
+    const seen = new Set<string>();
+    const raw = taskMonths.value.map((month) => {
+        const segments = month.tasks.flatMap((task) => {
+            seen.add(task.task_type);
             if (kind === "tokens") {
-                if (p.prompt_tokens === null && p.completion_tokens === null) return [];
+                if (task.prompt_tokens === null && task.completion_tokens === null) return [];
                 hasData = true;
                 return [
                     {
-                        provider: p.provider,
-                        value: (p.prompt_tokens ?? 0) + (p.completion_tokens ?? 0),
+                        task: task.task_type,
+                        value: (task.prompt_tokens ?? 0) + (task.completion_tokens ?? 0),
                     },
                 ];
             }
-            if (p.cost_usd === null) return [];
+            if (task.cost_usd === null) return [];
             hasData = true;
-            return [{ provider: p.provider, value: p.cost_usd }];
+            return [{ task: task.task_type, value: task.cost_usd }];
         });
         const total = segments.reduce((sum, s) => sum + s.value, 0);
         return { month: month.month, total, segments };
@@ -181,22 +199,28 @@ function chartFor(kind: "tokens" | "spend"): Chart {
                 share: r.total > 0 ? (s.value / r.total) * 100 : 0,
             })),
     }));
-    return { columns, hasData };
+    return { columns, hasData, tasks: [...seen].sort() };
 }
 
 const tokenChart = computed(() => chartFor("tokens"));
 const spendChart = computed(() => chartFor("spend"));
 
-// Violet horizon ramp only (theme rule): distinct steps per known provider.
-const PROVIDER_COLORS: Record<string, string> = {
-    commandcode: "var(--hz-2)",
-    openrouter: "var(--hz-3)",
-    runware: "var(--hz-4)",
-    local: "var(--hz-1)",
+// Violet horizon ramp only (theme rule): distinct steps per task type.
+const TASK_COLORS: Record<string, string> = {
+    chat: "var(--hz-3)",
+    compaction: "var(--hz-4)",
+    memories: "var(--hz-2)",
+    title: "var(--hz-1)",
+    instruction: "var(--hz-5)",
+    verification: "var(--muted)",
 };
 
-function colorFor(provider: string): string {
-    return PROVIDER_COLORS[provider] ?? "var(--muted)";
+function taskColor(task: string): string {
+    return TASK_COLORS[task] ?? "var(--muted)";
+}
+
+function taskLabel(task: string): string {
+    return t(`usage.task.${task}`);
 }
 
 function totalTokens(p: { prompt_tokens: number | null; completion_tokens: number | null }): number | null {
@@ -324,6 +348,27 @@ function formatUsd(value: number): string {
     font-size: 0.72rem;
     color: var(--muted);
     white-space: nowrap;
+}
+
+.legend {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem 0.9rem;
+}
+
+.legend-item {
+    display: flex;
+    align-items: center;
+    gap: 0.35rem;
+    font-size: 0.72rem;
+    color: var(--muted);
+
+    .swatch {
+        width: 0.55rem;
+        height: 0.55rem;
+        flex-shrink: 0;
+        border-radius: 0.15rem;
+    }
 }
 
 .provider-list {

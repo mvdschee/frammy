@@ -1,16 +1,18 @@
 # usage feature
 
 The usage panel in the settings modal: token and spend charts per month,
-stacked by provider, plus a per-provider summary. Backend:
-`src/services/web/handlers/usage.rs` (`GET /usage?months=N`) and
+stacked by task type (what the calls were for), plus a per-provider summary.
+Backend: `src/services/web/handlers/usage.rs` (`GET /usage?months=N`) and
 `src/core/handlers/usage.rs`.
 
 ## Contract
 
-Usage lives on assistant message rows (`prompt_tokens`, `completion_tokens`,
-`cached_tokens`, `cost_usd`), frozen at save time; the report joins messages
-to conversations to group by provider. Per-field nullable columns mean
-"not reported", never a silent zero:
+Chat usage lives on assistant message rows (`prompt_tokens`,
+`completion_tokens`, `cached_tokens`, `cost_usd`), frozen at save time; the
+report joins messages to conversations to group by provider. Background-task
+usage (title, compaction, instruction, verification, memories) has no
+message row and lives in the `usage_events` ledger, tagged `task_type`.
+Per-field nullable columns mean "not reported", never a silent zero:
 
 - `prompt_tokens` / `completion_tokens` / `cached_tokens` are `null` when the
   provider does not report tokens (today Runware image tasks later; chat
@@ -22,15 +24,14 @@ to conversations to group by provider. Per-field nullable columns mean
 
 ## Charts
 
-Months arrive newest-first; the panel reverses them to draw left-to-right
-chronologically. Providers with `null` tokens are absent from the token chart
-(not zero-padded); providers with `null` cost are absent from the spend chart.
-The provider list names what is missing and why ("rates are set in admin
-settings") instead of showing zero.
-
-Provider colors come from the `--hz-*` horizon ramp (violet only, per the
-theme). Provider labels are shared (`shared/config/providers.ts`) because
-admin settings needs the same names.
+The stacked bars segment by `task_type` (`task_months`: chat rows from
+`messages` labeled `chat`, the rest from the ledger); task colors come from
+the `--hz-*` horizon ramp, labels from `usage.task.*` i18n keys. Months
+arrive newest-first; the panel reverses them to draw left-to-right
+chronologically. Tasks with `null` tokens are absent from the token chart
+(not zero-padded); tasks with `null` cost are absent from the spend chart.
+The provider list below names what is missing and why ("rates are set in
+admin settings") instead of showing zero.
 
 ## Related
 

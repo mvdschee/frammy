@@ -21,6 +21,7 @@ use crate::{
 			config::{DataDir, LocalModelsUrl},
 			filesystem::ConversationPath,
 			settings::ZeroRetention,
+			usage::TaskType,
 		},
 		prompts,
 	},
@@ -841,8 +842,22 @@ async fn generate_title(ctx: &ReplyContext, first_message: &str) -> Result<Strin
 		match event {
 			ProviderEvent::Delta(delta) => text.push_str(&delta),
 			ProviderEvent::Done {
+				usage,
 				..
-			} => break,
+			} => {
+				if let Some(usage) = usage
+					&& let Err(e) = usage_accounting::record_task_usage(
+						&ctx.db,
+						ctx.user_id,
+						&provider_id,
+						&model,
+						TaskType::Title,
+						&usage,
+					) {
+					tracing::warn!("record title usage ({}): {e}", ctx.conversation.id);
+				}
+				break;
+			},
 			ProviderEvent::Error(message) => return Err(Error::Chat(message)),
 			_ => {},
 		}

@@ -12,6 +12,7 @@ use crate::{
 			chat::{attach_rows, load_owned_conversation, to_chat_message},
 			instance_settings::{load_context_window, provider_zero_retention, resolve_task_model},
 			providers::load_key_or_empty,
+			usage as usage_accounting,
 			user_settings::background_compaction,
 		},
 		models::{
@@ -24,6 +25,7 @@ use crate::{
 			config::{DataDir, LocalModelsUrl},
 			providers::Effort,
 			settings::ContextWindow,
+			usage::TaskType,
 		},
 		prompts,
 	},
@@ -473,8 +475,25 @@ async fn compact_conversation(
 		match event {
 			ProviderEvent::Delta(delta) => text.push_str(&delta),
 			ProviderEvent::Done {
+				usage,
 				..
-			} => break,
+			} => {
+				if let Some(usage) = usage
+					&& let Err(e) = usage_accounting::record_task_usage(
+						&ctx.db,
+						conversation.user_id,
+						&provider,
+						&model,
+						TaskType::Compaction,
+						&usage,
+					) {
+					tracing::warn!(
+						"record compaction usage (conversation {}): {e}",
+						conversation.id
+					);
+				}
+				break;
+			},
 			ProviderEvent::Error(message) => return Err(Error::Chat(message)),
 			_ => {},
 		}
@@ -670,8 +689,10 @@ fn load_history(db: &Database, conversation_id: ConversationId) -> Result<Vec<Me
 /// Renders the older messages for the summary prompt: tool-call rounds
 /// collapse to one line, tool results are head+tail truncated, attachments
 /// are referenced not inlined, reasoning never appears. Message ids are
-/// prefixed so key-moment `message_ref`s can cite them.
-fn render_messages(messages: &[Message]) -> String {
+/// prefixed so key-moment `message_ref`s can cite them. Shared with the
+/// memory extraction job, which feeds the same raw-message rendering to its
+/// own prompt.
+pub(crate) fn render_messages(messages: &[Message]) -> String {
 	let mut rendered = String::new();
 	for message in messages {
 		match message.role {

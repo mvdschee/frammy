@@ -2,7 +2,9 @@ use crate::{
 	Error, Result,
 	core::models::{
 		auth::UserId,
-		user_settings::{BackgroundCompaction, LocalTasks, UserSettingRecord, UserSettings},
+		user_settings::{
+			BackgroundCompaction, BackgroundMemories, LocalTasks, UserSettingRecord, UserSettings,
+		},
 	},
 	repository::{
 		Database, DbValue,
@@ -43,6 +45,12 @@ pub fn background_compaction(db: &Database, user_id: UserId) -> Result<Backgroun
 /// opt-in).
 pub fn local_tasks(db: &Database, user_id: UserId) -> Result<LocalTasks> {
 	Ok(get_user_settings(db, user_id)?.local_tasks)
+}
+
+/// The account's background-memory choice: the stored flag, or off when
+/// nothing is stored (background memory extraction is opt-in).
+pub fn background_memories(db: &Database, user_id: UserId) -> Result<BackgroundMemories> {
+	Ok(get_user_settings(db, user_id)?.background_memories)
 }
 
 /// Replaces the account's settings document. Full replace, mirroring the

@@ -80,6 +80,57 @@ the gather flow and the chat prompt.
   instruction reflects everything the memories say. It is a one-off per
   click, so the full content is affordable there.
 
+## Background extraction (Path C)
+
+The task model can also write memories without anyone asking: the daily
+background job (`src/core/handlers/memory_extract.rs`, registered in
+`tasks.rs` as `memory_extraction`) reads each account's new chat messages and
+folds the lasting, non-sensitive parts into the tree. Off by default
+(`background_memories` on the user settings, opt-in like background
+compaction — it sends conversation content to a model).
+
+- **Source: raw messages, never compaction summaries.** Summaries are
+  deliberately lossy and skip the recent tail; inheriting their gaps would
+  bake them into memory permanently.
+- **Cursor**: the `memory_progress` table (migration 0018) holds one row per
+  conversation — the last message id folded into the tree plus its
+  `created_at`. Messages load from the cursor's `created_at` inclusive and
+  the runner skips up to and including the cursor id, so duplicate
+  timestamps cannot skip or replay a message. The cursor advances only
+  after a successful run, so a failure retries tomorrow over the same
+  window.
+- **Cadence**: one scheduler tick per day. A run is due when the last
+  attempt is ≥24h old (skip the failed day) and the last success is older
+  than the cadence — daily for the local provider, every 3 days for a paid
+  one (`memory_runs` table: last attempt, last success, last error).
+- **Bounds**: 6 conversations per run (oldest activity first), 60 messages
+  per conversation (a conversation with no cursor starts at the tail only),
+  10 `save_memory` / `delete_memory` calls per run, shared by all its
+  conversations.
+- **One model conversation per conversation**, oldest first, each starting
+  from the memory files as they are at that moment, so later ones build on
+  what earlier ones wrote. A conversation that fails is logged and keeps
+  its cursor for the next run while the rest go on; the run then counts as
+  failed so the skipped ones are retried on the next due day.
+- **Privacy is prompt-level** (`prompts::MEMORY_EXTRACT`): skip secrets,
+  credentials, very private/personal details, and anything that would not
+  be useful later; when in doubt, leave it out. The same stance as the
+  `save_memory` tool. There is no code-level PII scan.
+- **Tools**: the run offers the model the three memory tools and nothing
+  else (`chat_tools::memory_tools`: `read_memory`, `save_memory`,
+  `delete_memory`) — the same definitions and validated write path as the
+  chat agent. The prompt carries the profile and the index; the model reads
+  a file in full before changing it and edits through the tools, in rounds,
+  until it replies without a tool call. Every other background task
+  (compaction, titles, instruction gathering, model verification) sends an
+  empty tool list. One failed tool call is reported back to the model, not
+  fatal.
+- **Usage**: the run's tokens and cost land in the `usage_events` ledger
+  tagged `memories` (see docs/usage-accounting.md).
+- **Status**: `GET /user/memories/runs` (rate limit `Minimal`) returns the
+  last attempt/success/error; the settings Tasks section shows it as one
+  line under the toggle.
+
 ## Import and export
 
 The settings UI's Memory area has an **Import memory** row (bring memories
@@ -125,6 +176,13 @@ extension only, no dot files, depth ≤ 4. Rate limit for the write routes:
 
 - Relevance ranking for the index (today: sorted by path) if the tree
   grows past a pageful.
+- **Gather should read memories through the tools.** Today the gather call
+  pastes the whole tree into one prompt, capped at 32 KiB, so memories past
+  the cap are silently left out of the proposed instruction. Change it to
+  the chat's shape: profile plus the index in the prompt, with `read_memory`
+  offered so the model pulls the files it needs in full, in a tool loop like
+  background extraction. It stays read-only: no `save_memory` or
+  `delete_memory`. Then the 32 KiB gather cap can go.
 - The old accept/reject feedback loop from the gather review was dropped in
   the rework; if it returns, it should write to this tree rather than the
   former `memories` table.
