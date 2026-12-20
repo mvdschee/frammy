@@ -77,10 +77,10 @@
                 <section class="provider-section">
                     <h4 class="chart-title">{{ t("usage.providers") }}</h4>
                     <ul class="provider-list">
-                        <li v-for="p in report.providers" :key="p.provider" class="provider-row">
+                        <li v-for="p in providers" :key="p.key" class="provider-row">
                             <div class="provider-head">
-                                <span class="swatch" :style="{ background: colorFor(p.provider) }"></span>
-                                <span class="provider-name">{{ providerLabel(p.provider) }}</span>
+                                <span class="swatch" :style="{ background: p.swatch }"></span>
+                                <span class="provider-name">{{ p.label }}</span>
                                 <span class="months">
                                     {{ t("usage.monthsWithActivity").replace("{n}", String(p.months)) }}
                                 </span>
@@ -88,8 +88,8 @@
                             <div class="provider-figures">
                                 <div class="figure">
                                     <span class="figure-label">{{ t("usage.tokens") }}</span>
-                                    <span v-if="totalTokens(p) !== null" class="figure-value">
-                                        {{ formatTokens(totalTokens(p)!) }}
+                                    <span v-if="p.tokens !== null" class="figure-value">
+                                        {{ formatTokens(p.tokens) }}
                                     </span>
                                     <span v-else class="figure-missing">
                                         {{ t("usage.noTokensForProvider") }}
@@ -97,8 +97,8 @@
                                 </div>
                                 <div class="figure">
                                     <span class="figure-label">{{ t("usage.spend") }}</span>
-                                    <div v-if="p.cost_usd !== null" class="figure-value">
-                                        <span>{{ formatUsd(p.cost_usd) }}</span>
+                                    <div v-if="p.cost !== null" class="figure-value">
+                                        <span>{{ formatUsd(p.cost) }}</span>
                                         <span class="tag" :class="{ computed: p.estimated }">
                                             {{ p.estimated ? t("usage.computed") : t("usage.reported") }}
                                         </span>
@@ -164,6 +164,31 @@ type Chart = { columns: ChartColumn[]; hasData: boolean; tasks: string[] };
 // Months arrive newest-first; draw left-to-right chronologically.
 const taskMonths = computed(() => [...(report.value?.task_months ?? [])].reverse());
 
+interface ProviderEntry {
+    key: string;
+    label: string;
+    swatch: string;
+    months: number;
+    tokens: number | null;
+    cost: number | null;
+    estimated: boolean;
+}
+
+const providers = computed<ProviderEntry[]>(() =>
+    (report.value?.providers ?? []).map((p) => ({
+        key: p.provider,
+        label: providerLabel(p.provider),
+        swatch: PROVIDER_COLORS[p.provider] ?? "var(--muted)",
+        months: p.months,
+        tokens:
+            p.prompt_tokens === null && p.completion_tokens === null
+                ? null
+                : (p.prompt_tokens ?? 0) + (p.completion_tokens ?? 0),
+        cost: p.cost_usd,
+        estimated: p.estimated,
+    })),
+);
+
 function chartFor(kind: "tokens" | "spend"): Chart {
     let hasData = false;
     const seen = new Set<string>();
@@ -205,6 +230,15 @@ function chartFor(kind: "tokens" | "spend"): Chart {
 const tokenChart = computed(() => chartFor("tokens"));
 const spendChart = computed(() => chartFor("spend"));
 
+// Neutral horizon ramp only (theme rule): distinct steps per known provider,
+// muted for unknown ones.
+const PROVIDER_COLORS: Record<string, string> = {
+    commandcode: "var(--hz-2)",
+    openrouter: "var(--hz-3)",
+    runware: "var(--hz-4)",
+    local: "var(--hz-1)",
+};
+
 // Violet horizon ramp only (theme rule): distinct steps per task type.
 const TASK_COLORS: Record<string, string> = {
     chat: "var(--hz-3)",
@@ -221,11 +255,6 @@ function taskColor(task: string): string {
 
 function taskLabel(task: string): string {
     return t(`usage.task.${task}`);
-}
-
-function totalTokens(p: { prompt_tokens: number | null; completion_tokens: number | null }): number | null {
-    if (p.prompt_tokens === null && p.completion_tokens === null) return null;
-    return (p.prompt_tokens ?? 0) + (p.completion_tokens ?? 0);
 }
 
 function formatMonth(month: string): string {
