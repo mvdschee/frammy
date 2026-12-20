@@ -305,6 +305,7 @@
         "chartTokensAria": "Maandelijks tokengebruik per taak",
         "chartSpendAria": "Maandelijkse kosten in USD per taak",
         "monthsWithActivity": "{n} maanden actief",
+        "monthWithActivity": "1 maand actief",
         "reported": "Gerapporteerd",
         "computed": "Berekend",
         "noTokens": "Geen tokengebruik vastgelegd in dit venster.",
@@ -320,6 +321,11 @@
         "noTokensForProvider": "Geen tokens gerapporteerd.",
         "noCostForProvider": "Geen kosten vastgelegd — deze provider rapporteert geen uitgaven; tarieven staan in de beheerinstellingen.",
         "empty": "Nog geen gebruik vastgelegd. Tokens en kosten verschijnen hier na je eerste chat.",
-        "loadFailed": "Kon het gebruik niet laden. Probeer opnieuw."
+        "loadFailed": "Kon het gebruik niet laden. Probeer opnieuw.",
+        "retry": "Opnieuw proberen",
+        "totalTokens": "Totale tokens",
+        "totalSpend": "Totale kosten",
+        "monthEmpty": "Geen gebruik in deze maand.",
+        "notReported": "Niet gerapporteerd"
     }
 }

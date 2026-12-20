@@ -305,6 +305,7 @@
         "chartTokensAria": "Penggunaan token bulanan per tugas",
         "chartSpendAria": "Pengeluaran bulanan dalam USD per tugas",
         "monthsWithActivity": "{n} bulan aktif",
+        "monthWithActivity": "1 bulan aktif",
         "reported": "Dilaporkan",
         "computed": "Dihitung",
         "noTokens": "Tidak ada penggunaan token tercatat di rentang ini.",
@@ -320,6 +321,11 @@
         "noTokensForProvider": "Tidak ada token dilaporkan.",
         "noCostForProvider": "Tidak ada biaya tercatat — provider ini tidak melaporkan pengeluaran; tarif diatur di Pengaturan Admin.",
         "empty": "Belum ada penggunaan tercatat. Token dan pengeluaran muncul di sini setelah chat pertama Anda.",
-        "loadFailed": "Tidak bisa memuat penggunaan. Coba lagi."
+        "loadFailed": "Tidak bisa memuat penggunaan. Coba lagi.",
+        "retry": "Coba lagi",
+        "totalTokens": "Total token",
+        "totalSpend": "Total pengeluaran",
+        "monthEmpty": "Tidak ada penggunaan di bulan ini.",
+        "notReported": "Tidak dilaporkan"
     }
 }

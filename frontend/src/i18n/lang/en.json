@@ -305,6 +305,7 @@
         "chartTokensAria": "Monthly token usage by task",
         "chartSpendAria": "Monthly spend in USD by task",
         "monthsWithActivity": "{n} months with activity",
+        "monthWithActivity": "1 month with activity",
         "reported": "Reported",
         "computed": "Computed",
         "noTokens": "No token usage recorded in this window.",
@@ -320,6 +321,11 @@
         "noTokensForProvider": "No tokens reported.",
         "noCostForProvider": "No cost recorded — this provider does not report spend; rates are set in Admin settings.",
         "empty": "No usage recorded yet. Tokens and spend appear here after your first chat.",
-        "loadFailed": "Could not load usage. Try again."
+        "loadFailed": "Could not load usage. Try again.",
+        "retry": "Try again",
+        "totalTokens": "Total tokens",
+        "totalSpend": "Total spend",
+        "monthEmpty": "No usage in this month.",
+        "notReported": "Not reported"
     }
 }

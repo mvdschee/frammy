@@ -1,7 +1,7 @@
 <template>
     <span class="tooltip-wrap">
         <slot />
-        <span class="bubble" role="tooltip">{{ label }}</span>
+        <span class="bubble" :class="align" role="tooltip">{{ label }}</span>
     </span>
 </template>
 
@@ -10,7 +10,9 @@
 // custom bubble above it — never the browser default `title`. The label is
 // plain text; newlines become line breaks. Shows on hover and keyboard
 // focus-within, so the content stays reachable without a pointer.
-defineProps<{ label: string }>();
+withDefaults(defineProps<{ label: string; align?: "start" | "center" | "end" }>(), {
+    align: "center",
+});
 </script>
 
 <style lang="scss" scoped>
@@ -41,12 +43,28 @@ defineProps<{ label: string }>();
         transition:
             opacity 0.12s ease,
             transform 0.12s ease;
+
+        &.start {
+            left: 0;
+            transform: translateY(0.25rem);
+        }
+
+        &.end {
+            left: auto;
+            right: 0;
+            transform: translateY(0.25rem);
+        }
     }
 
     &:hover .bubble,
     &:focus-within .bubble {
         opacity: 1;
         transform: translateX(-50%) translateY(0);
+
+        &.start,
+        &.end {
+            transform: translateY(0);
+        }
     }
 }
 </style>

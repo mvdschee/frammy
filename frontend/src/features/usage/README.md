@@ -24,14 +24,16 @@ Per-field nullable columns mean "not reported", never a silent zero:
 
 ## Charts
 
-The stacked bars segment by `task_type` (`task_months`: chat rows from
-`messages` labeled `chat`, the rest from the ledger); task colors come from
-the `--hz-*` horizon ramp, labels from `usage.task.*` i18n keys. Months
-arrive newest-first; the panel reverses them to draw left-to-right
-chronologically. Tasks with `null` tokens are absent from the token chart
-(not zero-padded); tasks with `null` cost are absent from the spend chart.
-The provider list below names what is missing and why ("rates are set in
-admin settings") instead of showing zero.
+Two summary cards show the window total for tokens and spend, with a stacked
+bar strip over a rolling six-calendar-month window built on the client (UTC),
+so months without activity still keep a slot and a baseline mark. Bars segment
+by `task_type` (`task_months`: chat rows from `messages` labeled `chat`, the
+rest from the ledger); task colors come from the `--hz-*` horizon ramp, labels
+from `usage.task.*` i18n keys. Hovering or focusing a month opens a tooltip
+with the month total and per-task breakdown. Tasks with `null` tokens are
+absent from the token strip (not zero-padded); tasks with `null` cost are
+absent from the spend strip. The provider list below names what is missing and
+why ("rates are set in admin settings") instead of showing zero.
 
 ## Related
 
