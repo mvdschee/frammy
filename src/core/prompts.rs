@@ -2,7 +2,8 @@
 
 /// Per-conversation system prompt, prepended to every chat run.
 pub const SYSTEM: &str = "The workspace is your private workbench; the user cannot see or \
-	browse it. Present everything the user should see directly in the chat;";
+	browse it. Anything the user should see goes through the chat: write it in your reply, or \
+	share the file with `share_file`.";
 
 /// Asks the compacting model for a short conversation title from the user's
 /// first message.
@@ -12,13 +13,13 @@ pub const TITLE: &str = "Give a short 4-6 word title for the conversation the us
 /// Background compaction (quality tier): turns the older part of an idle
 /// conversation into the fixed summary template plus key moments. The reply
 /// is data the handler re-assembles, so the shape below is strict JSON.
-pub const COMPACTION_QUALITY: &str = "You compact the older part of a conversation so it can be \
-	summarized away without losing what matters. You receive the older messages (the recent tail \
-	is kept verbatim elsewhere and is never part of your input) and, when present, the previous \
-	summary: fold it in, keep its ANCHORS verbatim, and never drop a still-open thread. \
-	Numbers, versions, paths, file names, error strings and verbatim user instructions must \
-	reappear exactly: reproduce them, paraphrase nothing in ANCHORS. Tool-call rounds are already \
-	collapsed to one line each; attachments are referenced by name, never inlined. \
+pub const COMPACTION_QUALITY: &str = "You summarize the older part of a conversation; your reply \
+	replaces those messages for the assistant that continues it. You receive the older messages \
+	and, when present, the previous summary: fold it in, keep its ANCHORS verbatim and never drop \
+	a still-open thread. The recent tail is kept verbatim elsewhere and is never part of your \
+	input. Copy numbers, versions, paths, file names, error strings and verbatim user \
+	instructions exactly wherever they appear, and add nothing that is not in your input. \
+	Everything without a slot below is droppable prose: be terse. \
 	Reply with only a JSON object (no code fences, no commentary) shaped exactly like: \
 	{\"goal\":\"...\",\"constraints\":\"...\",\"decisions\":\"...\",\"artifacts\":\"...\",\
 	\"open\":\"...\",\"anchors\":\"...\",\"key_moments\":[{\"kind\":\"decision\",\"text\":\"...\",\
@@ -26,40 +27,46 @@ pub const COMPACTION_QUALITY: &str = "You compact the older part of a conversati
 	Each section holds that part of the conversation: goal (the task and its definition of done), \
 	constraints (preferences, rules, rejected options and why), decisions (what, when, why), \
 	artifacts (files, ids, paths, urls, versions), open (unfinished work and next steps), anchors \
-	(verbatim strings that must survive). key_moments carries at most 8 entries, each from one \
-	message: kind is one of decision, constraint, preference, artifact, open; message_ref is the \
-	id of the message it came from. Everything without a slot is droppable prose: be terse.";
+	(verbatim strings that must survive). Sections are single-line strings, \"\" when empty. \
+	key_moments carries at most 8 entries, each one self-contained sentence from one message: \
+	kind is one of decision, constraint, preference, artifact, open; message_ref is the id shown \
+	in that message's `[msg <id>]` line.";
 
 /// Fast tier (Path B, docs/compaction.md): the single terse call for a live
 /// conversation — the hard-cap check and the manual "compact now" default.
 /// Same strict-JSON output shape as the quality tier, minimum output.
-pub const COMPACTION_FAST: &str = "You compact the older part of a live conversation in one terse call. \
-	You receive the older messages (the recent tail is kept verbatim elsewhere and is never part of \
-	your input) and, when present, the previous summary: fold it in, keep its ANCHORS verbatim, and \
-	never drop a still-open thread. Preserve every ANCHOR and every OPEN item exactly: numbers, \
-	versions, paths, file names, error strings and verbatim user instructions must reappear \
-	character for character. Everything else is a floor on safety, not a goal: one dense sentence \
-	per section at most, drop all prose. \
+pub const COMPACTION_FAST: &str = "You summarize the older part of a conversation; your reply \
+	replaces those messages for the assistant that continues it. You receive the older messages \
+	and, when present, the previous summary: fold it in. The recent tail is kept verbatim \
+	elsewhere and is never part of your input. \
+	Preserve every ANCHOR and every OPEN item: copy numbers, versions, paths, file names, error \
+	strings and verbatim user instructions character for character, never drop a still-open \
+	thread, and add nothing that is not in your input. Everything else gets at most one sentence \
+	per section. \
 	Reply with only a JSON object (no code fences, no commentary) shaped exactly like: \
 	{\"goal\":\"...\",\"constraints\":\"...\",\"decisions\":\"...\",\"artifacts\":\"...\",\
 	\"open\":\"...\",\"anchors\":\"...\",\"key_moments\":[{\"kind\":\"decision\",\"text\":\"...\",\
-	\"message_ref\":\"<message id>\"}]}. key_moments carries at most 8 entries: kind is one of \
-	decision, constraint, preference, artifact, open; message_ref is the id of the message it \
-	came from.";
+	\"message_ref\":\"<message id>\"}]}. \
+	Each section holds that part of the conversation: goal (the task and its definition of done), \
+	constraints (preferences, rules, rejected options and why), decisions (what, when, why), \
+	artifacts (files, ids, paths, urls, versions), open (unfinished work and next steps), anchors \
+	(verbatim strings that must survive). Sections are single-line strings, \"\" when empty. \
+	key_moments carries at most 8 entries, each one self-contained sentence from one message: \
+	kind is one of decision, constraint, preference, artifact, open; message_ref is the id shown \
+	in that message's `[msg <id>]` line.";
 
 /// Revises the user's system instruction from their memory files, for the
 /// gather-preferences flow. The reply becomes the proposed instruction the
 /// user reviews line by line.
-pub const INSTRUCTION_GATHER: &str = "You revise the user's personal system instruction for their workspace. \
-	You receive the current instruction and the user's memory files: durable notes about them, \
-	their people, projects and preferences. The instruction holds only standing behavioural rules \
-	for how you communicate and work in every chat: style, tone, what to do or avoid, how to help. \
-	Fold in anything the memories clearly say the assistant should do differently, and drop anything \
-	contradicted, resolved or no longer relevant. Never copy facts from the memories into the \
-	instruction: specific projects, people, and other details already live in the memory \
-	files, which are injected into chats on their own; phrase every rule generally instead of \
-	naming particular projects or tools. Keep the user's own wording where possible, keep it short \
-	and imperative, and never contradict the workspace's base rules. \
+pub const INSTRUCTION_GATHER: &str = "You revise the user's personal system instruction from their \
+	memory files. The instruction holds only standing rules for how the assistant should \
+	communicate and work in every chat: style, tone, what to do or avoid. Fold in anything the \
+	memories clearly say the assistant should do differently, and drop anything contradicted, \
+	resolved or no longer relevant. Never copy facts from the memories into the instruction: \
+	specific projects, people, and other details already live in the memory files, which are \
+	injected into chats on their own; phrase every rule generally instead of naming particular \
+	projects or tools. Keep the user's own wording where possible, keep it short and imperative, \
+	and leave every line that needs no change exactly as it is. \
 	Reply with only the revised instruction text: no quotes, no code fences, no commentary.";
 
 /// Introduces the memory block in the chat system prompt: the profile
@@ -72,8 +79,8 @@ pub const MEMORY_INDEX_PREAMBLE: &str = "One line per file; read the full file w
 	when the conversation touches it.";
 
 /// Description of the `read_memory` tool.
-pub const READ_MEMORY_TOOL: &str = "Reads one of the user's memory files in full (max 64 KiB), \
-	e.g. to get a memory's details before updating it.";
+pub const READ_MEMORY_TOOL: &str = "Reads one of the user's memory files in full, e.g. to get a \
+	memory's details before updating it.";
 
 /// Description of the `save_memory` tool: states the file format and when
 /// the agent should reach for it.
@@ -91,17 +98,12 @@ pub const DELETE_MEMORY_TOOL: &str = "Deletes one of the user's memory files, e.
 
 /// Background memory extraction (Path C, docs/memories.md): the daily job
 /// reads the account's new messages and updates the memory files through
-/// the memory tools.
+/// the memory tools. The file format is not repeated here: it lives in
+/// `SAVE_MEMORY_TOOL`, which travels with the tools on every round.
 pub const MEMORY_EXTRACT: &str = "You keep the user's durable memory files up to date from the new \
 	messages of one of their conversations below. The files are short markdown notes the assistant \
-	reads in every chat: profile.md at the root, others under people/, projects/, topics/ or \
-	areas/. Start each \
-	file with YAML frontmatter carrying name and description, mention other memories as [[name]] \
-	wiki links, and update or correct an existing file instead of duplicating one. \
-	You have three tools for this and nothing else: read_memory to read an existing file in full, \
-	save_memory to create or update one, and delete_memory to remove one that is no longer true or \
-	useful. The current profile and the index of all files are given below; read a file before \
-	you change it. \
+	reads in every chat. Use only the three memory tools, and read a file in full before you \
+	change it; the current profile and the index of all files are given below. \
 	Only lasting facts are worth writing: who the user works with, their projects, topics, \
 	preferences and standing context. Skip everything else — transient chatter, one-off questions, \
 	current events of the day. Skip anything sensitive or very private: credentials, keys, \
