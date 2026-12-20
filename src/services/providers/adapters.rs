@@ -158,6 +158,7 @@ impl OpenAiAdapter {
 			"model": request.model,
 			"messages": messages?,
 			"stream": true,
+			"stream_options": { "include_usage": true },
 		});
 		if !request.tools.is_empty() {
 			body["tools"] = json!(
