@@ -125,7 +125,7 @@ fn the_prompt_block_renders_paths_and_content() -> Result<(), Error> {
 
 	write(&root, "people/jane.md", "The user's colleague")?;
 	write(&root, "profile.md", "A short self description")?;
-	let block = memories::content_block(&root, 10_000)?;
+	let block = memories::content_block(&root)?;
 
 	assert!(block.contains("### people/jane.md"));
 	assert!(block.contains("The user's colleague"));
@@ -134,9 +134,27 @@ fn the_prompt_block_renders_paths_and_content() -> Result<(), Error> {
 }
 
 #[test]
+fn the_prompt_block_strips_frontmatter() -> Result<(), Error> {
+	let (_dir, root) = temp_root("frontmatter")?;
+
+	write(
+		&root,
+		"people/jane.md",
+		"---\nname: \"jane\"\ndescription: \"a colleague\"\n---\n\nJane works with the user",
+	)?;
+	let block = memories::content_block(&root)?;
+
+	assert!(block.contains("### people/jane.md"));
+	assert!(block.contains("Jane works with the user"));
+	assert!(!block.contains("name: \"jane\""));
+	assert!(!block.contains("description: \"a colleague\""));
+	Ok(())
+}
+
+#[test]
 fn the_prompt_block_is_empty_without_memories() -> Result<(), Error> {
 	let (_dir, root) = temp_root("empty-prompt")?;
-	assert_eq!(memories::content_block(&root, 10_000)?, "");
+	assert_eq!(memories::content_block(&root)?, "");
 	Ok(())
 }
 

@@ -75,10 +75,12 @@ the gather flow and the chat prompt.
   dir, 0600 permissions, only the owning account's tree is ever touched
   (`safe_path` confinement, symlinks skipped). A missing `profile.md` is
   fine: index-only prompt.
-- **Gather preferences**: the gather call sends the full tree to the
-  compacting model (`### path` sections, capped at 32 KiB) so the proposed
-  instruction reflects everything the memories say. It is a one-off per
-  click, so the full content is affordable there.
+- **Gather preferences**: the gather call sends the whole tree to the
+  compacting model (`### path` sections, frontmatter stripped, no cap) so
+  the proposed instruction reflects everything the memories say. Gather
+  needs all of it: the rules live in the files and there is no signal for
+  which ones are current. The tree is bounded at write time (256 KiB), so
+  the block cannot exceed it; one-shot, no tools.
 
 ## Background extraction (Path C)
 
@@ -168,21 +170,14 @@ archive.
 ## Caps
 
 Per file 64 KiB; the tree as a whole 200 files / 256 KiB; the always-on
-prompt block 4 KiB of profile; gather's full-tree block 32 KiB. `.md`
+prompt block 4 KiB of profile. `.md`
 extension only, no dot files, depth ≤ 4. Rate limit for the write routes:
-`Medium`.
+`Medium`. The gather block is uncapped (the tree bound is the cap).
 
 ## Open
 
 - Relevance ranking for the index (today: sorted by path) if the tree
   grows past a pageful.
-- **Gather should read memories through the tools.** Today the gather call
-  pastes the whole tree into one prompt, capped at 32 KiB, so memories past
-  the cap are silently left out of the proposed instruction. Change it to
-  the chat's shape: profile plus the index in the prompt, with `read_memory`
-  offered so the model pulls the files it needs in full, in a tool loop like
-  background extraction. It stays read-only: no `save_memory` or
-  `delete_memory`. Then the 32 KiB gather cap can go.
 - The old accept/reject feedback loop from the gather review was dropped in
   the rework; if it returns, it should write to this tree rather than the
   former `memories` table.

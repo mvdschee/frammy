@@ -57,11 +57,12 @@ pub async fn gather_instruction(
 }
 
 /// Builds the memory block the gather request carries: every memory file's
-/// content under its path, capped. These files are the user's durable
+/// content under its path, frontmatter stripped, the whole tree uncapped
+/// (its size is bounded at write time). These files are the user's durable
 /// knowledge — the agent's memory of them.
 fn memories_block(data_dir: &DataDir, user_id: UserId) -> Result<String> {
 	let root = memories::memories_dir(data_dir, user_id)?;
-	let block = memories::content_block(&root, memories::PROMPT_MAX_CHARS)?;
+	let block = memories::content_block(&root)?;
 	Ok(if block.is_empty() {
 		"(no memories yet)".to_string()
 	} else {

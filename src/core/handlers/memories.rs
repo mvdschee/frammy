@@ -23,10 +23,6 @@ use zip::{CompressionMethod, ZipWriter, write::SimpleFileOptions};
 const TOTAL_MAX_BYTES: usize = 256 * 1024;
 const MAX_FILES: usize = 200;
 
-/// How much memory content one prompt (chat system prompt, gather request)
-/// carries at most.
-pub const PROMPT_MAX_CHARS: usize = 32 * 1024;
-
 /// How much of `profile.md` one chat system prompt carries. The profile is
 /// the only full content always in context; everything else is on demand.
 pub const PROFILE_MAX_CHARS: usize = 4 * 1024;
@@ -318,9 +314,10 @@ pub fn export_memory_zip(root: &SafePath) -> Result<Vec<u8>> {
 }
 
 /// The memory files rendered as prompt sections (`### people/jane.md` plus
-/// the content), capped at `max_chars`. Empty when the account has no
-/// memories yet.
-pub fn content_block(root: &SafePath, max_chars: usize) -> Result<String> {
+/// the content, frontmatter stripped). Uncapped: the caller's tree is
+/// bounded at write time (`TOTAL_MAX_BYTES`), so the block cannot exceed
+/// it. Empty when the account has no memories yet.
+pub fn content_block(root: &SafePath) -> Result<String> {
 	let all = list_memory_files(root)?;
 	if all.is_empty() {
 		return Ok(String::new());
@@ -328,12 +325,26 @@ pub fn content_block(root: &SafePath, max_chars: usize) -> Result<String> {
 
 	let mut block = String::new();
 	for file in all {
-		if block.chars().count() + file.content.chars().count() > max_chars {
-			break;
-		}
-		block.push_str(&format!("### {}\n\n{}\n\n", file.path, file.content));
+		block.push_str(&format!("### {}\n\n{}\n\n", file.path, strip_frontmatter(&file.content)));
 	}
 	Ok(block)
+}
+
+/// The content without its YAML frontmatter header: a gather request wants
+/// the memory itself, not its metadata (the `### path` heading already
+/// names the file). Lenient: no or unterminated frontmatter is content.
+fn strip_frontmatter(content: &str) -> String {
+	let mut lines = content.lines();
+	if lines.next().is_none_or(|first| first.trim() != "---") {
+		return content.to_string();
+	}
+	for (offset, line) in lines.enumerate() {
+		if line.trim() == "---" {
+			// skip the `---` fence itself and the blank line after it
+			return content.lines().skip(offset + 2).collect::<Vec<_>>().join("\n");
+		}
+	}
+	content.to_string()
 }
 
 /// The `profile.md` content, capped — the only full memory content a chat

@@ -71,8 +71,9 @@ that removed every line clears the field.
 - Rate limits live in the web layer rule table: gather is `High` (one full
   LLM round trip per click), apply and memory writes/deletes are `Medium`.
 - The instruction is bounded server-side (8000 chars) and the memory block
-  is capped (see [memories.md](memories.md)), so a client cannot push
-  unbounded payloads through the flow.
+  is bounded by the tree's own write-time cap (see
+  [memories.md](memories.md)), so a client cannot push unbounded payloads
+  through the flow.
 
 ## Open
 
