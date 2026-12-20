@@ -571,6 +571,7 @@ fn spawn_reply_loop(
 				tools: tools.clone(),
 				effort: conversation.effort,
 				zero_retention,
+				session_id: Some(providers::session_id(&conversation_id)),
 			};
 
 			let mut stream = match provider.stream_chat(request).await {
@@ -839,6 +840,7 @@ async fn generate_title(ctx: &ReplyContext, first_message: &str) -> Result<Strin
 		tools: Vec::new(),
 		effort: None,
 		zero_retention,
+		session_id: Some(providers::session_id(&ctx.conversation.id)),
 	};
 
 	let mut stream = provider.stream_chat(request).await?;

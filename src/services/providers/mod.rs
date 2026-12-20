@@ -6,7 +6,7 @@
 use crate::{
 	Error, Result,
 	core::models::{
-		chat::MediaType,
+		chat::{ConversationId, MediaType},
 		config::LocalModelsUrl,
 		providers::{Effort, ProviderApiKey, ProviderId},
 		settings::ZeroRetention,
@@ -22,6 +22,7 @@ pub use local::LocalProvider;
 pub use openrouter::OpenRouterProvider;
 pub use runware::RunwareProvider;
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 use std::future::Future;
 
 // --- Registration ---
@@ -262,6 +263,19 @@ pub struct ChatRequest {
 	pub effort: Option<Effort>,
 	/// Route only through endpoints that promise zero data retention.
 	pub zero_retention: ZeroRetention,
+	/// The per-conversation session id some providers want on every request
+	/// (Command Code groups a conversation's requests under it); `None` =
+	/// not conversation-tied, no header goes out.
+	pub session_id: Option<String>,
+}
+
+/// One stable session id per conversation: a one-way hash of the
+/// conversation id, so the internal id scheme never leaves the machine in a
+/// header while every request in that conversation still reports the same
+/// printable value.
+pub fn session_id(conversation_id: &ConversationId) -> String {
+	let digest = Sha256::digest(conversation_id.to_string().as_bytes());
+	digest[..16].iter().map(|b| format!("{b:02x}")).collect()
 }
 
 // --- Event stream ---

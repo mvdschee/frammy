@@ -101,6 +101,7 @@ async fn run_gather(
 		tools: Vec::new(),
 		effort: None,
 		zero_retention: instance_settings::provider_zero_retention(db, &provider_id)?,
+		session_id: None,
 	};
 
 	let mut stream = provider.stream_chat(request).await?;

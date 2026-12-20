@@ -38,7 +38,7 @@ use crate::{
 		},
 	},
 	services::providers::{
-		ChatMessage, ChatRequest, Provider, ProviderEvent, RegisteredProvider, ToolCall,
+		ChatMessage, ChatRequest, Provider, ProviderEvent, RegisteredProvider, ToolCall, session_id,
 	},
 	utils::json_error_location,
 };
@@ -468,6 +468,7 @@ async fn compact_conversation(
 		tools: Vec::new(),
 		effort: tier.effort(),
 		zero_retention,
+		session_id: Some(session_id(&conversation.id)),
 	};
 
 	let mut stream = client.stream_chat(request).await?;

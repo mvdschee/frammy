@@ -104,6 +104,7 @@ async fn verify_one(
 		tools: Vec::new(),
 		effort: None,
 		zero_retention,
+		session_id: None,
 	};
 
 	let mut stream = match registered.stream_chat(request).await {

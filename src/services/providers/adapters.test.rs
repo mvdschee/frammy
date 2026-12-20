@@ -61,6 +61,7 @@ fn request() -> p::ChatRequest {
 		}],
 		effort: None,
 		zero_retention: ZeroRetention::new(false),
+		session_id: None,
 	}
 }
 

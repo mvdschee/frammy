@@ -1,4 +1,51 @@
-use super::parse_model;
+use super::{chat_headers, parse_model};
+use crate::{
+	core::models::{chat::ConversationId, settings::ZeroRetention},
+	services::providers as p,
+};
+
+#[test]
+fn sends_the_session_header_when_the_request_carries_one() {
+	let request = p::ChatRequest {
+		model: "m".to_string(),
+		messages: Vec::new(),
+		tools: Vec::new(),
+		effort: None,
+		zero_retention: ZeroRetention::new(false),
+		session_id: Some("abc".to_string()),
+	};
+
+	assert_eq!(
+		chat_headers(&request),
+		vec![("CommandCode-Session-Id".to_string(), "abc".to_string())]
+	);
+}
+
+#[test]
+fn sends_no_session_header_without_one() {
+	let request = p::ChatRequest {
+		model: "m".to_string(),
+		messages: Vec::new(),
+		tools: Vec::new(),
+		effort: None,
+		zero_retention: ZeroRetention::new(false),
+		session_id: None,
+	};
+
+	assert!(chat_headers(&request).is_empty());
+}
+
+#[test]
+fn session_id_is_a_stable_hash_of_the_conversation_id() {
+	let id = ConversationId::parse("7b0e2f5a-1111-4c22-9b33-4d4e5f6a7b8c").expect("parses");
+
+	let first = p::session_id(&id);
+
+	assert_eq!(first, p::session_id(&id), "same conversation, same session id");
+	assert_eq!(first.len(), 32);
+	assert!(first.chars().all(|c| c.is_ascii_hexdigit()));
+	assert_ne!(first, id.to_string(), "the internal id does not go on the wire");
+}
 
 #[test]
 fn parses_chat_completions_model_entry() {

@@ -32,7 +32,7 @@ use crate::{
 	repository::{Database, DbValue, schemas},
 	services::providers::{
 		ChatContent, ChatMessage, ChatRequest, ChatRole, Provider, ProviderEvent,
-		RegisteredProvider, ToolCall,
+		RegisteredProvider, ToolCall, session_id,
 	},
 };
 use chrono::{DateTime, Duration, Utc};
@@ -307,7 +307,10 @@ async fn extract(
 
 		// A failed conversation keeps its cursor and waits for the next
 		// run; the rest of the run goes on.
-		if let Err(e) = run_extraction(ctx, user_id, provider, model, &input, &mut writes).await {
+		if let Err(e) =
+			run_extraction(ctx, user_id, conversation.id, provider, model, &input, &mut writes)
+				.await
+		{
 			tracing::warn!(
 				"memory extraction (user {user_id}, conversation {}): {e}",
 				conversation.id
@@ -373,11 +376,13 @@ fn messages_after_cursor(messages: Vec<Message>, cursor: Option<&MemoryProgress>
 async fn run_extraction(
 	ctx: &MemoryContext,
 	user_id: UserId,
+	conversation_id: ConversationId,
 	provider: &ProviderId,
 	model: &AllowedModel,
 	input: &str,
 	writes: &mut usize,
 ) -> Result<()> {
+	let session = session_id(&conversation_id);
 	let memories_root = memories::memories_dir(&ctx.data_dir, user_id)?;
 	let api_key = provider_keys::load_key_or_empty(&ctx.db, user_id, provider)?;
 	let zero_retention = instance_settings::provider_zero_retention(&ctx.db, provider)?;
@@ -392,6 +397,7 @@ async fn run_extraction(
 			tools: tools.clone(),
 			effort: None,
 			zero_retention,
+			session_id: Some(session.clone()),
 		};
 
 		let mut stream = client.stream_chat(request).await?;

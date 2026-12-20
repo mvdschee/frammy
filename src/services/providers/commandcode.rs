@@ -48,19 +48,25 @@ impl CommandCodeProvider {
 	/// `api_key` comes from the user's encrypted store, never from config.
 	pub fn new(api_key: &ProviderApiKey) -> Self {
 		Self {
-			inner: OpenAiAdapter::new(BASE_URL, api_key).with_extra_headers(|request| {
-				// Zero retention: `x-cmd-zdr` routes only through ZDR-capable
-				// upstreams; the request fails (422) rather than silently
-				// landing on a provider that may train on it.
-				request
-					.zero_retention
-					.value()
-					.then(|| ("x-cmd-zdr".to_string(), "1".to_string()))
-					.into_iter()
-					.collect()
-			}),
+			inner: OpenAiAdapter::new(BASE_URL, api_key).with_extra_headers(chat_headers),
 		}
 	}
+}
+
+/// Per-request chat headers. Zero retention: `x-cmd-zdr` routes only through
+/// ZDR-capable upstreams; the request fails (422) rather than silently
+/// landing on a provider that may train on it. And when the request carries
+/// one, the session id Command Code uses to group a conversation's requests.
+fn chat_headers(request: &p::ChatRequest) -> Vec<(String, String)> {
+	request
+		.zero_retention
+		.value()
+		.then(|| ("x-cmd-zdr".to_string(), "1".to_string()))
+		.into_iter()
+		.chain(
+			request.session_id.iter().map(|id| ("CommandCode-Session-Id".to_string(), id.clone())),
+		)
+		.collect()
 }
 
 impl p::Provider for CommandCodeProvider {

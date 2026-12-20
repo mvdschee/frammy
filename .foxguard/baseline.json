@@ -146,10 +146,10 @@
       "line": 43
     },
     {
-      "fingerprint": "c03819b01f5982dfc3ac03b2fb024e7b6f1f78d78c65f9e6720af6d3dc8cf18d",
+      "fingerprint": "0e0057679839dcc2c9fd73a741668f10151b0bac81943a34e86bfc5d515f7c4e",
       "rule_id": "rs/no-unwrap-in-lib",
       "file": "src/services/providers/adapters.test.rs",
-      "line": 68
+      "line": 69
     },
     {
       "fingerprint": "990ad5d3263ddb43ce6bdd3341adb266552b4162e8fed1b97dd17d385666d6da",
