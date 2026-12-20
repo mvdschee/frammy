@@ -485,7 +485,7 @@ async fn run_memory_tool(memories_root: &SafePath, call: &ToolCall, writes: &mut
 			format!("tool error: {e}")
 		},
 	};
-	
+
 	if call.name == "read_memory" {
 		tracing::debug!("memory extraction: {} -> {} bytes", call.name, text.len());
 	} else {
