@@ -138,7 +138,7 @@
 // skipped.
 import { computed, onMounted, ref } from "vue";
 import { t, useLang } from "@/i18n";
-import { toErrorKey } from "@/shared/utils";
+import { formatDate, toErrorKey } from "@/shared/utils";
 import { toastSuccess } from "@/shared/composables/useToast";
 import StatusNote from "@/shared/components/StatusNote.vue";
 import { deleteMemory, exportMemories, importMemories, listMemories, saveMemory } from "../api/memories";
@@ -234,8 +234,6 @@ function titleFromPath(path: string): string {
     return base.replace(/[-_]+/g, " ").replace(/\S+/g, (word) => word.charAt(0).toUpperCase() + word.slice(1));
 }
 
-const dateFormat = computed(() => new Intl.DateTimeFormat(language.value, { month: "short", day: "numeric" }));
-
 function toRow(file: MemoryFileDto): MemoryRow {
     const updated = new Date(file.updated_at);
     return {
@@ -244,7 +242,7 @@ function toRow(file: MemoryFileDto): MemoryRow {
         description: frontmatterValue(file.content, "description") ?? bodyDescription(file.content) ?? "",
         date: Number.isNaN(updated.getTime())
             ? ""
-            : t("settings.memoryUpdated").replace("{date}", dateFormat.value.format(updated)),
+            : t("settings.memoryUpdated").replace("{date}", formatDate(file.updated_at, language.value)),
     };
 }
 

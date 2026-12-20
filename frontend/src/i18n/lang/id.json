@@ -152,6 +152,7 @@
         "memoriesRunNever": "Belum ada pengumpulan ingatan latar belakang.",
         "memoriesRunOk": "Pengumpulan ingatan terakhir: {time}.",
         "memoriesRunFailed": "Pengumpulan ingatan terakhir gagal pada {time} — akan dicoba lagi besok.",
+        "timeAt": "pukul",
         "provider": "Provider",
         "model": "Model",
         "modelPlaceholder": "pilih model",
@@ -294,7 +295,19 @@
         "pricingManual": "Manual",
         "pricingSeeded": "Otomatis",
         "pricingDelete": "Hapus",
-        "pricingNoModels": "Provider ini belum memiliki model yang dipilih."
+        "pricingNoModels": "Provider ini belum memiliki model yang dipilih.",
+        "memoriesAdminTitle": "Ingatan latar belakang",
+        "memoriesAdminHint": "Menjalankan ekstraksi ingatan untuk setiap akun sekarang, satu per satu. Jadwal harian dilewati; akun dengan sakelar mati dibiarkan, kecuali akun Anda.",
+        "memoriesRunNow": "Jalankan sekarang",
+        "memoriesRunning": "Berjalan…",
+        "memoriesRunStarted": "Pengumpulan ingatan dimulai.",
+        "memoriesRunBusy": "Pengumpulan ingatan sedang berjalan.",
+        "memoriesRunStartFailed": "Tidak dapat memulai pengumpulan ingatan. Coba lagi.",
+        "memoriesLoadFailed": "Tidak dapat memuat status pengumpulan ingatan.",
+        "memoriesAdminEmpty": "Belum ada akun.",
+        "memoriesAccountNever": "Belum pernah berjalan",
+        "memoriesAccountOk": "Terakhir berjalan: {time}",
+        "memoriesAccountFailed": "Gagal pada {time}: {error}"
     },
     "usage": {
         "title": "Penggunaan",

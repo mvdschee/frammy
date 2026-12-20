@@ -132,6 +132,20 @@ compaction — it sends conversation content to a model).
 - **Status**: `GET /user/memories/runs` (rate limit `Minimal`) returns the
   last attempt/success/error; the settings Tasks section shows it as one
   line under the toggle.
+- **Concurrency**: one pass at a time per process (`RUN_LOCK` in
+  `memory_extract.rs`). A pass walks accounts sequentially, awaiting each
+  user's run before the next; inside a user, conversations run one after the
+  other. The daily tick and an admin trigger serialize on the same lock, so
+  two passes never overlap (a scheduled tick waits for a manual pass in
+  flight).
+- **Admin trigger**: `POST /api/v1/admin/memories/run` (rate limit `Medium`)
+  starts a manual pass over every account on its own task and returns 202;
+  409 while a pass is running. It skips the due cadence for all accounts and
+  ignores the `background_memories` toggle only on the triggering admin's
+  own account — other accounts keep their opt-in. `GET
+  /api/v1/admin/memories/runs` (rate limit `Minimal`) returns `{ running,
+  accounts }` with every account's email and run bookkeeping; the admin
+  tab's Background memories section triggers and polls it while running.
 
 ## Import and export
 

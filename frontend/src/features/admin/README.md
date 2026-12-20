@@ -67,3 +67,8 @@ admin sees the form again.
 - Account totals (`GET /providers/{provider}/account-usage`) return the
   provider's own spend for the caller's key or `null` when unsupported; the
   usage panel does not require it.
+- Background memories (`POST /admin/memories/run`, `GET /admin/memories/runs`,
+  in `api/admin.ts`, rendered by `components/MemoryRunsSection.vue`): triggers
+  one sequential memory-extraction pass over every account (202; 409 while a
+  pass is running) and polls `{ running, accounts }` with every account's last
+  attempt/success/error. See docs/memories.md.

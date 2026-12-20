@@ -119,6 +119,9 @@ fn rule_for(method: &str, path: &str) -> Limit {
 		// Background memory extraction status: one local query per settings
 		// open.
 		("GET", "/user/memories/runs") => Limit::Minimal,
+		// Admin memory run status list: one local query per admin panel open
+		// and while a triggered pass is running.
+		("GET", "/admin/memories/runs") => Limit::Minimal,
 		// Occasional authenticated writes and admin actions.
 		("PATCH", "/auth/me")
 		| ("PUT" | "DELETE", "/providers/{provider}/key")
@@ -129,6 +132,7 @@ fn rule_for(method: &str, path: &str) -> Limit {
 		| ("POST", "/user/instruction/apply")
 		| ("POST" | "DELETE", "/admin/whitelist")
 		| ("POST", "/admin/providers/{provider}/verify")
+		| ("POST", "/admin/memories/run")
 		| ("GET" | "PUT", "/admin/pricing") => Limit::Medium,
 		// Admin pricing delete: a cleanup clears many rows one click at a
 		// time, so it gets the loosest cap instead of the occasional-write tier.

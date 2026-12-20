@@ -91,6 +91,11 @@ pub enum Error {
 	#[error("provider error: {0}")]
 	Provider(String),
 
+	/// The resource is busy with another run (e.g. a background pass is
+	/// already in flight). Client: 409 with the reason.
+	#[error("conflict: {0}")]
+	Conflict(String),
+
 	/// Internal mutex poisoned after a panic elsewhere. Client: generic 500.
 	#[error("internal lock poisoned")]
 	LockPoisoned,

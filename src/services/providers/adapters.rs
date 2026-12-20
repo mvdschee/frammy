@@ -298,7 +298,10 @@ impl p::Provider for OpenAiAdapter {
 		if !response.status().is_success() {
 			let status = response.status();
 			let text = response.text().await.unwrap_or_default();
-			tracing::error!("provider error response body: {}", text.trim());
+			// The body is untrusted provider text and can echo request content:
+			// log its size only. The short extracted message still goes to the
+			// requester through the error.
+			tracing::error!("provider error response: {status}, {} bytes", text.len());
 			return Err(Error::Provider(format!(
 				"chat completions failed ({status}): {}",
 				extract_error_message(&text)

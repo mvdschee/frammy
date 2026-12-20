@@ -72,6 +72,7 @@ pub fn map_error(error: Error) -> Response {
 		// unknown model, ...) instead of guessing behind a generic 502.
 		Error::Provider(reason) => (StatusCode::BAD_GATEWAY, reason.clone(), None),
 		Error::EmailExists => (StatusCode::CONFLICT, "email already exists".to_string(), None),
+		Error::Conflict(reason) => (StatusCode::CONFLICT, reason.clone(), None),
 		Error::RateLimited => {
 			(StatusCode::TOO_MANY_REQUESTS, "too many requests, try again later".to_string(), None)
 		},

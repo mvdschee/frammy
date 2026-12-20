@@ -10,6 +10,7 @@ use crate::{
 		Database, DbValue,
 		schemas::{USER_KV_DELETE, USER_KV_FIND, USER_KV_UPSERT},
 	},
+	utils::json_error_location,
 };
 
 /// The single `user_kv` row holding the user's settings JSON.
@@ -18,7 +19,9 @@ const SETTINGS_KEY: &str = "settings";
 /// Parses a stored per-user settings document. Only reached with a value this
 /// server wrote, so a parse failure means corrupted stored data.
 fn parse_user_settings(json: &str) -> Result<UserSettings> {
-	serde_json::from_str(json).map_err(|e| Error::Database(format!("invalid stored settings: {e}")))
+	serde_json::from_str(json).map_err(|e| {
+		Error::Database(format!("invalid stored settings at {}", json_error_location(&e)))
+	})
 }
 
 /// The account's own settings document; the default when nothing is stored.

@@ -33,6 +33,7 @@ use crate::{
 			ProviderEvent, ToolCall, ToolDef, Usage,
 		},
 	},
+	utils::json_error_location,
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use chrono::Utc;
@@ -213,7 +214,11 @@ pub fn to_chat_message(m: &Message, data_dir: &DataDir, user_id: UserId) -> Resu
 	let tool_calls = match m.tool_calls_json.as_deref() {
 		None => Vec::new(),
 		Some(json) => serde_json::from_str::<Vec<ToolCall>>(json).map_err(|e| {
-			Error::Database(format!("corrupt tool_calls_json in message {}: {e}", m.id))
+			Error::Database(format!(
+				"corrupt tool_calls_json in message {} at {}",
+				m.id,
+				json_error_location(&e)
+			))
 		})?,
 	};
 

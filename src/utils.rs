@@ -102,6 +102,13 @@ macro_rules! safe_newtype {
     };
 }
 
+/// Where a JSON parse failed (line and column), never the offending value.
+/// `serde_json`'s own message quotes input values, so it must not reach logs
+/// or error strings that carry user or model content.
+pub fn json_error_location(error: &::serde_json::Error) -> String {
+	format!("line {}, column {}", error.line(), error.column())
+}
+
 /// A scratch directory for tests: created under a project-local, gitignored
 /// `test-tmp/` folder, removed on drop (even on panic), and removed on
 /// construction so a re-run starts clean. The location is fixed to the folder

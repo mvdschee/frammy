@@ -11,6 +11,7 @@ use crate::{
 		},
 	},
 	repository::{Database, DbValue, schemas},
+	utils::json_error_location,
 };
 
 /// The single `instance_kv` row holding the instance settings JSON.
@@ -19,7 +20,9 @@ const SETTINGS_KEY: &str = "settings";
 /// Parses the stored settings blob. Only reached with a value this server
 /// wrote, so a parse failure means corrupted stored data.
 fn parse_instance_settings(json: &str) -> Result<InstanceSettings> {
-	serde_json::from_str(json).map_err(|e| Error::Database(format!("invalid stored settings: {e}")))
+	serde_json::from_str(json).map_err(|e| {
+		Error::Database(format!("invalid stored settings at {}", json_error_location(&e)))
+	})
 }
 
 /// Reads the whole instance settings document from its one JSON blob: the

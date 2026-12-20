@@ -74,6 +74,7 @@ import { getSettings } from "@/features/admin/api/settings";
 import { memoryRuns, type MemoryRunStatusDto } from "@/features/personality/api/memories";
 import ModelBadge from "@/shared/components/ModelBadge.vue";
 import { toastError, toastSuccess } from "@/shared/composables/useToast";
+import { formatDateTime } from "@/shared/utils";
 
 // The stored choice, refreshed from the document each time the section
 // mounts: other devices may have flipped it since.
@@ -162,22 +163,13 @@ async function toggleMemories(): Promise<void> {
 }
 
 const language = useLang();
-const timeFormat = computed(
-    () =>
-        new Intl.DateTimeFormat(language.value, {
-            month: "short",
-            day: "numeric",
-            hour: "2-digit",
-            minute: "2-digit",
-        }),
-);
 
 // One line under the toggle: never ran, last success, or the last attempt's
 // failure. The job skips a failed day and retries tomorrow, so the error is
 // transient by design.
 const runStatusLine = computed(() => {
     if (!run.value || !run.value.last_attempt_at) return t("settings.memoriesRunNever");
-    const attempt = timeFormat.value.format(new Date(run.value.last_attempt_at));
+    const attempt = formatDateTime(run.value.last_attempt_at, language.value);
     if (run.value.last_error) {
         return t("settings.memoriesRunFailed").replace("{time}", attempt) + " " + run.value.last_error;
     }

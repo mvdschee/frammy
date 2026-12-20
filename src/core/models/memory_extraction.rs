@@ -4,9 +4,10 @@
 use crate::{
 	Error, Result,
 	core::models::{
-		auth::{UserId, row_datetime, row_uuid},
+		auth::{Email, UserId, row_datetime, row_uuid},
 		chat::{ChatMessageId, ConversationId},
 	},
+	newtype,
 };
 use chrono::{DateTime, Utc};
 use serde::Serialize;
@@ -79,4 +80,54 @@ pub struct MemoryRunStatus {
 	pub last_success_at: Option<DateTime<Utc>>,
 	pub last_attempt_at: Option<DateTime<Utc>>,
 	pub last_error: Option<String>,
+}
+
+/// Whether a memory extraction pass is in flight right now, for the admin
+/// status response. Distinct from every other bool: a swap does not compile.
+newtype!(RunActive(bool), derive(Serialize, Copy));
+
+impl RunActive {
+	pub const fn new(value: bool) -> Self {
+		Self(value)
+	}
+}
+
+/// One account's row in the admin's background-memory status list: the
+/// account's id and email plus its run bookkeeping (all `None` when it never
+/// ran).
+#[derive(Debug, Clone, Serialize)]
+pub struct AdminMemoryRun {
+	pub user_id: UserId,
+	pub email: Email,
+	pub last_success_at: Option<DateTime<Utc>>,
+	pub last_attempt_at: Option<DateTime<Utc>>,
+	pub last_error: Option<String>,
+}
+
+impl TryFrom<&rusqlite::Row<'_>> for AdminMemoryRun {
+	type Error = Error;
+
+	fn try_from(row: &rusqlite::Row<'_>) -> Result<Self> {
+		Ok(AdminMemoryRun {
+			user_id: row_uuid(row, "id")?.into(),
+			email: row.get::<_, String>("email")?.parse()?,
+			last_success_at: row
+				.get::<_, Option<String>>("last_success_at")?
+				.map(|raw| row_datetime_value(&raw))
+				.transpose()?,
+			last_attempt_at: row
+				.get::<_, Option<String>>("last_attempt_at")?
+				.map(|raw| row_datetime_value(&raw))
+				.transpose()?,
+			last_error: row.get("last_error")?,
+		})
+	}
+}
+
+/// The admin status response: whether a pass is running and every account's
+/// bookkeeping.
+#[derive(Debug, Clone, Serialize)]
+pub struct AdminMemoryRuns {
+	pub running: RunActive,
+	pub accounts: Vec<AdminMemoryRun>,
 }

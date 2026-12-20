@@ -22,6 +22,7 @@ if reviewing here are some rules that are commonly mistaken by agents and they s
 - when you flag a convention gap, audit every analogous site in the codebase, not just the flagged one — the gap is a class, not an instance.
 - use:: aka imports should be at the top of the file no tokio::task::spawn_blocking, if there is overlap with something else in the current code use task::spawn_blocking but no full inline use imports
 - don't leak any sensetive user information or document things from a user, replace it with standard values that still convay the same esence.
+- never log content, anywhere, at any level: message text, prompts, model replies, tool outputs, memory/file contents, compacted summaries, raw provider response bodies, or raw `serde_json` error text (it quotes the offending input value). Log metadata instead — ids, counts, byte sizes, status codes, or `utils::json_error_location` for parse failures. A log line carrying user or model text is a privacy violation even at `debug`/`trace`.
 
 ## rules frotend (/frontend)
 

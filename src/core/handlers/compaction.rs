@@ -40,6 +40,7 @@ use crate::{
 	services::providers::{
 		ChatMessage, ChatRequest, Provider, ProviderEvent, RegisteredProvider, ToolCall,
 	},
+	utils::json_error_location,
 };
 use chrono::{Duration, Utc};
 use futures_util::StreamExt;
@@ -499,8 +500,12 @@ async fn compact_conversation(
 		}
 	}
 
-	let raw: RawSummary = serde_json::from_str(normalize_json(&text))
-		.map_err(|e| Error::Chat(format!("compaction reply was not the expected JSON: {e}")))?;
+	let raw: RawSummary = serde_json::from_str(normalize_json(&text)).map_err(|e| {
+		Error::Chat(format!(
+			"compaction reply was not the expected JSON at {}",
+			json_error_location(&e)
+		))
+	})?;
 	// An all-blank reply is a refusal or a degenerate model, not a summary:
 	// storing the bare template would block the next real run ("nothing new"
 	// compares created_at against updated_at), so it fails the run instead.

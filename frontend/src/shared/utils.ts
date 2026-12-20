@@ -1,6 +1,7 @@
 // Cross-feature helpers. Per the UI guide: if two features need it, it lives
 // here.
 
+import { t, type AcceptedLanguages } from "@/i18n";
 import { toastError } from "@/shared/composables/useToast";
 
 /** A failed API call that carries the HTTP status, so callers can act on it (401, 429, …), plus the
@@ -77,6 +78,33 @@ function apiError(path: string, status: number, body: unknown): ApiError {
     const err = new ApiError(path, status, code);
     if (status === 429) toastError("settings.tooManyRequests");
     return err;
+}
+
+function datePart(parts: Intl.DateTimeFormatPart[], type: Intl.DateTimeFormatPartTypes): string {
+    return parts.find((part) => part.type === type)?.value ?? "";
+}
+
+/** "20 Dec at 19:00" — day-first, 24-hour clock, local time. */
+export function formatDateTime(iso: string, language: AcceptedLanguages): string {
+    const parts = new Intl.DateTimeFormat(language, {
+        day: "numeric",
+        month: "short",
+        hour: "2-digit",
+        minute: "2-digit",
+        hourCycle: "h23",
+    }).formatToParts(new Date(iso));
+    const hour = datePart(parts, "hour");
+    const minute = datePart(parts, "minute");
+    return `${datePart(parts, "day")} ${datePart(parts, "month")} ${t("settings.timeAt")} ${hour}:${minute}`;
+}
+
+/** "20 Dec" — day-first, local time. */
+export function formatDate(iso: string, language: AcceptedLanguages): string {
+    const parts = new Intl.DateTimeFormat(language, {
+        day: "numeric",
+        month: "short",
+    }).formatToParts(new Date(iso));
+    return `${datePart(parts, "day")} ${datePart(parts, "month")}`;
 }
 
 /** A token count the way tooltips show it: 9167 → "9.2K", 157000 → "157K". */

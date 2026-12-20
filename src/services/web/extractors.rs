@@ -32,9 +32,10 @@ where
 	}
 }
 
-/// Generic client response for a body rejection; the detailed reason is
-/// logged, never forwarded.
+/// Generic client response for a body rejection. Status only reaches the log:
+/// the rejection text can quote request values (serde_json names the offending
+/// value), which is user content.
 fn json_rejection_response(rejection: JsonRejection) -> Response {
-	tracing::debug!("json body rejected: {rejection}");
+	tracing::debug!("json body rejected: {}", rejection.status());
 	(rejection.status(), error_json("invalid request body")).into_response()
 }

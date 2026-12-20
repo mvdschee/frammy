@@ -36,9 +36,9 @@
 </template>
 
 <script lang="ts" setup>
-import { computed, onMounted, ref } from "vue";
+import { onMounted, ref } from "vue";
 import { t, useLang } from "@/i18n";
-import { formatTokenCount } from "@/shared/utils";
+import { formatDateTime, formatTokenCount } from "@/shared/utils";
 import type { CompactionRun } from "@/features/chat/api/chat";
 import { recentCompactions } from "@/features/chat/api/chat";
 import { backgroundCompaction, saveBackgroundCompaction } from "@/features/settings/api/userSettings";
@@ -60,17 +60,8 @@ onMounted(() => {
 });
 
 const language = useLang();
-const dateFormat = computed(
-    () =>
-        new Intl.DateTimeFormat(language.value, {
-            month: "short",
-            day: "numeric",
-            hour: "2-digit",
-            minute: "2-digit",
-        }),
-);
 function formatTime(iso: string): string {
-    return dateFormat.value.format(new Date(iso));
+    return formatDateTime(iso, language.value);
 }
 
 // Optimistic like the language pick: applied locally first, a failed write

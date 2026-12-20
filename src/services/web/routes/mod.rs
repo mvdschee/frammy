@@ -117,6 +117,8 @@ pub fn admin_routes() -> Router<HttpServerState> {
 		.route("/admin/pricing", get(usage::list_pricing_handler))
 		.route("/admin/pricing", put(usage::set_pricing_handler))
 		.route("/admin/pricing/{provider}/{*model}", delete(usage::delete_pricing_handler))
+		.route("/admin/memories/run", post(memories::run_memories_handler))
+		.route("/admin/memories/runs", get(memories::admin_memory_runs_handler))
 }
 
 /// Whole server: `/healthcheck` unversioned, everything else under `/api/v1`

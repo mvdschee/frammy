@@ -257,6 +257,59 @@ fn failure_keeps_the_previous_success() -> Result<()> {
 	Ok(())
 }
 
+// --- the admin trigger ---
+
+#[test]
+fn manual_pass_ignores_due_and_skips_the_toggle_only_for_the_admin() {
+	let admin = UserId::new();
+	let someone = UserId::new();
+
+	let scheduled = Pass::Scheduled;
+	assert!(!scheduled.ignores_due());
+	assert!(!scheduled.bypasses_toggle(admin));
+
+	let manual = Pass::Manual {
+		admin,
+	};
+	assert!(manual.ignores_due());
+	assert!(manual.bypasses_toggle(admin));
+	assert!(!manual.bypasses_toggle(someone));
+}
+
+#[test]
+fn admin_runs_lists_every_account_with_its_bookkeeping() -> Result<()> {
+	let dir = TestDir::named("frammy-memory-admin-runs")?;
+	let db = test_db(dir.path())?;
+	let ran = UserId::new();
+	let never = UserId::new();
+
+	for (id, email, role) in [(ran, "b@example.com", "user"), (never, "a@example.com", "admin")] {
+		db.execute(
+			schemas::USERS_INSERT,
+			vec![
+				DbValue::Text(id.to_string()),
+				DbValue::Text(email.to_string()),
+				DbValue::Null,
+				DbValue::Text("hash".to_string()),
+				DbValue::Text(role.to_string()),
+				DbValue::Text("2026-01-01T00:06:00Z".to_string()),
+			],
+		)?;
+	}
+	record_failure(&db, ran, None, "the model was unreachable")?;
+
+	let runs = admin_runs(&db)?;
+	assert_eq!(runs.accounts.len(), 2);
+	// sorted by email; the never-ran account carries no bookkeeping
+	assert_eq!(runs.accounts[0].email.as_str(), "a@example.com");
+	assert!(runs.accounts[0].last_attempt_at.is_none());
+	assert!(runs.accounts[0].last_error.is_none());
+	assert_eq!(runs.accounts[1].user_id, ran);
+	assert_eq!(runs.accounts[1].last_error.as_deref(), Some("the model was unreachable"));
+	assert!(!*runs.running);
+	Ok(())
+}
+
 // --- helpers ---
 
 /// SafePath pair the way config builds them, inside the temp data dir.

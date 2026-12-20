@@ -10,6 +10,7 @@
         </div>
 
         <PricingSection />
+        <MemoryRunsSection />
 
         <h3 class="block-title whitelist-title">{{ t("settings.whitelist") }}</h3>
         <p class="hint">{{ t("settings.whitelistNote") }}</p>
@@ -42,6 +43,7 @@ import * as adminApi from "@/features/admin/api/admin";
 import { updateSettings } from "@/features/admin/api/settings";
 import ProviderConfigForm from "./ProviderConfigForm.vue";
 import PricingSection from "./PricingSection.vue";
+import MemoryRunsSection from "./MemoryRunsSection.vue";
 import type { ProviderConfigSnapshot } from "./ProviderConfigForm.vue";
 
 const { effort, provider } = useSettings();

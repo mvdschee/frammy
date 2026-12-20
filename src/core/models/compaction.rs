@@ -11,6 +11,7 @@ use crate::{
 		settings::{AllowedModel, ContextWindow},
 	},
 	id_newtype,
+	utils::json_error_location,
 };
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
@@ -241,8 +242,12 @@ impl TryFrom<&rusqlite::Row<'_>> for Compaction {
 
 	fn try_from(row: &rusqlite::Row<'_>) -> Result<Self> {
 		let key_moments: Vec<KeyMoment> =
-			serde_json::from_str(&row.get::<_, String>("key_moments")?)
-				.map_err(|e| Error::Database(format!("invalid stored key_moments: {e}")))?;
+			serde_json::from_str(&row.get::<_, String>("key_moments")?).map_err(|e| {
+				Error::Database(format!(
+					"invalid stored key_moments at {}",
+					json_error_location(&e)
+				))
+			})?;
 
 		Ok(Self {
 			id: row_uuid(row, "id")?.into(),

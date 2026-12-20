@@ -120,3 +120,34 @@ pub async fn memory_runs_handler(
 		Err(e) => map_error(e),
 	}
 }
+
+/// POST /api/v1/admin/memories/run — admin trigger: starts a manual memory
+/// extraction pass over every account on its own task (sequential, due
+/// cadence ignored) and returns 202; 409 when a pass is already running.
+pub async fn run_memories_handler(
+	State(state): State<HttpServerState>,
+	Extension(claims): Extension<Claims>,
+) -> Response {
+	tracing::trace!("POST /api/v1/admin/memories/run");
+
+	let ctx = memory_extract::MemoryContext {
+		db: state.db.clone(),
+		data_dir: state.data_dir.clone(),
+		local_models_url: state.local_models_url.clone(),
+	};
+	match memory_extract::trigger_all(ctx, claims.sub) {
+		Ok(()) => StatusCode::ACCEPTED.into_response(),
+		Err(e) => map_error(e),
+	}
+}
+
+/// GET /api/v1/admin/memories/runs — every account's background memory run
+/// bookkeeping plus whether a pass is running right now.
+pub async fn admin_memory_runs_handler(State(state): State<HttpServerState>) -> Response {
+	tracing::trace!("GET /api/v1/admin/memories/runs");
+
+	match memory_extract::admin_runs(&state.db) {
+		Ok(runs) => Json(runs).into_response(),
+		Err(e) => map_error(e),
+	}
+}
