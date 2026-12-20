@@ -65,15 +65,16 @@ pub const COMPACTIONS_LATEST_BY_CONVERSATION: &str = "SELECT id, conversation_id
 pub const COMPACTIONS_RECENT_FOR_USER: &str = "SELECT k.id, k.conversation_id, c.title AS conversation_title, k.tokens_before, k.tokens_after, k.model, k.created_at FROM conversation_compactions k JOIN conversations c ON c.id = k.conversation_id WHERE c.user_id = ?1 ORDER BY k.created_at DESC, k.rowid DESC LIMIT ?2";
 
 // --- USAGE ---
-/// Per month × provider totals over the caller's assistant rows that carry
-/// usage. Providers without tokens (future image generations) sum to NULL,
-/// which reads as "not reported" instead of a silent zero.
-pub const USAGE_MONTHLY_BY_PROVIDER: &str = "SELECT strftime('%Y-%m', m.created_at) AS month, c.provider AS provider, SUM(m.prompt_tokens) AS prompt_tokens, SUM(m.completion_tokens) AS completion_tokens, SUM(m.cached_tokens) AS cached_tokens, SUM(m.cost_usd) AS cost_usd FROM messages m JOIN conversations c ON c.id = m.conversation_id WHERE c.user_id = ?1 AND m.role = 'assistant' AND (m.prompt_tokens IS NOT NULL OR m.completion_tokens IS NOT NULL OR m.cached_tokens IS NOT NULL OR m.cost_usd IS NOT NULL) AND m.created_at >= ?2 GROUP BY month, c.provider ORDER BY month DESC, c.provider";
+/// Per month × provider totals over the caller's usage: assistant rows on
+/// `messages` UNION ALL the background-task ledger, which carries its own
+/// provider. Providers without tokens (future image generations) sum to
+/// NULL, which reads as "not reported" instead of a silent zero.
+pub const USAGE_MONTHLY_BY_PROVIDER: &str = "SELECT month, provider, SUM(prompt_tokens) AS prompt_tokens, SUM(completion_tokens) AS completion_tokens, SUM(cached_tokens) AS cached_tokens, SUM(cost_usd) AS cost_usd FROM (SELECT strftime('%Y-%m', m.created_at) AS month, c.provider AS provider, m.prompt_tokens AS prompt_tokens, m.completion_tokens AS completion_tokens, m.cached_tokens AS cached_tokens, m.cost_usd AS cost_usd FROM messages m JOIN conversations c ON c.id = m.conversation_id WHERE c.user_id = ?1 AND m.role = 'assistant' AND (m.prompt_tokens IS NOT NULL OR m.completion_tokens IS NOT NULL OR m.cached_tokens IS NOT NULL OR m.cost_usd IS NOT NULL) AND m.created_at >= ?2 UNION ALL SELECT strftime('%Y-%m', created_at) AS month, provider, prompt_tokens, completion_tokens, cached_tokens, cost_usd FROM usage_events WHERE user_id = ?1 AND created_at >= ?2) GROUP BY month, provider ORDER BY month DESC, provider";
 
 // --- USAGE EVENTS ---
 // Token and cost rows for background-task model calls (no message row). The
-// report unions these with the messages table, which contributes chat usage
-// labeled `chat`.
+// report unions these with the messages table: labeled `chat` in the task
+// grouping, and under the ledger row's own provider in the provider totals.
 pub const USAGE_EVENTS_INSERT: &str = "INSERT INTO usage_events (id, user_id, provider, model, task_type, prompt_tokens, completion_tokens, cached_tokens, cost_usd, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)";
 /// Per month × task-type totals over the caller's usage: assistant rows on
 /// `messages` labeled `chat`, plus the background-task ledger. Providers

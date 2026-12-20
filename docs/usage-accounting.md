@@ -169,9 +169,11 @@ model, tokens, cost (same `resolve_cost` priority: reported → pricing table
   counted twice.
 - The usage panel's stacked charts segment by `task_type` (the
   `USAGE_MONTHLY_BY_TASK` query: `messages` rows labeled `chat` UNION ALL
-  the ledger, grouped month × task); the provider totals list below stays
-  as it was. The task query filters on the `YYYY-MM` month key itself, so
-  its window parameter is a month key, not an RFC-3339 timestamp.
+  the ledger, grouped month × task). The provider totals union the same
+  ledger the same way (`USAGE_MONTHLY_BY_PROVIDER`), so a task round
+  appears under the provider that served it. The task query filters on the
+  `YYYY-MM` month key itself, so its window parameter is a month key, not
+  an RFC-3339 timestamp.
 
 ## Later: image generations
 
