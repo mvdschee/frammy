@@ -3,21 +3,25 @@ use crate::{
 	config::{STORE_DB_FILE, STORE_KEY_FILE},
 	core::{
 		handlers::{
-			compaction::{
+			chat::compaction::{
 				COMPACTION_IDLE_THRESHOLD_SECS, compact_conversation_now, context_window,
 				conversation_compaction_status, get_compacted_history, hard_cap_check,
 				recent_compactions,
 			},
-			instance_settings::{load_context_window, resolve_task_model, update_settings},
-			user_settings::update_user_settings,
+			settings::{
+				instance_settings::{load_context_window, resolve_task_model, update_settings},
+				user_settings::update_user_settings,
+			},
 		},
 		models::{
 			auth::UserId,
-			chat::{ChatRole, Conversation, ConversationId, Message, ToolCallId},
-			compaction::EstimatedTokens,
+			chat::{
+				compaction::EstimatedTokens,
+				conversations::{ChatRole, Conversation, ConversationId, Message, ToolCallId},
+			},
 			config::DataDir,
 			filesystem::SafePath,
-			providers::{Effort, ProviderId},
+			providers::keys::{Effort, ProviderId},
 			settings::{AllowedModel, ContextWindow, InstanceSettings},
 			user_settings::{LocalTasks, UserSettings},
 		},

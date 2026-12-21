@@ -5,11 +5,11 @@
 use crate::{
 	config::{STORE_DB_FILE, STORE_KEY_FILE},
 	core::{
-		handlers::providers,
+		handlers::providers::keys as providers,
 		models::{
 			auth::UserId,
 			filesystem::SafePath,
-			providers::{ProviderApiKey, ProviderId},
+			providers::keys::{ProviderApiKey, ProviderId},
 		},
 	},
 	repository::db::Database,

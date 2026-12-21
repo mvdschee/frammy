@@ -2,7 +2,7 @@
 
 use crate::{
 	Error, Result,
-	core::models::providers::{Effort, ProviderId},
+	core::models::providers::keys::{Effort, ProviderId},
 	newtype,
 };
 use serde::{Deserialize, Serialize};
@@ -149,7 +149,7 @@ pub struct DefaultModel {
 /// `Option<Effort>` as the effort string, `"null"` or the empty string (the
 /// clients' "provider's default") for `None`.
 mod effort_opt {
-	use crate::core::models::providers::Effort;
+	use crate::core::models::providers::keys::Effort;
 	use serde::{Deserialize, Deserializer, Serializer};
 
 	pub fn serialize<S: Serializer>(

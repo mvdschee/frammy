@@ -2,14 +2,16 @@ use crate::{
 	Error, Result,
 	core::{
 		handlers::{
-			diff::{DiffRow, line_diff},
-			instance_settings, memories, providers as provider_keys, usage as usage_accounting,
-			user_settings as user_settings_core,
+			chat::diff::{DiffRow, line_diff},
+			memory::memories,
+			providers::keys as provider_keys,
+			settings::{instance_settings, user_settings as user_settings_core},
+			usage as usage_accounting,
 		},
 		models::{
 			auth::UserId,
 			config::{DataDir, LocalModelsUrl},
-			providers::ProviderId,
+			providers::keys::ProviderId,
 			settings::AllowedModel,
 			usage::TaskType,
 			user_settings::{SystemInstruction, UserSettings},

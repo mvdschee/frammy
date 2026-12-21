@@ -2,10 +2,12 @@ use crate::{
 	Error, Result,
 	config::{STORE_DB_FILE, STORE_KEY_FILE},
 	core::{
-		handlers::compaction::MIN_RETURNS,
+		handlers::chat::compaction::MIN_RETURNS,
 		models::{
-			chat::Conversation,
-			compaction::{Compaction, MomentKind},
+			chat::{
+				compaction::{Compaction, MomentKind},
+				conversations::Conversation,
+			},
 			filesystem::SafePath,
 			settings::InstanceSettings,
 		},

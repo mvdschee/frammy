@@ -3,7 +3,7 @@
 //! for single-shot request/response endpoints (no streaming).
 
 use crate::{
-	Error, Result, core::models::providers::ProviderApiKey,
+	Error, Result, core::models::providers::keys::ProviderApiKey,
 	services::providers::adapters::extract_error_message, utils::json_error_location,
 };
 use serde::{Serialize, de::DeserializeOwned};

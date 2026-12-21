@@ -1,7 +1,9 @@
 //! Runware provider: the OpenAI-compatible adapter for the Runware API.
 
 use super::adapters::OpenAiAdapter;
-use crate::{Error, Result, core::models::providers::ProviderApiKey, services::providers as p};
+use crate::{
+	Error, Result, core::models::providers::keys::ProviderApiKey, services::providers as p,
+};
 
 const BASE_URL: &str = "https://api.runware.ai/v1";
 

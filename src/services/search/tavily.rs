@@ -4,7 +4,7 @@
 
 use crate::{
 	Error, Result,
-	core::models::providers::ProviderApiKey,
+	core::models::providers::keys::ProviderApiKey,
 	services::search::{
 		MaxFetchChars, Page, SearchHit, SearchOptions, SearchOutcome, SearchQuery, WebUrl,
 		adapters::JsonAdapter,

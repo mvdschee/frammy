@@ -10,20 +10,24 @@ use crate::{
 	Error, Result,
 	core::{
 		handlers::{
-			chat_tools, compaction::render_messages, instance_settings, instruction::resolve_model,
-			memories, providers as provider_keys, usage as usage_accounting,
-			user_settings as user_settings_core,
+			chat::{chat_tools, compaction::render_messages},
+			memory::memories,
+			providers::keys as provider_keys,
+			settings::{
+				instance_settings, instruction::resolve_model, user_settings as user_settings_core,
+			},
+			usage as usage_accounting,
 		},
 		models::{
 			auth::{UserId, UserRow},
-			chat::{Conversation, ConversationId, Message},
+			chat::conversations::{Conversation, ConversationId, Message},
 			config::{DataDir, LocalModelsUrl},
 			filesystem::SafePath,
-			memory_extraction::{
+			memory::memory_extraction::{
 				AdminMemoryRun, AdminMemoryRuns, MemoryProgress, MemoryRun, MemoryRunStatus,
 				RunActive,
 			},
-			providers::{LOCAL_PROVIDER_ID, ProviderId},
+			providers::keys::{LOCAL_PROVIDER_ID, ProviderId},
 			settings::AllowedModel,
 			usage::TaskType,
 		},

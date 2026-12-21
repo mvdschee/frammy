@@ -1,6 +1,6 @@
 use super::{chat_headers, parse_model};
 use crate::{
-	core::models::{chat::ConversationId, settings::ZeroRetention},
+	core::models::{chat::conversations::ConversationId, settings::ZeroRetention},
 	services::providers as p,
 };
 

@@ -3,12 +3,13 @@
 use crate::{
 	Error,
 	core::{
-		handlers::{
-			attachments, chat as core_chat, chat::ReplyEvent, compaction as core_compaction,
+		handlers::chat::{
+			attachments, compaction as core_compaction, conversations as core_chat,
+			conversations::ReplyEvent,
 		},
 		models::{
 			auth::{Caller, Claims},
-			chat::{
+			chat::conversations::{
 				AttachmentId, ConversationId, CreateConversationPayload, SendMessagePayload,
 				UpdateConversationPayload,
 			},

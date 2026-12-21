@@ -3,7 +3,7 @@
 use crate::{
 	Result,
 	core::{
-		handlers::stream_hub::StreamRegistry,
+		handlers::chat::stream_hub::StreamRegistry,
 		models::{
 			auth::JwtSecret,
 			config::{AssetsDir, DataDir, Host, LocalModelsUrl, Port, TrustProxy},

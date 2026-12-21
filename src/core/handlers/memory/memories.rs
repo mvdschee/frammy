@@ -7,7 +7,7 @@ use crate::{
 			auth::UserId,
 			config::DataDir,
 			filesystem::SafePath,
-			memories::{
+			memory::memories::{
 				FILE_MAX_BYTES, FOLDERS, ImportReport, ImportSkipped, ImportedFile, MAX_DEPTH,
 				MemoryContent, MemoryFile, MemoryPath,
 			},

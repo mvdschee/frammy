@@ -1,7 +1,7 @@
 use super::*;
 use crate::{
 	config::{STORE_DB_FILE, STORE_KEY_FILE},
-	core::models::{auth::UserId, chat::ChatRole, filesystem::SafePath},
+	core::models::{auth::UserId, chat::conversations::ChatRole, filesystem::SafePath},
 	repository::schemas::MEMORY_RUNS_GET,
 	utils::TestDir,
 };
@@ -53,8 +53,9 @@ fn fresh_success_within_the_cadence_is_not_due() {
 
 #[test]
 fn local_runs_daily_paid_every_few_days() {
-	let local = crate::core::models::providers::ProviderId::try_new(LOCAL_PROVIDER_ID).unwrap();
-	let paid = crate::core::models::providers::ProviderId::try_new("openrouter").unwrap();
+	let local =
+		crate::core::models::providers::keys::ProviderId::try_new(LOCAL_PROVIDER_ID).unwrap();
+	let paid = crate::core::models::providers::keys::ProviderId::try_new("openrouter").unwrap();
 	assert_eq!(cadence_for(&local), Duration::seconds(RETRY_AFTER_FAILURE_SECS as i64));
 	assert_eq!(cadence_for(&paid), Duration::seconds(PAID_CADENCE_SECS as i64));
 }
@@ -65,7 +66,7 @@ fn message(id: &str, created_at: DateTime<Utc>) -> Message {
 	let mut message =
 		Message::try_new_text(ConversationId::new(), ChatRole::User, format!("content {id}"))
 			.unwrap();
-	message.id = crate::core::models::chat::ChatMessageId::parse(id).unwrap();
+	message.id = crate::core::models::chat::conversations::ChatMessageId::parse(id).unwrap();
 	message.created_at = created_at;
 	message
 }
@@ -83,7 +84,7 @@ fn cursor_skips_up_to_and_including_itself() {
 	let cursor = MemoryProgress {
 		conversation_id: ConversationId::new(),
 		user_id: UserId::new(),
-		last_message_id: crate::core::models::chat::ChatMessageId::parse(
+		last_message_id: crate::core::models::chat::conversations::ChatMessageId::parse(
 			"00000000-0000-0000-0000-000000000002",
 		)
 		.unwrap(),
@@ -112,7 +113,7 @@ fn missing_cursor_message_falls_back_to_created_at() {
 	let cursor = MemoryProgress {
 		conversation_id: ConversationId::new(),
 		user_id: UserId::new(),
-		last_message_id: crate::core::models::chat::ChatMessageId::parse(
+		last_message_id: crate::core::models::chat::conversations::ChatMessageId::parse(
 			"00000000-0000-0000-0000-000000000099",
 		)
 		.unwrap(),

@@ -9,21 +9,27 @@ use crate::{
 	Error, Result,
 	core::{
 		handlers::{
-			chat::{attach_rows, load_owned_conversation, to_chat_message},
-			instance_settings::{load_context_window, provider_zero_retention, resolve_task_model},
-			providers::load_key_or_empty,
+			chat::conversations::{attach_rows, load_owned_conversation, to_chat_message},
+			providers::keys::load_key_or_empty,
+			settings::{
+				instance_settings::{
+					load_context_window, provider_zero_retention, resolve_task_model,
+				},
+				user_settings::background_compaction,
+			},
 			usage as usage_accounting,
-			user_settings::background_compaction,
 		},
 		models::{
 			auth::UserId,
-			chat::{ChatRole, Conversation, ConversationId, Message},
-			compaction::{
-				Compaction, CompactionRun, CompactionStatus, CompactionSummary, EstimatedTokens,
-				KeyMoment,
+			chat::{
+				compaction::{
+					Compaction, CompactionRun, CompactionStatus, CompactionSummary,
+					EstimatedTokens, KeyMoment,
+				},
+				conversations::{ChatRole, Conversation, ConversationId, Message},
 			},
 			config::{DataDir, LocalModelsUrl},
-			providers::Effort,
+			providers::keys::Effort,
 			settings::ContextWindow,
 			usage::TaskType,
 		},

@@ -2,7 +2,7 @@ use crate::{
 	Error, Result,
 	core::models::{
 		auth::UserId,
-		providers::{
+		providers::keys::{
 			ConfiguredProviders, KeySet, ProviderApiKey, ProviderId, ProviderKeyRecord,
 			ProviderKeyStatus,
 		},
@@ -15,7 +15,7 @@ use crate::{
 use chrono::Utc;
 
 #[cfg(test)]
-#[path = "providers.test.rs"]
+#[path = "keys.test.rs"]
 mod tests;
 
 /// Stores (or replaces) the key for `provider`. The key arrives validated

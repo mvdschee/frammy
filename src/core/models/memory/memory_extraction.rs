@@ -5,7 +5,7 @@ use crate::{
 	Error, Result,
 	core::models::{
 		auth::{Email, UserId, row_datetime, row_uuid},
-		chat::{ChatMessageId, ConversationId},
+		chat::conversations::{ChatMessageId, ConversationId},
 	},
 	newtype,
 };

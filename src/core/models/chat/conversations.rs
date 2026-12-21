@@ -4,7 +4,7 @@ use crate::{
 	Error, Result,
 	core::models::{
 		auth::{UserId, row_datetime, row_uuid},
-		providers::{Effort, ProviderId},
+		providers::keys::{Effort, ProviderId},
 		settings::AllowedModel,
 		usage::{CachedTokens, CompletionTokens, CostUsd, PromptTokens},
 	},
@@ -531,7 +531,7 @@ mod title_opt {
 /// JSON `null` with an absent field, and `null` is the client's "back to the
 /// provider's default".
 mod effort_opt {
-	use crate::core::models::providers::Effort;
+	use crate::core::models::providers::keys::Effort;
 	use serde::{Deserialize, Deserializer};
 
 	pub fn deserialize<'de, D: Deserializer<'de>>(

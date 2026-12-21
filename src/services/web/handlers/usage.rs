@@ -1,9 +1,9 @@
 use crate::{
 	core::{
-		handlers::{providers as core_providers, usage as core_usage},
+		handlers::{providers::keys as core_providers, usage as core_usage},
 		models::{
 			auth::Claims,
-			providers::ProviderId,
+			providers::keys::ProviderId,
 			settings::AllowedModel,
 			usage::{Months, PricingPayload},
 		},

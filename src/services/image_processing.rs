@@ -6,7 +6,7 @@
 //! else is rejected by the upload flow, so a stored attachment always has a
 //! known media type.
 
-use crate::core::models::chat::MediaType;
+use crate::core::models::chat::conversations::MediaType;
 use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader};
 use std::io::Cursor;
 

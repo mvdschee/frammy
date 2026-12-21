@@ -5,8 +5,8 @@ use crate::{
 	config::DIR_PERMISSION,
 	core::{
 		handlers::{
+			chat::stream_hub::StreamRegistry,
 			filesystem::{check_path_exists, create_dir},
-			stream_hub::StreamRegistry,
 			tasks::{JobContext, spawn as spawn_tasks},
 		},
 		models::{

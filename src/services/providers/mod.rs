@@ -6,9 +6,9 @@
 use crate::{
 	Error, Result,
 	core::models::{
-		chat::{ConversationId, MediaType},
+		chat::conversations::{ConversationId, MediaType},
 		config::LocalModelsUrl,
-		providers::{Effort, ProviderApiKey, ProviderId},
+		providers::keys::{Effort, ProviderApiKey, ProviderId},
 		settings::ZeroRetention,
 		usage::{
 			AccountBalance, CachedTokens, CompletionTokens, CostUsd, PromptTokens, SpendLimit,
@@ -160,13 +160,13 @@ pub enum ChatRole {
 	Tool,
 }
 
-impl From<crate::core::models::chat::ChatRole> for ChatRole {
-	fn from(role: crate::core::models::chat::ChatRole) -> Self {
+impl From<crate::core::models::chat::conversations::ChatRole> for ChatRole {
+	fn from(role: crate::core::models::chat::conversations::ChatRole) -> Self {
 		match role {
-			crate::core::models::chat::ChatRole::System => Self::System,
-			crate::core::models::chat::ChatRole::User => Self::User,
-			crate::core::models::chat::ChatRole::Assistant => Self::Assistant,
-			crate::core::models::chat::ChatRole::Tool => Self::Tool,
+			crate::core::models::chat::conversations::ChatRole::System => Self::System,
+			crate::core::models::chat::conversations::ChatRole::User => Self::User,
+			crate::core::models::chat::conversations::ChatRole::Assistant => Self::Assistant,
+			crate::core::models::chat::conversations::ChatRole::Tool => Self::Tool,
 		}
 	}
 }

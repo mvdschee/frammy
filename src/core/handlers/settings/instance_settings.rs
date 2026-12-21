@@ -1,10 +1,10 @@
 use crate::{
 	Error, Result,
 	core::{
-		handlers::user_settings as user_settings_core,
+		handlers::settings::user_settings as user_settings_core,
 		models::{
 			auth::UserId,
-			providers::{LOCAL_PROVIDER_ID, ProviderId},
+			providers::keys::{LOCAL_PROVIDER_ID, ProviderId},
 			settings::{
 				AllowedModel, ContextWindow, InstanceSettingRecord, InstanceSettings, ZeroRetention,
 			},

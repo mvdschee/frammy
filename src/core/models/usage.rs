@@ -1,6 +1,6 @@
 use crate::{
 	Error, Result,
-	core::models::{auth::row_datetime, providers::ProviderId, settings::AllowedModel},
+	core::models::{auth::row_datetime, providers::keys::ProviderId, settings::AllowedModel},
 	newtype,
 };
 use chrono::{DateTime, Utc};

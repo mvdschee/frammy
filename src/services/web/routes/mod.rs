@@ -2,7 +2,7 @@
 //! memories, providers, system).
 
 use crate::{
-	core::handlers::attachments as attachments_core,
+	core::handlers::chat::attachments as attachments_core,
 	services::web::{
 		HttpServerState,
 		handlers::{

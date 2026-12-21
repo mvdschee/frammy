@@ -3,7 +3,7 @@
 use crate::{
 	Error, Result,
 	core::models::{
-		providers::ProviderApiKey,
+		providers::keys::ProviderApiKey,
 		usage::{CachedTokens, CompletionTokens, CostUsd, PromptTokens},
 	},
 	services::providers as p,

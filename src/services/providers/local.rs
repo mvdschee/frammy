@@ -1,7 +1,7 @@
 use super::adapters::OpenAiAdapter;
 use crate::{
 	Result,
-	core::models::{config::LocalModelsUrl, providers::ProviderApiKey},
+	core::models::{config::LocalModelsUrl, providers::keys::ProviderApiKey},
 	services::providers as p,
 };
 

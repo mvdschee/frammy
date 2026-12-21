@@ -2,7 +2,7 @@
 
 use crate::{
 	Error, Result,
-	core::models::{providers::ProviderId, settings::AllowedModel},
+	core::models::{providers::keys::ProviderId, settings::AllowedModel},
 };
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};

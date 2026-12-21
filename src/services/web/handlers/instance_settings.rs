@@ -4,12 +4,12 @@
 use crate::{
 	core::{
 		handlers::{
-			instance_settings as core_settings, model_verification as core_verification, providers,
-			usage as core_usage,
+			chat::model_verification as core_verification, providers::keys as providers,
+			settings::instance_settings as core_settings, usage as core_usage,
 		},
 		models::{
 			auth::Claims,
-			providers::ProviderId,
+			providers::keys::ProviderId,
 			settings::{InstanceSettings, VerifyModelsPayload},
 		},
 	},

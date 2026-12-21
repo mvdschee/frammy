@@ -1,11 +1,11 @@
 use crate::{
 	Error, Result,
 	core::{
-		handlers::{filesystem, memories},
+		handlers::{filesystem, memory::memories},
 		models::{
-			chat::MediaType,
+			chat::conversations::MediaType,
 			filesystem::{ConversationPath, RelativePath, SafePath},
-			memories::{MemoryContent, MemoryPath},
+			memory::memories::{MemoryContent, MemoryPath},
 		},
 	},
 	services::{

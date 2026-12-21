@@ -2,7 +2,7 @@
 
 use crate::{
 	core::{
-		handlers::user_settings as core_settings,
+		handlers::settings::user_settings as core_settings,
 		models::{auth::Claims, user_settings::UserSettings},
 	},
 	services::web::{HttpServerState, extractors::AppJson, middleware::map_error},

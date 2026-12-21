@@ -4,7 +4,7 @@
 use crate::{
 	config::{STORE_DB_FILE, STORE_KEY_FILE},
 	core::{
-		handlers::stream_hub::StreamRegistry,
+		handlers::chat::stream_hub::StreamRegistry,
 		models::{
 			auth::JwtSecret,
 			config::{AssetsDir, DataDir, TrustProxy},

@@ -2,22 +2,30 @@ use crate::{
 	Error, Result,
 	core::{
 		handlers::{
-			attachments,
-			chat_tools::{self, MAX_TOOL_ROUNDS, SHARE_MAX_BYTES},
-			compaction::{EST_CHARS_PER_TOKEN, get_compacted_history, hard_cap_check, note_return},
+			chat::{
+				attachments,
+				chat_tools::{self, MAX_TOOL_ROUNDS, SHARE_MAX_BYTES},
+				compaction::{
+					EST_CHARS_PER_TOKEN, get_compacted_history, hard_cap_check, note_return,
+				},
+			},
 			filesystem::{self, sanitize_filename},
-			instance_settings, memories, providers as provider_keys, usage as usage_accounting,
-			user_settings as user_settings_core,
+			memory::memories,
+			providers::keys as provider_keys,
+			settings::{instance_settings, user_settings as user_settings_core},
+			usage as usage_accounting,
 		},
 		models::{
 			auth::{Caller, UserId},
 			chat::{
-				AttachmentInput, ChatMessageId, ChatRole, Conversation, ConversationId,
-				CreateConversationPayload, Message, MessageAttachment, SendMessagePayload,
-				ServeMediaType, StoredBytes, TITLE_MAX_CHARS, Title, ToolCallId,
-				UpdateConversationPayload,
+				compaction::EstimatedTokens,
+				conversations::{
+					AttachmentInput, ChatMessageId, ChatRole, Conversation, ConversationId,
+					CreateConversationPayload, Message, MessageAttachment, SendMessagePayload,
+					ServeMediaType, StoredBytes, TITLE_MAX_CHARS, Title, ToolCallId,
+					UpdateConversationPayload,
+				},
 			},
-			compaction::EstimatedTokens,
 			config::{DataDir, LocalModelsUrl},
 			filesystem::ConversationPath,
 			settings::ZeroRetention,

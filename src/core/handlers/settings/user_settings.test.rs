@@ -2,11 +2,11 @@ use crate::{
 	Error,
 	config::{STORE_DB_FILE, STORE_KEY_FILE},
 	core::{
-		handlers::user_settings,
+		handlers::settings::user_settings,
 		models::{
 			auth::UserId,
 			filesystem::SafePath,
-			providers::{Effort, ProviderId},
+			providers::keys::{Effort, ProviderId},
 			settings::{AllowedModel, DefaultModel},
 			user_settings::{
 				BackgroundCompaction, INSTRUCTION_MAX_CHARS, Language, SystemInstruction,

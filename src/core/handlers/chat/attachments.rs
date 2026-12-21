@@ -3,10 +3,12 @@
 use crate::{
 	Error, Result,
 	core::{
-		handlers::{chat, filesystem},
+		handlers::{chat::conversations, filesystem},
 		models::{
 			auth::UserId,
-			chat::{AttachmentId, ConversationId, MediaType, MessageAttachment, StoredBytes},
+			chat::conversations::{
+				AttachmentId, ConversationId, MediaType, MessageAttachment, StoredBytes,
+			},
 			config::DataDir,
 			filesystem::SafePath,
 		},
@@ -60,7 +62,7 @@ pub async fn upload_attachment(
 		)));
 	}
 
-	chat::load_owned_conversation(db, user_id, conversation_id)?;
+	conversations::load_owned_conversation(db, user_id, conversation_id)?;
 
 	// CPU-bound decode/encode: keep it off the async runtime's workers. HEIC
 	// (iPhone photos) gets its own named rejection: the image crate cannot

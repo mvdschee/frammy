@@ -2,7 +2,7 @@
 //! API.
 
 use super::adapters::OpenAiAdapter;
-use crate::{Result, core::models::providers::ProviderApiKey, services::providers as p};
+use crate::{Result, core::models::providers::keys::ProviderApiKey, services::providers as p};
 
 const BASE_URL: &str = "https://api.commandcode.ai/provider/v1";
 

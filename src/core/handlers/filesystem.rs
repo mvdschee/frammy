@@ -4,7 +4,7 @@ use crate::{
 	Error, Result,
 	config::{DIR_PERMISSION, FILE_PERMISSION},
 	core::models::{
-		chat::{MediaType, ServeMediaType},
+		chat::conversations::{MediaType, ServeMediaType},
 		filesystem::{RelativePath, SafePath},
 	},
 	services::image_processing,

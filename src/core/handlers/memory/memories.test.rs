@@ -1,11 +1,11 @@
 use crate::{
 	Error,
 	core::{
-		handlers::memories,
+		handlers::memory::memories,
 		models::{
 			auth::UserId,
 			filesystem::SafePath,
-			memories::{ImportedFile, MemoryContent, MemoryFile, MemoryPath},
+			memory::memories::{ImportedFile, MemoryContent, MemoryFile, MemoryPath},
 		},
 	},
 	utils::TestDir,

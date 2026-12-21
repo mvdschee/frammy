@@ -5,7 +5,7 @@ use crate::{
 		models::{
 			auth::UserId,
 			filesystem::SafePath,
-			providers::ProviderId,
+			providers::keys::ProviderId,
 			settings::AllowedModel,
 			usage::{
 				ActiveMonths, CacheReadRate, CachedTokens, CompletionRate, CompletionTokens,

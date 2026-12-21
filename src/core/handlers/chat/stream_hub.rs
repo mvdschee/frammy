@@ -10,9 +10,9 @@ use std::{
 use futures_util::{Stream, StreamExt, stream};
 use tokio::sync::broadcast;
 
-use crate::core::models::{auth::UserId, chat::ConversationId};
+use crate::core::models::{auth::UserId, chat::conversations::ConversationId};
 
-use super::chat::ReplyEvent;
+use super::conversations::ReplyEvent;
 
 /// Buffered events per run, so a reconnecting client can replay everything
 /// past its last seen sequence number. Deltas are tiny; this is a few MB at

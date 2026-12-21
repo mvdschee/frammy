@@ -2,7 +2,7 @@ use crate::{
 	Error, Result,
 	core::models::{
 		auth::UserId,
-		providers::ProviderId,
+		providers::keys::ProviderId,
 		settings::AllowedModel,
 		usage::{
 			ActiveMonths, CacheReadRate, CacheWriteRate, CachedTokens, CompletionRate,

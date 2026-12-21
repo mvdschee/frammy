@@ -2,10 +2,10 @@
 
 use crate::{
 	core::{
-		handlers::providers as core_providers,
+		handlers::providers::keys as core_providers,
 		models::{
 			auth::{Claims, ProviderKeyPayload},
-			providers::{ProviderApiKey, ProviderId},
+			providers::keys::{ProviderApiKey, ProviderId},
 		},
 	},
 	services::web::{HttpServerState, extractors::AppJson, middleware::map_error},

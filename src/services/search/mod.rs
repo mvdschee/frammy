@@ -3,11 +3,10 @@
 
 use crate::{
 	Error, Result,
-	core::models::providers::{ProviderApiKey, ProviderId},
+	core::models::providers::keys::{ProviderApiKey, ProviderId},
 	newtype,
 };
-use std::fmt;
-use std::future::Future;
+use std::{fmt, future::Future};
 pub use tavily::TavilyProvider;
 use url::Url;
 

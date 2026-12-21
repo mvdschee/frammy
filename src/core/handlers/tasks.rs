@@ -6,8 +6,10 @@ use crate::{
 	Result,
 	core::{
 		handlers::{
-			compaction::{COMPACTION_TASK_INTERVAL_SECS, CompactionContext, tick},
-			memory_extract::{MEMORY_TASK_INTERVAL_SECS, MemoryContext, tick as memory_tick},
+			chat::compaction::{COMPACTION_TASK_INTERVAL_SECS, CompactionContext, tick},
+			memory::memory_extract::{
+				MEMORY_TASK_INTERVAL_SECS, MemoryContext, tick as memory_tick,
+			},
 		},
 		models::config::{DataDir, LocalModelsUrl},
 	},

@@ -1,12 +1,15 @@
 use crate::{
 	Result,
 	core::{
-		handlers::{instance_settings, providers as provider_keys, usage as usage_accounting},
+		handlers::{
+			providers::keys as provider_keys, settings::instance_settings,
+			usage as usage_accounting,
+		},
 		models::{
 			auth::UserId,
 			config::LocalModelsUrl,
 			model_verification::{ModelVerification, VerificationStatus},
-			providers::ProviderId,
+			providers::keys::ProviderId,
 			settings::{AllowedModel, ZeroRetention},
 			usage::TaskType,
 		},

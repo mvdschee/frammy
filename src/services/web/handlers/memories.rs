@@ -2,10 +2,10 @@
 
 use crate::{
 	core::{
-		handlers::{memories as core_memories, memory_extract},
+		handlers::memory::{memories as core_memories, memory_extract},
 		models::{
 			auth::Claims,
-			memories::{ImportMemoriesPayload, MemoryFile, MemoryPath, SaveMemoryPayload},
+			memory::memories::{ImportMemoriesPayload, MemoryFile, MemoryPath, SaveMemoryPayload},
 		},
 	},
 	services::web::{HttpServerState, extractors::AppJson, middleware::map_error},

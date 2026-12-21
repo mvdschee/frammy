@@ -1,7 +1,9 @@
 //! OpenRouter provider: the OpenAI-compatible adapter for the OpenRouter API.
 
 use super::adapters::OpenAiAdapter;
-use crate::{Error, Result, core::models::providers::ProviderApiKey, services::providers as p};
+use crate::{
+	Error, Result, core::models::providers::keys::ProviderApiKey, services::providers as p,
+};
 use serde_json::json;
 
 const BASE_URL: &str = "https://openrouter.ai/api/v1";

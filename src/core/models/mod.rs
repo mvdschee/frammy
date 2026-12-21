@@ -1,12 +1,12 @@
-//! Models: the domain types and row decoders.
+//! Models: the domain types and row decoders, grouped by feature domain.
+//! Shared types (auth, config, filesystem, model verification, settings,
+//! usage, user settings) stay flat at the root.
 
 pub mod auth;
 pub mod chat;
-pub mod compaction;
 pub mod config;
 pub mod filesystem;
-pub mod memories;
-pub mod memory_extraction;
+pub mod memory;
 pub mod model_verification;
 pub mod providers;
 pub mod settings;

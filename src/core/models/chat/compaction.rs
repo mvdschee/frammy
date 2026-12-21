@@ -7,7 +7,7 @@ use crate::{
 	Error, Result,
 	core::models::{
 		auth::{row_datetime, row_uuid},
-		chat::{ChatMessageId, ConversationId},
+		chat::conversations::{ChatMessageId, ConversationId},
 		settings::{AllowedModel, ContextWindow},
 	},
 	id_newtype,

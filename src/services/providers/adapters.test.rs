@@ -1,6 +1,8 @@
 use super::{OpenAiAdapter, SseFrames, extract_error_message};
 use crate::{
-	core::models::{chat::MediaType, providers::ProviderApiKey, settings::ZeroRetention},
+	core::models::{
+		chat::conversations::MediaType, providers::keys::ProviderApiKey, settings::ZeroRetention,
+	},
 	services::providers as p,
 };
 use futures_util::StreamExt;
