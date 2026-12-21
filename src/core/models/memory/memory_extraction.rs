@@ -1,5 +1,5 @@
-//! Memory extraction: the per-conversation cursor the background job advances
-//! and the per-account run bookkeeping.
+//! Memory extraction: the per-conversation cursor the background job advances,
+//! the per-account run bookkeeping and the per-file compaction bookkeeping.
 
 use crate::{
 	Error, Result,
@@ -70,6 +70,35 @@ fn row_datetime_value(raw: &str) -> Result<DateTime<Utc>> {
 	DateTime::parse_from_rfc3339(raw)
 		.map(|dt| dt.with_timezone(&Utc))
 		.map_err(|e| Error::Database(format!("invalid timestamp in memory run: {e}")))
+}
+
+/// One memory file's compaction bookkeeping: when the compaction round last
+/// rewrote it, its byte size then and how often it was compacted. A file is
+/// compacted again only when it grew past `last_size` or the weekly repeat
+/// window elapsed.
+#[derive(Debug, Clone)]
+pub struct MemoryCompaction {
+	pub user_id: UserId,
+	/// Deliberately raw: a stored tree path read back to match against the
+	/// listed files' `MemoryPath`s, never constructed from user input.
+	pub path: String,
+	pub last_compacted_at: DateTime<Utc>,
+	pub last_size: usize,
+	pub compact_count: usize,
+}
+
+impl TryFrom<&rusqlite::Row<'_>> for MemoryCompaction {
+	type Error = Error;
+
+	fn try_from(row: &rusqlite::Row<'_>) -> Result<Self> {
+		Ok(MemoryCompaction {
+			user_id: row_uuid(row, "user_id")?.into(),
+			path: row.get("path")?,
+			last_compacted_at: row_datetime(row, "last_compacted_at")?,
+			last_size: row.get::<_, i64>("last_size")?.max(0) as usize,
+			compact_count: row.get::<_, i64>("compact_count")?.max(0) as usize,
+		})
+	}
 }
 
 /// The settings status line for the memory job: when it last ran and last

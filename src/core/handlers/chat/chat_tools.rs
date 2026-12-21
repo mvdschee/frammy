@@ -7,6 +7,7 @@ use crate::{
 			filesystem::{ConversationPath, RelativePath, SafePath},
 			memory::memories::{MemoryContent, MemoryPath},
 		},
+		prompts,
 	},
 	services::{
 		image_processing,
@@ -224,7 +225,7 @@ pub fn memory_tools() -> Vec<ToolDef> {
 	vec![
 		ToolDef {
 			name: "read_memory".to_string(),
-			description: crate::core::prompts::READ_MEMORY_TOOL.to_string(),
+			description: prompts::READ_MEMORY_TOOL.to_string(),
 			parameters: serde_json::json!({
 				"type": "object",
 				"properties": {
@@ -239,7 +240,7 @@ pub fn memory_tools() -> Vec<ToolDef> {
 		},
 		ToolDef {
 			name: "save_memory".to_string(),
-			description: crate::core::prompts::SAVE_MEMORY_TOOL.to_string(),
+			description: format!("{}\n\n{}", prompts::SAVE_MEMORY_TOOL, prompts::MEMORY_STYLE),
 			parameters: serde_json::json!({
 				"type": "object",
 				"properties": {
@@ -258,7 +259,7 @@ pub fn memory_tools() -> Vec<ToolDef> {
 		},
 		ToolDef {
 			name: "delete_memory".to_string(),
-			description: crate::core::prompts::DELETE_MEMORY_TOOL.to_string(),
+			description: prompts::DELETE_MEMORY_TOOL.to_string(),
 			parameters: serde_json::json!({
 					"type": "object",
 					"properties": {

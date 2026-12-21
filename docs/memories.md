@@ -188,6 +188,47 @@ prompt block 4 KiB of profile. `.md`
 extension only, no dot files, depth ≤ 4. Rate limit for the write routes:
 `Medium`. The gather block is uncapped (the tree bound is the cap).
 
+## Lean writes and compaction
+
+Memories are reference cards, not transcripts. The style rules live in
+`prompts::MEMORY_STYLE` and travel with the `save_memory` tool description on
+every chat and extraction round: durable facts in the present tense, plain
+bullets, no "we did" narration or timeline sections, no code snippets or
+tool/API details unless the user asks for them. No fixed size target — but
+when a file reaches about 150 lines, it is split into focused files joined
+with `[[wiki links]]` rather than letting one note become a book. Updates
+rewrite the whole file into the lean shape instead of appending.
+
+After a run's extraction succeeds, a **compaction round** (`memory_extract::compact`)
+keeps the tree from drifting back into books. Best-effort: a failure is
+logged and the run still counts as a success.
+
+- **Selection** (`compact_selection`): files at or over
+  `MEMORY_COMPACT_MIN_BYTES` (3 KiB — deliberately below the ~150-line split
+  point, so a long-but-lean file also gets a pass), largest first, at most
+  `MAX_COMPACTS_PER_RUN` (4) per run. A tree under the threshold skips the
+  model call.
+- **The round**: the run's model with the same three memory tools, system
+  prompt `prompts::MEMORY_COMPACT` — rewrite selected files lean, merge
+  duplicates, split at ~150 lines, delete leftovers; never invent or drop a
+  durable fact, only cut the narrative. Not conversation-tied (`session_id:
+  None`).
+- **Budget**: the round has its own write budget, `MAX_COMPACT_WRITES` (5),
+  separate from the extraction rounds' `MAX_WRITES_PER_RUN` (10), so
+  tightening never eats into what the extraction wrote.
+- **Per-file bookkeeping** (`memory_compactions` table, migration 0019):
+  one row per file — when it was last compacted, its size then, and how
+  often. Selection picks a file again only when it grew past that size or
+  the weekly repeat window (`COMPACT_REPEAT_AFTER_SECS`) elapsed, so an
+  unchanged file is compacted at most once a week, never run after run. The
+  rows are written after the round from a fresh listing (the size the file
+  has *after* the round). A repeat that qualified only through the weekly
+  window (the file did not shrink) is logged as a warning flag with its
+  compaction count, so a stubborn file is visible. A row whose file was
+  merged away goes stale harmlessly — nothing matches its path.
+- **Cursor untouched**: compaction never advances or consumes the
+  extraction cursor.
+
 ## Open
 
 - Relevance ranking for the index (today: sorted by path) if the tree

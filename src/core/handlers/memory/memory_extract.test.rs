@@ -1,7 +1,10 @@
 use super::*;
 use crate::{
 	config::{STORE_DB_FILE, STORE_KEY_FILE},
-	core::models::{auth::UserId, chat::conversations::ChatRole, filesystem::SafePath},
+	core::models::{
+		auth::UserId, chat::conversations::ChatRole, filesystem::SafePath,
+		memory::memories::MemoryPath,
+	},
 	repository::schemas::MEMORY_RUNS_GET,
 	utils::TestDir,
 };
@@ -62,24 +65,24 @@ fn local_runs_daily_paid_every_few_days() {
 
 // --- messages_after_cursor ---
 
-fn message(id: &str, created_at: DateTime<Utc>) -> Message {
+fn message(id: &str, created_at: DateTime<Utc>) -> Result<Message> {
 	let mut message =
-		Message::try_new_text(ConversationId::new(), ChatRole::User, format!("content {id}"))
-			.unwrap();
-	message.id = crate::core::models::chat::conversations::ChatMessageId::parse(id).unwrap();
+		Message::try_new_text(ConversationId::new(), ChatRole::User, format!("content {id}"))?;
+	message.id = crate::core::models::chat::conversations::ChatMessageId::parse(id)
+		.map_err(|e| Error::Chat(format!("bad test message id: {e}")))?;
 	message.created_at = created_at;
-	message
+	Ok(message)
 }
 
 #[test]
-fn cursor_skips_up_to_and_including_itself() {
+fn cursor_skips_up_to_and_including_itself() -> Result<()> {
 	let base = Utc::now();
 	// two messages share the cursor's created_at: the earlier one (by row
 	// order) must not slip through
 	let all = vec![
-		message("00000000-0000-0000-0000-000000000001", base),
-		message("00000000-0000-0000-0000-000000000002", base),
-		message("00000000-0000-0000-0000-000000000003", base + Duration::seconds(1)),
+		message("00000000-0000-0000-0000-000000000001", base)?,
+		message("00000000-0000-0000-0000-000000000002", base)?,
+		message("00000000-0000-0000-0000-000000000003", base + Duration::seconds(1))?,
 	];
 	let cursor = MemoryProgress {
 		conversation_id: ConversationId::new(),
@@ -87,27 +90,29 @@ fn cursor_skips_up_to_and_including_itself() {
 		last_message_id: crate::core::models::chat::conversations::ChatMessageId::parse(
 			"00000000-0000-0000-0000-000000000002",
 		)
-		.unwrap(),
+		.map_err(|e| Error::Chat(format!("bad test message id: {e}")))?,
 		last_message_created_at: base,
 		updated_at: base,
 	};
 	let after = messages_after_cursor(all, Some(&cursor));
 	assert_eq!(after.len(), 1);
 	assert_eq!(after[0].id.to_string(), "00000000-0000-0000-0000-000000000003");
+	Ok(())
 }
 
 #[test]
-fn no_cursor_means_everything_is_new() {
-	let all = vec![message("00000000-0000-0000-0000-000000000001", Utc::now())];
+fn no_cursor_means_everything_is_new() -> Result<()> {
+	let all = vec![message("00000000-0000-0000-0000-000000000001", Utc::now())?];
 	assert_eq!(messages_after_cursor(all, None).len(), 1);
+	Ok(())
 }
 
 #[test]
-fn missing_cursor_message_falls_back_to_created_at() {
+fn missing_cursor_message_falls_back_to_created_at() -> Result<()> {
 	let base = Utc::now();
 	let all = vec![
-		message("00000000-0000-0000-0000-000000000001", base),
-		message("00000000-0000-0000-0000-000000000002", base + Duration::seconds(5)),
+		message("00000000-0000-0000-0000-000000000001", base)?,
+		message("00000000-0000-0000-0000-000000000002", base + Duration::seconds(5))?,
 	];
 	// the cursor points at a message that is no longer in the list
 	let cursor = MemoryProgress {
@@ -116,13 +121,14 @@ fn missing_cursor_message_falls_back_to_created_at() {
 		last_message_id: crate::core::models::chat::conversations::ChatMessageId::parse(
 			"00000000-0000-0000-0000-000000000099",
 		)
-		.unwrap(),
+		.map_err(|e| Error::Chat(format!("bad test message id: {e}")))?,
 		last_message_created_at: base,
 		updated_at: base,
 	};
 	let after = messages_after_cursor(all, Some(&cursor));
 	assert_eq!(after.len(), 1);
 	assert_eq!(after[0].id.to_string(), "00000000-0000-0000-0000-000000000002");
+	Ok(())
 }
 
 // --- the memory tools ---
@@ -159,6 +165,7 @@ async fn memory_tools_write_read_and_delete() -> Result<()> {
 			"save_memory",
 			r#"{"path":"people/jane.md","content":"---\nname: jane\n---\n- note"}"#,
 		),
+		MAX_WRITES_PER_RUN,
 		&mut writes,
 	)
 	.await;
@@ -168,6 +175,7 @@ async fn memory_tools_write_read_and_delete() -> Result<()> {
 	let read = run_memory_tool(
 		&root,
 		&tool_call("read_memory", r#"{"path":"people/jane.md"}"#),
+		MAX_WRITES_PER_RUN,
 		&mut writes,
 	)
 	.await;
@@ -179,6 +187,7 @@ async fn memory_tools_write_read_and_delete() -> Result<()> {
 	let refused = run_memory_tool(
 		&root,
 		&tool_call("write_file", r#"{"path":"notes.md","content":"x"}"#),
+		MAX_WRITES_PER_RUN,
 		&mut writes,
 	)
 	.await;
@@ -187,6 +196,7 @@ async fn memory_tools_write_read_and_delete() -> Result<()> {
 	let deleted = run_memory_tool(
 		&root,
 		&tool_call("delete_memory", r#"{"path":"people/jane.md"}"#),
+		MAX_WRITES_PER_RUN,
 		&mut writes,
 	)
 	.await;
@@ -204,11 +214,104 @@ async fn writes_past_the_budget_are_refused() -> Result<()> {
 	let refused = run_memory_tool(
 		&root,
 		&tool_call("save_memory", r#"{"path":"people/jane.md","content":"- note"}"#),
+		MAX_WRITES_PER_RUN,
 		&mut writes,
 	)
 	.await;
 	assert!(refused.starts_with("tool error:"), "{refused}");
 	assert_eq!(writes, MAX_WRITES_PER_RUN);
+	Ok(())
+}
+
+// --- compact_selection ---
+
+fn memory_file(path: &str, content_len: usize) -> Result<MemoryFile> {
+	Ok(MemoryFile {
+		path: MemoryPath::try_new(path)?,
+		content: "x".repeat(content_len),
+		updated_at: Utc::now(),
+	})
+}
+
+#[test]
+fn compaction_picks_oversized_files_largest_first() -> Result<()> {
+	let files = vec![
+		memory_file("areas/small.md", MEMORY_COMPACT_MIN_BYTES - 1)?,
+		memory_file("areas/big.md", MEMORY_COMPACT_MIN_BYTES + 400)?,
+		memory_file("topics/mid.md", MEMORY_COMPACT_MIN_BYTES)?,
+	];
+	let selected = compact_selection(&files, &[]);
+	// largest first, the under-threshold file stays out
+	assert_eq!(
+		selected.iter().map(|file| file.path.as_str()).collect::<Vec<_>>(),
+		["areas/big.md", "topics/mid.md"]
+	);
+	Ok(())
+}
+
+#[test]
+fn compaction_is_capped_and_skips_a_small_tree() -> Result<()> {
+	// more oversized files than the cap: only the largest survive
+	let files: Vec<MemoryFile> = (0..6)
+		.map(|i| {
+			memory_file(&format!("areas/file-{i}.md"), MEMORY_COMPACT_MIN_BYTES + 100 * (5 - i))
+		})
+		.collect::<Result<Vec<_>>>()?;
+	let selected = compact_selection(&files, &[]);
+	assert_eq!(selected.len(), MAX_COMPACTS_PER_RUN);
+	assert_eq!(selected[0].path.as_str(), "areas/file-0.md");
+
+	// everything under the threshold: nothing to compact
+	let small = vec![memory_file("topics/lean.md", MEMORY_COMPACT_MIN_BYTES - 1)?];
+	assert!(compact_selection(&small, &[]).is_empty());
+	assert!(compact_selection(&[], &[]).is_empty());
+	Ok(())
+}
+
+// --- compact bookkeeping ---
+
+fn compaction_row(path: &str, last_size: usize, days_ago: i64) -> MemoryCompaction {
+	MemoryCompaction {
+		user_id: UserId::new(),
+		path: path.to_string(),
+		last_compacted_at: Utc::now() - Duration::days(days_ago),
+		last_size,
+		compact_count: 1,
+	}
+}
+
+#[test]
+fn a_just_compacted_file_is_not_picked_again() -> Result<()> {
+	let files = vec![memory_file("areas/big.md", MEMORY_COMPACT_MIN_BYTES + 100)?];
+	let rows = vec![compaction_row("areas/big.md", MEMORY_COMPACT_MIN_BYTES + 100, 1)];
+	assert!(compact_selection(&files, &rows).is_empty());
+	Ok(())
+}
+
+#[test]
+fn a_file_past_the_repeat_window_is_picked_again() -> Result<()> {
+	let files = vec![memory_file("areas/big.md", MEMORY_COMPACT_MIN_BYTES + 100)?];
+	let rows = vec![compaction_row("areas/big.md", MEMORY_COMPACT_MIN_BYTES + 100, 8)];
+	let selected = compact_selection(&files, &rows);
+	assert_eq!(selected.len(), 1);
+	Ok(())
+}
+
+#[test]
+fn a_grown_file_is_picked_again_immediately() -> Result<()> {
+	let files = vec![memory_file("areas/big.md", MEMORY_COMPACT_MIN_BYTES + 200)?];
+	let rows = vec![compaction_row("areas/big.md", MEMORY_COMPACT_MIN_BYTES + 100, 0)];
+	let selected = compact_selection(&files, &rows);
+	assert_eq!(selected.len(), 1);
+	Ok(())
+}
+
+#[test]
+fn bookkeeping_for_other_paths_does_not_block() -> Result<()> {
+	let files = vec![memory_file("areas/big.md", MEMORY_COMPACT_MIN_BYTES + 100)?];
+	let rows = vec![compaction_row("areas/other.md", MEMORY_COMPACT_MIN_BYTES + 100, 0)];
+	let selected = compact_selection(&files, &rows);
+	assert_eq!(selected.len(), 1);
 	Ok(())
 }
 

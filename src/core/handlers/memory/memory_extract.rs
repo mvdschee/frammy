@@ -4,7 +4,9 @@
 //! Raw messages are never modified — the model edits the files through the
 //! chat agent's own memory tools (`read_memory`, `save_memory`,
 //! `delete_memory`) and nothing else. A failed run advances nothing, so the
-//! next tick retries over the same window.
+//! next tick retries over the same window. After a run's extraction a
+//! second round compacts: the largest files go back to the model to be
+//! rewritten lean, merged or split.
 
 use crate::{
 	Error, Result,
@@ -23,9 +25,10 @@ use crate::{
 			chat::conversations::{Conversation, ConversationId, Message},
 			config::{DataDir, LocalModelsUrl},
 			filesystem::SafePath,
+			memory::memories::MemoryFile,
 			memory::memory_extraction::{
-				AdminMemoryRun, AdminMemoryRuns, MemoryProgress, MemoryRun, MemoryRunStatus,
-				RunActive,
+				AdminMemoryRun, AdminMemoryRuns, MemoryCompaction, MemoryProgress, MemoryRun,
+				MemoryRunStatus, RunActive,
 			},
 			providers::keys::{LOCAL_PROVIDER_ID, ProviderId},
 			settings::AllowedModel,
@@ -69,6 +72,24 @@ pub const MESSAGES_PER_CONVERSATION: usize = 60;
 
 /// At most this many `save_memory` / `delete_memory` calls per run.
 pub const MAX_WRITES_PER_RUN: usize = 10;
+
+/// The extraction rounds' write budget; the compaction round gets its own,
+/// smaller one, so tightening never eats into what the extraction wrote.
+pub const MAX_COMPACT_WRITES: usize = 5;
+
+/// At most this many files enter one run's compaction round.
+pub const MAX_COMPACTS_PER_RUN: usize = 4;
+
+/// A file at or over this size enters the compaction round — deliberately
+/// below the ~150-line split point, so a long-but-lean file also gets a
+/// pass and the model decides between tightening and splitting. A size
+/// limit, not a judgment on the file: the threshold bounds the tokens the
+/// tree costs in context, not its bytes on disk.
+pub const MEMORY_COMPACT_MIN_BYTES: usize = 3 * 1024;
+
+/// How long after its last compaction a file is eligible again even when it
+/// did not grow: the model may see it differently a week later.
+pub const COMPACT_REPEAT_AFTER_SECS: u64 = 7 * 24 * 60 * 60;
 
 /// Everything the job needs. Built once at startup.
 #[derive(Clone)]
@@ -181,6 +202,10 @@ async fn run_user(ctx: &MemoryContext, user_id: UserId, mode: Pass) -> Result<()
 		record_failure(&ctx.db, user_id, run.as_ref(), &e.to_string())?;
 		return Err(e);
 	}
+	// Best-effort: a failed compaction is logged, the run still succeeds.
+	if let Err(e) = compact(ctx, user_id, &provider, &model).await {
+		tracing::warn!("memory compaction (user {user_id}): {e}");
+	}
 	record_success(&ctx.db, user_id)
 }
 
@@ -207,9 +232,10 @@ fn cadence_for(provider: &ProviderId) -> Duration {
 
 // --- The run ---
 
-/// The current memory state the model updates against: the profile in full
-/// (capped, the same slice chats carry) plus the one-line index.
-fn current_memories_block(ctx: &MemoryContext, user_id: UserId) -> Result<String> {
+/// The current memory state the model edits against: the profile in full
+/// (capped, the same slice chats carry) plus the one-line index. Callers
+/// append their own section header after it.
+fn memories_state_block(ctx: &MemoryContext, user_id: UserId) -> Result<String> {
 	let root = memories::memories_dir(&ctx.data_dir, user_id)?;
 	let profile = memories::profile_block(&root, memories::PROFILE_MAX_CHARS)?;
 	let index = memories::index_block(&root)?;
@@ -229,7 +255,6 @@ fn current_memories_block(ctx: &MemoryContext, user_id: UserId) -> Result<String
 			block.push_str("\n\n");
 		}
 	}
-	block.push_str("## New messages\n\n");
 	Ok(block)
 }
 
@@ -298,6 +323,7 @@ async fn extract(
 	// One model conversation per conversation, oldest first. Each starts
 	// from the memory files as they are at that moment, so it builds on
 	// what the earlier ones wrote. The write budget is the run's, shared.
+	let system = format!("{}\n\n{}", prompts::MEMORY_EXTRACT, prompts::MEMORY_STYLE);
 	let total = windows.len();
 	let mut writes = 0usize;
 	let mut failed = 0usize;
@@ -307,16 +333,28 @@ async fn extract(
 			.as_ref()
 			.map(|t| t.to_string())
 			.unwrap_or_else(|| "untitled conversation".to_string());
-		let mut input = current_memories_block(ctx, user_id)?;
+		let mut input = memories_state_block(ctx, user_id)?;
+		input.push_str("## New messages\n\n");
 		input.push_str(&format!("### {title}\n\n"));
 		input.push_str(&render_messages(window));
 		input.push('\n');
 
 		// A failed conversation keeps its cursor and waits for the next
 		// run; the rest of the run goes on.
-		if let Err(e) =
-			run_extraction(ctx, user_id, conversation.id, provider, model, &input, &mut writes)
-				.await
+		if let Err(e) = run_memory_rounds(
+			MemoryRounds {
+				ctx: ctx.clone(),
+				user_id,
+				provider: provider.clone(),
+				model: model.clone(),
+				system: system.clone(),
+				input,
+				session: Some(session_id(&conversation.id)),
+				write_cap: MAX_WRITES_PER_RUN,
+			},
+			&mut writes,
+		)
+		.await
 		{
 			tracing::warn!(
 				"memory extraction (user {user_id}, conversation {}): {e}",
@@ -375,27 +413,45 @@ fn messages_after_cursor(messages: Vec<Message>, cursor: Option<&MemoryProgress>
 	after
 }
 
-/// One conversation's model conversation: the extraction prompt, the current
-/// memory state and that conversation's rendered new messages, with only the
-/// three memory tools offered. The model reads and edits the files itself;
-/// it ends when it replies without a tool call. Each round's reported usage
-/// goes into the usage ledger. `writes` is the run's shared write budget.
-async fn run_extraction(
-	ctx: &MemoryContext,
+/// One model conversation's inputs: everything a set of memory rounds
+/// needs, an extraction round or the compaction round. Owned values: the
+/// context and ids clone cheaply, the texts are built by the caller anyway.
+struct MemoryRounds {
+	ctx: MemoryContext,
 	user_id: UserId,
-	conversation_id: ConversationId,
-	provider: &ProviderId,
-	model: &AllowedModel,
-	input: &str,
-	writes: &mut usize,
-) -> Result<()> {
-	let session = session_id(&conversation_id);
+	provider: ProviderId,
+	model: AllowedModel,
+	system: String,
+	input: String,
+	/// `None` when the round is not conversation-tied (compaction).
+	session: Option<String>,
+	/// The round's write budget: `MAX_WRITES_PER_RUN` for extraction,
+	/// `MAX_COMPACT_WRITES` for compaction.
+	write_cap: usize,
+}
+
+/// One model conversation over the memory files — an extraction round or
+/// the compaction round — with only the three memory tools offered. The
+/// model reads and edits the files itself; it ends when it replies without
+/// a tool call. Each round's reported usage goes into the usage ledger.
+/// `writes` is the round's shared write budget, capped at `write_cap`.
+async fn run_memory_rounds(rounds: MemoryRounds, writes: &mut usize) -> Result<()> {
+	let MemoryRounds {
+		ctx,
+		user_id,
+		provider,
+		model,
+		system,
+		input,
+		session,
+		write_cap,
+	} = rounds;
 	let memories_root = memories::memories_dir(&ctx.data_dir, user_id)?;
-	let api_key = provider_keys::load_key_or_empty(&ctx.db, user_id, provider)?;
-	let zero_retention = instance_settings::provider_zero_retention(&ctx.db, provider)?;
-	let client = RegisteredProvider::for_id(provider, &api_key, ctx.local_models_url.as_ref())?;
+	let api_key = provider_keys::load_key_or_empty(&ctx.db, user_id, &provider)?;
+	let zero_retention = instance_settings::provider_zero_retention(&ctx.db, &provider)?;
+	let client = RegisteredProvider::for_id(&provider, &api_key, ctx.local_models_url.as_ref())?;
 	let tools = chat_tools::memory_tools();
-	let mut messages = vec![ChatMessage::system(prompts::MEMORY_EXTRACT), ChatMessage::user(input)];
+	let mut messages = vec![ChatMessage::system(&system), ChatMessage::user(&input)];
 
 	for _round in 0..chat_tools::MAX_TOOL_ROUNDS {
 		let request = ChatRequest {
@@ -404,7 +460,7 @@ async fn run_extraction(
 			tools: tools.clone(),
 			effort: None,
 			zero_retention,
-			session_id: Some(session.clone()),
+			session_id: session.clone(),
 		};
 
 		let mut stream = client.stream_chat(request).await?;
@@ -425,12 +481,12 @@ async fn run_extraction(
 						&& let Err(e) = usage_accounting::record_task_usage(
 							&ctx.db,
 							user_id,
-							provider,
-							model,
+							&provider,
+							&model,
 							TaskType::Memories,
 							&usage,
 						) {
-						tracing::warn!("record memory extraction usage: {e}");
+						tracing::warn!("record memory task usage: {e}");
 					}
 					break;
 				},
@@ -441,7 +497,7 @@ async fn run_extraction(
 		if !finished {
 			return Err(Error::Chat("provider stream ended without a result".to_string()));
 		}
-		// A reply without tool calls ends the run.
+		// A reply without tool calls ends the round.
 		if calls.is_empty() {
 			return Ok(());
 		}
@@ -453,7 +509,7 @@ async fn run_extraction(
 			tool_calls: calls.clone(),
 		});
 		for call in &calls {
-			let output = run_memory_tool(&memories_root, call, writes).await;
+			let output = run_memory_tool(&memories_root, call, write_cap, writes).await;
 			messages.push(ChatMessage {
 				role: ChatRole::Tool,
 				content: ChatContent::Text(output),
@@ -465,17 +521,22 @@ async fn run_extraction(
 
 	// The edits made so far stand, so this is not a failure: a retry would
 	// go over the same messages and write them twice.
-	tracing::warn!("memory extraction (user {user_id}): stopped at the tool-round limit");
+	tracing::warn!("memory job (user {user_id}): stopped at the tool-round limit");
 	Ok(())
 }
 
-/// Runs one memory tool call for the run, off the async workers (filesystem
-/// IO). Its text goes back to the model: a tool error is reported there
-/// instead of failing the run, and once the write budget is spent, further
-/// saves and deletes are refused.
-async fn run_memory_tool(memories_root: &SafePath, call: &ToolCall, writes: &mut usize) -> String {
+/// Runs one memory tool call for the round, off the async workers
+/// (filesystem IO). Its text goes back to the model: a tool error is
+/// reported there instead of failing the run, and once the write budget is
+/// spent, further saves and deletes are refused.
+async fn run_memory_tool(
+	memories_root: &SafePath,
+	call: &ToolCall,
+	write_cap: usize,
+	writes: &mut usize,
+) -> String {
 	let is_write = matches!(call.name.as_str(), "save_memory" | "delete_memory");
-	if is_write && *writes >= MAX_WRITES_PER_RUN {
+	if is_write && *writes >= write_cap {
 		return "tool error: this run's memory write limit is reached, write no more".to_string();
 	}
 	if is_write {
@@ -500,11 +561,124 @@ async fn run_memory_tool(memories_root: &SafePath, call: &ToolCall, writes: &mut
 	};
 
 	if call.name == "read_memory" {
-		tracing::debug!("memory extraction: {} -> {} bytes", call.name, text.len());
+		tracing::debug!("memory job: {} -> {} bytes", call.name, text.len());
 	} else {
-		tracing::debug!("memory extraction: {} -> {text}", call.name);
+		tracing::debug!("memory job: {} -> {text}", call.name);
 	}
 	text
+}
+
+// --- The compaction round ---
+
+/// The compaction round, after a run's extraction succeeded: the same
+/// model gets the largest memory files and tightens, merges or splits them
+/// through the memory tools, under its own smaller write budget. A tree
+/// under the size threshold skips the model call entirely. Per-file
+/// bookkeeping keeps a file from being compacted run after run: only a
+/// file that grew, or one whose weekly repeat window elapsed, is selected
+/// again — a repeat without growth is logged as a flag.
+async fn compact(
+	ctx: &MemoryContext,
+	user_id: UserId,
+	provider: &ProviderId,
+	model: &AllowedModel,
+) -> Result<()> {
+	let files = memories::list_memory_files(&memories::memories_dir(&ctx.data_dir, user_id)?)?;
+	let compacted: Vec<MemoryCompaction> = ctx.db.get_records(
+		schemas::MEMORY_COMPACTIONS_LIST_BY_USER,
+		vec![DbValue::Text(user_id.to_string())],
+	)?;
+	let selected = compact_selection(&files, &compacted);
+	if selected.is_empty() {
+		tracing::debug!("memory compaction (user {user_id}): nothing over the size threshold");
+		return Ok(());
+	}
+
+	// A repeat without growth means the file stayed over the threshold after
+	// its last compaction: allowed (the model may shrink it this time), but
+	// worth a flag so a stubborn file is visible in the logs.
+	for file in &selected {
+		if let Some(row) = compacted.iter().find(|row| row.path == file.path.as_str())
+			&& file.content.len() <= row.last_size
+		{
+			tracing::warn!(
+				"memory compaction (user {user_id}): {} re-selected without shrinking, \
+				 compacted {} times so far",
+				file.path,
+				row.compact_count + 1
+			);
+		}
+	}
+
+	let mut input = memories_state_block(ctx, user_id)?;
+	input.push_str("## Files to compact\n\n");
+	for file in &selected {
+		input.push_str(&format!("### {}\n\n{}\n\n", file.path, file.content));
+	}
+
+	let system = format!("{}\n\n{}", prompts::MEMORY_COMPACT, prompts::MEMORY_STYLE);
+	let mut writes = 0usize;
+	run_memory_rounds(
+		MemoryRounds {
+			ctx: ctx.clone(),
+			user_id,
+			provider: provider.clone(),
+			model: model.clone(),
+			system,
+			input,
+			session: None,
+			write_cap: MAX_COMPACT_WRITES,
+		},
+		&mut writes,
+	)
+	.await?;
+
+	// Bookkeeping: whatever the round changed, each selected file's row now
+	// records the size it has on disk after the round, so only growth makes
+	// it eligible again before the weekly window elapses. A file the round
+	// merged away (deleted) leaves its row stale and harmless: nothing
+	// matches its path anymore.
+	let after = memories::list_memory_files(&memories::memories_dir(&ctx.data_dir, user_id)?)?;
+	for file in &selected {
+		let Some(current) = after.iter().find(|after| after.path == file.path) else {
+			continue;
+		};
+		let count = compacted
+			.iter()
+			.find(|row| row.path == file.path.as_str())
+			.map_or(0, |row| row.compact_count)
+			+ 1;
+		ctx.db.execute(
+			schemas::MEMORY_COMPACTIONS_UPSERT,
+			vec![
+				DbValue::Text(user_id.to_string()),
+				DbValue::Text(file.path.as_str().to_string()),
+				DbValue::Text(Utc::now().to_rfc3339()),
+				DbValue::Integer(current.content.len() as i64),
+				DbValue::Integer(count as i64),
+			],
+		)?;
+	}
+	Ok(())
+}
+
+/// The compaction round's input: files at or over the size threshold that
+/// are due again — grown past their last compacted size, or past the weekly
+/// repeat window, or never compacted — largest first, capped.
+fn compact_selection(files: &[MemoryFile], compacted: &[MemoryCompaction]) -> Vec<MemoryFile> {
+	let mut candidates: Vec<&MemoryFile> = files
+		.iter()
+		.filter(|file| {
+			file.content.len() >= MEMORY_COMPACT_MIN_BYTES
+				&& compacted.iter().find(|row| row.path == file.path.as_str()).is_none_or(|row| {
+					file.content.len() > row.last_size
+						|| Utc::now() - row.last_compacted_at
+							>= Duration::seconds(COMPACT_REPEAT_AFTER_SECS as i64)
+				})
+		})
+		.collect();
+	candidates.sort_by_key(|file| std::cmp::Reverse(file.content.len()));
+	candidates.into_iter().take(MAX_COMPACTS_PER_RUN).cloned().collect()
 }
 
 // --- Run bookkeeping ---

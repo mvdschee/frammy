@@ -99,6 +99,8 @@ pub const MEMORY_RUNS_UPSERT: &str = "INSERT INTO memory_runs (user_id, last_suc
 /// Admin status list: every account with its run bookkeeping (nulls when the
 /// account never ran). LEFT JOIN so accounts without a run still show up.
 pub const MEMORY_RUNS_LIST: &str = "SELECT u.id, u.email, r.last_success_at, r.last_attempt_at, r.last_error FROM users u LEFT JOIN memory_runs r ON r.user_id = u.id ORDER BY u.email";
+pub const MEMORY_COMPACTIONS_LIST_BY_USER: &str = "SELECT user_id, path, last_compacted_at, last_size, compact_count FROM memory_compactions WHERE user_id = ?1";
+pub const MEMORY_COMPACTIONS_UPSERT: &str = "INSERT INTO memory_compactions (user_id, path, last_compacted_at, last_size, compact_count) VALUES (?1, ?2, ?3, ?4, ?5) ON CONFLICT (user_id, path) DO UPDATE SET last_compacted_at = excluded.last_compacted_at, last_size = excluded.last_size, compact_count = excluded.compact_count";
 
 // --- MODEL PRICING ---
 pub const MODEL_PRICING_LIST: &str = "SELECT provider, model, prompt, completion, cache_read, cache_write, manual, updated_at FROM model_pricing ORDER BY provider, model";
