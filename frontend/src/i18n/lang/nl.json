@@ -274,6 +274,8 @@
         "saveFailed": "Kan de configuratie niet opslaan.",
         "nameSaveFailed": "Kan de naam niet opslaan. Probeer het opnieuw.",
         "providers": "Providers",
+        "webSearch": "Web zoeken",
+        "webSearchHint": "Laat chats het web doorzoeken en pagina's lezen (Tavily). Elke gebruiker geeft zijn eigen Tavily-sleutel op via Instellingen > API-sleutels.",
         "whitelist": "Whitelist",
         "whitelistNote": "Uitnodigingen zijn eenmalig: registratie gebruikt de invoer op.",
         "whitelistEmpty": "Nog niemand op de whitelist.",

@@ -14,6 +14,7 @@ use crate::{
 		db::{Database, DbValue},
 		schemas,
 	},
+	services::search::RegisteredSearchProvider,
 	utils::json_error_location,
 };
 
@@ -43,6 +44,18 @@ pub fn get_settings(db: &Database) -> Result<InstanceSettings> {
 /// Full replace of the instance settings document, stored as one JSON blob
 /// (removed when empty). Admin-only: the router gates the PUT.
 pub fn update_settings(db: &Database, settings: &InstanceSettings) -> Result<()> {
+	if let Some(web_search) = &settings.web_search {
+		// The provider id must name a registered search provider. The
+		// settings type cannot know the set, so the membership check lives
+		// here at the save path — an unknown id never reaches storage.
+		if !RegisteredSearchProvider::known_id(&web_search.provider) {
+			return Err(Error::Chat(format!(
+				"unknown search provider `{}`",
+				web_search.provider.as_str()
+			)));
+		}
+	}
+
 	if settings.is_empty() {
 		db.execute(schemas::INSTANCE_KV_DELETE, vec![DbValue::Text(SETTINGS_KEY.to_string())])?;
 		return Ok(());
@@ -112,6 +125,14 @@ pub fn resolve_task_model(
 		return Ok((local, model));
 	}
 	Ok((provider.clone(), load_task_model(db, provider)?.unwrap_or(fallback)))
+}
+
+/// The enabled search provider, if the admin turned web search on. Chat
+/// builds the `web_search`/`web_fetch` tools from this plus the user's
+/// stored key; `None` means the tools are absent.
+pub fn load_web_search(db: &Database) -> Result<Option<ProviderId>> {
+	let settings = get_settings(db)?;
+	Ok(settings.web_search.filter(|web| *web.enabled).map(|web| web.provider))
 }
 
 /// Zero-retention preference for `provider`: the stored flag, or the default

@@ -193,11 +193,15 @@ impl OpenAiAdapter {
 
 /// Pulls the human-readable message out of an error body. Providers disagree
 /// on the envelope — OpenAI-style `{"error":{"message":..}}`, Z.ai-style
-/// `{"message":..}`, or a plain-text body — so fall back to a truncated raw
-/// body. The result goes on the wire to the user, keep it free of JSON noise.
-fn extract_error_message(body: &str) -> String {
+/// `{"message":..}`, FastAPI/Tavily-style `{"detail":..}`, or a plain-text
+/// body — so fall back to a truncated raw body. The result goes on the wire
+/// to the user, keep it free of JSON noise.
+pub(crate) fn extract_error_message(body: &str) -> String {
 	if let Ok(v) = serde_json::from_str::<Value>(body)
-		&& let Some(msg) = v["error"]["message"].as_str().or_else(|| v["message"].as_str())
+		&& let Some(msg) = v["error"]["message"]
+			.as_str()
+			.or_else(|| v["message"].as_str())
+			.or_else(|| v["detail"].as_str())
 	{
 		return msg.to_string();
 	}

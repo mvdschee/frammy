@@ -70,6 +70,8 @@ jsonwebtoken = { version = "12.0.0", features = ["rust_crypto"] }
 
 # stream: bytes_stream() for hand-rolled SSE parsing; json: .json()
 reqwest = { version = "0.13.5", features = ["stream", "json"] }
+# Web search/fetch: URL parsing and validation (WebUrl)
+url = "2.5.4"
 # Image data-URI encoding
 base64 = "0.23.1"
 # Attachment preprocessing: decode, EXIF orientation, resize, JPEG re-encode

@@ -100,6 +100,7 @@ async function save(): Promise<void> {
         await updateSettings({
             providers: snapshot.providers,
             default_model: defaultModel,
+            web_search: snapshot.web_search,
         });
         // The saved document is the instance state: reflect it without a GET.
         applyInstanceSettings({ default_model: defaultModel, providers: snapshot.providers });

@@ -274,6 +274,8 @@
         "saveFailed": "Tidak bisa menyimpan konfigurasi.",
         "nameSaveFailed": "Tidak bisa menyimpan nama. Coba lagi.",
         "providers": "Provider",
+        "webSearch": "Pencarian web",
+        "webSearchHint": "Memungkinkan chat mencari di web dan membaca halaman (Tavily). Setiap pengguna memberikan kunci Tavily sendiri di Pengaturan > Kunci API.",
         "whitelist": "Daftar putih",
         "whitelistNote": "Undangan bersifat sekali pakai: mendaftarkan menggunakan entri.",
         "whitelistEmpty": "Belum ada orang di daftar putih.",

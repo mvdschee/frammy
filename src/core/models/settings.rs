@@ -186,12 +186,26 @@ pub struct InstanceSettings {
 	/// Default model for new conversations. None = none chosen yet.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub default_model: Option<DefaultModel>,
+	/// Web search: on/off and which search provider serves it. None = off;
+	/// each user supplies their own key for the provider in their settings.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub web_search: Option<WebSearchSettings>,
 }
 
 impl InstanceSettings {
 	pub fn is_empty(&self) -> bool {
-		self.providers.is_empty() && self.default_model.is_none()
+		self.providers.is_empty() && self.default_model.is_none() && self.web_search.is_none()
 	}
+}
+
+/// The web search configuration: which search provider serves the
+/// `web_search`/`web_fetch` chat tools and whether the admin has turned
+/// web search on. The provider id is one of the registered search
+/// providers (`"tavily"` today); the save path checks membership.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WebSearchSettings {
+	pub provider: ProviderId,
+	pub enabled: Enabled,
 }
 
 /// Raw request shape for admin model verification: the models to probe.

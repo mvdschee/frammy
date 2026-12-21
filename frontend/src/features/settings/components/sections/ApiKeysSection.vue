@@ -7,7 +7,7 @@
             <!-- One row per provider; entering a key is a mode of the row, so
                  the default view stays a scannable list of names and states. -->
             <section class="providers">
-                <div v-for="option in PROVIDER_OPTIONS" :key="option.id" class="provider">
+                <div v-for="option in keyProviders" :key="option.id" class="provider">
                     <div class="head">
                         <span class="ident">
                             <span class="name">{{ option.label }}</span>
@@ -73,10 +73,12 @@ import { t } from "@/i18n";
 import { toastSuccess } from "@/shared/composables/useToast";
 import StatusNote from "@/shared/components/StatusNote.vue";
 import * as adminApi from "@/features/admin/api/admin";
-import { PROVIDER_OPTIONS } from "@/shared/config/providers";
+import { PROVIDER_OPTIONS, SEARCH_PROVIDER_OPTIONS } from "@/shared/config/providers";
 
 // Per-account provider keys. The backend only reports presence (never the
-// key value), so a stored key shows as masked dots.
+// key value), so a stored key shows as masked dots. Search providers (web
+// search) appear here too: their key is user-supplied, like every other.
+const keyProviders = [...PROVIDER_OPTIONS, ...SEARCH_PROVIDER_OPTIONS];
 
 const keys = reactive<Record<string, string>>({});
 const busy = reactive<Record<string, boolean>>({});

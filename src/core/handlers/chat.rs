@@ -35,6 +35,7 @@ use crate::{
 			self, ChatContent, ChatMessage, ChatPart, ChatRequest, FinishReason, Provider,
 			ProviderEvent, ToolCall, ToolDef, Usage,
 		},
+		search::RegisteredSearchProvider,
 	},
 	utils::json_error_location,
 };
@@ -541,6 +542,7 @@ fn spawn_reply_loop(
 		let tool_ctx = chat_tools::ToolContext {
 			workspace: workspace.clone(),
 			memories: memories_root,
+			search: build_search_provider(&db, user_id),
 		};
 		let tools = chat_tools::registered_tools(&tool_ctx);
 		let mut accumulated = String::new();
@@ -716,14 +718,20 @@ fn spawn_reply_loop(
 			accumulated_reasoning.clear();
 
 			for call in &round_tool_calls {
-				// Tool execution does filesystem IO: keep it off the async
-				// workers.
 				let call_owned = call.clone();
 				let tool_ctx = tool_ctx.clone();
-				let executed =
+				let executed = if tool_ctx.search.is_some()
+					&& matches!(call.name.as_str(), "web_search" | "web_fetch")
+				{
+					// Web tools are pure async network IO: no spawn_blocking.
+					chat_tools::execute_web_tool(&call_owned, &tool_ctx).await
+				} else {
+					// Tool execution does filesystem IO: keep it off the async
+					// workers.
 					spawn_blocking(move || chat_tools::execute_tool(&call_owned, &tool_ctx))
 						.await
-						.unwrap_or_else(|e| Err(Error::Chat(format!("tool task failed: {e}"))));
+						.unwrap_or_else(|e| Err(Error::Chat(format!("tool task failed: {e}"))))
+				};
 				let output = match executed {
 					Ok(output) => output,
 					// errors go back to the model, not to the client
@@ -778,6 +786,36 @@ fn spawn_reply_loop(
 /// rather than with the provider.
 fn reply_error(message: &str) -> ReplyEvent {
 	ReplyEvent::Provider(ProviderEvent::Error(message.to_string()))
+}
+
+/// The search provider for the tool loop, when the admin turned web search
+/// on and the user has a key stored for it. Anything else returns `None`:
+/// the web tools are simply not offered, and the model never sees them.
+/// No stored key is a normal, quiet case; only unexpected failures warn.
+fn build_search_provider(db: &Database, user_id: UserId) -> Option<RegisteredSearchProvider> {
+	let provider_id = match instance_settings::load_web_search(db) {
+		Ok(Some(id)) => id,
+		Ok(None) => return None,
+		Err(e) => {
+			tracing::warn!("web search settings unavailable for user {user_id}: {e}");
+			return None;
+		},
+	};
+	let key = match provider_keys::load_key(db, user_id, &provider_id) {
+		Ok(key) => key,
+		Err(Error::NotFound(_)) => return None,
+		Err(e) => {
+			tracing::warn!("search key for `{provider_id}` unavailable: {e}");
+			return None;
+		},
+	};
+	match RegisteredSearchProvider::for_id(&provider_id, &key) {
+		Ok(provider) => Some(provider),
+		Err(e) => {
+			tracing::warn!("search provider `{provider_id}` unavailable: {e}");
+			None
+		},
+	}
 }
 
 // --- Title generation ---

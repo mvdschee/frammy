@@ -104,6 +104,26 @@
             </li>
         </ul>
 
+        <!-- Web search sits underneath the provider list: same on/off switch,
+             no models or keys of its own — each user supplies the search
+             provider's key in their API keys section. -->
+        <section class="websearch" aria-label="Web search">
+            <div class="row-head">
+                <span class="name websearch-name">{{ t("settings.webSearch") }}</span>
+                <button
+                    class="toggle"
+                    role="switch"
+                    :aria-checked="webSearch.enabled"
+                    :aria-label="t('settings.webSearch')"
+                    @click="webSearch.enabled = !webSearch.enabled"
+                >
+                    <span class="state">{{ webSearch.enabled ? t("settings.on") : t("settings.off") }}</span>
+                    <span class="track" aria-hidden="true"><span class="thumb" /></span>
+                </button>
+            </div>
+            <p class="hint">{{ t("settings.webSearchHint") }}</p>
+        </section>
+
         <ModelPickerDialog
             :open="pickerCard !== null"
             :provider="pickerCard ? providerLabel(pickerCard.provider) : ''"
@@ -130,6 +150,7 @@ import { t } from "@/i18n";
 import StatusNote from "@/shared/components/StatusNote.vue";
 import { PROVIDER_OPTIONS } from "@/features/admin/constants";
 import { useLocalAvailability } from "@/shared/composables/useLocalAvailability";
+import { SEARCH_PROVIDER_OPTIONS } from "@/shared/config/providers";
 import ModelPickerDialog from "./ModelPickerDialog.vue";
 import {
     getSettings,
@@ -139,6 +160,7 @@ import {
     type ModelInfoDto,
     type ModelVerificationDto,
     type ProviderSettingsDto,
+    type WebSearchSettingsDto,
 } from "@/features/admin/api/settings";
 
 // The provider configuration form shared by the welcome flow and the admin
@@ -148,6 +170,8 @@ import {
 export interface ProviderConfigSnapshot {
     // Provider entries with their pre-selected default model embedded.
     providers: ProviderSettingsDto[];
+    // Web search on/off; null = off (the stored field is cleared).
+    web_search: WebSearchSettingsDto | null;
 }
 
 interface ModelState {
@@ -171,6 +195,9 @@ function blankCard(provider: string): ProviderSettingsDto {
 const state = reactive<{ providers: ProviderSettingsDto[] }>({
     providers: PROVIDER_OPTIONS.map((p) => blankCard(p.id)),
 });
+// Web search: one registered search provider today; the toggle rides the
+// same save as the provider rows.
+const webSearch = reactive<WebSearchSettingsDto>({ provider: SEARCH_PROVIDER_OPTIONS[0].id, enabled: false });
 const modelState = reactive<Record<string, ModelState>>({});
 // Which provider's model list is expanded for editing. Null = all collapsed.
 const openId = ref<string | null>(null);
@@ -197,6 +224,8 @@ onUnmounted(stopPolling);
 onMounted(async () => {
     try {
         const saved = await getSettings();
+        webSearch.provider = saved.web_search?.provider ?? SEARCH_PROVIDER_OPTIONS[0].id;
+        webSearch.enabled = saved.web_search?.enabled === true;
         if (saved.providers.length > 0) {
             const cards = saved.providers.map((s) => ({
                 ...s,
@@ -403,6 +432,7 @@ function submit(): ProviderConfigSnapshot | null {
     error.value = "";
     return {
         providers: state.providers.map(cardSnapshot),
+        web_search: webSearch.enabled ? { provider: webSearch.provider, enabled: true } : null,
     };
 }
 
@@ -416,12 +446,13 @@ function submit(): ProviderConfigSnapshot | null {
 const baseline = ref<string | null>(null);
 
 function snapshotJson(): string {
-    return JSON.stringify(
-        state.providers
+    return JSON.stringify({
+        providers: state.providers
             .map(cardSnapshot)
             // Model order is not semantic; sorting keeps an unchanged set clean.
             .map((p) => ({ ...p, models: [...p.models].sort() })),
-    );
+        web_search: webSearch.enabled ? webSearch.provider : null,
+    });
 }
 
 const dirty = computed(() => baseline.value !== null && snapshotJson() !== baseline.value);
@@ -465,6 +496,23 @@ defineExpose({ submit, dirty, markSaved });
         &.enabled .name {
             color: var(--text);
         }
+    }
+}
+
+// Web search sits under the provider list, hairline-separated: one switch,
+// one helper line, no expansion body.
+.websearch {
+    border-top: 1px solid var(--border);
+    padding-top: 0.65rem;
+
+    .websearch-name {
+        color: var(--text);
+        flex: 1;
+        min-width: 0;
+    }
+
+    .hint {
+        margin: 0 0.2rem 0.2rem;
     }
 }
 

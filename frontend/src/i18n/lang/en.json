@@ -274,6 +274,8 @@
         "saveFailed": "Could not save the configuration.",
         "nameSaveFailed": "Could not save the name. Try again.",
         "providers": "Providers",
+        "webSearch": "Web search",
+        "webSearchHint": "Lets chats search the web and read pages (Tavily). Each user provides their own Tavily key in Settings > API keys.",
         "whitelist": "Whitelist",
         "whitelistNote": "Invites are one-time: registering consumes the entry.",
         "whitelistEmpty": "Nobody on the whitelist yet.",

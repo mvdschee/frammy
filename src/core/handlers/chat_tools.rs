@@ -11,6 +11,10 @@ use crate::{
 	services::{
 		image_processing,
 		providers::{ToolCall, ToolDef},
+		search::{
+			MaxFetchChars, RegisteredSearchProvider, SearchHit, SearchOptions, SearchProvider,
+			SearchQuery, WebUrl,
+		},
 	},
 	utils::json_error_location,
 };
@@ -30,6 +34,12 @@ const IMAGE_MAX_BYTES: usize = 5 * 1024 * 1024;
 /// Cap on the bytes `share_file` will share and the workspace-file route
 /// will serve; matches the upload attachment maximum.
 pub const SHARE_MAX_BYTES: usize = 25 * 1024 * 1024;
+/// Hits per `web_search` call: enough to pick a fetch target, small enough
+/// to keep the result out of the context budget.
+const SEARCH_MAX_RESULTS: u8 = 5;
+/// Cap on the markdown characters `web_fetch` returns, so one page cannot
+/// flood the context.
+const FETCH_MAX_CHARS: usize = 50_000;
 
 /// What one tool produced for the model: text, or text plus an image the
 /// model should see (a multimodal tool result).
@@ -45,19 +55,68 @@ pub enum ToolOutput {
 }
 
 /// The confined directories tools work in: the conversation's workspace and
-/// the account's memory tree (the `save_memory` tool's base).
+/// the account's memory tree (the `save_memory` tool's base). `search` is
+/// the registered search provider; `None` means web search is off or the
+/// user has no key, and the web tools are not offered at all.
 #[derive(Clone)]
 pub struct ToolContext {
 	pub workspace: ConversationPath,
 	pub memories: SafePath,
+	pub search: Option<RegisteredSearchProvider>,
 }
 
 /// Tools offered to the model, in a stable order. Path tools are scoped to
-/// the session workspace; `save_memory` to the account's memory tree.
-pub fn registered_tools(_ctx: &ToolContext) -> Vec<ToolDef> {
+/// the session workspace; `save_memory` to the account's memory tree; the
+/// web tools appear only when a search provider is configured.
+pub fn registered_tools(ctx: &ToolContext) -> Vec<ToolDef> {
 	let mut tools = workspace_tools();
 	tools.extend(memory_tools());
+	if ctx.search.is_some() {
+		tools.extend(web_tools());
+	}
 	tools
+}
+
+/// The web tools: search (titles + descriptions) and fetch (one page as
+/// markdown), served by the configured search provider.
+fn web_tools() -> Vec<ToolDef> {
+	vec![
+		ToolDef {
+			name: "web_search".to_string(),
+			description: "Searches the web and returns titles, URLs and short descriptions. \
+				Report the findings in your reply: summarize what you found and cite the \
+				titles with their URLs, then fetch a page with web_fetch only when you \
+				need more detail than the descriptions give."
+				.to_string(),
+			parameters: serde_json::json!({
+				"type": "object",
+				"properties": {
+					"query": {
+						"type": "string",
+						"description": "The search query."
+					}
+				},
+				"required": ["query"],
+				"additionalProperties": false
+			}),
+		},
+		ToolDef {
+			name: "web_fetch".to_string(),
+			description: "Fetches a web page by URL and returns its content as markdown (truncated at a size cap)."
+				.to_string(),
+			parameters: serde_json::json!({
+				"type": "object",
+				"properties": {
+					"url": {
+						"type": "string",
+						"description": "The http or https page URL to read."
+					}
+				},
+				"required": ["url"],
+				"additionalProperties": false
+			}),
+		},
+	]
 }
 
 /// The session-workspace tools: files, images and sharing.
@@ -235,6 +294,71 @@ pub fn execute_tool(call: &ToolCall, ctx: &ToolContext) -> Result<ToolOutput> {
 		"read_memory" | "save_memory" | "delete_memory" => execute_memory_tool(call, &ctx.memories),
 		other => Err(Error::Chat(format!("unknown tool {other}"))),
 	}
+}
+
+/// Executes one web tool call (`web_search`, `web_fetch`) against the
+/// registered search provider. Async and pure network IO, so the tool loop
+/// awaits it directly instead of `spawn_blocking`. The web tools are only
+/// offered when a provider is configured; a call without one falls through
+/// to [`execute_tool`]'s unknown-tool arm, which reaches here as an error.
+pub async fn execute_web_tool(call: &ToolCall, ctx: &ToolContext) -> Result<ToolOutput> {
+	let provider = ctx
+		.search
+		.as_ref()
+		.ok_or_else(|| Error::Chat("no search provider is configured".to_string()))?;
+	let args = parse_arguments(call)?;
+
+	match call.name.as_str() {
+		"web_search" => {
+			let query = SearchQuery::try_new(&require_string_arg(&args, "query")?)?;
+			let outcome = provider
+				.search(
+					&query,
+					&SearchOptions {
+						max_results: SEARCH_MAX_RESULTS,
+					},
+				)
+				.await?;
+			Ok(ToolOutput::Text(format_search(&outcome.hits)))
+		},
+		"web_fetch" => {
+			let url = WebUrl::try_new(&require_string_arg(&args, "url")?)?;
+			let page = provider.fetch(&url, MaxFetchChars::try_new(FETCH_MAX_CHARS)?).await?;
+			let mut text = page.markdown;
+			if page.truncated {
+				text.push_str("\n\n[content truncated]");
+			}
+			Ok(ToolOutput::Text(text))
+		},
+		other => Err(Error::Chat(format!("unknown tool {other}"))),
+	}
+}
+
+/// Formats search hits for the model: title, URL, short description per
+/// hit, publication date when the provider supplies one. The header frames
+/// the block as findings to report, not raw material to fetch through.
+fn format_search(hits: &[SearchHit]) -> String {
+	if hits.is_empty() {
+		return "No results found.".to_string();
+	}
+	let mut out = String::from("Web search results:\n\n");
+	for hit in hits {
+		out.push_str(&hit.title);
+		out.push('\n');
+		out.push_str(&hit.url);
+		out.push('\n');
+		if !hit.snippet.is_empty() {
+			out.push_str(&hit.snippet);
+			out.push('\n');
+		}
+		if let Some(published) = &hit.published {
+			out.push_str("Published: ");
+			out.push_str(published);
+			out.push('\n');
+		}
+		out.push('\n');
+	}
+	out
 }
 
 /// Executes one memory tool call against an account's memory tree. Needs no

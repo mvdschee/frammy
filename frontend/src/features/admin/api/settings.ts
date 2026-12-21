@@ -29,10 +29,19 @@ export interface DefaultModelDto {
     effort: string | null;
 }
 
+export interface WebSearchSettingsDto {
+    // Registered search provider id (tavily today).
+    provider: string;
+    enabled: boolean;
+}
+
 export interface SettingsDto {
     providers: ProviderSettingsDto[];
     // Default model for new conversations; null = none chosen yet.
     default_model: DefaultModelDto | null;
+    // Web search toggle; absent/null = off. Users supply the search
+    // provider's key in their own API keys section.
+    web_search?: WebSearchSettingsDto | null;
 }
 
 export interface ModelPricingDto {
