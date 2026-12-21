@@ -25,7 +25,10 @@ use crate::{
 		},
 		prompts,
 	},
-	repository::{Database, DbValue, schemas},
+	repository::{
+		db::{Database, DbValue},
+		schemas,
+	},
 	services::{
 		image_processing,
 		providers::{
@@ -329,7 +332,7 @@ fn insert_attachment_rows(
 /// Everything the spawned reply and title tasks need about one send.
 #[derive(Clone)]
 struct ReplyContext {
-	db: std::sync::Arc<Database>,
+	db: Arc<Database>,
 	user_id: UserId,
 	/// Redacted identity (`ma***@***le.org`) for log lines, so a run is
 	/// attributable without the log carrying the full address or content.
@@ -352,7 +355,7 @@ struct ReplyContext {
 /// completes them, so history survives disconnects up to the last completed
 /// round. The run outlives its first consumer — a disconnect never stops it.
 pub async fn send_message(
-	db: std::sync::Arc<Database>,
+	db: Arc<Database>,
 	data_dir: DataDir,
 	caller: Caller,
 	conversation_id: ConversationId,

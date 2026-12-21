@@ -12,7 +12,10 @@ use crate::{
 			UsageTaskAggregateRow, UsageTaskMonth,
 		},
 	},
-	repository::{Database, DbValue, schemas},
+	repository::{
+		db::{Database, DbValue},
+		schemas,
+	},
 	services::providers::{self, Usage},
 };
 use chrono::{DateTime, Datelike, NaiveDate, Utc};

@@ -12,7 +12,7 @@ use crate::{
 			providers::{ProviderApiKey, ProviderId},
 		},
 	},
-	repository::Database,
+	repository::db::Database,
 	utils::TestDir,
 };
 use uuid::Uuid;

@@ -5,7 +5,11 @@ use crate::{
 		RefreshToken, RefreshTokenId, RefreshTokenRecord, ResetToken, Role, SuccessAuthResponse,
 		TokenHash, UnixSeconds, User, UserId, UserPayload, Whitelist,
 	},
-	repository::{CacheRepository, Database, DbValue, schemas},
+	repository::{
+		cache::CacheRepository,
+		db::{Database, DbValue},
+		schemas,
+	},
 };
 use argon2::{Argon2, PasswordHasher, PasswordVerifier};
 use chrono::{Duration as ChronoDuration, Utc};
@@ -374,7 +378,7 @@ pub async fn forgot_password(db: &Database, cache: &CacheRepository, email: &Ema
 		// hand the token to the user. Logs live on the host machine only.
 		// The one plaintext escape: `expose`, so `grep expose` finds it.
 		tracing::info!(
-			user_email = %user.email,
+			user_email = %&user.email.redacted(),
 			reset_token = token.expose(),
 			"password reset token created (no email delivery in v1)"
 		);

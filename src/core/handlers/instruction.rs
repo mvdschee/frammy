@@ -16,7 +16,7 @@ use crate::{
 		},
 		prompts,
 	},
-	repository::Database,
+	repository::db::Database,
 	services::providers::{self, Provider, ProviderEvent},
 };
 use futures_util::StreamExt;

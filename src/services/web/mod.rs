@@ -9,7 +9,7 @@ use crate::{
 			config::{AssetsDir, DataDir, Host, LocalModelsUrl, Port, TrustProxy},
 		},
 	},
-	repository::{CacheRepository, Database},
+	repository::{cache::CacheRepository, db::Database},
 };
 use axum::{Router, middleware as axum_middleware};
 use std::{net::SocketAddr, sync::Arc};

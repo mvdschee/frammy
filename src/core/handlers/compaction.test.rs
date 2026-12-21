@@ -24,7 +24,7 @@ use crate::{
 		prompts,
 	},
 	repository::{
-		Database, DbValue,
+		db::{Database, DbValue},
 		schemas::{
 			COMPACTIONS_INSERT, CONVERSATIONS_FIND_BY_ID, CONVERSATIONS_INSERT, MESSAGES_INSERT,
 		},
@@ -33,12 +33,13 @@ use crate::{
 	utils::TestDir,
 };
 use chrono::{Duration, Utc};
+use std::{path::Path, sync::Arc};
 use uuid::Uuid;
 
 use super::{CompactionTier, estimate_tokens, normalize_json, note_return, recency_start};
 
 /// SafePath pair the way config builds them, inside the temp data dir
-fn temp_paths(dir: &std::path::Path) -> Result<(SafePath, SafePath)> {
+fn temp_paths(dir: &Path) -> Result<(SafePath, SafePath)> {
 	let dir_str = dir
 		.to_str()
 		.ok_or_else(|| Error::Config(format!("non-utf8 temp dir: {}", dir.display())))?;
@@ -492,8 +493,7 @@ async fn compact_now_returns_the_stored_row_when_nothing_is_new() -> Result<()> 
 	// The row is newer than the conversation: the run returns it without a
 	// model call (no key is configured, so a provider call would fail).
 	let conversation = load_conversation(&db, &conversation_id)?;
-	let compaction =
-		compact_conversation_now(std::sync::Arc::new(db), None, user, conversation.id).await?;
+	let compaction = compact_conversation_now(Arc::new(db), None, user, conversation.id).await?;
 	assert_eq!(compaction.summary.as_str(), "GOAL: the test");
 	Ok(())
 }
@@ -508,7 +508,7 @@ async fn compact_now_requires_a_saved_context_window() -> Result<()> {
 
 	let conversation = load_conversation(&db, &conversation_id)?;
 	assert!(matches!(
-		compact_conversation_now(std::sync::Arc::new(db), None, user, conversation.id).await,
+		compact_conversation_now(Arc::new(db), None, user, conversation.id).await,
 		Err(Error::Chat(message)) if message.contains("no saved context window")
 	));
 	Ok(())
@@ -529,7 +529,7 @@ async fn compact_now_refuses_when_the_recency_window_covers_everything() -> Resu
 	// there is nothing older to summarize.
 	let conversation = load_conversation(&db, &conversation_id)?;
 	assert!(matches!(
-		compact_conversation_now(std::sync::Arc::new(db), None, user, conversation.id).await,
+		compact_conversation_now(Arc::new(db), None, user, conversation.id).await,
 		Err(Error::Chat(message)) if message.contains("nothing older")
 	));
 	Ok(())
@@ -555,7 +555,7 @@ async fn compact_now_skips_the_scheduler_gates() -> Result<()> {
 	// The run gets past every gate and fails where the test harness ends:
 	// at the provider, which has no api key in this fresh database.
 	assert!(matches!(
-		compact_conversation_now(std::sync::Arc::new(db), None, user, conversation.id).await,
+		compact_conversation_now(Arc::new(db), None, user, conversation.id).await,
 		Err(Error::NotFound(message)) if message.contains("no api key configured for provider openrouter")
 	));
 	Ok(())
@@ -697,7 +697,7 @@ async fn local_tasks_require_a_local_task_model() -> Result<()> {
 	// The "run tasks locally" choice has no fallback to a paid provider: an
 	// unconfigured local provider fails the run instead.
 	assert!(matches!(
-		compact_conversation_now(std::sync::Arc::new(db), None, user, conversation.id).await,
+		compact_conversation_now(Arc::new(db), None, user, conversation.id).await,
 		Err(Error::Chat(message)) if message.contains("local tasks are on")
 	));
 	Ok(())

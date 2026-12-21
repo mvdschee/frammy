@@ -10,16 +10,17 @@ use crate::{
 			settings::{AllowedModel, DefaultModel},
 			user_settings::{
 				BackgroundCompaction, INSTRUCTION_MAX_CHARS, Language, SystemInstruction,
-				UserSettings,
+				UserSettings, WelcomeDismissed,
 			},
 		},
 	},
-	repository::Database,
+	repository::db::Database,
 	utils::TestDir,
 };
+use std::path::Path;
 
 /// SafePath pair the way config builds them, inside the temp data dir
-fn temp_paths(dir: &std::path::Path) -> Result<(SafePath, SafePath), Error> {
+fn temp_paths(dir: &Path) -> Result<(SafePath, SafePath), Error> {
 	let dir_str = dir
 		.to_str()
 		.ok_or_else(|| Error::Config(format!("non-utf8 temp dir: {}", dir.display())))?;
@@ -29,10 +30,10 @@ fn temp_paths(dir: &std::path::Path) -> Result<(SafePath, SafePath), Error> {
 	))
 }
 
-fn default_model(provider: &str, model: &str) -> DefaultModel {
+fn default_model(provider: &ProviderId, model: &AllowedModel) -> DefaultModel {
 	DefaultModel {
-		provider: ProviderId::try_new(provider).unwrap(),
-		model: AllowedModel::try_new(model).unwrap(),
+		provider: provider.clone(),
+		model: model.clone(),
 		effort: Some(Effort::Medium),
 	}
 }
@@ -56,7 +57,10 @@ fn round_trips_pick_and_dismissal_per_account() -> Result<(), Error> {
 
 	// A pick survives; another account still has the default document.
 	let doc = UserSettings {
-		default_model: Some(default_model("openrouter", "openai/gpt-4o-mini")),
+		default_model: Some(default_model(
+			&ProviderId::try_new("openrouter")?,
+			&AllowedModel::try_new("openai/gpt-4o-mini")?,
+		)),
 		..Default::default()
 	};
 	user_settings::update_user_settings(&db, user, &doc)?;
@@ -66,7 +70,7 @@ fn round_trips_pick_and_dismissal_per_account() -> Result<(), Error> {
 	// A dismissal survives on the same document, without a pick.
 	let dismissed = UserSettings {
 		default_model: None,
-		welcome_dismissed: true,
+		welcome_dismissed: WelcomeDismissed::new(true),
 		..Default::default()
 	};
 	user_settings::update_user_settings(&db, user, &dismissed)?;
@@ -85,7 +89,10 @@ fn all_default_documents_are_removed_not_stored() -> Result<(), Error> {
 		&db,
 		user,
 		&UserSettings {
-			default_model: Some(default_model("openrouter", "openai/gpt-4o-mini")),
+			default_model: Some(default_model(
+				&ProviderId::try_new("openrouter")?,
+				&AllowedModel::try_new("openai/gpt-4o-mini")?,
+			)),
 			..Default::default()
 		},
 	)?;

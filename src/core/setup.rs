@@ -14,7 +14,7 @@ use crate::{
 			config::{Config, DataDir, LogLevel, StoreDbPath, StoreKeyPath},
 		},
 	},
-	repository::{CacheRepository, Database, cipher},
+	repository::{cache::CacheRepository, cipher, db::Database},
 	services::web::{self, HttpServer, HttpServerConfig, HttpServerState},
 };
 use std::{fs::DirBuilder, os::unix::fs::DirBuilderExt, sync::Arc};

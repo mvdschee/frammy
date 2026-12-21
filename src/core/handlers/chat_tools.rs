@@ -12,6 +12,7 @@ use crate::{
 		image_processing,
 		providers::{ToolCall, ToolDef},
 	},
+	utils::json_error_location,
 };
 use serde_json::Value;
 use std::fs;
@@ -265,8 +266,9 @@ fn parse_arguments(call: &ToolCall) -> Result<Value> {
 	if call.arguments_json.trim().is_empty() {
 		return Ok(Value::Object(serde_json::Map::new()));
 	}
-	serde_json::from_str(&call.arguments_json)
-		.map_err(|e| Error::Chat(format!("tool {} arguments: {e}", call.name)))
+	serde_json::from_str(&call.arguments_json).map_err(|e| {
+		Error::Chat(format!("tool {} arguments at {}", call.name, json_error_location(&e)))
+	})
 }
 
 // --- Argument helpers ---

@@ -11,7 +11,10 @@ use crate::{
 			filesystem::SafePath,
 		},
 	},
-	repository::{Database, DbValue, schemas},
+	repository::{
+		db::{Database, DbValue},
+		schemas,
+	},
 	services::image_processing,
 };
 

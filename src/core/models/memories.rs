@@ -1,4 +1,5 @@
 use crate::{Error, Result, core::models::filesystem::SafePath, newtype};
+use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
 /// The tree's taxonomy: `profile.md` at the root, everything else inside
@@ -96,7 +97,7 @@ impl MemoryPath {
 pub struct MemoryFile {
 	pub path: MemoryPath,
 	pub content: String,
-	pub updated_at: chrono::DateTime<chrono::Utc>,
+	pub updated_at: DateTime<Utc>,
 }
 
 /// Raw request shape for saving memory files: the file's markdown content,

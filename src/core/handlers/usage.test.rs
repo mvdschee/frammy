@@ -13,7 +13,10 @@ use crate::{
 			},
 		},
 	},
-	repository::{Database, DbValue, schemas},
+	repository::{
+		db::{Database, DbValue},
+		schemas,
+	},
 	services::providers::{self, Usage},
 	utils::TestDir,
 };

@@ -11,7 +11,7 @@ use crate::{
 		},
 		models::config::{DataDir, LocalModelsUrl},
 	},
-	repository::{CacheRepository, Database},
+	repository::{cache::CacheRepository, db::Database},
 };
 use std::{future::Future, pin::Pin, sync::Arc, time::Duration};
 use tokio::time::sleep;

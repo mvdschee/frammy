@@ -17,7 +17,7 @@ use crate::{
 };
 use axum::{
 	Extension, Json,
-	extract::State,
+	extract::{Path, State},
 	response::{IntoResponse, Response},
 };
 
@@ -55,7 +55,7 @@ pub async fn update_settings_handler(
 pub async fn list_models_handler(
 	State(state): State<HttpServerState>,
 	Extension(claims): Extension<Claims>,
-	axum::extract::Path(provider): axum::extract::Path<ProviderId>,
+	Path(provider): Path<ProviderId>,
 ) -> Response {
 	tracing::trace!("GET /api/v1/providers/{provider}/models");
 
@@ -102,7 +102,7 @@ pub async fn list_models_handler(
 pub async fn verify_models_handler(
 	State(state): State<HttpServerState>,
 	Extension(claims): Extension<Claims>,
-	axum::extract::Path(provider): axum::extract::Path<ProviderId>,
+	Path(provider): Path<ProviderId>,
 	AppJson(payload): AppJson<VerifyModelsPayload>,
 ) -> Response {
 	tracing::trace!("POST /api/v1/admin/providers/{provider}/verify");
@@ -126,7 +126,7 @@ pub async fn verify_models_handler(
 pub async fn list_verifications_handler(
 	State(state): State<HttpServerState>,
 	Extension(claims): Extension<Claims>,
-	axum::extract::Path(provider): axum::extract::Path<ProviderId>,
+	Path(provider): Path<ProviderId>,
 ) -> Response {
 	tracing::trace!("GET /api/v1/admin/providers/{provider}/verify");
 

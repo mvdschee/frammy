@@ -7,7 +7,10 @@ use crate::{
 			ProviderKeyStatus,
 		},
 	},
-	repository::{Database, DbValue, schemas},
+	repository::{
+		db::{Database, DbValue},
+		schemas,
+	},
 };
 use chrono::Utc;
 

@@ -12,7 +12,7 @@ use crate::{
 };
 use axum::{
 	Extension, Json,
-	extract::State,
+	extract::{Path, State},
 	http::StatusCode,
 	response::{IntoResponse, Response},
 };
@@ -20,7 +20,7 @@ use axum::{
 pub async fn set_key_handler(
 	State(state): State<HttpServerState>,
 	Extension(claims): Extension<Claims>,
-	axum::extract::Path(provider): axum::extract::Path<ProviderId>,
+	Path(provider): Path<ProviderId>,
 	AppJson(payload): AppJson<ProviderKeyPayload>,
 ) -> Response {
 	tracing::trace!("PUT /api/v1/providers/{provider}/key");
@@ -54,7 +54,7 @@ pub async fn key_status_handler(
 pub async fn delete_key_handler(
 	State(state): State<HttpServerState>,
 	Extension(claims): Extension<Claims>,
-	axum::extract::Path(provider): axum::extract::Path<ProviderId>,
+	Path(provider): Path<ProviderId>,
 ) -> Response {
 	tracing::trace!("DELETE /api/v1/providers/{provider}/key");
 

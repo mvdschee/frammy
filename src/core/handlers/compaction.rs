@@ -30,7 +30,7 @@ use crate::{
 		prompts,
 	},
 	repository::{
-		Database, DbValue,
+		db::{Database, DbValue},
 		schemas::{
 			COMPACTIONS_INSERT, COMPACTIONS_LATEST_BY_CONVERSATION, COMPACTIONS_RECENT_FOR_USER,
 			CONVERSATIONS_LIST_COMPACTION_CANDIDATES, CONVERSATIONS_RETURNS_INC,

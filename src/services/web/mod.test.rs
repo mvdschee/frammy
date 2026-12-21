@@ -11,7 +11,7 @@ use crate::{
 			filesystem::SafePath,
 		},
 	},
-	repository::{CacheRepository, Database},
+	repository::{cache::CacheRepository, db::Database},
 	services::web::{HttpServerState, routes},
 	utils::TestDir,
 };

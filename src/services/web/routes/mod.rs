@@ -18,6 +18,7 @@ use axum::{
 	extract::DefaultBodyLimit,
 	routing::{delete, get, patch, post, put},
 };
+use std::path::Path;
 use tower_http::services::{ServeDir, ServeFile};
 
 /// Protected provider routes: per-user API key management (presence only),
@@ -141,7 +142,7 @@ pub fn router(state: &HttpServerState) -> Router<HttpServerState> {
 	// checked once at construction, so a directory that appears after startup
 	// is not served until restart
 	// foxguard: ignore[rs/no-path-traversal]
-	let path = std::path::Path::new(state.assets_dir.as_str());
+	let path = Path::new(state.assets_dir.as_str());
 	if path.is_dir() {
 		router = router.fallback_service(
 			ServeDir::new(state.assets_dir.as_str())

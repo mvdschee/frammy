@@ -7,7 +7,7 @@ use crate::{
 		},
 	},
 	repository::{
-		Database, DbValue,
+		db::{Database, DbValue},
 		schemas::{USER_KV_DELETE, USER_KV_FIND, USER_KV_UPSERT},
 	},
 	utils::json_error_location,

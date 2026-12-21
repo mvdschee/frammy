@@ -9,6 +9,7 @@ use crate::{
 	},
 	services::image_processing,
 };
+use chrono::{DateTime, Utc};
 use std::{
 	fs::{self, DirBuilder},
 	io::Write,
@@ -108,10 +109,28 @@ pub fn read_regular_file(file_path: &SafePath, max_bytes: u64) -> Result<Vec<u8>
 	read_file(file_path)
 }
 
+/// UTF-8 content of a regular file: the [`read_regular_file`] guards
+/// (symlink and non-regular-file rejection, size checked before reading),
+/// then a UTF-8 decode. A non-UTF-8 file is a filesystem error, not a
+/// replacement-character read-back.
+pub fn read_utf8_file(file_path: &SafePath, max_bytes: u64) -> Result<String> {
+	let bytes = read_regular_file(file_path, max_bytes)?;
+	String::from_utf8(bytes).map_err(|_| Error::FileSystem(format!("{file_path} is not UTF-8")))
+}
+
 pub fn check_path_exists(path: &SafePath) -> bool {
 	// foxguard: ignore[rs/no-path-traversal]
 	// validated with SafePath
 	Path::new(path.as_str()).exists()
+}
+
+/// Returns the last modification time of a file, or the current time if the
+/// metadata cannot be read.
+pub fn file_modified(path: &SafePath) -> Result<DateTime<Utc>> {
+	Ok(fs::symlink_metadata(path.as_str())?
+		.modified()
+		.map(|t| t.into())
+		.unwrap_or_else(|_| Utc::now()))
 }
 
 /// Moves a file to a new name in the same filesystem. Permissions and

@@ -11,7 +11,10 @@ use crate::{
 			usage::TaskType,
 		},
 	},
-	repository::{Database, DbValue, schemas},
+	repository::{
+		db::{Database, DbValue},
+		schemas,
+	},
 	services::providers::{self, ChatRequest, Provider, ProviderEvent},
 };
 use futures_util::StreamExt;

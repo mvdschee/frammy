@@ -29,7 +29,10 @@ use crate::{
 		},
 		prompts,
 	},
-	repository::{Database, DbValue, schemas},
+	repository::{
+		db::{Database, DbValue},
+		schemas,
+	},
 	services::providers::{
 		ChatContent, ChatMessage, ChatRequest, ChatRole, Provider, ProviderEvent,
 		RegisteredProvider, ToolCall, session_id,

@@ -4,6 +4,7 @@ use crate::{
 	Error, Result,
 	core::models::{providers::ProviderId, settings::AllowedModel},
 };
+use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
 /// Outcome of one model's verification request.
@@ -53,7 +54,7 @@ pub struct ModelVerification {
 	pub status: VerificationStatus,
 	/// The provider message on `Error`.
 	pub detail: Option<String>,
-	pub verified_at: chrono::DateTime<chrono::Utc>,
+	pub verified_at: DateTime<Utc>,
 }
 
 impl ModelVerification {
@@ -69,7 +70,7 @@ impl ModelVerification {
 			model,
 			status,
 			detail,
-			verified_at: chrono::Utc::now(),
+			verified_at: Utc::now(),
 		}
 	}
 }

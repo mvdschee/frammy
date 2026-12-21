@@ -18,6 +18,7 @@ use crate::{
 	utils::TestDir,
 };
 use rusqlite::Row;
+use std::path::Path;
 
 use super::{Database, DbValue};
 
@@ -33,7 +34,7 @@ impl TryFrom<&Row<'_>> for Count {
 }
 
 /// SafePath pair the way config builds them, inside the temp data dir
-fn temp_paths(dir: &std::path::Path) -> Result<(SafePath, SafePath)> {
+fn temp_paths(dir: &Path) -> Result<(SafePath, SafePath)> {
 	let dir_str = dir
 		.to_str()
 		.ok_or_else(|| Error::Config(format!("non-utf8 temp dir: {}", dir.display())))?;

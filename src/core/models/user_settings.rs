@@ -167,6 +167,28 @@ impl BackgroundMemories {
 	}
 }
 
+/// The admin dismissed the welcome form on this account ("skip for now"),
+/// remembered across devices. Distinct from every other bool: a swap does not
+/// compile. Default off (bool's `Default`) — the prompt only shows while this
+/// is an explicit non-dismissed.
+newtype!(WelcomeDismissed(bool), derive(Serialize, Deserialize, Copy, Default));
+
+impl WelcomeDismissed {
+	pub const fn new(value: bool) -> Self {
+		Self(value)
+	}
+
+	pub const fn value(self) -> bool {
+		self.0
+	}
+
+	/// `skip_serializing_if` target: an undismissed prompt is the default and
+	/// is not stored.
+	pub fn is_default(value: &Self) -> bool {
+		!value.0
+	}
+}
+
 /// The per-user settings document: one JSON blob in `user_kv` (key
 /// "settings"), the account's own choices, followed to every device. New
 /// settings are added as a field with `#[serde(default)]`; neither storage
@@ -178,8 +200,8 @@ pub struct UserSettings {
 	pub default_model: Option<DefaultModel>,
 	/// The admin dismissed the welcome form on this account ("skip for
 	/// now"), remembered across devices.
-	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
-	pub welcome_dismissed: bool,
+	#[serde(default, skip_serializing_if = "WelcomeDismissed::is_default")]
+	pub welcome_dismissed: WelcomeDismissed,
 	/// The user's global system instruction, injected into every chat's
 	/// system prompt. None or blank = the workspace base prompt alone.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
@@ -213,7 +235,7 @@ pub struct UserSettings {
 impl UserSettings {
 	pub fn is_empty(&self) -> bool {
 		self.default_model.is_none()
-			&& !self.welcome_dismissed
+			&& !self.welcome_dismissed.value()
 			&& self.system_instruction.as_ref().is_none_or(|s| s.0.trim().is_empty())
 			&& self.language.is_none()
 			&& !self.background_compaction.on()

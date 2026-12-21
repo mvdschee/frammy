@@ -58,15 +58,17 @@ impl CacheRepository {
 		let mut inner = self.inner.lock().map_err(|_| Error::LockPoisoned)?;
 		self.sweep(&mut inner);
 
-		let count =
-			match inner.get_mut(key) {
-				Some(entry) => {
-					entry.value.parse::<u64>().map_err(|_| {
-						Error::Cache(format!("cache counter `{}` is not a number", key))
-					})? + 1
-				},
-				None => 1,
-			};
+		let count = match inner.get_mut(key) {
+			Some(entry) => {
+				entry.value.parse::<u64>().map_err(|_| {
+					// the key is request-derived (a client-controlled rate-limit
+					// bucket); the error text travels to the client's 500, so
+					// it stays static and never quotes the key
+					Error::Cache("cache counter value is corrupt".to_string())
+				})? + 1
+			},
+			None => 1,
+		};
 
 		let now = Instant::now();
 		let expires_at = inner

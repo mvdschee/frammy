@@ -7,7 +7,11 @@ use crate::{
 		handlers::auth::verify_access_token,
 		models::auth::{AccessToken, Claims, ClientIp, Role, User},
 	},
-	repository::{CacheRepository, Database, DbValue, schemas},
+	repository::{
+		cache::CacheRepository,
+		db::{Database, DbValue},
+		schemas,
+	},
 	services::web::{HttpServerState, handlers::auth::JWT_COOKIE, rate_limit},
 };
 use axum::{

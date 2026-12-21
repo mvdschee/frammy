@@ -91,11 +91,12 @@ fn walk(
 			let Ok(path) = MemoryPath::try_new(&stripped) else {
 				continue;
 			};
-			let content = read_content(&SafePath::new(&entry.path().to_string_lossy())?)?;
+			let full = SafePath::new(&entry.path().to_string_lossy())?;
+			let content = filesystem::read_utf8_file(&full, FILE_MAX_BYTES as u64)?;
 			*total_bytes += content.len();
 			files.push(MemoryFile {
 				path,
-				updated_at: modified_at(&entry.path())?,
+				updated_at: filesystem::file_modified(&full)?,
 				content,
 			});
 		}
@@ -113,12 +114,10 @@ pub fn read_memory_file(root: &SafePath, path: MemoryPath) -> Result<MemoryFile>
 	if !filesystem::check_path_exists(&full) {
 		return Err(Error::NotFound("memory not found".to_string()));
 	}
-	let content = read_content(&full)?;
-	let metadata = fs::symlink_metadata(full.as_str())
-		.map_err(|e| Error::FileSystem(format!("Failed to stat {}: {e}", full.as_str())))?;
+	let content = filesystem::read_utf8_file(&full, FILE_MAX_BYTES as u64)?;
 	Ok(MemoryFile {
 		path,
-		updated_at: metadata.modified().map(|t| t.into()).unwrap_or_else(|_| Utc::now()),
+		updated_at: filesystem::file_modified(&full)?,
 		content,
 	})
 }
@@ -400,17 +399,6 @@ fn frontmatter_description(content: &str) -> Option<String> {
 fn full_path(root: &SafePath, path: &MemoryPath) -> Result<SafePath> {
 	filesystem::safe_path(root.as_str(), path.as_str())
 		.map_err(|_| Error::Chat("invalid memory path".to_string()))
-}
-
-/// UTF-8 content of a regular file, rejecting symlinks and anything over
-/// the per-file cap before reading.
-fn read_content(path: &SafePath) -> Result<String> {
-	let bytes = filesystem::read_regular_file(path, FILE_MAX_BYTES as u64)?;
-	String::from_utf8(bytes).map_err(|_| Error::FileSystem("memory file is not UTF-8".to_string()))
-}
-
-fn modified_at(path: &std::path::Path) -> Result<chrono::DateTime<chrono::Utc>> {
-	Ok(fs::symlink_metadata(path)?.modified().map(|t| t.into()).unwrap_or_else(|_| Utc::now()))
 }
 
 #[cfg(test)]

@@ -7,6 +7,7 @@ use crate::{
 		usage::{CachedTokens, CompletionTokens, CostUsd, PromptTokens},
 	},
 	services::providers as p,
+	utils::json_error_location,
 };
 use futures_util::StreamExt;
 use serde_json::{Value, json};
@@ -128,7 +129,8 @@ impl OpenAiAdapter {
 			.text()
 			.await
 			.map_err(|e| Error::Provider(format!("{path} body: {e}")))?;
-		serde_json::from_str(&body).map_err(|e| Error::Provider(format!("{path} parse: {e}")))
+		serde_json::from_str(&body)
+			.map_err(|e| Error::Provider(format!("{path} parse at {}", json_error_location(&e))))
 	}
 
 	/// POSTs one JSON body to the provider root with bearer auth; used by
@@ -149,7 +151,8 @@ impl OpenAiAdapter {
 			.text()
 			.await
 			.map_err(|e| Error::Provider(format!("post body: {e}")))?;
-		serde_json::from_str(&text).map_err(|e| Error::Provider(format!("post parse: {e}")))
+		serde_json::from_str(&text)
+			.map_err(|e| Error::Provider(format!("post parse at {}", json_error_location(&e))))
 	}
 
 	fn build_body(&self, request: &p::ChatRequest) -> Result<Value> {
