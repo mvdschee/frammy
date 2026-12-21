@@ -72,22 +72,25 @@ const copyIcon =
     `<path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/>` +
     `</svg>`;
 
+function codeBlockHtml(code: string, lang: string): string {
+    const highlighted =
+        lang !== "" && hljs.getLanguage(lang) !== undefined
+            ? hljs.highlight(code, { language: lang }).value
+            : escapeHtml(code);
+    return (
+        `<div class="code-block">` +
+        `<div class="code-block-top">` +
+        `<span class="code-block-lang">${escapeHtml(lang)}</span>` +
+        `<button class="code-block-copy" type="button" aria-label="Copy code">${copyIcon}</button>` +
+        `</div>` +
+        `<pre><code class="hljs">${highlighted}</code></pre>` +
+        `</div>`
+    );
+}
+
 const renderer = {
     code(token: Tokens.Code): string {
-        const lang = token.lang?.match(/^\S*/)?.[0] ?? "";
-        const highlighted =
-            lang !== "" && hljs.getLanguage(lang) !== undefined
-                ? hljs.highlight(token.text, { language: lang }).value
-                : escapeHtml(token.text);
-        return (
-            `<div class="code-block">` +
-            `<div class="code-block-top">` +
-            `<span class="code-block-lang">${escapeHtml(lang)}</span>` +
-            `<button class="code-block-copy" type="button" aria-label="Copy code">${copyIcon}</button>` +
-            `</div>` +
-            `<pre><code class="hljs">${highlighted}</code></pre>` +
-            `</div>`
-        );
+        return codeBlockHtml(token.text, token.lang?.match(/^\S*/)?.[0] ?? "");
     },
 };
 
@@ -103,4 +106,8 @@ DOMPurify.addHook("afterSanitizeAttributes", (node) => {
 export function renderMarkdown(source: string | null | undefined): string {
     if (!source) return "";
     return DOMPurify.sanitize(marked.parse(source) as string, { ADD_ATTR: ["target", "rel"] });
+}
+
+export function renderCodeBlock(code: string, lang: string): string {
+    return DOMPurify.sanitize(codeBlockHtml(code, lang), { ADD_ATTR: ["target", "rel"] });
 }
