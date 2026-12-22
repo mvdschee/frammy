@@ -323,3 +323,81 @@ fn export_of_an_empty_tree_is_a_valid_empty_archive() -> Result<(), Error> {
 	assert_eq!(reader.len(), 0);
 	Ok(())
 }
+
+// --- trash ---
+
+#[test]
+fn a_delete_trashes_and_the_undo_restores_the_file() -> Result<(), Error> {
+	let (_dir, root) = temp_root("trash-restore")?;
+
+	let written = write(&root, "people/jane.md", "# Jane\n\nColleague [[sam]]")?;
+	delete(&root, "people/jane.md")?;
+	assert!(memories::list_memory_files(&root)?.is_empty());
+	// a second delete on the same path stays not-found
+	assert!(delete(&root, "people/jane.md").is_err());
+
+	memories::restore_memory_file(&root, MemoryPath::try_new("people/jane.md")?)?;
+	assert_eq!(read(&root, "people/jane.md")?.content, written.content);
+	// the trash is empty again, so a second restore is a not-found
+	assert!(memories::restore_memory_file(&root, MemoryPath::try_new("people/jane.md")?).is_err());
+	Ok(())
+}
+
+#[test]
+fn the_trash_never_shows_in_listings_or_the_index() -> Result<(), Error> {
+	let (_dir, root) = temp_root("trash-hidden")?;
+
+	write(&root, "people/jane.md", "colleague")?;
+	delete(&root, "people/jane.md")?;
+	assert!(memories::list_memory_files(&root)?.is_empty());
+	assert_eq!(memories::index_block(&root)?, "");
+	Ok(())
+}
+
+#[test]
+fn a_restore_is_blocked_while_the_path_is_live() -> Result<(), Error> {
+	let (_dir, root) = temp_root("trash-blocked")?;
+
+	write(&root, "people/jane.md", "old content")?;
+	delete(&root, "people/jane.md")?;
+	write(&root, "people/jane.md", "new content")?;
+
+	// the live file wins: the restore fails and the trash copy stays
+	assert!(memories::restore_memory_file(&root, MemoryPath::try_new("people/jane.md")?).is_err());
+	assert_eq!(read(&root, "people/jane.md")?.content, "new content");
+	Ok(())
+}
+
+#[test]
+fn the_purge_removes_only_expired_trash() -> Result<(), Error> {
+	let (dir, root) = temp_root("trash-purge")?;
+
+	write(&root, "people/jane.md", "expired")?;
+	write(&root, "topics/cooking.md", "kept")?;
+	delete(&root, "people/jane.md")?;
+	// the two trash timestamps must be distinct directories for this test
+	std::thread::sleep(std::time::Duration::from_millis(3));
+	delete(&root, "topics/cooking.md")?;
+
+	// backdate the first timestamp directory past the cutoff by renaming it
+	let trash = root.as_str().to_string() + "/.trash";
+	let mut stamps: Vec<i64> = std::fs::read_dir(&trash)?
+		.filter_map(|entry| entry.ok())
+		.filter_map(|entry| entry.file_name().to_string_lossy().to_string().parse::<i64>().ok())
+		.collect();
+	stamps.sort_unstable();
+	let kept_stamp = stamps.pop().unwrap();
+	let backdated = (chrono::Utc::now() - chrono::Duration::hours(48)).timestamp_millis();
+	std::fs::rename(format!("{trash}/{}", stamps.pop().unwrap()), format!("{trash}/{backdated}"))?;
+
+	memories::purge_expired_trash(&root, chrono::Utc::now() - chrono::Duration::hours(24))?;
+
+	// the backdated set is gone (with the file), the fresh one survives and
+	// its undo still works
+	assert!(!std::path::Path::new(&format!("{trash}/{backdated}")).exists());
+	assert!(std::path::Path::new(&format!("{trash}/{kept_stamp}")).exists());
+	memories::restore_memory_file(&root, MemoryPath::try_new("topics/cooking.md")?)?;
+	assert_eq!(read(&root, "topics/cooking.md")?.content, "kept");
+	drop(dir);
+	Ok(())
+}

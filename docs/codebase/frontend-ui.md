@@ -73,6 +73,17 @@ directly, no `@use` needed.
   (`useSettings`). In memory only: the server is the source of truth, so
   settings follow the account to every device; nothing is persisted in the
   browser (no localStorage).
+- **Toast undo**: `useToast` carries an optional action (`toastUndo(text,
+  labelKey, run)`); `ToastHost` renders the button and a countdown bar
+  (`durationMs`, `UNDO_MS` = 15s). Used by chat + memory deletes: the delete
+  fires the toast from `useChat.remove` / `MemorySection.removeMemory`, the
+  action calls the restore endpoint and re-inserts the removed entry. Delete
+  is a soft delete server-side (24h purge job) — see `.local/DECISIONS.md`.
+- **Bulk confirm**: `shared/components/ConfirmDialog.vue` (teleported dialog,
+  focus trap, restore) for destructive batch actions — used by the sidebar's
+  chat multi-select ("Select" in the "…" menu, count bar, confirm, one undo
+  toast for the batch). Interpolation has no helper: keys carry `{n}` and
+  callers `.replace("{n}", …)`.
 - **Routing**: `src/app/router.ts` owns routes: `/login`, `/signup`,
   `/setup`, `/welcome`, and `/` where `AppLayout` (sidebar + settings shell)
   wraps `ChatPage`. The guard wires auth state, first-run detection

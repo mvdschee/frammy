@@ -1,4 +1,5 @@
 import { computed, ref } from "vue";
+import { t } from "@/i18n";
 import { ApiError } from "@/shared/utils";
 import type { Conversation, Message, MessageAttachment, StreamEvent, ToolCall } from "@/features/chat/api/chat";
 import type { CompactionStatus } from "@/features/chat/api/chat";
@@ -6,9 +7,11 @@ import {
     compactConversation,
     createConversation,
     deleteConversation,
+    deleteConversationsBulk,
     getCompactionStatus,
     getMessages,
     listConversations,
+    restoreConversations,
     updateConversation,
     uploadAttachment,
 } from "@/features/chat/api/chat";
@@ -20,7 +23,7 @@ import {
     readSse,
     stopStream,
 } from "@/features/chat/api/stream";
-import { toastError, toastSuccess } from "@/shared/composables/useToast";
+import { toastError, toastSuccess, toastUndo } from "@/shared/composables/useToast";
 
 // Client-side limits, mirroring the server's (core/handlers/attachments.rs).
 export const MAX_ATTACHMENTS = 4;
@@ -506,11 +509,49 @@ export function useChat() {
             await stopStream(id).catch(() => undefined);
         }
         await deleteConversation(id);
+        const removed = conversations.value.find((c) => c.id === id);
         conversations.value = conversations.value.filter((c) => c.id !== id);
         if (activeId.value === id) {
             activeId.value = null;
             messages.value = [];
         }
+        // The delete is a soft delete server-side; the toast offers the undo
+        // for 15 seconds. Undo restores the list entry but not the open view.
+        if (removed) {
+            toastUndo(t("chat.deleted"), "common.undo", () => {
+                void restoreAndReinsert([removed]);
+            });
+        }
+    }
+
+    /** The undo half of a delete: restore on the server, re-insert locally. */
+    async function restoreAndReinsert(removed: Conversation[]): Promise<void> {
+        try {
+            await restoreConversations(removed.map((c) => c.id));
+            // The list order is the server's `updated_at DESC`; a deleted
+            // conversation kept its timestamp, so this puts it back in place.
+            conversations.value = [...conversations.value, ...removed].sort((a, b) =>
+                b.updated_at.localeCompare(a.updated_at),
+            );
+        } catch {
+            toastError("chat.restoreFailed");
+        }
+    }
+
+    /** Soft-deletes the sidebar's multi-select, one undo toast for the batch. */
+    async function removeBulk(ids: string[]): Promise<void> {
+        const removed = conversations.value.filter((c) => ids.includes(c.id));
+        if (activeId.value && ids.includes(activeId.value)) {
+            stopController?.abort();
+            await stopStream(activeId.value).catch(() => undefined);
+            activeId.value = null;
+            messages.value = [];
+        }
+        await deleteConversationsBulk(ids);
+        conversations.value = conversations.value.filter((c) => !ids.includes(c.id));
+        toastUndo(t("chat.bulkDeleted").replace("{n}", String(removed.length)), "common.undo", () => {
+            void restoreAndReinsert(removed);
+        });
     }
 
     async function rename(id: string, title: string): Promise<void> {
@@ -652,6 +693,7 @@ export function useChat() {
         select,
         create,
         remove,
+        removeBulk,
         rename,
         updateModel,
         compact,

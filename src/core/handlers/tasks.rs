@@ -10,6 +10,7 @@ use crate::{
 			memory::memory_extract::{
 				MEMORY_TASK_INTERVAL_SECS, MemoryContext, tick as memory_tick,
 			},
+			purge::{PURGE_TASK_INTERVAL_SECS, PurgeContext, tick as purge_tick},
 		},
 		models::config::{DataDir, LocalModelsUrl},
 	},
@@ -63,6 +64,19 @@ fn jobs() -> Vec<BackgroundJob> {
 						db: ctx.db.clone(),
 						data_dir: ctx.data_dir.clone(),
 						local_models_url: ctx.local_models_url.clone(),
+					})
+					.await
+				})
+			}),
+		},
+		BackgroundJob {
+			name: "purge",
+			interval: Duration::from_secs(PURGE_TASK_INTERVAL_SECS),
+			run: Arc::new(|ctx| {
+				Box::pin(async move {
+					purge_tick(PurgeContext {
+						db: ctx.db.clone(),
+						data_dir: ctx.data_dir.clone(),
 					})
 					.await
 				})

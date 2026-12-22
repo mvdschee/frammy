@@ -139,9 +139,9 @@
 import { computed, onMounted, ref } from "vue";
 import { t, useLang } from "@/i18n";
 import { formatDate, toErrorKey } from "@/shared/utils";
-import { toastSuccess } from "@/shared/composables/useToast";
+import { toastSuccess, toastUndo } from "@/shared/composables/useToast";
 import StatusNote from "@/shared/components/StatusNote.vue";
-import { deleteMemory, exportMemories, importMemories, listMemories, saveMemory } from "../api/memories";
+import { deleteMemory, exportMemories, importMemories, listMemories, restoreMemory, saveMemory } from "../api/memories";
 import type { ImportSkippedDto, MemoryFileDto } from "../api/memories";
 
 // Mirrors the server's per-file cap: oversized files are filtered on the
@@ -324,12 +324,28 @@ async function removeMemory(path: string): Promise<void> {
     busy.value = true;
     error.value = null;
     try {
+        const removed = memories.value.find((memory) => memory.path === path);
         await deleteMemory(path);
         memories.value = memories.value.filter((memory) => memory.path !== path);
+        // The server moved the file to its trash; the undo moves it back.
+        if (removed) {
+            toastUndo(t("settings.memoryDeleted"), "common.undo", () => {
+                void restoreMemoryFile(removed);
+            });
+        }
     } catch (e) {
         mapError(e, "settings.memoryDeleteFailed");
     } finally {
         busy.value = false;
+    }
+}
+
+async function restoreMemoryFile(removed: MemoryFileDto): Promise<void> {
+    try {
+        await restoreMemory(removed.path);
+        memories.value = [...memories.value, removed].sort((a, b) => a.path.localeCompare(b.path));
+    } catch (e) {
+        mapError(e, "settings.memoryRestoreFailed");
     }
 }
 

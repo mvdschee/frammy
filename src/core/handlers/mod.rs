@@ -7,6 +7,7 @@ pub mod chat;
 pub mod filesystem;
 pub mod memory;
 pub mod providers;
+pub mod purge;
 pub mod settings;
 pub mod tasks;
 pub mod usage;

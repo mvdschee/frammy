@@ -3,6 +3,9 @@
         "title": "Frammy",
         "menu": "Menu"
     },
+    "common": {
+        "undo": "Ongedaan maken"
+    },
     "chat": {
         "title": "Chat",
         "new": "Nieuw",
@@ -72,6 +75,12 @@
         "noConversations": "Nog geen gesprekken.",
         "deleted": "Gesprek verwijderd.",
         "deleteFailed": "Kon het gesprek niet verwijderen.",
+        "restoreFailed": "Kon het gesprek niet terugzetten.",
+        "select": "Chats selecteren",
+        "selectedCount": "{n} geselecteerd",
+        "bulkDeleted": "{n} chats verwijderd.",
+        "bulkDeleteTitle": "{n} chats verwijderen?",
+        "bulkDeleteBody": "De hele batch is 15 seconden ongedaan te maken; daarna zijn de chats definitief weg.",
         "renameFailed": "Kon het gesprek niet hernoemen.",
         "compactNow": "Context samenvatten",
         "contextTooltip": "{used} van {total} context gebruikt\n{p}% dicht bij het maximum",
@@ -210,6 +219,8 @@
         "memorySaveFailed": "Kon de herinnering niet opslaan.",
         "memoryRemove": "Herinnering verwijderen",
         "memoryDeleteFailed": "Kon de herinnering niet verwijderen.",
+        "memoryDeleted": "Herinnering verwijderd.",
+        "memoryRestoreFailed": "Kon de herinnering niet terugzetten.",
         "memoryTitle": "Geheugen",
         "memoryOpenRow": "Het geheugen van de assistent",
         "memoryOpenRowHint": "Bekijk, breid aan, bewerk of verwijder wat erin staat.",

@@ -3,6 +3,9 @@
         "title": "Frammy",
         "menu": "Menu"
     },
+    "common": {
+        "undo": "Undo"
+    },
     "chat": {
         "title": "Chat",
         "new": "New",
@@ -72,6 +75,12 @@
         "noConversations": "No conversations yet.",
         "deleted": "Conversation deleted.",
         "deleteFailed": "Could not delete the conversation.",
+        "restoreFailed": "Could not restore the conversation.",
+        "select": "Select chats",
+        "selectedCount": "{n} selected",
+        "bulkDeleted": "{n} chats deleted.",
+        "bulkDeleteTitle": "Delete {n} chats?",
+        "bulkDeleteBody": "The whole batch can be undone for 15 seconds; after that the chats are gone for good.",
         "renameFailed": "Could not rename the conversation.",
         "compactNow": "Compact context",
         "contextTooltip": "{used} of {total} context used\n{p}% near the max",
@@ -210,6 +219,8 @@
         "memorySaveFailed": "Could not save the memory.",
         "memoryRemove": "Delete memory",
         "memoryDeleteFailed": "Could not delete the memory.",
+        "memoryDeleted": "Memory deleted.",
+        "memoryRestoreFailed": "Could not restore the memory.",
         "memoryTitle": "Memory",
         "memoryOpenRow": "The assistant's memory",
         "memoryOpenRowHint": "View, add to, edit, or delete what's in memory.",

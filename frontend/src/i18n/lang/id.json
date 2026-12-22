@@ -3,6 +3,9 @@
         "title": "Frammy",
         "menu": "Menu"
     },
+    "common": {
+        "undo": "Urungkan"
+    },
     "chat": {
         "title": "Obrolan",
         "new": "Baru",
@@ -72,6 +75,12 @@
         "noConversations": "Belum ada percakapan.",
         "deleted": "Percakapan dihapus.",
         "deleteFailed": "Tidak bisa menghapus percakapan.",
+        "restoreFailed": "Tidak bisa memulihkan percakapan.",
+        "select": "Pilih chat",
+        "selectedCount": "{n} dipilih",
+        "bulkDeleted": "{n} chat dihapus.",
+        "bulkDeleteTitle": "Hapus {n} chat?",
+        "bulkDeleteBody": "Seluruh batch bisa diurungkan selama 15 detik; setelah itu chat hilang permanen.",
         "renameFailed": "Tidak bisa mengubah nama percakapan.",
         "compactNow": "Ringkas konteks",
         "contextTooltip": "{used} dari {total} konteks dipakai\n{p}% mendekati batas maksimum",
@@ -210,6 +219,8 @@
         "memorySaveFailed": "Tidak bisa menyimpan memori.",
         "memoryRemove": "Hapus memori",
         "memoryDeleteFailed": "Tidak bisa menghapus memori.",
+        "memoryDeleted": "Memori dihapus.",
+        "memoryRestoreFailed": "Tidak bisa memulihkan memori.",
         "memoryTitle": "Memori",
         "memoryOpenRow": "Memori asisten",
         "memoryOpenRowHint": "Lihat, tambah, ubah, atau hapus yang ada di memori.",

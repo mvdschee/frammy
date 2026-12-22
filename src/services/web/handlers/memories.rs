@@ -51,7 +51,8 @@ pub async fn save_memory_handler(
 	}
 }
 
-/// DELETE /api/v1/user/memories/{*path} — removes one memory file.
+/// DELETE /api/v1/user/memories/{*path} — moves one memory file to the
+/// account's trash (undoable for the retention window).
 pub async fn delete_memory_handler(
 	State(state): State<HttpServerState>,
 	Extension(claims): Extension<Claims>,
@@ -61,6 +62,29 @@ pub async fn delete_memory_handler(
 
 	match core_memories::memories_dir(&state.data_dir, claims.sub).and_then(|root| {
 		MemoryPath::try_new(&path).and_then(|path| core_memories::delete_memory_file(&root, path))
+	}) {
+		Ok(()) => StatusCode::OK.into_response(),
+		Err(e) => map_error(e),
+	}
+}
+
+/// POST /api/v1/user/memories/restore — moves the newest trash copy of one
+/// path back to its original place (the toast's undo action).
+#[derive(serde::Deserialize)]
+pub struct RestoreMemoryPayload {
+	pub path: String,
+}
+
+pub async fn restore_memory_handler(
+	State(state): State<HttpServerState>,
+	Extension(claims): Extension<Claims>,
+	AppJson(payload): AppJson<RestoreMemoryPayload>,
+) -> Response {
+	tracing::trace!("POST /api/v1/user/memories/restore");
+
+	match core_memories::memories_dir(&state.data_dir, claims.sub).and_then(|root| {
+		MemoryPath::try_new(&payload.path)
+			.and_then(|path| core_memories::restore_memory_file(&root, path))
 	}) {
 		Ok(()) => StatusCode::OK.into_response(),
 		Err(e) => map_error(e),

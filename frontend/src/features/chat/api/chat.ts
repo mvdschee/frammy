@@ -158,6 +158,17 @@ export function deleteConversation(id: string): Promise<void> {
     return requestVoid(`/conversations/${id}`, { method: "DELETE" });
 }
 
+// Soft-deletes a batch (the sidebar's multi-select); undoable through
+// restoreConversations for the server's retention window.
+export function deleteConversationsBulk(ids: string[]): Promise<void> {
+    return requestVoid("/conversations/bulk-delete", { method: "POST", body: JSON.stringify({ ids }) });
+}
+
+// Undoes one or several soft deletes (the toast's undo action).
+export function restoreConversations(ids: string[]): Promise<void> {
+    return requestVoid("/conversations/restore", { method: "POST", body: JSON.stringify({ ids }) });
+}
+
 // `effort` is a double option: absent = leave unchanged, null = clear to the provider default.
 export function updateConversation(
     id: string,

@@ -105,6 +105,46 @@ pub async fn delete_conversation_handler(
 	}
 }
 
+/// POST /api/v1/conversations/bulk-delete — soft deletes a batch; the ids
+/// are the sidebar's multi-select. Not-owned ids are silently not matched.
+#[derive(serde::Deserialize)]
+pub struct BulkConversationPayload {
+	pub ids: Vec<ConversationId>,
+}
+
+pub async fn delete_conversations_bulk_handler(
+	State(state): State<HttpServerState>,
+	Extension(claims): Extension<Claims>,
+	AppJson(payload): AppJson<BulkConversationPayload>,
+) -> Response {
+	tracing::trace!("POST /api/v1/conversations/bulk-delete ({} ids)", payload.ids.len());
+
+	match core_chat::delete_conversations_bulk(&state.db, claims.sub, &payload.ids) {
+		Ok(count) => (StatusCode::OK, Json(json!({ "count": count }))).into_response(),
+		Err(e) => map_error(e),
+	}
+}
+
+/// POST /api/v1/conversations/restore — undoes the soft delete of one id or
+/// a batch (the toast's undo action, single and bulk share it).
+pub async fn restore_conversations_handler(
+	State(state): State<HttpServerState>,
+	Extension(claims): Extension<Claims>,
+	AppJson(payload): AppJson<BulkConversationPayload>,
+) -> Response {
+	tracing::trace!("POST /api/v1/conversations/restore ({} ids)", payload.ids.len());
+
+	match core_chat::restore_conversations_bulk(&state.db, claims.sub, &payload.ids) {
+		Ok(count) if count == payload.ids.len() => {
+			(StatusCode::OK, Json(json!({ "count": count }))).into_response()
+		},
+		// A mismatch means an id was unknown, another user's, or already
+		// purged (a stale undo): the client must not re-insert a ghost row.
+		Ok(_) => map_error(Error::NotFound("conversation not found".to_string())),
+		Err(e) => map_error(e),
+	}
+}
+
 // --- Message + streaming handlers ---
 
 /// One [`ReplyEvent`] as JSON for the SSE wire, tagged with its sequence

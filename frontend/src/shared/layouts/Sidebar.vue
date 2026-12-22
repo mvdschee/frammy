@@ -29,6 +29,15 @@
                 </svg>
             </button>
 
+            <!-- Bulk select bar: shown while picking chats to delete -->
+            <div v-if="selecting" class="bulk-bar">
+                <span class="count">{{ t("chat.selectedCount").replace("{n}", String(selected.length)) }}</span>
+                <button class="bulk-danger" :disabled="selected.length === 0" @click="confirmOpen = true">
+                    {{ t("chat.remove") }}
+                </button>
+                <button class="bulk-cancel" @click="exitSelect">{{ t("page.cancel") }}</button>
+            </div>
+
             <!-- Empty state: nothing to list yet -->
             <p v-if="conversations.length === 0" class="empty">{{ t("chat.noConversations") }}</p>
             <ul v-show="!collapsed">
@@ -45,11 +54,20 @@
                         />
                     </form>
                     <template v-else>
-                        <button class="pick" @click="onSelect(c.id)">
-                            <span class="dot" aria-hidden="true"></span>
+                        <button
+                            class="pick"
+                            :aria-pressed="selecting ? selected.includes(c.id) : undefined"
+                            @click="selecting ? toggleSelected(c.id) : onSelect(c.id)"
+                        >
+                            <!-- The dot morphs into the checkbox when select mode opens -->
+                            <span
+                                class="dot"
+                                :class="{ selecting, on: selecting && selected.includes(c.id) }"
+                                aria-hidden="true"
+                            ></span>
                             <span class="title">{{ c.title || c.model }}</span>
                         </button>
-                        <div class="menu-wrap">
+                        <div v-if="!selecting" class="menu-wrap">
                             <button
                                 class="menu"
                                 :aria-label="t('chat.menu')"
@@ -73,6 +91,18 @@
                                         <path d="M17 3a2.83 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z" />
                                     </svg>
                                     {{ t("chat.rename") }}
+                                </button>
+                                <button
+                                    @click="
+                                        enterSelect();
+                                        menuOpen = null;
+                                    "
+                                >
+                                    <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                                        <rect x="3" y="3" width="18" height="18" rx="3" />
+                                        <path d="M8.5 12.5l3 3 5.5-6.5" />
+                                    </svg>
+                                    {{ t("chat.select") }}
                                 </button>
                                 <button
                                     class="danger"
@@ -144,6 +174,15 @@
             @pointercancel="onGripUp"
             @keydown="onGripKey"
         ></div>
+        <!-- Bulk delete confirm: the one destructive action with a gate -->
+        <ConfirmDialog
+            v-model:open="confirmOpen"
+            :title="t('chat.bulkDeleteTitle').replace('{n}', String(selected.length))"
+            :body="t('chat.bulkDeleteBody')"
+            :confirm-label="t('chat.remove')"
+            :cancel-label="t('page.cancel')"
+            @confirm="onConfirmBulk"
+        />
     </aside>
 </template>
 
@@ -153,7 +192,8 @@ import { useRouter } from "vue-router";
 import { useChat } from "@/features/chat/composables/useChat";
 import { useAuth } from "@/features/auth/composables/useAuth";
 import { t } from "@/i18n";
-import { toastError, toastSuccess } from "@/shared/composables/useToast";
+import { toastError } from "@/shared/composables/useToast";
+import ConfirmDialog from "@/shared/components/ConfirmDialog.vue";
 
 const props = defineProps<{ open?: boolean; hidden?: boolean }>();
 const emit = defineEmits<{
@@ -166,7 +206,7 @@ const emit = defineEmits<{
 // Reads the shared chat state directly: sidebar and chat page work on the
 // same conversations. `navigate` fires on every action that moves the user
 // somewhere, so the shell can close the mobile drawer.
-const { conversations, activeId, select, remove, rename, newChat } = useChat();
+const { conversations, activeId, select, remove, removeBulk, rename, newChat } = useChat();
 const { me, logout } = useAuth();
 const router = useRouter();
 
@@ -177,6 +217,41 @@ const userOpen = ref(false);
 const editing = ref<string | null>(null);
 const editValue = ref("");
 const renameInput = ref<HTMLInputElement | null>(null);
+
+// Bulk select mode: pick chats in the list, confirm in a dialog, one undo
+// toast for the whole batch (the undo window replaces "are you sure" for
+// single deletes; a batch gets both).
+const selecting = ref(false);
+const selected = ref<string[]>([]);
+const confirmOpen = ref(false);
+
+function enterSelect(): void {
+    selecting.value = true;
+    selected.value = [];
+    menuOpen.value = null;
+}
+
+function exitSelect(): void {
+    selecting.value = false;
+    selected.value = [];
+    confirmOpen.value = false;
+}
+
+function toggleSelected(id: string): void {
+    selected.value = selected.value.includes(id)
+        ? selected.value.filter((picked) => picked !== id)
+        : [...selected.value, id];
+}
+
+async function onConfirmBulk(): Promise<void> {
+    const ids = [...selected.value];
+    try {
+        await removeBulk(ids);
+        exitSelect();
+    } catch {
+        toastError("chat.deleteFailed");
+    }
+}
 
 // Sidebar width is a per-device pick, so localStorage is deliberate here:
 // unlike language it is not an account setting. Width in px, null means the
@@ -270,12 +345,11 @@ function submitRename(id: string): void {
     if (title) rename(id, title).catch(() => toastError("chat.renameFailed"));
 }
 
-// The list item disappears on success, but a failure was previously silent:
-// both outcomes now say so.
+// The undo toast (with the restore) is fired by useChat.remove; a failure
+// surfaces here.
 async function removeConversation(id: string): Promise<void> {
     try {
         await remove(id);
-        toastSuccess("chat.deleted");
     } catch {
         toastError("chat.deleteFailed");
     }
@@ -301,7 +375,12 @@ async function onLogout(): Promise<void> {
 }
 
 function onKeydown(event: KeyboardEvent): void {
-    if (event.key === "Escape" && props.open) emit("close");
+    if (event.key !== "Escape") return;
+    if (selecting.value) {
+        exitSelect();
+        return;
+    }
+    if (props.open) emit("close");
 }
 
 // In hidden-overlay mode, hovering outside the sidebar closes it — but only
@@ -526,6 +605,51 @@ onUnmounted(() => {
     font-size: 0.85rem;
 }
 
+// Select mode: count plus the batch actions, in the accent panel style.
+.bulk-bar {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+    margin: 0.4rem 0 0.6rem;
+    padding: 0.45rem 0.6rem;
+    border: 1px solid var(--border);
+    border-radius: 0.5rem;
+    background: var(--raised);
+
+    .count {
+        flex: 1;
+        min-width: 0;
+        color: var(--text);
+        font-size: 0.85rem;
+        font-weight: 600;
+    }
+
+    button {
+        padding: 0.35rem 0.6rem;
+        border: none;
+        border-radius: 0.4rem;
+        background: none;
+        color: var(--text);
+        font: inherit;
+        font-size: 0.85rem;
+        font-weight: 600;
+        cursor: pointer;
+
+        &:hover {
+            background: var(--hover);
+        }
+
+        &.bulk-danger:disabled {
+            color: var(--muted);
+            cursor: not-allowed;
+        }
+
+        &.bulk-danger:not(:disabled) {
+            color: var(--danger);
+        }
+    }
+}
+
 ul {
     list-style: none;
     flex: 1;
@@ -577,6 +701,18 @@ ul {
                 height: 0.45rem;
                 border: 1px solid var(--muted);
                 border-radius: 50%;
+
+                // select mode swaps the dot for a checkbox, no animation
+                &.selecting {
+                    width: 1rem;
+                    height: 1rem;
+                    border-radius: 0.25rem;
+                }
+
+                &.selecting.on {
+                    border-color: var(--accent);
+                    background: var(--accent);
+                }
             }
 
             .title {

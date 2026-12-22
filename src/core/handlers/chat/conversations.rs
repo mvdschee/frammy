@@ -48,7 +48,7 @@ use crate::{
 	utils::json_error_location,
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
-use chrono::Utc;
+use chrono::{DateTime, Utc};
 use futures_util::StreamExt;
 use std::{collections::HashMap, sync::Arc};
 use tokio::{spawn, task::spawn_blocking};
@@ -174,6 +174,9 @@ pub fn update_conversation(
 	Ok(conversation)
 }
 
+/// Soft deletes one conversation: the row and its messages stay until the
+/// background purge (the 15-second undo window's server-side safety margin).
+/// Not owned or unknown reads as not found, unchanged.
 pub fn delete_conversation(
 	db: &Database,
 	user_id: UserId,
@@ -182,10 +185,67 @@ pub fn delete_conversation(
 	load_owned_conversation(db, user_id, conversation_id)?;
 
 	db.execute(
-		schemas::MESSAGES_DELETE_BY_CONVERSATION,
-		vec![DbValue::Text(conversation_id.to_string())],
+		schemas::CONVERSATIONS_SOFT_DELETE,
+		vec![DbValue::Text(conversation_id.to_string()), DbValue::Text(Utc::now().to_rfc3339())],
 	)?;
-	db.execute(schemas::CONVERSATIONS_DELETE, vec![DbValue::Text(conversation_id.to_string())])?;
+	Ok(())
+}
+
+/// Soft deletes a batch in one UPDATE; ids not owned by the caller are
+/// silently not matched (the affected count reflects only their own rows).
+pub fn delete_conversations_bulk(
+	db: &Database,
+	user_id: UserId,
+	conversation_ids: &[ConversationId],
+) -> Result<usize> {
+	if conversation_ids.is_empty() {
+		return Ok(0);
+	}
+	db.execute(
+		&schemas::conversations_bulk_sql(
+			schemas::CONVERSATIONS_BULK_SOFT_DELETE_PREFIX,
+			schemas::BULK_SOFT_DELETE_FIRST_ID,
+			conversation_ids.len(),
+		),
+		std::iter::once(DbValue::Text(user_id.to_string()))
+			.chain(std::iter::once(DbValue::Text(Utc::now().to_rfc3339())))
+			.chain(conversation_ids.iter().map(|id| DbValue::Text(id.to_string())))
+			.collect(),
+	)
+}
+
+/// Undoes a batch soft delete; ids the caller does not own are not matched.
+pub fn restore_conversations_bulk(
+	db: &Database,
+	user_id: UserId,
+	conversation_ids: &[ConversationId],
+) -> Result<usize> {
+	if conversation_ids.is_empty() {
+		return Ok(0);
+	}
+	db.execute(
+		&schemas::conversations_bulk_sql(
+			schemas::CONVERSATIONS_BULK_RESTORE_PREFIX,
+			schemas::BULK_RESTORE_FIRST_ID,
+			conversation_ids.len(),
+		),
+		std::iter::once(DbValue::Text(user_id.to_string()))
+			.chain(conversation_ids.iter().map(|id| DbValue::Text(id.to_string())))
+			.collect(),
+	)
+}
+
+/// Removes conversations soft-deleted before `cutoff`, messages and
+/// attachment rows first (no foreign_keys pragma, so no cascade fires). The
+/// statements run in that order without a transaction on purpose: a crash
+/// between them only leaves rows of still-soft-deleted conversations, which
+/// the next run re-attempts; the conversation row is deleted last, so
+/// partially-purged data is never visible.
+pub fn purge_expired(db: &Database, cutoff: DateTime<Utc>) -> Result<()> {
+	let cutoff = cutoff.to_rfc3339();
+	db.execute(schemas::CONVERSATIONS_PURGE_MESSAGES, vec![DbValue::Text(cutoff.clone())])?;
+	db.execute(schemas::CONVERSATIONS_PURGE_ATTACHMENTS, vec![DbValue::Text(cutoff.clone())])?;
+	db.execute(schemas::CONVERSATIONS_PURGE, vec![DbValue::Text(cutoff)])?;
 	Ok(())
 }
 
@@ -1052,3 +1112,7 @@ fn persist_assistant_reply(
 		Err(e) => tracing::error!("build assistant reply (round {round}): {e}"),
 	}
 }
+
+#[cfg(test)]
+#[path = "conversations.test.rs"]
+mod test;

@@ -14,7 +14,7 @@ use crate::{
 		},
 	},
 };
-use chrono::Utc;
+use chrono::{DateTime, Utc};
 use std::{fs, io::Write as _};
 use zip::{CompressionMethod, ZipWriter, write::SimpleFileOptions};
 
@@ -31,6 +31,21 @@ pub const PROFILE_MAX_CHARS: usize = 4 * 1024;
 /// `{data_dir}/{user_id}/memories/`.
 pub fn memories_dir(data_dir: &DataDir, user_id: UserId) -> Result<SafePath> {
 	filesystem::safe_path(data_dir.as_str(), &format!("{user_id}/memories"))
+}
+
+/// Inside the memory root: the trash subdirectory deleted files move to, so
+/// every delete (manual and the agent's `delete_memory` tool) is undoable.
+/// The walk skips dot entries, so trash never shows in listings or prompts.
+pub const TRASH_DIR_NAME: &str = ".trash";
+
+/// Trash entry layout: `{root}/.trash/{moved_at_millis}/{original path}` —
+/// the top-level name doubles as the purge timestamp, the inside keeps the
+/// original relative path so a restore can move the file back verbatim.
+fn trash_entry(root: &SafePath, moved_at_millis: i64, path: &MemoryPath) -> Result<SafePath> {
+	filesystem::safe_path(
+		root.as_str(),
+		&format!("{TRASH_DIR_NAME}/{moved_at_millis}/{}", path.as_str()),
+	)
 }
 
 /// All memory files under `root`, sorted by path. Dot files and symlinks
@@ -152,8 +167,10 @@ pub fn write_memory_file(
 	})
 }
 
-/// Removes one memory file, then prunes the directory it sat in if that
-/// directory is now empty (the tree stays tidy without empty folders).
+/// Moves one memory file into the trash, then prunes the directory it sat
+/// in if that directory is now empty (the tree stays tidy without empty
+/// folders). The move is a rename within the root, so a delete stays
+/// undoable and agent-initiated deletes get the same safety.
 pub fn delete_memory_file(root: &SafePath, path: MemoryPath) -> Result<()> {
 	let full = full_path(root, &path)?;
 
@@ -162,13 +179,95 @@ pub fn delete_memory_file(root: &SafePath, path: MemoryPath) -> Result<()> {
 	if !metadata.is_file() {
 		return Err(Error::NotFound("memory not found".to_string()));
 	}
-	fs::remove_file(full.as_str())
-		.map_err(|e| Error::FileSystem(format!("Failed to remove {}: {e}", full.as_str())))?;
+
+	let entry = trash_entry(root, Utc::now().timestamp_millis(), &path)?;
+	if let Some(parent) = filesystem::parent_dir(&entry) {
+		filesystem::create_dir(&parent)?;
+	}
+	filesystem::rename(&full, &entry)?;
 
 	if let Some(parent) = filesystem::parent_dir(&full)
 		&& fs::read_dir(parent.as_str()).is_ok_and(|mut entries| entries.next().is_none())
 	{
 		let _ = fs::remove_dir(parent.as_str());
+	}
+	Ok(())
+}
+
+/// Moves the newest trash copy of `path` back to its original place. A live
+/// file at that path blocks the restore (nothing is overwritten); the trash
+/// copy stays, so the caller can free the path and try again.
+pub fn restore_memory_file(root: &SafePath, path: MemoryPath) -> Result<()> {
+	let full = full_path(root, &path)?;
+	if filesystem::check_path_exists(&full) {
+		return Err(Error::Chat("a memory file already exists at this path".to_string()));
+	}
+
+	let entry = newest_trash_entry(root, &path)?
+		.ok_or_else(|| Error::NotFound("memory not found".to_string()))?;
+	// the delete may have pruned the now-empty parent directories, so the
+	// destination's tree is rebuilt first (rename does not create parents)
+	if let Some(parent) = filesystem::parent_dir(&full) {
+		filesystem::create_dir(&parent)?;
+	}
+	filesystem::rename(&entry, &full)?;
+
+	// the timestamp directory is empty once its last file left
+	if let Some(parent) = filesystem::parent_dir(&entry)
+		&& fs::read_dir(parent.as_str()).is_ok_and(|mut entries| entries.next().is_none())
+	{
+		let _ = fs::remove_dir(parent.as_str());
+	}
+	Ok(())
+}
+
+/// The trash copy of `path` in the newest timestamp directory that holds one.
+/// A missing trash directory (nothing deleted yet) reads as none found.
+fn newest_trash_entry(root: &SafePath, path: &MemoryPath) -> Result<Option<SafePath>> {
+	let trash = filesystem::safe_path(root.as_str(), TRASH_DIR_NAME)?;
+	let mut stamps = match fs::read_dir(trash.as_str()) {
+		Ok(entries) => entries
+			.filter_map(|entry| entry.ok())
+			.filter_map(|entry| entry.file_name().to_string_lossy().to_string().parse::<i64>().ok())
+			.collect::<Vec<i64>>(),
+		Err(_) => return Ok(None),
+	};
+	stamps.sort_unstable();
+	stamps.dedup();
+	stamps.reverse();
+
+	for stamp in stamps {
+		let entry = trash_entry(root, stamp, path)?;
+		if filesystem::check_path_exists(&entry) {
+			return Ok(Some(entry));
+		}
+	}
+	Ok(None)
+}
+
+/// Removes trash timestamp directories older than `cutoff` (whole-directory
+/// removal, names are the moved-at timestamps). A missing trash directory is
+/// the normal nothing-to-purge case.
+pub fn purge_expired_trash(root: &SafePath, cutoff: DateTime<Utc>) -> Result<()> {
+	let trash = filesystem::safe_path(root.as_str(), TRASH_DIR_NAME)?;
+	let entries = match fs::read_dir(trash.as_str()) {
+		Ok(entries) => entries,
+		Err(_) => return Ok(()),
+	};
+
+	for entry in entries {
+		let entry = entry.map_err(|e| Error::FileSystem(format!("Failed to list trash: {e}")))?;
+		let Ok(stamp) = entry.file_name().to_string_lossy().to_string().parse::<i64>() else {
+			continue;
+		};
+		if DateTime::from_timestamp_millis(stamp).is_some_and(|at| at < cutoff) {
+			// foxguard: ignore[rs/fs-remove-all] — the directory name is a
+			// parsed integer inside the validated `.trash` path, never user
+			// input
+			fs::remove_dir_all(entry.path()).map_err(|e| {
+				Error::FileSystem(format!("Failed to purge {}: {e}", entry.path().display()))
+			})?;
+		}
 	}
 	Ok(())
 }

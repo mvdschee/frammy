@@ -32,6 +32,14 @@ export async function deleteMemory(path: string): Promise<void> {
     });
 }
 
+// Moves the newest trash copy of the path back into place (the undo action).
+export function restoreMemory(path: string): Promise<void> {
+    return requestVoid("/user/memories/restore", {
+        method: "POST",
+        body: JSON.stringify({ path }),
+    });
+}
+
 // --- Import / export ---
 
 // One file the import left out, and why.

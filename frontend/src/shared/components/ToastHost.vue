@@ -17,10 +17,20 @@
                     <path d="M12 16.5h.01" />
                 </template>
             </svg>
-            <span class="text">{{ t(toast.key) }}</span>
+            <span class="text">{{ toast.text ?? t(toast.key) }}</span>
+            <button v-if="toast.action" class="action" @click="runToastAction(toast)">
+                {{ t(toast.action.labelKey) }}
+            </button>
             <button class="close" :aria-label="t('page.close')" @click="dismissToast(toast.id)">
                 <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6L6 18M6 6l12 12" /></svg>
             </button>
+            <!-- The undo window draining: pure CSS countdown under the row -->
+            <div
+                v-if="toast.durationMs"
+                class="timer"
+                :style="{ 'animation-duration': `${toast.durationMs}ms` }"
+                aria-hidden="true"
+            ></div>
         </div>
     </TransitionGroup>
 </template>
@@ -29,8 +39,9 @@
 // Single global toast host, mounted once from AppLayout. Success toasts
 // clear themselves quickly; errors stay long enough to read and can always
 // be dismissed. Tone shows as a green/orange tint, backed by icon shape and
-// words so color is never the only signal.
-import { dismissToast, useToasts } from "@/shared/composables/useToast";
+// words so color is never the only signal. A toast with an action (the
+// delete-undo) also shows its button and a countdown bar for the window.
+import { dismissToast, runToastAction, useToasts } from "@/shared/composables/useToast";
 import { t } from "@/i18n";
 
 const toasts = useToasts();
@@ -51,6 +62,8 @@ const toasts = useToasts();
 
 .toast {
     pointer-events: auto;
+    position: relative;
+    overflow: hidden;
     display: flex;
     align-items: center;
     gap: 0.55rem;
@@ -129,6 +142,56 @@ const toasts = useToasts();
             width: 0.85rem;
             height: 0.85rem;
         }
+    }
+}
+
+// The undo button, text-only so it reads as part of the sentence.
+.action {
+    flex-shrink: 0;
+    border: none;
+    background: none;
+    color: var(--text);
+    font: inherit;
+    font-weight: 600;
+    cursor: pointer;
+    padding: 0.3rem 0.45rem;
+    border-radius: 0.35rem;
+
+    &:hover {
+        background: var(--hover);
+    }
+
+    // Comfortable target under fingers
+    @media (pointer: coarse) {
+        padding: 0.6rem 0.7rem;
+    }
+}
+
+// The undo window draining away: a thin bar under the row, animating from
+// full width to nothing over the toast's own duration.
+.timer {
+    position: absolute;
+    inset-block-end: 0;
+    inset-inline-start: 0;
+    height: 2px;
+    width: 100%;
+    background: currentColor;
+    opacity: 0.4;
+    animation: toast-drain linear forwards;
+}
+
+@keyframes toast-drain {
+    from {
+        width: 100%;
+    }
+    to {
+        width: 0%;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .timer {
+        display: none;
     }
 }
 

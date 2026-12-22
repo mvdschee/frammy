@@ -91,6 +91,10 @@ fn rule_for(method: &str, path: &str) -> Limit {
 		| ("PATCH" | "DELETE", "/conversations/{id}")
 		| ("POST", "/conversations/{id}/messages")
 		| ("POST", "/conversations/{id}/attachments")
+		// The bulk delete and the undo restore: interactive conversation
+		// writes, same tier as the single-item CRUD above.
+		| ("POST", "/conversations/bulk-delete")
+		| ("POST", "/conversations/restore")
 		| ("GET", "/providers/{provider}/models") => Limit::Low,
 		// Provider account totals: one external call per admin click; same
 		// occasional pattern as the live model catalog.
@@ -129,6 +133,9 @@ fn rule_for(method: &str, path: &str) -> Limit {
 		| ("GET" | "PUT", "/user/settings")
 		| ("GET" | "PUT" | "DELETE", "/user/memories/{*path}")
 		| ("POST", "/user/memories/import")
+		// The undo restore: occasional interactive write, same tier as the
+		// other memory writes.
+		| ("POST", "/user/memories/restore")
 		| ("POST", "/user/instruction/apply")
 		| ("POST" | "DELETE", "/admin/whitelist")
 		| ("POST", "/admin/providers/{provider}/verify")
