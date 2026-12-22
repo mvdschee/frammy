@@ -136,3 +136,12 @@ pub struct ImportReport {
 	pub imported: Vec<MemoryFile>,
 	pub skipped: Vec<ImportSkipped>,
 }
+
+/// One memory file sitting in the trash, as the settings' "recently deleted"
+/// section lists it. The timestamp is when the delete moved it there; the
+/// background purge removes it a day later.
+#[derive(Debug, Clone, Serialize)]
+pub struct TrashedMemory {
+	pub path: MemoryPath,
+	pub deleted_at: DateTime<Utc>,
+}

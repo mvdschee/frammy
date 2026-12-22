@@ -68,6 +68,22 @@ pub async fn delete_memory_handler(
 	}
 }
 
+/// GET /api/v1/user/memories/trashed — the account's trashed memory files
+/// (the settings' "recently deleted" section).
+pub async fn list_trashed_memories_handler(
+	State(state): State<HttpServerState>,
+	Extension(claims): Extension<Claims>,
+) -> Response {
+	tracing::trace!("GET /api/v1/user/memories/trashed");
+
+	match core_memories::memories_dir(&state.data_dir, claims.sub)
+		.and_then(|root| core_memories::list_trash(&root))
+	{
+		Ok(files) => Json(files).into_response(),
+		Err(e) => map_error(e),
+	}
+}
+
 /// POST /api/v1/user/memories/restore — moves the newest trash copy of one
 /// path back to its original place (the toast's undo action).
 #[derive(serde::Deserialize)]

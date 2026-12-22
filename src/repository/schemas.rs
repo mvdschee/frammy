@@ -75,6 +75,10 @@ pub fn conversations_bulk_sql(prefix: &str, first: usize, ids: usize) -> String 
 	let placeholders = (0..ids).map(|i| format!("?{}", first + i)).collect::<Vec<_>>().join(", ");
 	format!("{prefix}{placeholders})")
 }
+/// The trash list for the settings' "recently deleted" section: every
+/// soft-deleted conversation of the account, newest deletion first. The
+/// restore undo keeps these rows alive until the background purge runs.
+pub const CONVERSATIONS_LIST_TRASHED_BY_USER: &str = "SELECT id, user_id, title, updated_at, deleted_at FROM conversations WHERE user_id = ?1 AND deleted_at IS NOT NULL ORDER BY deleted_at DESC";
 /// Counts one "return": a send arriving after the idle threshold (see
 /// `compaction::note_return`).
 pub const CONVERSATIONS_RETURNS_INC: &str =

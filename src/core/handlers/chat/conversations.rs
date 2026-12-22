@@ -23,7 +23,7 @@ use crate::{
 					AttachmentInput, ChatMessageId, ChatRole, Conversation, ConversationId,
 					CreateConversationPayload, Message, MessageAttachment, SendMessagePayload,
 					ServeMediaType, StoredBytes, TITLE_MAX_CHARS, Title, ToolCallId,
-					UpdateConversationPayload,
+					TrashedConversation, UpdateConversationPayload,
 				},
 			},
 			config::{DataDir, LocalModelsUrl},
@@ -101,6 +101,15 @@ pub fn create_conversation(
 
 pub fn list_conversations(db: &Database, user_id: UserId) -> Result<Vec<Conversation>> {
 	db.get_records(schemas::CONVERSATIONS_LIST_BY_USER, vec![DbValue::Text(user_id.to_string())])
+}
+
+/// The account's soft-deleted conversations, newest deletion first, for the
+/// settings' "recently deleted" section.
+pub fn list_trashed(db: &Database, user_id: UserId) -> Result<Vec<TrashedConversation>> {
+	db.get_records(
+		schemas::CONVERSATIONS_LIST_TRASHED_BY_USER,
+		vec![DbValue::Text(user_id.to_string())],
+	)
 }
 
 /// Loads a conversation with the ownership check: another user's conversation

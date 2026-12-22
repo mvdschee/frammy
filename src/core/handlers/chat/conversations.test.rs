@@ -3,8 +3,8 @@ use crate::{
 	config::{STORE_DB_FILE, STORE_KEY_FILE},
 	core::{
 		handlers::chat::conversations::{
-			delete_conversation, delete_conversations_bulk, list_conversations, purge_expired,
-			restore_conversations_bulk,
+			delete_conversation, delete_conversations_bulk, list_conversations, list_trashed,
+			purge_expired, restore_conversations_bulk,
 		},
 		models::{auth::UserId, chat::conversations::ConversationId},
 	},
@@ -172,5 +172,30 @@ fn a_bulk_delete_only_touches_the_callers_own_chats() -> Result<()> {
 	// The undo only counts what came back; the foreign id stayed deleted.
 	assert_eq!(restore_conversations_bulk(&db, user, &[mine, foreign])?, 1);
 	assert!(row_exists(&db, &mine)?);
+	Ok(())
+}
+
+#[test]
+fn the_trash_list_shows_only_the_callers_deleted_chats() -> Result<()> {
+	let (db, _dir) = open_db("frammy-conversations-test-trash-list")?;
+	let user = UserId::new();
+	let live = seed_conversation(&db, &user)?;
+	let gone = seed_conversation(&db, &user)?;
+	delete_conversation(&db, user, gone)?;
+
+	let trashed = list_trashed(&db, user)?;
+	assert_eq!(trashed.len(), 1);
+	assert_eq!(trashed[0].id, gone);
+
+	// a restore takes the row out of the trash again
+	restore_conversations_bulk(&db, user, &[gone])?;
+	assert!(list_trashed(&db, user)?.is_empty());
+	assert!(row_exists(&db, &live)?);
+
+	// another account's trash stays out
+	let other = UserId::new();
+	let foreign = seed_conversation(&db, &other)?;
+	delete_conversation(&db, other, foreign)?;
+	assert!(list_trashed(&db, user)?.is_empty());
 	Ok(())
 }

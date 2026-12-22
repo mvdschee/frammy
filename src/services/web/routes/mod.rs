@@ -42,6 +42,7 @@ pub fn user_routes() -> Router<HttpServerState> {
 		.route("/user/memories", get(memories::list_memories_handler))
 		.route("/user/memories/import", post(memories::import_memories_handler))
 		.route("/user/memories/export", get(memories::export_memories_handler))
+		.route("/user/memories/trashed", get(memories::list_trashed_memories_handler))
 		.route("/user/memories/restore", post(memories::restore_memory_handler))
 		.route("/user/memories/runs", get(memories::memory_runs_handler))
 		.route("/user/memories/{*path}", put(memories::save_memory_handler))
@@ -57,7 +58,9 @@ pub fn chat_routes() -> Router<HttpServerState> {
 	Router::new()
 		.route("/conversations", post(chat::create_conversation_handler))
 		.route("/conversations", get(chat::list_conversations_handler))
-		// The delete undo endpoints: single and batch undo share restore.
+		// The trash view (settings "recently deleted" section) and the
+		// delete-undo endpoints; single and batch undo share restore.
+		.route("/conversations/trashed", get(chat::list_trashed_conversations_handler))
 		.route("/conversations/bulk-delete", post(chat::delete_conversations_bulk_handler))
 		.route("/conversations/restore", post(chat::restore_conversations_handler))
 		.route("/conversations/{id}", patch(chat::update_conversation_handler))

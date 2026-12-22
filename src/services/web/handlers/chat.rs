@@ -65,6 +65,20 @@ pub async fn list_conversations_handler(
 	}
 }
 
+/// GET /api/v1/conversations/trashed — the account's soft-deleted
+/// conversations (the settings' "recently deleted" section).
+pub async fn list_trashed_conversations_handler(
+	State(state): State<HttpServerState>,
+	Extension(claims): Extension<Claims>,
+) -> Response {
+	tracing::trace!("GET /api/v1/conversations/trashed");
+
+	match core_chat::list_trashed(&state.db, claims.sub) {
+		Ok(list) => Json(list).into_response(),
+		Err(e) => map_error(e),
+	}
+}
+
 pub async fn get_messages_handler(
 	State(state): State<HttpServerState>,
 	Extension(claims): Extension<Claims>,

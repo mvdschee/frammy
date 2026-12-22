@@ -164,6 +164,20 @@ export function deleteConversationsBulk(ids: string[]): Promise<void> {
     return requestVoid("/conversations/bulk-delete", { method: "POST", body: JSON.stringify({ ids }) });
 }
 
+// One chat in the trash (the settings "recently deleted" section); the
+// deleted_at timestamp is when the undo window started.
+export interface TrashedConversation {
+    id: string;
+    title: string | null;
+    updated_at: string;
+    deleted_at: string;
+}
+
+// The account's trash, for the settings "recently deleted" section.
+export function listTrashedConversations(): Promise<TrashedConversation[]> {
+    return request("/conversations/trashed");
+}
+
 // Undoes one or several soft deletes (the toast's undo action).
 export function restoreConversations(ids: string[]): Promise<void> {
     return requestVoid("/conversations/restore", { method: "POST", body: JSON.stringify({ ids }) });

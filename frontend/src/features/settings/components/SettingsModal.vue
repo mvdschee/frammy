@@ -33,6 +33,9 @@
                             >
                                 {{ t("settings.personalisation") }}
                             </button>
+                            <button class="item" :class="{ active: active === 'trash' }" @click="active = 'trash'">
+                                {{ t("settings.trashTitle") }}
+                            </button>
                             <button class="item" :class="{ active: active === 'keys' }" @click="active = 'keys'">
                                 {{ t("settings.apiKeys") }}
                             </button>
@@ -57,6 +60,7 @@
                                 <CompactionSection class="compaction" />
                             </template>
                             <PersonalisationSection v-else-if="active === 'instruction'" />
+                            <TrashedSection v-else-if="active === 'trash'" />
                             <ApiKeysSection v-else-if="active === 'keys'" />
                             <UsageSection v-else-if="active === 'usage'" />
                             <AdminSection v-else-if="isAdmin" />
@@ -78,6 +82,7 @@ import CompactionSection from "@/features/settings/components/sections/Compactio
 import ApiKeysSection from "@/features/settings/components/sections/ApiKeysSection.vue";
 import AdminSection from "@/features/admin/components/AdminSection.vue";
 import PersonalisationSection from "@/features/personality/components/PersonalisationSection.vue";
+import TrashedSection from "@/features/settings/components/sections/TrashedSection.vue";
 import UsageSection from "@/features/usage/components/UsageSection.vue";
 
 // Large settings surface with a left nav of sections. Sections
@@ -85,7 +90,7 @@ import UsageSection from "@/features/usage/components/UsageSection.vue";
 // The dialog traps keyboard focus and restores it to the trigger on close.
 const open = defineModel<boolean>("open", { default: false });
 
-type Section = "account" | "tasks" | "instruction" | "keys" | "usage" | "admin";
+type Section = "account" | "tasks" | "instruction" | "trash" | "keys" | "usage" | "admin";
 const active = ref<Section>("account");
 const { isAdmin } = useAuth();
 

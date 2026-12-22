@@ -369,6 +369,41 @@ fn a_restore_is_blocked_while_the_path_is_live() -> Result<(), Error> {
 }
 
 #[test]
+fn the_trash_list_shows_each_path_once_newest_first() -> Result<(), Error> {
+	let (_dir, root) = temp_root("trash-list")?;
+
+	write(&root, "people/jane.md", "colleague")?;
+	delete(&root, "people/jane.md")?;
+	std::thread::sleep(std::time::Duration::from_millis(3));
+	write(&root, "profile.md", "self description")?;
+	delete(&root, "profile.md")?;
+
+	let listed = memories::list_trash(&root)?;
+	assert_eq!(listed.len(), 2);
+	// newest deletion first
+	assert_eq!(listed[0].path.as_str(), "profile.md");
+	assert!(
+		listed[1].path.as_str() == "people/jane.md" && listed[1].deleted_at < listed[0].deleted_at
+	);
+
+	// a restore takes the row out of the list
+	memories::restore_memory_file(&root, MemoryPath::try_new("profile.md")?)?;
+	let listed = memories::list_trash(&root)?;
+	assert_eq!(listed.len(), 1);
+	assert_eq!(listed[0].path.as_str(), "people/jane.md");
+
+	// the same path deleted twice lists once, with the newest delete time:
+	// restore back in, then delete again into a second timestamp dir
+	memories::restore_memory_file(&root, MemoryPath::try_new("people/jane.md")?)?;
+	std::thread::sleep(std::time::Duration::from_millis(3));
+	delete(&root, "people/jane.md")?;
+	let listed = memories::list_trash(&root)?;
+	assert_eq!(listed.len(), 1);
+	assert_eq!(listed[0].path.as_str(), "people/jane.md");
+	Ok(())
+}
+
+#[test]
 fn the_purge_removes_only_expired_trash() -> Result<(), Error> {
 	let (dir, root) = temp_root("trash-purge")?;
 

@@ -9,7 +9,7 @@ use crate::{
 			filesystem::SafePath,
 			memory::memories::{
 				FILE_MAX_BYTES, FOLDERS, ImportReport, ImportSkipped, ImportedFile, MAX_DEPTH,
-				MemoryContent, MemoryFile, MemoryPath,
+				MemoryContent, MemoryFile, MemoryPath, TrashedMemory,
 			},
 		},
 	},
@@ -267,6 +267,90 @@ pub fn purge_expired_trash(root: &SafePath, cutoff: DateTime<Utc>) -> Result<()>
 			fs::remove_dir_all(entry.path()).map_err(|e| {
 				Error::FileSystem(format!("Failed to purge {}: {e}", entry.path().display()))
 			})?;
+		}
+	}
+	Ok(())
+}
+
+/// The trash's contents for the settings' "recently deleted" section: one
+/// row per unique file path with the newest time it was deleted, newest
+/// first. Files inside are only ever what our own delete moved there, but a
+/// relative path that no longer validates (tampered with by hand) is
+/// skipped, not a whole-list failure.
+pub fn list_trash(root: &SafePath) -> Result<Vec<TrashedMemory>> {
+	let trash = filesystem::safe_path(root.as_str(), TRASH_DIR_NAME)?;
+	let mut stamps = match fs::read_dir(trash.as_str()) {
+		Ok(entries) => entries
+			.filter_map(|entry| entry.ok())
+			.filter_map(|entry| entry.file_name().to_string_lossy().to_string().parse::<i64>().ok())
+			.collect::<Vec<i64>>(),
+		Err(_) => return Ok(vec![]),
+	};
+	// newest first, so the seen-check below keeps the newest delete per path
+	stamps.sort_unstable();
+	stamps.reverse();
+
+	let mut seen = std::collections::HashSet::new();
+	let mut files = Vec::new();
+	for stamp in stamps {
+		let Some(deleted_at) = DateTime::from_timestamp_millis(stamp) else {
+			continue;
+		};
+		let stamp_dir = filesystem::safe_path(trash.as_str(), &stamp.to_string())?;
+		collect_trash_files(&stamp_dir, String::new(), 0, deleted_at, &mut files)?;
+	}
+
+	let mut listed = Vec::new();
+	for (relative, deleted_at) in files {
+		if !seen.insert(relative.clone()) {
+			continue;
+		}
+		if let Ok(path) = MemoryPath::try_new(&relative) {
+			listed.push(TrashedMemory {
+				path,
+				deleted_at,
+			});
+		}
+	}
+	listed.sort_by_key(|file| std::cmp::Reverse(file.deleted_at));
+	Ok(listed)
+}
+
+/// Recursively lists the regular files under one trash timestamp directory,
+/// as `(relative path, moved-at)` pairs. Depth-bounded like the memory walk.
+fn collect_trash_files(
+	dir: &SafePath,
+	prefix: String,
+	depth: usize,
+	deleted_at: DateTime<Utc>,
+	files: &mut Vec<(String, DateTime<Utc>)>,
+) -> Result<()> {
+	if depth > MAX_DEPTH || files.len() >= MAX_FILES {
+		return Ok(());
+	}
+	let entries = match fs::read_dir(dir.as_str()) {
+		Ok(entries) => entries,
+		Err(_) => return Ok(()),
+	};
+
+	for entry in entries {
+		let entry = entry.map_err(|e| Error::FileSystem(format!("Failed to list trash: {e}")))?;
+		let metadata = match fs::symlink_metadata(entry.path()) {
+			Ok(metadata) => metadata,
+			Err(_) => continue,
+		};
+		let name = entry.file_name().to_string_lossy().to_string();
+		let relative = if prefix.is_empty() {
+			name.clone()
+		} else {
+			format!("{prefix}/{name}")
+		};
+
+		if metadata.is_dir() {
+			let child = filesystem::safe_path(dir.as_str(), &name)?;
+			collect_trash_files(&child, relative, depth + 1, deleted_at, files)?;
+		} else if metadata.is_file() && name.ends_with(".md") {
+			files.push((relative, deleted_at));
 		}
 	}
 	Ok(())

@@ -292,6 +292,17 @@ pub struct Conversation {
 	pub updated_at: DateTime<Utc>,
 }
 
+/// One conversation in the trash, as the settings' "recently deleted"
+/// section lists it. The deleted_at timestamp is when the undo window
+/// started; the background purge removes the row a day later.
+#[derive(Clone, Serialize)]
+pub struct TrashedConversation {
+	pub id: ConversationId,
+	pub title: Option<Title>,
+	pub updated_at: DateTime<Utc>,
+	pub deleted_at: DateTime<Utc>,
+}
+
 /// One stored message. `tool_calls_json` (assistant) and `tool_call_id` (tool)
 /// carry the tool-call round-trip; see providers::ChatMessage for the
 /// provider-facing shape. `reasoning` (assistant) keeps the thinking text
@@ -612,6 +623,24 @@ impl TryFrom<&rusqlite::Row<'_>> for Conversation {
 			effort: row.get::<_, Option<String>>("effort")?.map(|s| s.parse()).transpose()?,
 			created_at: row_datetime(row, "created_at")?,
 			updated_at: row_datetime(row, "updated_at")?,
+		})
+	}
+}
+
+impl TryFrom<&rusqlite::Row<'_>> for TrashedConversation {
+	type Error = Error;
+
+	fn try_from(row: &rusqlite::Row<'_>) -> Result<Self> {
+		Ok(TrashedConversation {
+			id: row_uuid(row, "id")?.into(),
+			// the insert writes "" for an untitled conversation: empty stays None
+			title: row
+				.get::<_, Option<String>>("title")?
+				.filter(|t| !t.trim().is_empty())
+				.map(|t| Title::try_new(&t))
+				.transpose()?,
+			updated_at: row_datetime(row, "updated_at")?,
+			deleted_at: row_datetime(row, "deleted_at")?,
 		})
 	}
 }

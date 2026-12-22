@@ -32,6 +32,17 @@ export async function deleteMemory(path: string): Promise<void> {
     });
 }
 
+// One memory file in the trash (the settings "recently deleted" section).
+export interface TrashedMemoryDto {
+    path: string;
+    deleted_at: string;
+}
+
+// The account's memory trash, for the settings "recently deleted" section.
+export function listTrashedMemories(): Promise<TrashedMemoryDto[]> {
+    return request("/user/memories/trashed");
+}
+
 // Moves the newest trash copy of the path back into place (the undo action).
 export function restoreMemory(path: string): Promise<void> {
     return requestVoid("/user/memories/restore", {
