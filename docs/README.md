@@ -1,0 +1,17 @@
+# Documentation
+
+Frammy's docs cover how the product works (still work in progress so expect some missing information...). Internal code conventions live under [`codebase/`](codebase/).
+
+## How it works
+
+- [Context compaction](compaction.md) — how long conversations stay affordable without losing details
+- [Memories](memories.md) — the markdown memory tree and background extraction
+- [Personalisation](system-instruction.md) — the system instruction and the gather-preferences flow
+- [Usage accounting](usage-accounting.md) — tokens, cost and pricing
+- [Web search](websearch.md) — the search provider design
+- [Cross-chat search](cross-chat-search.md) — design notes for searching across conversations
+
+## Contributor notes
+
+- [Frontend UI guide](codebase/frontend-ui.md)
+- [Review rules](codebase/review-rules.md)

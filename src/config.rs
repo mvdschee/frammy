@@ -46,7 +46,7 @@ const JWT_SECRET_ENV: &str = "JWT_SECRET";
 const ALLOWED_ORIGINS_ENV: &str = "ALLOWED_ORIGINS";
 const ALLOWED_ORIGINS_DEFAULT: &str = "http://localhost:3000";
 /// optional: `true` when a reverse proxy fronts the server and reports the
-/// client IP in `X-Real-IP` / `X-Forwarded-For`; default `false`
+/// client IP in `CF-Connecting-IP` / `X-Forwarded-For`; default `false`
 const TRUST_PROXY_ENV: &str = "TRUST_PROXY";
 const TRUST_PROXY_DEFAULT: &str = "false";
 

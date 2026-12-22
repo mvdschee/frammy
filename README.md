@@ -1,36 +1,76 @@
 # Frammy
 
-The selfhosted AI workspace: chat with your agents, create designs, refine writing, and more. With your own models from any provider*. No lock-in, built in the open.
+[![CI](https://github.com/mvdschee/frammy/actions/workflows/ci.yml/badge.svg)](https://github.com/mvdschee/frammy/actions/workflows/ci.yml)
+[![Release](https://github.com/mvdschee/frammy/actions/workflows/release.yml/badge.svg)](https://github.com/mvdschee/frammy/actions/workflows/release.yml)
+[![License: EUPL-1.2](https://img.shields.io/badge/license-EUPL--1.2-blue.svg)](LICENSE)
+[![Container](https://img.shields.io/badge/ghcr.io-mvdschee%2Fframmy-blue)](https://github.com/mvdschee/frammy/pkgs/container/frammy)
 
-<p align="center"><img src="frammy.png" alt="" /></p>
+**A self-hosted AI workspace you own.** Chat with an assistant that uses tools, remembers you through memories and searches the web. It runs on your machine with the models and keys you choose, and keeps long conversations affordable.
 
-## Status
+<p align="center"><img src="frammy.png" alt="Frammy workspace" /></p>
 
-Frammy is under development. The goal right now is a product that works, with the main features in place. Design and polish come later. We add what we need first and make it look good after.
+## Why Frammy
 
-## Why
+The frontier chat apps have made it easy to design a new web app in a chat window in minutes. That's impressive. But the system around them is closed: the model, the memory, the limits, the price and the rules can change under you. I've seen decisions from the leading companies that don't benefit us in the long term. I don't want to find out one day that I can't build something my way because a company decided it isn't allowed.
 
-Frontier lab models have made it easy to whip up a new web design in a webapp and connect it with your CLI locally to build the code. That's impressive. But it's a closed system.
+Frammy is the open version. Pick your own models and providers, keep your chats and memory on your own machine, and use a workspace that stays yours when a provider changes its terms.
 
-I've seen dubious decisions from those leading companies that don't benefit us in the long term. I don't want to find out that I can't build it my way because they decided it's not allowed.
+## Features
 
-For that reason, we need an open version. It should let us pick our own models and providers* while still making great products with the same ease.
+- **Chat.** Replies stream in, and reasoning shows up when the model sends it. Markdown and code blocks are highlighted, images can be attached, and you pick the model and effort per conversation and can change them between messages. You can stop a live reply and reconnect to the stream.
+- **Tools.** Each conversation has a small workspace where the assistant can list, read and write files, and it can share a file back into the chat as a card. `view_image` loads an image from the workspace, including an attachment, after it has left the context. When the admin enables web search and you save a Tavily key, `web_search` and `web_fetch` are available too.
+- **Memory.** Memories are markdown files on disk with frontmatter and `[[wiki links]]`. Each chat gets your profile and a one-line index of every memory, and the assistant reads the full file when it needs it. It writes and deletes memories with tools during a chat, and an opt-in background pass extracts new ones from conversations. In the settings you can edit files, import a folder, export the tree as a zip, and restore deleted ones from the trash.
+- **Instruction.** The system instruction is one text per account, separate from memories, and goes into every chat. "Gather preferences" asks a model to revise it from your memory tree and returns a line-by-line diff. Nothing changes until you accept it.
+- **Compaction.** A chat is measured against the model's real context window. Raw messages stay in the database; compaction only changes the view sent to the model. The summary keeps goals, constraints, decisions, artifacts, open threads and verbatim anchors like paths, versions and error strings. Background compaction can run on idle chats when enabled, "Compact now" does the same on a live chat, and a hard cap stops a send before the model overflows.
+- **Providers.** OpenRouter, Command Code, Runware and any local OpenAI-compatible server like Ollama or LM Studio. Keys are stored per account and only used for that account's requests. Each provider is configured by the admin, with zero data retention on by default. Model verification is admin-only: one small request per model to check it works under those settings, including zero retention. Each provider can have its own task model for background work, and an account can send those tasks to the local model so they use no cloud tokens.
+- **Usage.** Tokens and spend are recorded per message, per provider and per month. Account totals show when the provider reports them; otherwise an admin can enter pricing. A value the provider did not report stays missing instead of turning into zero, and a computed cost is marked estimated.
+- **Accounts and data.** First-run setup creates the admin, and more accounts come from whitelist invitations, each with its own keys, settings and usage. One data directory holds the encrypted SQLite database (SQLCipher), keyfiles, workspaces and memories, and one binary serves the API and UI. Deleted chats and memories go to the trash with an undo. Expensive endpoints are rate limited, keys stay out of API responses, and conversation content doesn't go into logs.
 
-*Supporting every provider might not be possible, but the selection should be big. That's a long-term goal. We’ll start with OpenRouter and similar providers.
+## Where this is going
 
-## Calls to models
+Chat is the first part. The goal is feature parity with Frontier labs: artifacts for design and design systems, plus a writing workspace that takes an article from first draft to final edit.
 
-Inference comes from your configured providers' APIs, so certain events trigger a call to a model.
+On the writing side, I want an editor where I type the whole piece myself and ask the AI for help only where I want it, filling in a missing section or drafting a body. Built-in writing skills can then improve the draft, and a tone-of-voice and writing-style profile keeps that help in my own voice instead of flattening it into generic slop.
 
-| Call type          | model                                                                        | Notes                                                                                                           |
-| ------------------ | ---------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
-| Chat message       | the conversation's selected model                                            |                                                                                                                 |
-| Tasks (compaction, titles) | the provider's task model, or the chat's own model when none is set | Compaction runs in the background on a conversation's first message. Pick a cheap task model per provider in the admin. |
-| Instruction gather | the task model of your default provider, or your default model               | Revises your system instruction from your memory files, on request from the settings page.                       |
-| Local tasks toggle | always the local provider's task model                                       | The account's "Run tasks on your local model" toggle in the settings: the tasks above cost nothing. Shown only when the admin picked a task model for the local provider. |
-| Model verification | the model being tested                                                       | One minimal request when you press "Test" in the admin, using your own API key and preferences.                  |
+Artifacts, design work and the writing editor with style skills are not built yet. They are the next milestones, built on the same workspace, data directory and provider setup as chat.
+
+## Providers
+
+| Provider                   | Chat | Account totals | Notes                                                              |
+| -------------------------- | ---- | -------------- | ------------------------------------------------------------------ |
+| OpenRouter                 | Yes  | Yes            | Tokens and exact USD reported in the stream.                       |
+| Command Code               | Yes  | No             | OpenAI-compatible; costs computed from the admin pricing table.    |
+| Runware                    | Yes  | Yes            | OpenAI-compatible; balance and rolling usage.                      |
+| Local (Ollama / LM Studio) | Yes  | No             | Set `LOCAL_MODELS_URL`; no API key unless the server requires one. |
+
+Provider settings are admin-only: enabled, allowed models, context windows, task model, default model, and zero data retention. Zero data retention is on by default and asks the provider not to keep or train on prompts and outputs. OpenRouter and Command Code route only through zero-retention endpoints while it is enabled, and the request fails if none is available; Runware has no documented zero-retention switch, so the setting cannot be enforced there.
+
+Model verification is also admin-only. It sends one small request per selected model with the admin's key and the provider's zero-retention setting, and stores the outcome as ok, no zero-retention endpoint, or an error. That way a model that does not work under the instance settings shows up before normal chats hit it.
+
+Web search and page fetching use Tavily (`web_search`, `web_fetch`).
 
 ## Quick start
+
+### Docker or Podman
+
+Frammy is available as a multi-arch image on GHCR. The image serves both the API and the web UI on port 8080, so one container is all you need:
+
+```sh
+docker run --rm -p 8080:8080 -v frammy-data:/app/data ghcr.io/mvdschee/frammy:latest
+```
+
+Open http://localhost:8080 and follow the first-run setup to create the admin account.
+
+Or with compose (`docker compose up -d`, or `podman-compose up -d`), using the [`compose.yaml`](compose.yaml) in this repo:
+
+```sh
+curl -O https://raw.githubusercontent.com/mvdschee/frammy/main/compose.yaml
+docker compose up -d
+```
+
+Everything (the encrypted database, its keyfile and the JWT key) is stored in the mounted volume, so upgrades keep your data. In production, put the app behind TLS and set `ALLOWED_ORIGINS` to the origin you browse Frammy on. When that is an `https://` origin, auth cookies are served with the `Secure` flag. Behind a reverse proxy, also set `TRUST_PROXY=true` so rate limiting and logging use the visitor's real IP from the proxy's headers. Leave it off when Frammy is reachable directly, because otherwise anyone could fake that address by sending the headers themselves.
+
+### From source
 
 You need three tools on your machine:
 
@@ -52,38 +92,82 @@ Run the two parts in separate terminals:
 
 ```sh
 # terminal 1: backend on 127.0.0.1:8080
-make dev
+cargo run
 
 # terminal 2: frontend on http://localhost:5173
 make dev-ui
 ```
 
-All settings have defaults, so no environment variables are required. The API listens on `127.0.0.1:8080` and the frontend proxies `/api` requests to it. Data and keys live in `.data/` in the project root. To change any of this, set `HOST`, `PORT`, `ALLOWED_ORIGINS`, `TRUST_PROXY`, `DATA_DIR`, `ASSETS_DIR` or `RUST_LOG`. `JWT_SECRET` is optional; the app generates a keyfile for you.
+For a production build, `make build` builds the frontend into `frontend/dist` and then the release binary. The binary serves that directory by default. `make dev` runs the backend with auto-reload if you have `watchexec` installed.
 
-## Run with Docker or Podman
+All settings have defaults, so no environment variables are required. Data and keys live in `.data/` in the project root.
 
-Frammy is available as a multi-arch image on GHCR. The image serves both the API and the web UI on port 8080, so one container is all you need:
+## Configuration
 
-```sh
-docker run --rm -p 8080:8080 -v frammy-data:/app/data ghcr.io/mvdschee/frammy:latest
-```
+| Variable           | Default                              | Description                                                                                                                                     |
+| ------------------ | ------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| `HOST`             | `127.0.0.1`                          | Address the HTTP server binds to.                                                                                                               |
+| `PORT`             | `8080`                               | Port the HTTP server listens on.                                                                                                                |
+| `DATA_DIR`         | `.data/` (`./data` in the container) | Encrypted database, keyfiles, memories, workspaces.                                                                                             |
+| `ASSETS_DIR`       | `./frontend/dist`                    | Built SPA. When missing, the server stays API-only.                                                                                             |
+| `ALLOWED_ORIGINS`  | `http://localhost:3000`              | Comma-separated CORS origins allowed to call the API. Set this to the origin you browse Frammy on when it is not the same origin as the server. |
+| `TRUST_PROXY`      | `false`                              | Trust client-IP headers from a reverse proxy (`CF-Connecting-IP` / `X-Forwarded-For`). Leave off when the server is directly reachable.         |
+| `JWT_SECRET`       | generated `jwt.key` in `DATA_DIR`    | Optional HS256 override, at least 32 bytes. Useful when several instances share a secret.                                                       |
+| `LOCAL_MODELS_URL` | unset                                | OpenAI-compatible endpoint for the `local` provider. Unset disables the provider.                                                               |
+| `RUST_LOG`         | `frammy=info,tower_http=info`        | Log filter.                                                                                                                                     |
 
-Or with compose (`docker compose up -d`, or `podman-compose up -d`), using the [`compose.yaml`](compose.yaml) in this repo:
+## Local models (Ollama, LM Studio)
 
-```sh
-curl -O https://raw.githubusercontent.com/mvdschee/frammy/main/compose.yaml
-docker compose up -d
-```
+Set `LOCAL_MODELS_URL` to an OpenAI-compatible endpoint on your own machine or network, for example `http://127.0.0.1:1234/v1` for LM Studio or `http://localhost:11434/v1` for Ollama. The `local` provider then appears in the admin settings like any other. If the server requires authentication (LM Studio's optional auth does), save that token as the `local` provider's key in the API keys settings. Otherwise no key is needed. The UI checks Online/Offline status, since the server can be unreachable while its machine sleeps or disconnects.
 
-Then open http://localhost:8080.
+Pick a model with a context window of 128k tokens or more for the local provider's task model. The background tasks it runs (instruction gather, compaction, memory extraction) send sizeable prompts. The instruction gather alone carries the account's whole memory tree, which can reach 256 KiB. A smaller window makes these tasks fail or cut content short.
 
-Everything (the encrypted database, its keyfile and the JWT key) is stored in the mounted volume, so upgrades keep your data. Set `ALLOWED_ORIGINS` to the origin you browse Frammy on. When it's an `https://` origin, auth cookies are served with the `Secure` flag (the case when you put a reverse proxy with TLS in front). Behind such a proxy, also set `TRUST_PROXY=true`: the server then takes each visitor's IP address from the proxy's headers for rate limiting and logging. Leave it off when Frammy is reachable directly, because otherwise anyone could fake that address by sending the headers themselves. `JWT_SECRET`, `PORT` and `RUST_LOG` can be set the same way.
+## Calls to models
 
-### Local models (Ollama, LM Studio)
+Frammy calls a model in these cases:
 
-Set `LOCAL_MODELS_URL` to an OpenAI-compatible endpoint on your own machine or network for example: `http://127.0.0.1:1234/v1` for LM Studio or `http://localhost:11434/v1` for Ollama. The `local` provider then appears in the admin settings like any other; it needs no API key unless the server requires one (LM Studio's optional authentication does; save that token as the `local` provider's key in the API keys settings), and the UI shows an Online/Offline check since the server may be unreachable when the machine it runs on sleeps or disconnects.
+| Call type                                                | Model                                                               | Notes                                                                                                                                                                                                                   |
+| -------------------------------------------------------- | ------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Chat message                                             | the conversation's selected model                                   | Uses the provider and key selected for the conversation.                                                                                                                                                                |
+| Background tasks (titles, compaction, memory extraction) | the provider's task model, or the chat's own model when none is set | Background compaction runs on idle conversations when the account enables it. Pick a cheap task model per provider in the admin.                                                                                        |
+| Instruction gather                                       | the task model of your default provider, or your default model      | Revises your system instruction from your memory files, on request from the settings page.                                                                                                                              |
+| Local tasks toggle                                       | always the local provider's task model                              | The account's "Run tasks on your local model" toggle in the settings: these tasks run on your machine and use no cloud tokens. Shown only when the admin picked a task model for the local provider.                    |
+| Model verification                                       | the model being tested                                              | Admin-only. One minimal request per model using the admin's key and the provider's zero-retention setting, to check the model works under the instance settings. Stored as ok, no zero-retention endpoint, or an error. |
 
-Pick a model with a context window of 128k tokens or more for the local provider's task model: the background tasks it runs (instruction gather, compaction, memory extraction) send sizeable prompts — the instruction gather alone carries the account's whole memory tree, which can reach 256 KiB — and a smaller window makes them fail or cut content short.
+## Documentation
+
+- [Documentation index](docs/README.md)
+- [Context compaction](docs/compaction.md): how long chats stay affordable without losing details
+- [Memories](docs/memories.md): the markdown memory tree
+- [Personalisation](docs/system-instruction.md): the system instruction and gather flow
+- [Usage accounting](docs/usage-accounting.md): tokens, cost and pricing
+- [Web search](docs/websearch.md): the search provider design
+
+## FAQ
+
+**How is Frammy different from Open WebUI or LibreChat?**
+
+Frammy is newer and has fewer integrations. Open WebUI and LibreChat have had more time to build connectors and options I don't have yet. I focus on the workspace around the assistant: memory as editable markdown files, compaction that keeps the raw messages, keys and spend per account, and visible usage. If you need a large set of integrations today, those projects are probably the better fit.
+
+**Does it phone home?**
+
+No. There is no telemetry. Model calls go only to the providers you configured, and conversation content is never written to log lines.
+
+**Do I need a cloud API key?**
+
+No. Point `LOCAL_MODELS_URL` at Ollama or LM Studio and use the `local` provider. You can also keep cloud providers for chat and run background tasks on the local model.
+
+**Where is my data?**
+
+Everything is under `DATA_DIR`: the encrypted database, keyfiles, conversation workspaces and the memory tree. Copy that directory to back it up.
+
+## Status
+
+Frammy is under development. The goal right now is a product that works, with the main features in place. Design and polish come later: we add what we need first and make it look good after. Expect rough edges, breaking changes and a growing provider list.
+
+## Contributing
+
+Issues and pull requests are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) for the development setup and checks. For security reports, see [SECURITY.md](SECURITY.md).
 
 ## License
 
