@@ -2,8 +2,10 @@
 
 use crate::{
 	Error, Result,
-	core::models::auth::{UserId, row_datetime, row_uuid},
-	newtype, safe_newtype,
+	core::models::auth::UserId,
+	newtype,
+	repository::row::{row_datetime, row_uuid},
+	safe_newtype,
 };
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};

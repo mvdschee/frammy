@@ -1,7 +1,8 @@
 use crate::{
 	Error, Result,
-	core::models::{auth::row_datetime, providers::keys::ProviderId, settings::AllowedModel},
+	core::models::{providers::keys::ProviderId, settings::AllowedModel},
 	newtype,
+	repository::row::row_datetime,
 };
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};

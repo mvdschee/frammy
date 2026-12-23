@@ -4,6 +4,7 @@ use crate::{
 	core::{
 		handlers::chat::compaction::MIN_RETURNS,
 		models::{
+			artifact::artifacts::{Artifact, ArtifactId, ArtifactKind},
 			chat::{
 				compaction::{Compaction, MomentKind},
 				conversations::Conversation,
@@ -12,7 +13,8 @@ use crate::{
 		},
 	},
 	repository::schemas::{
-		COMPACTIONS_INSERT, COMPACTIONS_LATEST_BY_CONVERSATION, CONVERSATIONS_INSERT,
+		ARTIFACTS_FIND_BY_ID, ARTIFACTS_INSERT, COMPACTIONS_INSERT,
+		COMPACTIONS_LATEST_BY_CONVERSATION, CONVERSATIONS_FIND_BY_ID, CONVERSATIONS_INSERT,
 		CONVERSATIONS_LIST_COMPACTION_CANDIDATES, MESSAGES_INSERT, USERS_COUNT,
 		USERS_INSERT_FIRST_ADMIN, WHITELIST_ADD, WHITELIST_CONTAINS,
 	},
@@ -146,11 +148,131 @@ fn fresh_store_lands_on_the_squashed_baseline() -> Result<()> {
 		[],
 		|r| r.get(0),
 	)?;
-	assert_eq!(tables, 16);
+	assert_eq!(tables, 18);
 
 	// already at the baseline: nothing to apply
 	super::migrate(&conn)?;
 	assert_eq!(user_version(&conn)?, super::MIGRATIONS.len() as u32);
+	Ok(())
+}
+
+#[test]
+fn migration_to_artifacts_preserves_existing_conversations() -> Result<()> {
+	let conn = rusqlite::Connection::open_in_memory()?;
+
+	// A store at the pre-artifact baseline (version 6), with one conversation
+	// written in that schema's shape.
+	for (index, sql) in super::MIGRATIONS.iter().take(6).enumerate() {
+		conn.execute_batch(&format!("BEGIN; {sql} PRAGMA user_version = {}; COMMIT;", index + 1))?;
+	}
+	let id = "aaaaaaaa-0000-0000-0000-000000000001";
+	conn.execute(
+		"INSERT INTO conversations (id, user_id, title, provider, model, effort, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+		rusqlite::params![
+			id,
+			"11111111-1111-1111-1111-111111111111",
+			"kept",
+			"openrouter",
+			"openai/gpt-4o-mini",
+			rusqlite::types::Null,
+			"2026-05-30T00:00:00+00:00",
+			"2026-05-30T00:00:00+00:00",
+		],
+	)?;
+	assert_eq!(user_version(&conn)?, 6);
+
+	super::migrate(&conn)?;
+
+	// One version bump, the old row survives unchanged and reads as a plain chat.
+	assert_eq!(user_version(&conn)?, 7);
+	assert_eq!(
+		conn.query_row("SELECT title FROM conversations WHERE id = ?1", [id], |row| {
+			row.get::<_, String>(0)
+		})?,
+		"kept"
+	);
+	assert_eq!(
+		conn.query_row("SELECT artifact_id FROM conversations WHERE id = ?1", [id], |row| {
+			row.get::<_, Option<String>>(0)
+		})?,
+		None
+	);
+	let artifact_tables: i64 = conn.query_row(
+		"SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name IN ('artifacts', 'artifact_links')",
+		[],
+		|r| r.get(0),
+	)?;
+	assert_eq!(artifact_tables, 2);
+	Ok(())
+}
+
+/// Seeds one artifact row (id, user_id, title, kind).
+fn seed_artifact(db: &Database, id: &str, user_id: &str, kind: &str) -> Result<()> {
+	db.execute(
+		ARTIFACTS_INSERT,
+		vec![
+			DbValue::Text(id.to_string()),
+			DbValue::Text(user_id.to_string()),
+			DbValue::Text("Landing page".to_string()),
+			DbValue::Text(kind.to_string()),
+			DbValue::Text("2026-05-30T00:00:00+00:00".to_string()),
+			DbValue::Text("2026-05-30T00:00:00+00:00".to_string()),
+		],
+	)?;
+	Ok(())
+}
+
+#[test]
+fn conversation_round_trips_its_artifact_id() -> Result<()> {
+	let dir = TestDir::named("frammy-db-test-conversation-artifact").unwrap();
+	let (db_path, key_path) = temp_paths(dir.path())?;
+	let db = Database::open(&db_path, &key_path).unwrap();
+
+	let artifact_id = ArtifactId::new();
+	seed_artifact(&db, &artifact_id.to_string(), "11111111-1111-1111-1111-111111111111", "design")?;
+
+	let conversation_id = "aaaaaaaa-0000-0000-0000-000000000001";
+	db.execute(
+		CONVERSATIONS_INSERT,
+		vec![
+			DbValue::Text(conversation_id.to_string()),
+			DbValue::Text("11111111-1111-1111-1111-111111111111".to_string()),
+			DbValue::Text("with artifact".to_string()),
+			DbValue::Text("openrouter".to_string()),
+			DbValue::Text("openai/gpt-4o-mini".to_string()),
+			DbValue::Null,
+			DbValue::Text(artifact_id.to_string()),
+			DbValue::Text("2026-05-30T00:00:00+00:00".to_string()),
+			DbValue::Text("2026-05-30T00:00:00+00:00".to_string()),
+		],
+	)?;
+
+	let conversation: Option<Conversation> =
+		db.get_record(CONVERSATIONS_FIND_BY_ID, vec![DbValue::Text(conversation_id.to_string())])?;
+	assert_eq!(conversation.expect("a conversation row").artifact_id, Some(artifact_id));
+	Ok(())
+}
+
+#[test]
+fn artifact_round_trips_and_rejects_unknown_kinds() -> Result<()> {
+	let dir = TestDir::named("frammy-db-test-artifacts").unwrap();
+	let (db_path, key_path) = temp_paths(dir.path())?;
+	let db = Database::open(&db_path, &key_path).unwrap();
+
+	let valid_id = "aaaaaaaa-0000-0000-0000-000000000001";
+	seed_artifact(&db, valid_id, "11111111-1111-1111-1111-111111111111", "design")?;
+	let artifact: Option<Artifact> =
+		db.get_record(ARTIFACTS_FIND_BY_ID, vec![DbValue::Text(valid_id.to_string())])?;
+	let artifact = artifact.expect("an artifact row");
+	assert_eq!(artifact.kind, ArtifactKind::Design);
+	assert_eq!(artifact.title.to_string(), "Landing page");
+
+	// A kind the type layer rejects does not decode.
+	let invalid_id = "aaaaaaaa-0000-0000-0000-000000000002";
+	seed_artifact(&db, invalid_id, "11111111-1111-1111-1111-111111111111", "writing")?;
+	let invalid: Result<Option<Artifact>> =
+		db.get_record(ARTIFACTS_FIND_BY_ID, vec![DbValue::Text(invalid_id.to_string())]);
+	assert!(invalid.is_err());
 	Ok(())
 }
 
@@ -165,6 +287,7 @@ fn seed_conversation(db: &Database, id: &str, created_at: &str, updated_at: &str
 			DbValue::Text(String::new()),
 			DbValue::Text("openrouter".to_string()),
 			DbValue::Text("openai/gpt-4o-mini".to_string()),
+			DbValue::Null,
 			DbValue::Null,
 			DbValue::Text(created_at.to_string()),
 			DbValue::Text(updated_at.to_string()),

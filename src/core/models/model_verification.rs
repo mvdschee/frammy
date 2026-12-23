@@ -3,6 +3,7 @@
 use crate::{
 	Error, Result,
 	core::models::{providers::keys::ProviderId, settings::AllowedModel},
+	repository::row::row_datetime,
 };
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -84,7 +85,7 @@ impl TryFrom<&rusqlite::Row<'_>> for ModelVerification {
 			model: AllowedModel::try_new(&row.get::<_, String>("model")?)?,
 			status: row.get::<_, String>("status")?.parse()?,
 			detail: row.get("detail")?,
-			verified_at: super::auth::row_datetime(row, "verified_at")?,
+			verified_at: row_datetime(row, "verified_at")?,
 		})
 	}
 }

@@ -3,11 +3,12 @@
 use crate::{
 	Error, Result,
 	config::{JWT_SECRET_MIN_LEN, PASSWORD_MIN_LEN},
-	id_newtype, newtype, safe_newtype,
+	id_newtype, newtype,
+	repository::row::{row_datetime, row_uuid},
+	safe_newtype,
 };
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-use uuid::Uuid;
 
 // --- IDs ---
 // Distinct newtypes over Uuid (see `id_newtype!`): the compiler rejects an id
@@ -331,17 +332,6 @@ pub struct RefreshTokenRecord {
 // SQL lives in repository/schemas.rs; these impls decode its SELECT rows.
 // Every cell goes through the domain type: Email/Name re-validate, Role parses
 // through FromStr, timestamps are RFC-3339 TEXT.
-
-pub(crate) fn row_datetime(row: &rusqlite::Row<'_>, col: &str) -> Result<DateTime<Utc>> {
-	DateTime::parse_from_rfc3339(row.get::<_, String>(col)?.as_str())
-		.map(|dt| dt.with_timezone(&Utc))
-		.map_err(|e| Error::Database(format!("invalid timestamp in column `{col}`: {e}")))
-}
-
-pub(crate) fn row_uuid(row: &rusqlite::Row<'_>, col: &str) -> Result<Uuid> {
-	Uuid::parse_str(row.get::<_, String>(col)?.as_str())
-		.map_err(|e| Error::Database(format!("invalid uuid in column `{col}`: {e}")))
-}
 
 impl TryFrom<&rusqlite::Row<'_>> for User {
 	type Error = Error;

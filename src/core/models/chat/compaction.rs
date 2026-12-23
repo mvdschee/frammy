@@ -6,11 +6,11 @@
 use crate::{
 	Error, Result,
 	core::models::{
-		auth::{row_datetime, row_uuid},
 		chat::conversations::{ChatMessageId, ConversationId},
 		settings::{AllowedModel, ContextWindow},
 	},
 	id_newtype,
+	repository::row::{row_datetime, row_uuid},
 	utils::json_error_location,
 };
 use chrono::{DateTime, Utc};

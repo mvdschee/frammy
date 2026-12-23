@@ -1,10 +1,8 @@
 use crate::{
 	Error, Result,
-	core::models::{
-		auth::{UserId, row_uuid},
-		settings::DefaultModel,
-	},
+	core::models::{auth::UserId, settings::DefaultModel},
 	newtype,
+	repository::row::row_uuid,
 };
 use serde::{Deserialize, Serialize};
 

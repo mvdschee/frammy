@@ -36,9 +36,9 @@ pub const REFRESH_TOKENS_DELETE: &str = "DELETE FROM refresh_tokens WHERE token_
 pub const REFRESH_TOKENS_DELETE_BY_USER: &str = "DELETE FROM refresh_tokens WHERE user_id = ?1";
 
 // --- CONVERSATIONS ---
-pub const CONVERSATIONS_INSERT: &str = "INSERT INTO conversations (id, user_id, title, provider, model, effort, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)";
-pub const CONVERSATIONS_FIND_BY_ID: &str = "SELECT id, user_id, title, provider, model, effort, created_at, updated_at FROM conversations WHERE id = ?1 AND deleted_at IS NULL";
-pub const CONVERSATIONS_LIST_BY_USER: &str = "SELECT id, user_id, title, provider, model, effort, created_at, updated_at FROM conversations WHERE user_id = ?1 AND deleted_at IS NULL ORDER BY updated_at DESC";
+pub const CONVERSATIONS_INSERT: &str = "INSERT INTO conversations (id, user_id, title, provider, model, effort, artifact_id, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)";
+pub const CONVERSATIONS_FIND_BY_ID: &str = "SELECT id, user_id, title, provider, model, effort, artifact_id, created_at, updated_at FROM conversations WHERE id = ?1 AND deleted_at IS NULL";
+pub const CONVERSATIONS_LIST_BY_USER: &str = "SELECT id, user_id, title, provider, model, effort, artifact_id, created_at, updated_at FROM conversations WHERE user_id = ?1 AND deleted_at IS NULL ORDER BY updated_at DESC";
 pub const CONVERSATIONS_UPDATE_SETTINGS: &str = "UPDATE conversations SET title = ?2, provider = ?3, model = ?4, effort = ?5, updated_at = ?6 WHERE id = ?1";
 pub const CONVERSATIONS_UPDATE_TITLE: &str = "UPDATE conversations SET title = ?2 WHERE id = ?1";
 pub const CONVERSATIONS_TOUCH: &str = "UPDATE conversations SET updated_at = ?2 WHERE id = ?1";
@@ -78,7 +78,7 @@ pub fn conversations_bulk_sql(prefix: &str, first: usize, ids: usize) -> String 
 /// The trash list for the settings' "recently deleted" section: every
 /// soft-deleted conversation of the account, newest deletion first. The
 /// restore undo keeps these rows alive until the background purge runs.
-pub const CONVERSATIONS_LIST_TRASHED_BY_USER: &str = "SELECT id, user_id, title, updated_at, deleted_at FROM conversations WHERE user_id = ?1 AND deleted_at IS NOT NULL ORDER BY deleted_at DESC";
+pub const CONVERSATIONS_LIST_TRASHED_BY_USER: &str = "SELECT id, user_id, title, artifact_id, updated_at, deleted_at FROM conversations WHERE user_id = ?1 AND deleted_at IS NOT NULL ORDER BY deleted_at DESC";
 /// Counts one "return": a send arriving after the idle threshold (see
 /// `compaction::note_return`).
 pub const CONVERSATIONS_RETURNS_INC: &str =
@@ -86,7 +86,11 @@ pub const CONVERSATIONS_RETURNS_INC: &str =
 /// Background compaction candidates: stale (updated_at before ?1), last
 /// message is an assistant turn (nobody is mid-turn), the user has come
 /// back to it at least ?3 times (returns), oldest first, bounded by ?2.
-pub const CONVERSATIONS_LIST_COMPACTION_CANDIDATES: &str = "SELECT id, user_id, title, provider, model, effort, created_at, updated_at FROM conversations WHERE deleted_at IS NULL AND updated_at < ?1 AND (SELECT role FROM messages WHERE conversation_id = conversations.id ORDER BY rowid DESC LIMIT 1) = 'assistant' AND returns >= ?3 ORDER BY updated_at LIMIT ?2";
+pub const CONVERSATIONS_LIST_COMPACTION_CANDIDATES: &str = "SELECT id, user_id, title, provider, model, effort, artifact_id, created_at, updated_at FROM conversations WHERE deleted_at IS NULL AND updated_at < ?1 AND (SELECT role FROM messages WHERE conversation_id = conversations.id ORDER BY rowid DESC LIMIT 1) = 'assistant' AND returns >= ?3 ORDER BY updated_at LIMIT ?2";
+
+// --- ARTIFACTS ---
+pub const ARTIFACTS_INSERT: &str = "INSERT INTO artifacts (id, user_id, title, kind, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)";
+pub const ARTIFACTS_FIND_BY_ID: &str = "SELECT id, user_id, title, kind, created_at, updated_at FROM artifacts WHERE id = ?1 AND deleted_at IS NULL";
 
 // --- MESSAGES ---
 pub const MESSAGES_INSERT: &str = "INSERT INTO messages (id, conversation_id, role, content, reasoning, tool_call_id, tool_calls_json, created_at, prompt_tokens, completion_tokens, cached_tokens, cost_usd) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)";

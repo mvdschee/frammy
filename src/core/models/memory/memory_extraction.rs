@@ -4,10 +4,11 @@
 use crate::{
 	Error, Result,
 	core::models::{
-		auth::{Email, UserId, row_datetime, row_uuid},
+		auth::{Email, UserId},
 		chat::conversations::{ChatMessageId, ConversationId},
 	},
 	newtype,
+	repository::row::{row_datetime, row_uuid},
 };
 use chrono::{DateTime, Utc};
 use serde::Serialize;

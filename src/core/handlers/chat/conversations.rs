@@ -16,14 +16,15 @@ use crate::{
 			usage as usage_accounting,
 		},
 		models::{
+			TITLE_MAX_CHARS,
 			auth::{Caller, UserId},
 			chat::{
 				compaction::EstimatedTokens,
 				conversations::{
 					AttachmentInput, ChatMessageId, ChatRole, Conversation, ConversationId,
 					CreateConversationPayload, Message, MessageAttachment, SendMessagePayload,
-					ServeMediaType, StoredBytes, TITLE_MAX_CHARS, Title, ToolCallId,
-					TrashedConversation, UpdateConversationPayload,
+					ServeMediaType, StoredBytes, Title, ToolCallId, TrashedConversation,
+					UpdateConversationPayload,
 				},
 			},
 			config::{DataDir, LocalModelsUrl},
@@ -92,6 +93,7 @@ pub fn create_conversation(
 			DbValue::Text(conversation.provider.to_string()),
 			DbValue::Text(conversation.model.to_string()),
 			DbValue::from_option_text(conversation.effort.map(|e| e.as_str().to_string())),
+			DbValue::from_option_text(conversation.artifact_id.map(|id| id.to_string())),
 			DbValue::Text(conversation.created_at.to_rfc3339()),
 			DbValue::Text(conversation.updated_at.to_rfc3339()),
 		],

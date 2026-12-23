@@ -3,12 +3,15 @@
 use crate::{
 	Error, Result,
 	core::models::{
-		auth::{UserId, row_datetime, row_uuid},
+		TITLE_MAX_CHARS,
+		artifact::artifacts::ArtifactId,
+		auth::UserId,
 		providers::keys::{Effort, ProviderId},
 		settings::AllowedModel,
 		usage::{CachedTokens, CompletionTokens, CostUsd, PromptTokens},
 	},
 	id_newtype, newtype,
+	repository::row::{row_datetime, row_uuid, row_uuid_opt},
 };
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -96,9 +99,6 @@ impl MediaType {
 }
 
 // --- Title ---
-
-/// Longest conversation title we store or display.
-pub const TITLE_MAX_CHARS: usize = 60;
 
 newtype!(
 	/// A conversation title: trimmed, non-empty, bounded. Construction is the
@@ -288,6 +288,8 @@ pub struct Conversation {
 	pub model: AllowedModel,
 	/// Reasoning effort; `None` = the provider's default.
 	pub effort: Option<Effort>,
+	/// The artifact this chat works in; `None` = a plain chat.
+	pub artifact_id: Option<ArtifactId>,
 	pub created_at: DateTime<Utc>,
 	pub updated_at: DateTime<Utc>,
 }
@@ -299,6 +301,7 @@ pub struct Conversation {
 pub struct TrashedConversation {
 	pub id: ConversationId,
 	pub title: Option<Title>,
+	pub artifact_id: Option<ArtifactId>,
 	pub updated_at: DateTime<Utc>,
 	pub deleted_at: DateTime<Utc>,
 }
@@ -390,6 +393,7 @@ impl Conversation {
 			provider,
 			model,
 			effort,
+			artifact_id: None,
 			created_at: now,
 			updated_at: now,
 		})
@@ -621,6 +625,7 @@ impl TryFrom<&rusqlite::Row<'_>> for Conversation {
 			provider: ProviderId::try_new(&row.get::<_, String>("provider")?)?,
 			model: AllowedModel::try_new(&row.get::<_, String>("model")?)?,
 			effort: row.get::<_, Option<String>>("effort")?.map(|s| s.parse()).transpose()?,
+			artifact_id: row_uuid_opt(row, "artifact_id")?.map(ArtifactId::from),
 			created_at: row_datetime(row, "created_at")?,
 			updated_at: row_datetime(row, "updated_at")?,
 		})
@@ -639,6 +644,7 @@ impl TryFrom<&rusqlite::Row<'_>> for TrashedConversation {
 				.filter(|t| !t.trim().is_empty())
 				.map(|t| Title::try_new(&t))
 				.transpose()?,
+			artifact_id: row_uuid_opt(row, "artifact_id")?.map(ArtifactId::from),
 			updated_at: row_datetime(row, "updated_at")?,
 			deleted_at: row_datetime(row, "deleted_at")?,
 		})

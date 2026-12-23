@@ -67,6 +67,11 @@ pub enum Error {
 	#[error("chat error: {0}")]
 	Chat(String),
 
+	/// Artifact domain failure with a client-safe reason (invalid kind, title
+	/// out of bounds). Client: 4xx with the reason.
+	#[error("artifact error: {0}")]
+	Artifact(String),
+
 	/// The next send would exceed the conversation's hard cap: compaction is
 	/// required before the turn (docs/compaction.md, Path B). The envelope
 	/// carries code `context_hard_cap` so the chat UI can offer the compact

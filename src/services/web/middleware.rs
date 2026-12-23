@@ -66,6 +66,7 @@ pub fn map_error(error: Error) -> Response {
 		},
 		Error::Auth(reason) => (StatusCode::BAD_REQUEST, reason.clone(), None),
 		Error::Chat(reason) => (StatusCode::BAD_REQUEST, reason.clone(), None),
+		Error::Artifact(reason) => (StatusCode::BAD_REQUEST, reason.clone(), None),
 		// The one failure the client branches on: the chat UI offers the
 		// compact action instead of a generic error line.
 		Error::ContextHardCap(reason) => {
