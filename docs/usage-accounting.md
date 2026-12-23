@@ -155,7 +155,7 @@ Chat usage rides on `messages` because a chat round has a message row. The
 background model calls do not — title generation, compaction, instruction
 gathering, model verification and memory extraction consume a `stream_chat`
 round and produce no row to hang tokens on. Their usage is recorded in the
-`usage_events` ledger (migration 0018): one row per call with the provider,
+`usage_events` ledger (migration 0005): one row per call with the provider,
 model, tokens, cost (same `resolve_cost` priority: reported → pricing table
 → none) and a `task_type` tag — `chat`, `compaction`, `title`, `memories`,
 `instruction`, `verification`.

@@ -65,7 +65,7 @@ around them may shrink to a sentence.
 Additional loss rules:
 
 - **Reasoning is display-only.** The `reasoning` column
-  (`migrations/0013_message_reasoning.sql`) is never sent to the compaction
+  (`migrations/0002_create_chat.sql`) is never sent to the compaction
   model and never summarized.
 - **Tool-call rounds collapse** to one line:
   `assistant requested X(args) → result: Y (status)`, unless the tool output
@@ -134,9 +134,9 @@ Fast tier rules:
   stays in the message list, so compaction never breaks the train of thought.
 
 The task model (formerly the compaction model) is a per-provider setting, not
-hardcoded. It is stored as `provider_settings.task_model`
-(`migrations/0007_add_provider_compaction.sql`), loaded by
-`src/core/handlers/instance_settings.rs::load_task_model`. `NULL` means
+hardcoded. It is the `task_model` field of a provider entry in the instance
+settings document (`migrations/0004_create_settings.sql`), loaded by
+`src/core/handlers/settings/instance_settings.rs::load_task_model`. `NULL` means
 the conversation's own model is used. Besides compaction it runs the other
 background tasks: chat titles and instruction gathering.
 
@@ -297,7 +297,7 @@ is covered in [cross-chat-search.md](cross-chat-search.md).
 - Message and conversation shapes: `src/core/models/chat.rs`
   (`Conversation`, `Message`, `MessageAttachment`); compaction rows:
   `src/core/models/compaction.rs` (table `conversation_compactions`,
-  migration 0015).
+  migration 0002).
 - Compaction model selection: `src/core/handlers/instance_settings.rs::
   resolve_task_model`, backed by `provider_settings.task_model` per
   provider; the account's `UserSettings.local_tasks` toggle forces the local
@@ -375,7 +375,7 @@ is covered in [cross-chat-search.md](cross-chat-search.md).
   `src/core/handlers/chat_tools.rs::registered_tools` /
   `execute_tool`; message rows via `schemas::MESSAGES_LIST_BY_CONVERSATION`.
 - Schema changes go through a new numbered file in `migrations/`
-  (the next free number is 0018).
+  (the next free number is 0007).
 
 ## Follow-ups
 

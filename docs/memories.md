@@ -94,7 +94,7 @@ compaction — it sends conversation content to a model).
 - **Source: raw messages, never compaction summaries.** Summaries are
   deliberately lossy and skip the recent tail; inheriting their gaps would
   bake them into memory permanently.
-- **Cursor**: the `memory_progress` table (migration 0018) holds one row per
+- **Cursor**: the `memory_progress` table (migration 0006) holds one row per
   conversation — the last message id folded into the tree plus its
   `created_at`. Messages load from the cursor's `created_at` inclusive and
   the runner skips up to and including the cursor id, so duplicate
@@ -216,7 +216,7 @@ logged and the run still counts as a success.
 - **Budget**: the round has its own write budget, `MAX_COMPACT_WRITES` (5),
   separate from the extraction rounds' `MAX_WRITES_PER_RUN` (10), so
   tightening never eats into what the extraction wrote.
-- **Per-file bookkeeping** (`memory_compactions` table, migration 0019):
+- **Per-file bookkeeping** (`memory_compactions` table, migration 0006):
   one row per file — when it was last compacted, its size then, and how
   often. Selection picks a file again only when it grew past that size or
   the weekly repeat window (`COMPACT_REPEAT_AFTER_SECS`) elapsed, so an

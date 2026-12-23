@@ -9,7 +9,6 @@ use crate::{
 				conversations::Conversation,
 			},
 			filesystem::SafePath,
-			settings::InstanceSettings,
 		},
 	},
 	repository::schemas::{
@@ -131,57 +130,100 @@ fn first_admin_insert_only_succeeds_on_an_empty_table() -> Result<()> {
 	Ok(())
 }
 
-/// Runs one migration batch the way migrate() does.
-fn run_migration(conn: &rusqlite::Connection, sql: &str, version: usize) -> Result<()> {
-	conn.execute_batch(&format!("BEGIN; {} PRAGMA user_version = {}; COMMIT;", sql, version))?;
+fn baseline_version() -> u32 {
+	super::LEGACY_COUNT + super::MIGRATIONS.len() as u32
+}
+
+/// Seeds an in-memory store the way a pre-squash build left it after `until`
+/// migrations.
+fn seed_legacy_store(conn: &rusqlite::Connection, until: usize) -> Result<()> {
+	for (index, sql) in super::LEGACY_MIGRATIONS.iter().take(until).enumerate() {
+		conn.execute_batch(&format!(
+			"BEGIN; {} PRAGMA user_version = {}; COMMIT;",
+			sql,
+			index + 1
+		))?;
+	}
+	Ok(())
+}
+
+fn user_version(conn: &rusqlite::Connection) -> Result<u32> {
+	Ok(conn.pragma_query_value(None, "user_version", |row| row.get(0))?)
+}
+
+#[test]
+fn fresh_store_lands_on_the_squashed_baseline() -> Result<()> {
+	let conn = rusqlite::Connection::open_in_memory()?;
+
+	super::migrate(&conn)?;
+
+	assert_eq!(user_version(&conn)?, baseline_version());
+	let tables: i64 = conn.query_row(
+		"SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'",
+		[],
+		|r| r.get(0),
+	)?;
+	assert_eq!(tables, 16);
+
+	// already at the baseline: nothing to apply
+	super::migrate(&conn)?;
+	assert_eq!(user_version(&conn)?, baseline_version());
 	Ok(())
 }
 
 #[test]
-fn migration_0010_folds_the_settings_blob_and_moves_the_preselected_defaults() -> Result<()> {
+fn legacy_store_is_upgraded_to_the_squashed_baseline_with_its_data() -> Result<()> {
 	let conn = rusqlite::Connection::open_in_memory()?;
-	for (index, sql) in super::MIGRATIONS.iter().take(9).enumerate() {
-		run_migration(&conn, sql, index + 1)?;
-	}
-
-	// Pre-migration state: a scalar blob plus provider rows.
+	// a store last opened by v0.4.1 (old migration 18)
+	seed_legacy_store(&conn, 18)?;
 	conn.execute_batch(
-		"INSERT INTO instance_kv (key, value) VALUES ('settings', '{\"default_model\":{\"provider\":\"openrouter\",\"model\":\"openai/gpt-4o-mini\",\"effort\":\"medium\"},\"model_defaults\":{\"openrouter\":\"openai/gpt-4.1\"}}');
-		INSERT INTO provider_config (provider, enabled, zero_retention, compaction_model, updated_at)
-			VALUES ('openrouter', 1, 0, 'openai/gpt-4o-mini', '2026-01-01'), ('anthropic', 0, 1, NULL, '2026-01-01');
-		INSERT INTO instance_allowed_models (provider, model) VALUES ('openrouter', 'openai/gpt-4o-mini'), ('openrouter', 'openai/gpt-4.1');",
+		"INSERT INTO users (id, email, name, password_hash, role, created_at)
+			VALUES ('u1', 'a@b.co', NULL, 'hash', 'admin', '2026-01-01T00:00:00Z');
+		INSERT INTO conversations (id, user_id, title, provider, model, created_at, updated_at)
+			VALUES ('c1', 'u1', 'kept', 'openrouter', 'm', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z');",
 	)?;
 
-	run_migration(&conn, super::MIGRATIONS[9], 10)?;
+	super::migrate(&conn)?;
 
-	// The tables are gone; the blob parses as the whole document.
-	assert_eq!(
-		conn.query_row(
-			"SELECT count(*) FROM sqlite_master WHERE name IN ('provider_config', 'instance_allowed_models')",
-			[],
-			|r| r.get::<_, i64>(0),
-		)
-		.unwrap(),
-		0
-	);
-	let blob: String = conn
-		.query_row("SELECT value FROM instance_kv WHERE key = 'settings'", [], |r| r.get(0))
-		.unwrap();
-	assert!(!blob.contains("model_defaults"));
-	let doc: InstanceSettings = serde_json::from_str(&blob).unwrap();
+	assert_eq!(user_version(&conn)?, baseline_version());
+	// rows survived and the tail of the old chain (memory bookkeeping, soft
+	// delete) landed before the version moved onto the squash-era numbering
+	let title: String =
+		conn.query_row("SELECT title FROM conversations WHERE id = 'c1'", [], |r| r.get(0))?;
+	assert_eq!(title, "kept");
+	let has_deleted_at: i64 = conn.query_row(
+		"SELECT count(*) FROM pragma_table_info('conversations') WHERE name = 'deleted_at'",
+		[],
+		|r| r.get(0),
+	)?;
+	assert_eq!(has_deleted_at, 1);
+	let has_memory_compactions: i64 = conn.query_row(
+		"SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'memory_compactions'",
+		[],
+		|r| r.get(0),
+	)?;
+	assert_eq!(has_memory_compactions, 1);
 
-	assert_eq!(doc.providers.len(), 2);
-	let openrouter = doc.providers.iter().find(|p| p.provider.as_str() == "openrouter").unwrap();
-	assert_eq!(openrouter.models.len(), 2);
-	assert!(*openrouter.enabled);
-	assert!(!*openrouter.zero_retention);
-	assert_eq!(openrouter.task_model.as_ref().unwrap().as_str(), "openai/gpt-4o-mini");
-	let anthropic = doc.providers.iter().find(|p| p.provider.as_str() == "anthropic").unwrap();
-	assert!(anthropic.models.is_empty());
-	assert_eq!(anthropic.task_model, None);
-	assert_eq!(anthropic.default_model, None);
-	assert_eq!(doc.default_model.as_ref().unwrap().model.as_str(), "openai/gpt-4o-mini");
-	assert_eq!(openrouter.default_model.as_ref().unwrap().as_str(), "openai/gpt-4.1");
+	// reopening applies nothing
+	super::migrate(&conn)?;
+	assert_eq!(user_version(&conn)?, baseline_version());
+	Ok(())
+}
+
+#[test]
+fn a_store_already_at_the_legacy_head_moves_onto_the_baseline_numbering() -> Result<()> {
+	let conn = rusqlite::Connection::open_in_memory()?;
+	seed_legacy_store(&conn, 20)?;
+	conn.execute_batch(
+		"INSERT INTO users (id, email, name, password_hash, role, created_at)
+			VALUES ('u1', 'a@b.co', NULL, 'hash', 'admin', '2026-01-01T00:00:00Z');",
+	)?;
+
+	super::migrate(&conn)?;
+
+	assert_eq!(user_version(&conn)?, baseline_version());
+	let users: i64 = conn.query_row("SELECT count(*) FROM users", [], |r| r.get(0))?;
+	assert_eq!(users, 1);
 	Ok(())
 }
 
