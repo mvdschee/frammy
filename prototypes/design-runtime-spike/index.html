@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Design runtime spike</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    min-height: 100vh;
+    background: #141414;
+    color: #eee;
+    font-family: system-ui, -apple-system, sans-serif;
+    display: flex;
+    flex-direction: column;
+  }
+  header {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 14px 20px;
+    border-bottom: 1px solid #2b2b2b;
+  }
+  header h1 { margin: 0; font-size: 15px; font-weight: 600; }
+  header .spacer { flex: 1; }
+  button {
+    font: inherit;
+    font-size: 13px;
+    height: 34px;
+    padding: 0 12px;
+    border-radius: 8px;
+    border: 1px solid #3a3a3a;
+    background: #222;
+    color: #ddd;
+    cursor: pointer;
+  }
+  button:hover { background: #2c2c2c; }
+  button[aria-pressed="true"] { background: #eee; color: #111; border-color: #eee; }
+  main { flex: 1; display: flex; min-height: 0; }
+  .stage {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+  }
+  .bar {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 10px 16px;
+    font-size: 12px;
+    color: #9a9a9a;
+  }
+  .bar code {
+    background: #222;
+    border: 1px solid #333;
+    border-radius: 6px;
+    padding: 2px 6px;
+    color: #ccc;
+  }
+  .frame-wrap {
+    flex: 1;
+    min-height: 0;
+    padding: 0 16px 16px;
+    display: flex;
+  }
+  iframe {
+    flex: 1;
+    background: #000;
+    border: 1px solid #333;
+    border-radius: 12px;
+  }
+</style>
+</head>
+<body>
+<header>
+  <h1>Design runtime spike</h1>
+  <div class="spacer"></div>
+  <div id="artboards" style="display: flex; gap: 10px"></div>
+  <button id="reload" type="button">Reload</button>
+</header>
+<main>
+  <div class="stage">
+    <div class="bar">
+      in iframe: <code id="src"></code>
+      <span>&middot; sandbox="allow-scripts allow-forms allow-popups"</span>
+    </div>
+    <div class="frame-wrap">
+      <iframe
+        id="preview"
+        title="Design preview"
+        src="about:blank"
+        sandbox="allow-scripts allow-forms allow-popups"></iframe>
+    </div>
+  </div>
+</main>
+<script>
+  const frame = document.getElementById('preview');
+  const srcLabel = document.getElementById('src');
+  const tabs = document.getElementById('artboards');
+  let artboards = [];
+  let current = 0;
+  let bust = 0;
+
+  function load(index) {
+    current = index;
+    [...tabs.children].forEach((button, i) => {
+      button.setAttribute('aria-pressed', String(i === index));
+    });
+    const url = '/preview/' + artboards[index].file.split('/').map(encodeURIComponent).join('/') + '?v=' + (++bust);
+    frame.src = url;
+    srcLabel.textContent = url;
+  }
+
+  document.getElementById('reload').addEventListener('click', () => load(current));
+
+  fetch('/artboards')
+    .then((r) => r.json())
+    .then((list) => {
+      artboards = list.length ? list : [{ file: 'index.html', title: 'index.html' }];
+      for (const [index, board] of artboards.entries()) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.textContent = board.title;
+        button.addEventListener('click', () => load(index));
+        tabs.appendChild(button);
+      }
+      load(0);
+    });
+</script>
+</body>
+</html>

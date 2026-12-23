@@ -168,7 +168,7 @@ const importResult = ref<string | null>(null);
 const skipped = ref<ImportSkippedDto[]>([]);
 const picker = ref<HTMLInputElement | null>(null);
 
-// Files grouped by their top-level folder, rendered Claude-style: a row per
+// Files grouped by their top-level folder, rendered: a row per
 // memory with its title, a one-line description and the last-updated date.
 // Title and description come from the file's YAML frontmatter (`name`,
 // `description`), falling back to the filename and the first body line —
