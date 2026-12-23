@@ -2,7 +2,7 @@ use crate::{
 	Error, Result,
 	core::{
 		handlers::{
-			chat::chat_tools::{ToolContext, ToolOutput, execute_tool},
+			chat::chat_tools::{ToolContext, ToolOutput, WRITE_MAX_BYTES, execute_tool},
 			filesystem,
 		},
 		models::{
@@ -15,6 +15,7 @@ use crate::{
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use serde_json::json;
+use std::{fs, os::unix::fs::PermissionsExt};
 
 /// A real 1x1 transparent PNG so the image sniffer recognises the bytes.
 const PNG: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
@@ -70,6 +71,13 @@ fn text(output: ToolOutput) -> Result<String> {
 		ToolOutput::Image {
 			..
 		} => Err(Error::Chat("expected text output".to_string())),
+	}
+}
+
+fn tool_error(result: Result<ToolOutput>) -> Result<String> {
+	match result {
+		Err(Error::Chat(message)) => Ok(message),
+		_ => Err(Error::Chat("expected a tool error".to_string())),
 	}
 }
 
@@ -199,5 +207,231 @@ fn view_image_resolves_workspace_images_and_falls_back_to_attachments() -> Resul
 	// missing in both roots is the normal does-not-exist tool error
 	let missing = execute_tool(&call("view_image", json!({"path": "missing.png"})), &ctx);
 	assert!(matches!(missing, Err(Error::Chat(_))));
+	Ok(())
+}
+
+#[test]
+fn edit_file_replaces_a_unique_match() -> Result<()> {
+	let dir = TestDir::named("frammy-chat-tools-test-edit-unique")?;
+	let ctx = context(&dir, true)?;
+
+	execute_tool(
+		&call(
+			"write_file",
+			json!({
+				"path": "index.html",
+				"content": "<h1>studio</h1>\n<p>hello</p>"
+			}),
+		),
+		&ctx,
+	)?;
+
+	let out = text(execute_tool(
+		&call(
+			"edit_file",
+			json!({
+				"path": "index.html",
+				"old_string": "<h1>studio</h1>",
+				"new_string": "<h1>updated</h1>"
+			}),
+		),
+		&ctx,
+	)?)?;
+	assert!(out.contains("edited index.html"));
+
+	let read = text(execute_tool(&call("read_file", json!({"path": "index.html"})), &ctx)?)?;
+	assert_eq!(read, "<h1>updated</h1>\n<p>hello</p>");
+
+	// same 0600 permission rule as write_file
+	let path = filesystem::safe_path(&dir.path_str(), "user/artifacts/design/index.html")?;
+	let mode = fs::metadata(path.as_str())?.permissions().mode() & 0o777;
+	assert_eq!(mode, 0o600);
+	Ok(())
+}
+
+#[test]
+fn edit_file_rejects_missing_and_ambiguous_matches() -> Result<()> {
+	let dir = TestDir::named("frammy-chat-tools-test-edit-errors")?;
+	let ctx = context(&dir, true)?;
+
+	execute_tool(
+		&call(
+			"write_file",
+			json!({
+				"path": "index.html",
+				"content": "alpha beta alpha"
+			}),
+		),
+		&ctx,
+	)?;
+
+	// file must exist
+	let message = tool_error(execute_tool(
+		&call(
+			"edit_file",
+			json!({
+				"path": "missing.html",
+				"old_string": "alpha",
+				"new_string": "gamma"
+			}),
+		),
+		&ctx,
+	))?;
+	assert!(message.contains("does not exist"));
+
+	// old_string must not be empty
+	let message = tool_error(execute_tool(
+		&call(
+			"edit_file",
+			json!({
+				"path": "index.html",
+				"old_string": "",
+				"new_string": "gamma"
+			}),
+		),
+		&ctx,
+	))?;
+	assert!(message.contains("must not be empty"));
+
+	// old_string must match
+	let message = tool_error(execute_tool(
+		&call(
+			"edit_file",
+			json!({
+				"path": "index.html",
+				"old_string": "absent",
+				"new_string": "gamma"
+			}),
+		),
+		&ctx,
+	))?;
+	assert!(message.contains("not found"));
+
+	// replace_all still requires at least one match
+	let message = tool_error(execute_tool(
+		&call(
+			"edit_file",
+			json!({
+				"path": "index.html",
+				"old_string": "absent",
+				"new_string": "gamma",
+				"replace_all": true
+			}),
+		),
+		&ctx,
+	))?;
+	assert!(message.contains("not found"));
+
+	// ambiguous match without replace_all
+	let message = tool_error(execute_tool(
+		&call(
+			"edit_file",
+			json!({
+				"path": "index.html",
+				"old_string": "alpha",
+				"new_string": "gamma"
+			}),
+		),
+		&ctx,
+	))?;
+	assert!(message.contains("matches 2 times"));
+
+	// no failed attempt changed the file
+	let read = text(execute_tool(&call("read_file", json!({"path": "index.html"})), &ctx)?)?;
+	assert_eq!(read, "alpha beta alpha");
+	Ok(())
+}
+
+#[test]
+fn edit_file_replaces_all_matches_with_flag() -> Result<()> {
+	let dir = TestDir::named("frammy-chat-tools-test-edit-all")?;
+	let ctx = context(&dir, true)?;
+
+	execute_tool(
+		&call(
+			"write_file",
+			json!({
+				"path": "style.css",
+				"content": "body { color: red; }\n.a { color: red; }"
+			}),
+		),
+		&ctx,
+	)?;
+
+	let out = text(execute_tool(
+		&call(
+			"edit_file",
+			json!({
+				"path": "style.css",
+				"old_string": "color: red",
+				"new_string": "color: blue",
+				"replace_all": true
+			}),
+		),
+		&ctx,
+	)?)?;
+	assert!(out.contains("edited style.css"));
+
+	let read = text(execute_tool(&call("read_file", json!({"path": "style.css"})), &ctx)?)?;
+	assert_eq!(read, "body { color: blue; }\n.a { color: blue; }");
+	Ok(())
+}
+
+#[test]
+fn edit_file_enforces_the_write_size_cap() -> Result<()> {
+	let dir = TestDir::named("frammy-chat-tools-test-edit-size")?;
+	let ctx = context(&dir, true)?;
+
+	execute_tool(
+		&call(
+			"write_file",
+			json!({
+				"path": "index.html",
+				"content": "a"
+			}),
+		),
+		&ctx,
+	)?;
+
+	let big = "x".repeat(WRITE_MAX_BYTES + 1);
+	let message = tool_error(execute_tool(
+		&call(
+			"edit_file",
+			json!({
+				"path": "index.html",
+				"old_string": "a",
+				"new_string": big
+			}),
+		),
+		&ctx,
+	))?;
+	assert!(message.contains("write limit"));
+
+	let read = text(execute_tool(&call("read_file", json!({"path": "index.html"})), &ctx)?)?;
+	assert_eq!(read, "a");
+	Ok(())
+}
+
+#[test]
+fn edit_file_rejects_traversal() -> Result<()> {
+	let dir = TestDir::named("frammy-chat-tools-test-edit-traversal")?;
+	let ctx = context(&dir, true)?;
+	write_under(&dir, "user/workspaces/chat/secret.txt", b"secret")?;
+
+	let err = execute_tool(
+		&call(
+			"edit_file",
+			json!({
+				"path": "../workspaces/chat/secret.txt",
+				"old_string": "secret",
+				"new_string": "changed"
+			}),
+		),
+		&ctx,
+	);
+	assert!(matches!(err, Err(Error::Chat(_))));
+
+	let secret = filesystem::safe_path(&dir.path_str(), "user/workspaces/chat/secret.txt")?;
+	assert_eq!(filesystem::read_file(&secret)?, b"secret");
 	Ok(())
 }

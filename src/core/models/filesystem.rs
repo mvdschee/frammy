@@ -197,3 +197,23 @@ impl RelativePath {
 		RelativePath(SafePath::root())
 	}
 }
+
+// --- REPLACE ALL ---
+// Semantic bool for `edit_file`: replace every match of the search text
+// instead of requiring exactly one. Distinct from every other bool.
+newtype!(
+	/// Whether `edit_file` replaces all matches of `old_string` rather than
+	/// requiring a unique match.
+	ReplaceAll(bool),
+	derive(Copy)
+);
+
+impl ReplaceAll {
+	pub const fn new(value: bool) -> Self {
+		Self(value)
+	}
+
+	pub const fn value(self) -> bool {
+		self.0
+	}
+}

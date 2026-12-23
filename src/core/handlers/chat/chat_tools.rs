@@ -4,7 +4,7 @@ use crate::{
 		handlers::{filesystem, memory::memories},
 		models::{
 			chat::conversations::MediaType,
-			filesystem::{ConversationPath, RelativePath, SafePath, ToolWorkspace},
+			filesystem::{ConversationPath, RelativePath, ReplaceAll, SafePath, ToolWorkspace},
 			memory::memories::{MemoryContent, MemoryPath},
 		},
 		prompts,
@@ -186,6 +186,37 @@ fn workspace_tools() -> Vec<ToolDef> {
 			}),
 		},
 		ToolDef {
+			name: "edit_file".to_string(),
+			description:
+				"Edits an existing UTF-8 text file in the workspace by replacing an exact \
+			              string. `old_string` must match exactly once unless `replace_all` is true. \
+			              Use this to change part of a file instead of rewriting it with write_file."
+					.to_string(),
+			parameters: serde_json::json!({
+				"type": "object",
+				"properties": {
+					"path": {
+						"type": "string",
+						"description": "File path relative to the workspace root."
+					},
+					"old_string": {
+						"type": "string",
+						"description": "Exact text to replace; must be non-empty."
+					},
+					"new_string": {
+						"type": "string",
+						"description": "Replacement text."
+					},
+					"replace_all": {
+						"type": "boolean",
+						"description": "Replace every match instead of requiring a unique one (default false)."
+					}
+				},
+				"required": ["path", "old_string", "new_string"],
+				"additionalProperties": false
+			}),
+		},
+		ToolDef {
 			name: "view_image".to_string(),
 			description: "Loads a workspace image (e.g. a user attachment) so you can see it \
 			              again after it left your context."
@@ -291,6 +322,14 @@ pub fn execute_tool(call: &ToolCall, ctx: &ToolContext) -> Result<ToolOutput> {
 			ctx,
 			require_relative(&args, "path")?,
 			&require_string_arg(&args, "content")?,
+		)
+		.map(ToolOutput::Text),
+		"edit_file" => edit_file(
+			ctx,
+			require_relative(&args, "path")?,
+			&require_string_arg(&args, "old_string")?,
+			&require_string_arg(&args, "new_string")?,
+			arg_replace_all(&args)?,
 		)
 		.map(ToolOutput::Text),
 		"view_image" => view_image(ctx, require_relative(&args, "path")?),
@@ -428,6 +467,16 @@ fn require_relative(args: &Value, key: &str) -> Result<RelativePath> {
 	arg_relative(args, key)?.ok_or_else(|| Error::Chat(format!("missing tool argument {key}")))
 }
 
+/// Parses the optional `replace_all` flag for `edit_file`; absent means the
+/// `old_string` must match exactly once.
+fn arg_replace_all(args: &Value) -> Result<ReplaceAll> {
+	match args.get("replace_all") {
+		None | Some(Value::Null) => Ok(ReplaceAll::new(false)),
+		Some(Value::Bool(value)) => Ok(ReplaceAll::new(*value)),
+		Some(_) => Err(Error::Chat("tool argument replace_all must be a boolean".to_string())),
+	}
+}
+
 /// Parses a model-supplied memory path argument and validates it into a
 /// `MemoryPath` (traversal, `.md`, taxonomy, depth) — the same gate the
 /// workspace path arguments go through at parse time.
@@ -544,6 +593,59 @@ fn write_file(ctx: &ToolContext, relative: RelativePath, content: &str) -> Resul
 		.map_err(|e| Error::Chat(format!("cannot write {relative}: {e}")))?;
 
 	Ok(format!("wrote {relative} ({} bytes)", content.len()))
+}
+
+/// Replaces an exact string in an existing workspace file. The file and
+/// `old_string` must exist; without `replace_all` the match must be unique.
+/// The resulting file obeys the same byte cap and 0600 permission as
+/// `write_file`.
+fn edit_file(
+	ctx: &ToolContext,
+	relative: RelativePath,
+	old_string: &str,
+	new_string: &str,
+	replace_all: ReplaceAll,
+) -> Result<String> {
+	if old_string.is_empty() {
+		return Err(Error::Chat("old_string must not be empty".to_string()));
+	}
+
+	let path = resolve_in_workspace(ctx, &relative)?;
+
+	if !filesystem::check_path_exists(&path) {
+		return Err(Error::Chat(format!("{relative} does not exist")));
+	}
+
+	let content = filesystem::read_utf8_file(&path, WRITE_MAX_BYTES as u64)
+		.map_err(|e| Error::Chat(format!("cannot read {relative}: {e}")))?;
+
+	let matches = content.matches(old_string).count();
+	if matches == 0 {
+		return Err(Error::Chat(format!("old_string not found in {relative}")));
+	}
+	if matches > 1 && !replace_all.value() {
+		return Err(Error::Chat(format!(
+			"old_string matches {matches} times in {relative}; make it unique or set replace_all"
+		)));
+	}
+
+	let updated = if replace_all.value() {
+		content.replace(old_string, new_string)
+	} else {
+		content.replacen(old_string, new_string, 1)
+	};
+
+	if updated.len() > WRITE_MAX_BYTES {
+		return Err(Error::Chat(format!(
+			"edited content is {} bytes, over the {WRITE_MAX_BYTES}-byte write limit",
+			updated.len()
+		)));
+	}
+
+	filesystem::write_file(&path, updated.as_bytes())
+		.map_err(|e| Error::Chat(format!("cannot write {relative}: {e}")))?;
+
+	Ok(format!("edited {relative} ({} bytes)", updated.len()))
 }
 
 /// Reads one memory file in full, by its validated path. The counterpart to
