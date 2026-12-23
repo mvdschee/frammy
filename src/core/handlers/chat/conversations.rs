@@ -521,17 +521,23 @@ pub async fn send_message(
 	})
 	.await
 	.map_err(|e| Error::Chat(format!("prepare chat history: {e}")))??;
-	// The workspace base prompt plus the user's own system instruction and
-	// their memory files, if any; injected at send time, never stored as a
-	// message. The memory block lets the agent keep the memories current
-	// through the `save_memory` tool.
-	let mut system_prompt =
-		match user_settings_core::get_user_settings(&db, user_id)?.system_instruction.as_deref() {
-			Some(instruction) if !instruction.trim().is_empty() => {
-				format!("{}\n\n## User instruction\n\n{}", prompts::SYSTEM, instruction.trim())
-			},
-			_ => prompts::SYSTEM.to_string(),
-		};
+	// The workspace base prompt for a plain chat, or the artifact section for
+	// a linked one, plus the user's own system instruction and their memory
+	// files, if any; injected at send time, never stored as a message. The
+	// memory block lets the agent keep the memories current through the
+	// `save_memory` tool.
+	let instruction = user_settings_core::get_user_settings(&db, user_id)?.system_instruction;
+	let mut system_prompt = match conversation.artifact_id {
+		Some(artifact_id) => {
+			let artifact = artifact_handlers::load_owned_artifact(&db, user_id, artifact_id)?;
+			prompts::artifact_section(artifact.kind).to_string()
+		},
+		None => prompts::SYSTEM.to_string(),
+	};
+	if let Some(instruction) = instruction.as_deref().map(|s| s.trim()).filter(|s| !s.is_empty()) {
+		system_prompt.push_str("\n\n## User instruction\n\n");
+		system_prompt.push_str(instruction);
+	}
 	// The profile is the only full memory content always in context; the
 	// rest is an index the agent pulls through the `read_memory` tool.
 	let memories_root = memories::memories_dir(&data_dir, user_id)?;

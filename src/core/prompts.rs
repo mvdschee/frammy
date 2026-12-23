@@ -1,9 +1,28 @@
 //! Prompts: the system prompts and tool descriptions for the LLM.
 
+use crate::core::models::artifact::artifacts::ArtifactKind;
+
 /// Per-conversation system prompt, prepended to every chat run.
 pub const SYSTEM: &str = "The workspace is your private workbench; the user cannot see or \
 	browse it. Anything the user should see goes through the chat: write it in your reply, or \
 	share the file with `share_file`.";
+
+/// System-prompt section for a chat linked to an artifact, chosen by the
+/// artifact's kind. Exhaustive, so a new kind cannot land without wording.
+pub fn artifact_section(kind: ArtifactKind) -> &'static str {
+	match kind {
+		ArtifactKind::Design => DESIGN_STUDIO,
+	}
+}
+
+/// Added for a design artifact: the files are rendered as a live preview, so
+/// the model edits them in place under the preview's sandbox rules.
+pub const DESIGN_STUDIO: &str = "## Design studio\n\nThe files of this design are shown \
+	as a live preview next to the conversation. Change the existing files in place instead of \
+	rewriting them from scratch, and keep asset paths relative. The preview blocks network \
+	access: no CDN or external assets or fonts, and no inline scripts — put JavaScript in \
+	external relative `.js` files. Before presenting a change, check the rendered page with \
+	`render_preview` when that tool is available and fix what looks wrong.";
 
 /// Asks the compacting model for a short conversation title from the user's
 /// first message.
