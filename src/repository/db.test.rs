@@ -130,10 +130,6 @@ fn first_admin_insert_only_succeeds_on_an_empty_table() -> Result<()> {
 	Ok(())
 }
 
-fn baseline_version() -> u32 {
-	super::MIGRATIONS.len() as u32
-}
-
 fn user_version(conn: &rusqlite::Connection) -> Result<u32> {
 	Ok(conn.pragma_query_value(None, "user_version", |row| row.get(0))?)
 }
@@ -144,7 +140,7 @@ fn fresh_store_lands_on_the_squashed_baseline() -> Result<()> {
 
 	super::migrate(&conn)?;
 
-	assert_eq!(user_version(&conn)?, baseline_version());
+	assert_eq!(user_version(&conn)?, super::MIGRATIONS.len() as u32);
 	let tables: i64 = conn.query_row(
 		"SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'",
 		[],
@@ -154,41 +150,7 @@ fn fresh_store_lands_on_the_squashed_baseline() -> Result<()> {
 
 	// already at the baseline: nothing to apply
 	super::migrate(&conn)?;
-	assert_eq!(user_version(&conn)?, baseline_version());
-	Ok(())
-}
-
-#[test]
-fn squash_stamped_stores_are_renumbered_onto_the_plain_count() -> Result<()> {
-	for stamped in [super::LEGACY_COUNT, super::LEGACY_COUNT + baseline_version()] {
-		let conn = rusqlite::Connection::open_in_memory()?;
-		// baseline schema (as left by the legacy upgrade) with a row to keep
-		super::migrate(&conn)?;
-		conn.execute_batch(
-			"INSERT INTO users (id, email, name, password_hash, role, created_at)
-				VALUES ('u1', 'a@b.co', NULL, 'hash', 'admin', '2026-01-01T00:00:00Z');",
-		)?;
-		conn.execute_batch(&format!("PRAGMA user_version = {};", stamped))?;
-
-		super::migrate(&conn)?;
-
-		assert_eq!(user_version(&conn)?, baseline_version());
-		let users: i64 = conn.query_row("SELECT count(*) FROM users", [], |r| r.get(0))?;
-		assert_eq!(users, 1);
-
-		// reopening applies nothing
-		super::migrate(&conn)?;
-		assert_eq!(user_version(&conn)?, baseline_version());
-	}
-	Ok(())
-}
-
-#[test]
-fn a_pre_squash_version_without_the_legacy_chain_is_rejected() -> Result<()> {
-	let conn = rusqlite::Connection::open_in_memory()?;
-	conn.execute_batch("PRAGMA user_version = 18;")?;
-
-	assert!(super::migrate(&conn).is_err());
+	assert_eq!(user_version(&conn)?, super::MIGRATIONS.len() as u32);
 	Ok(())
 }
 

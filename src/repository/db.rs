@@ -21,10 +21,6 @@ const MIGRATIONS: &[&str] = &[
 	include_str!("../../migrations/0006_create_memory.sql"),
 ];
 
-/// Migration count of the removed pre-squash chain: a store upgraded through
-/// it was stamped `LEGACY_COUNT + applied`, and the old head was `LEGACY_COUNT`.
-const LEGACY_COUNT: u32 = 20;
-
 pub enum DbValue {
 	Text(String),
 	Integer(i64),
@@ -143,7 +139,6 @@ mod tests;
 
 fn migrate(conn: &Connection) -> Result<()> {
 	let version: u32 = conn.pragma_query_value(None, "user_version", |row| row.get(0))?;
-	let version = normalize_version(conn, version)?;
 
 	for (index, sql) in MIGRATIONS.iter().enumerate().skip(version as usize) {
 		// migration and version bump in one transaction, so a failure leaves nothing half-applied
@@ -152,29 +147,4 @@ fn migrate(conn: &Connection) -> Result<()> {
 	}
 
 	Ok(())
-}
-
-/// One-time renumbering for stores stamped by the baseline squash: the old
-/// head (`LEGACY_COUNT`) and the offset versions (`LEGACY_COUNT + applied`)
-/// already have the baseline schema, so move them onto the plain count. Older
-/// pre-squash numbers have a partial old schema the removed legacy chain was
-/// needed for.
-fn normalize_version(conn: &Connection, version: u32) -> Result<u32> {
-	let baseline = MIGRATIONS.len() as u32;
-	let plain = if version <= baseline || version > LEGACY_COUNT + baseline {
-		version
-	} else if version == LEGACY_COUNT {
-		baseline
-	} else if version > LEGACY_COUNT {
-		version - LEGACY_COUNT
-	} else {
-		return Err(Error::Database(format!(
-			"Store schema version {} predates the squashed migrations and has no upgrade path",
-			version
-		)));
-	};
-	if plain != version {
-		conn.execute_batch(&format!("PRAGMA user_version = {};", plain))?;
-	}
-	Ok(plain)
 }
