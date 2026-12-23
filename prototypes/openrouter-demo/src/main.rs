@@ -1,5 +1,5 @@
 // Quick demo: send one chat message to OpenRouter and print the reply.
-// Run with: cargo run --bin openrouter_demo
+// Run with: cd prototypes/openrouter-demo && cargo run
 // Requires OPENROUTER_API_KEY in the environment (never commit it).
 
 use chrono::Local;

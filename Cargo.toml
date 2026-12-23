@@ -76,14 +76,3 @@ url = "2.5.9"
 base64 = "0.23.1"
 # Attachment preprocessing: decode, EXIF orientation, resize, JPEG re-encode
 image = "0.25.10"
-
-# Prototypes (prototypes/)
-openrouter-rs = { version = "0.28.0", features = ["reqwest"] }
-
-[[bin]]
-name = "openrouter_demo"
-path = "prototypes/openrouter_demo.rs"
-
-[[bin]]
-name = "openai_compat_demo"
-path = "prototypes/openai_compat_demo.rs"

@@ -31,8 +31,7 @@ const MIGRATIONS: &[&str] = &[
 	include_str!("../../migrations/0016_add_conversation_returns.sql"),
 	include_str!("../../migrations/0017_add_compaction_covered_through.sql"),
 	include_str!("../../migrations/0018_memory_extraction.sql"),
-	include_str!("../../migrations/0019_memory_compactions.sql"),
-	include_str!("../../migrations/0020_conversation_deleted_at.sql"),
+	include_str!("../../migrations/0019_memory_compactions_soft_delete.sql"),
 ];
 
 pub enum DbValue {

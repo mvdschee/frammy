@@ -5,7 +5,7 @@
 //   SSE frames `data: {json}` terminated by `data: [DONE]`
 // plus sending a local image as a base64 data-URI content part.
 //
-// Run with: cargo run --bin openai_compat_demo
+// Run with: cd prototypes/openai-compat-demo && cargo run
 // Env:
 //   BASE_URL (default https://openrouter.ai/api/v1)
 //   MODEL    (default openai/gpt-4o-mini)
@@ -113,7 +113,7 @@ async fn stream_once(
 	request: &Value,
 ) -> Result<(String, Vec<PartialCall>), Box<dyn std::error::Error>> {
 	let client = reqwest::Client::new();
-	let mut response = {
+	let response = {
 		let mut builder = client.post(format!("{base_url}/chat/completions")).json(request);
 		if !api_key.is_empty() {
 			builder = builder.bearer_auth(api_key);

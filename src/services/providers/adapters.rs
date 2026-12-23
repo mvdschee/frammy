@@ -29,7 +29,7 @@ static CLIENT: LazyLock<std::result::Result<reqwest::Client, String>> = LazyLock
 /// Adapter for any OpenAI chat-completions-compatible endpoint
 /// (OpenRouter, Groq, DeepSeek, Mistral, Ollama, vLLM, ...): one standard
 /// wire format, only `base_url` and the key change. Built on raw reqwest +
-/// hand-rolled SSE parsing, no SDK — proven by `prototypes/openai_compat_demo.rs`.
+/// hand-rolled SSE parsing, no SDK — proven by `prototypes/openai-compat-demo/`.
 pub struct OpenAiAdapter {
 	/// The shared client, or why it could not be built (see [`CLIENT`]).
 	client: std::result::Result<reqwest::Client, String>,

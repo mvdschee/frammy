@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Screenshot spike fixture</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      font-family: system-ui, -apple-system, sans-serif;
+      color: #0f172a;
+      background: linear-gradient(135deg, #f8fafc 0%, #e2e8f0 100%);
+      display: grid;
+      place-items: center;
+      padding: 32px;
+    }
+    .card {
+      width: min(520px, 100%);
+      padding: 28px;
+      border-radius: 16px;
+      background: #fff;
+      box-shadow: 0 12px 32px rgb(15 23 42 / 0.15);
+      display: grid;
+      gap: 16px;
+    }
+    h1 { margin: 0; font-size: 28px; color: #1e3a8a; }
+    p { margin: 0; line-height: 1.5; color: #475569; }
+    .row { display: flex; gap: 12px; align-items: center; }
+    button {
+      border: 0;
+      border-radius: 10px;
+      padding: 10px 16px;
+      background: #2563eb;
+      color: #fff;
+      font: inherit;
+      font-weight: 600;
+    }
+    .pill {
+      border-radius: 999px;
+      padding: 4px 10px;
+      background: #dbeafe;
+      color: #1d4ed8;
+      font-size: 13px;
+      font-weight: 600;
+    }
+    #result { font-weight: 600; color: #0f766e; }
+  </style>
+</head>
+<body>
+  <main class="card">
+    <div class="row">
+      <span class="pill" id="pill">loading</span>
+    </div>
+    <h1>Screenshot spike</h1>
+    <p>A local fixture with CSS grid, flexbox, a gradient, a shadow, and a script that updates the DOM.</p>
+    <div class="row">
+      <button type="button">Primary action</button>
+      <span id="result">waiting for script</span>
+    </div>
+  </main>
+  <script>
+    const sizes = document.querySelectorAll('.card').length;
+    document.getElementById('pill').textContent = 'JS ran';
+    document.getElementById('result').textContent =
+      'cards: ' + sizes + ', year: ' + new Date().getFullYear();
+  </script>
+</body>
+</html>
