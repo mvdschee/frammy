@@ -1,5 +1,6 @@
 use super::{
-	artifact_dir, create_artifact, delete_artifact, get_artifact, list_artifacts, update_artifact,
+	artifact_dir, create_artifact, delete_artifact, get_artifact, list_artifacts,
+	load_preview_file, update_artifact,
 };
 use crate::{
 	Error, Result,
@@ -8,7 +9,7 @@ use crate::{
 		handlers::{chat::conversations::delete_conversation, filesystem as fs_handlers},
 		models::{
 			artifact::artifacts::{
-				ArtifactId, ArtifactKind, ArtifactTitle, CreateArtifactPayload,
+				ArtifactId, ArtifactKind, ArtifactTitle, CreateArtifactPayload, PreviewMediaType,
 				UpdateArtifactPayload,
 			},
 			auth::UserId,
@@ -258,4 +259,110 @@ fn artifact_paths_are_derived_and_confined() -> Result<()> {
 	// an artifact id is a UUID, so it cannot carry traversal segments
 	assert!(ArtifactId::parse("../../etc").is_err());
 	Ok(())
+}
+
+#[test]
+fn preview_file_serves_index_and_typed_assets() -> Result<()> {
+	let (db, data_dir, _dir) = open_store("frammy-artifacts-test-preview")?;
+	let user = UserId::new();
+	let artifact = create_artifact(&db, &data_dir, user, create_payload("Design")?)?;
+	let folder = artifact_dir(&data_dir, user, artifact.id)?;
+	let base = folder.as_ref().as_str().to_string();
+
+	fs_handlers::write_file_under(&base, "index.html", b"<!doctype html><h1>hi</h1>")?;
+	fs_handlers::write_file_under(&base, "assets/app.css", b"body{}")?;
+	fs_handlers::write_file_under(&base, "assets/app.mjs", b"export {}")?;
+	fs_handlers::write_file_under(&base, "assets/icon.SVG", b"<svg></svg>")?;
+
+	// empty path falls back to the folder's index.html
+	let index = load_preview_file(&db, &data_dir, user, artifact.id, "")?;
+	assert_eq!(index.bytes, b"<!doctype html><h1>hi</h1>");
+	assert_eq!(index.media_type, PreviewMediaType::Html);
+
+	let css = load_preview_file(&db, &data_dir, user, artifact.id, "assets/app.css")?;
+	assert_eq!(css.media_type, PreviewMediaType::Css);
+	assert_eq!(css.media_type.as_str(), "text/css");
+	assert_eq!(css.bytes, b"body{}");
+
+	// `.`/`..` normalize inside the folder, so a lexically-confined path works
+	let mjs = load_preview_file(&db, &data_dir, user, artifact.id, "assets/../assets/app.mjs")?;
+	assert_eq!(mjs.media_type, PreviewMediaType::JavaScript);
+
+	// extension lookup is case-insensitive even though sniffing never saw these bytes
+	let svg = load_preview_file(&db, &data_dir, user, artifact.id, "assets/icon.SVG")?;
+	assert_eq!(svg.media_type, PreviewMediaType::Svg);
+
+	// a missing file and a directory (no listing) both read as not found
+	assert!(matches!(
+		load_preview_file(&db, &data_dir, user, artifact.id, "missing.html"),
+		Err(Error::NotFound(_))
+	));
+	assert!(matches!(
+		load_preview_file(&db, &data_dir, user, artifact.id, "assets"),
+		Err(Error::NotFound(_))
+	));
+
+	// traversal is rejected even when the escape target exists on disk
+	let sibling = format!("{user}/artifacts/escape.txt");
+	fs_handlers::write_file_under(data_dir.as_str(), &sibling, b"secret")?;
+	assert!(matches!(
+		load_preview_file(&db, &data_dir, user, artifact.id, "../escape.txt"),
+		Err(Error::NotFound(_))
+	));
+	assert!(matches!(
+		load_preview_file(&db, &data_dir, user, artifact.id, "assets/../../escape.txt"),
+		Err(Error::NotFound(_))
+	));
+	Ok(())
+}
+
+#[test]
+fn preview_file_hides_foreign_and_deleted_artifacts() -> Result<()> {
+	let (db, data_dir, _dir) = open_store("frammy-artifacts-test-preview-owner")?;
+	let owner = UserId::new();
+	let other = UserId::new();
+	let artifact = create_artifact(&db, &data_dir, owner, create_payload("Design")?)?;
+	let folder = artifact_dir(&data_dir, owner, artifact.id)?;
+	fs_handlers::write_file_under(folder.as_ref().as_str(), "index.html", b"<h1>mine</h1>")?;
+
+	assert!(matches!(
+		load_preview_file(&db, &data_dir, other, artifact.id, "index.html"),
+		Err(Error::NotFound(_))
+	));
+
+	delete_artifact(&db, owner, artifact.id)?;
+	assert!(matches!(
+		load_preview_file(&db, &data_dir, owner, artifact.id, "index.html"),
+		Err(Error::NotFound(_))
+	));
+	Ok(())
+}
+
+#[test]
+fn preview_media_type_maps_extensions() {
+	let cases = [
+		("index.html", "text/html"),
+		("style.css", "text/css"),
+		("app.js", "text/javascript"),
+		("mod.mjs", "text/javascript"),
+		("data.json", "application/json"),
+		("icon.svg", "image/svg+xml"),
+		("pix.png", "image/png"),
+		("pix.jpg", "image/jpeg"),
+		("pix.JPEG", "image/jpeg"),
+		("pix.webp", "image/webp"),
+		("pix.gif", "image/gif"),
+		("font.woff", "font/woff"),
+		("font.woff2", "font/woff2"),
+		("font.ttf", "font/ttf"),
+		("clip.mp3", "audio/mpeg"),
+		("movie.mp4", "video/mp4"),
+		("movie.webm", "video/webm"),
+		("assets/nested/file.css", "text/css"),
+	];
+	for (path, expected) in cases {
+		assert_eq!(PreviewMediaType::for_path(path).as_str(), expected, "{path}");
+	}
+	assert_eq!(PreviewMediaType::for_path("README").as_str(), "application/octet-stream");
+	assert_eq!(PreviewMediaType::for_path("archive.tar.gz").as_str(), "application/octet-stream");
 }

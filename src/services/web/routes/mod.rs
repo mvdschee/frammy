@@ -86,8 +86,9 @@ pub fn chat_routes() -> Router<HttpServerState> {
 		.route("/attachments/{id}", get(chat::get_attachment_handler))
 }
 
-/// Protected artifact routes: artifact CRUD. Creating one provisions its
-/// folder; deleting is soft and unlinks linked conversations.
+/// Protected artifact routes: artifact CRUD and the frameable preview file
+/// route. Creating an artifact provisions its folder; deleting is soft and
+/// unlinks linked conversations.
 pub fn artifact_routes() -> Router<HttpServerState> {
 	Router::new()
 		.route("/artifacts", post(artifact::create_artifact_handler))
@@ -95,6 +96,9 @@ pub fn artifact_routes() -> Router<HttpServerState> {
 		.route("/artifacts/{id}", get(artifact::get_artifact_handler))
 		.route("/artifacts/{id}", patch(artifact::update_artifact_handler))
 		.route("/artifacts/{id}", delete(artifact::delete_artifact_handler))
+		.route("/artifacts/{id}/preview", get(artifact::get_artifact_preview_index_handler))
+		.route("/artifacts/{id}/preview/", get(artifact::get_artifact_preview_index_handler))
+		.route("/artifacts/{id}/preview/{*path}", get(artifact::get_artifact_preview_handler))
 }
 
 /// Public auth routes: register is the only non-admin route that creates an

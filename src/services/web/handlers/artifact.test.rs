@@ -1,0 +1,324 @@
+use crate::{
+	core::{
+		handlers::{
+			artifact::artifacts::{artifact_dir, create_artifact, delete_artifact},
+			filesystem as fs_handlers,
+		},
+		models::{
+			artifact::artifacts::{ArtifactId, ArtifactKind, ArtifactTitle, CreateArtifactPayload},
+			auth::UserId,
+		},
+	},
+	services::web::{HttpServerState, middleware::security_headers, routes, tests::test_state},
+	utils::TestDir,
+};
+use axum::{
+	Router,
+	body::{Body, to_bytes},
+	extract::ConnectInfo,
+	http::{HeaderMap, Request, StatusCode},
+	middleware as axum_middleware,
+};
+use serde_json::Value;
+use std::net::SocketAddr;
+use tower::ServiceExt;
+
+const APP_CSP: &str = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; frame-ancestors 'none'";
+const PREVIEW_CSP: &str = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data: blob:; media-src 'self' data: blob:; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'self'";
+
+fn app(state: &HttpServerState) -> Router {
+	routes::router(state)
+		.layer(axum_middleware::from_fn(security_headers))
+		.with_state(state.clone())
+}
+
+async fn call(app: &Router, req: Request<Body>) -> crate::Result<(StatusCode, HeaderMap, Vec<u8>)> {
+	let res = app.clone().oneshot(req).await.map_err(|e| crate::Error::Config(e.to_string()))?;
+	let status = res.status();
+	let headers = res.headers().clone();
+	let body = to_bytes(res.into_body(), 64 * 1024)
+		.await
+		.map_err(|e| crate::Error::Config(e.to_string()))?;
+	Ok((status, headers, body.to_vec()))
+}
+
+fn header(headers: &HeaderMap, name: &str) -> Option<String> {
+	headers.get(name).and_then(|v| v.to_str().ok()).map(str::to_owned)
+}
+
+fn get_request(uri: &str, cookie: Option<&str>) -> crate::Result<Request<Body>> {
+	let mut builder = Request::builder().method("GET").uri(uri);
+	if let Some(cookie) = cookie {
+		builder = builder.header("cookie", cookie);
+	}
+	builder.body(Body::empty()).map_err(|e| crate::Error::Config(e.to_string()))
+}
+
+async fn login(app: &Router) -> crate::Result<String> {
+	let addr =
+		"10.0.0.1:50000".parse::<SocketAddr>().map_err(|e| crate::Error::Config(e.to_string()))?;
+	let req = Request::builder()
+		.method("POST")
+		.uri("/api/v1/auth/login")
+		.header("content-type", "application/json")
+		.extension(ConnectInfo(addr))
+		.body(Body::from(r#"{"email":"owner@example.com","password":"hunter2hunter2"}"#))
+		.map_err(|e| crate::Error::Config(e.to_string()))?;
+	let (status, headers, _) = call(app, req).await?;
+	assert_eq!(status, StatusCode::OK);
+
+	headers
+		.get_all("set-cookie")
+		.iter()
+		.filter_map(|v| v.to_str().ok())
+		.find(|v| v.starts_with("jwt_token="))
+		.and_then(|v| v.split(';').next())
+		.map(str::to_owned)
+		.ok_or_else(|| crate::Error::Config("login did not set a jwt_token cookie".to_string()))
+}
+
+fn design_payload(title: &str) -> crate::Result<CreateArtifactPayload> {
+	Ok(CreateArtifactPayload {
+		title: ArtifactTitle::try_new(title)?,
+		kind: ArtifactKind::Design,
+	})
+}
+
+struct Fixture {
+	state: HttpServerState,
+	app: Router,
+	_dir: TestDir,
+	cookie: String,
+	artifact_id: ArtifactId,
+	user_id: UserId,
+	folder: String,
+}
+
+impl Fixture {
+	fn write(&self, path: &str, bytes: &[u8]) -> crate::Result<()> {
+		fs_handlers::write_file_under(&self.folder, path, bytes)?;
+		Ok(())
+	}
+
+	fn preview_request(&self, path_and_query: &str) -> crate::Result<Request<Body>> {
+		get_request(
+			&format!("/api/v1/artifacts/{}/preview/{path_and_query}", self.artifact_id),
+			Some(&self.cookie),
+		)
+	}
+
+	fn preview_request_unauthed(&self, path_and_query: &str) -> crate::Result<Request<Body>> {
+		get_request(
+			&format!("/api/v1/artifacts/{}/preview/{path_and_query}", self.artifact_id),
+			None,
+		)
+	}
+}
+
+async fn fixture() -> crate::Result<Fixture> {
+	let (state, dir) = test_state(false);
+	let app = app(&state);
+	let cookie = login(&app).await?;
+
+	let req = Request::builder()
+		.method("POST")
+		.uri("/api/v1/artifacts")
+		.header("cookie", &cookie)
+		.header("content-type", "application/json")
+		.body(Body::from(r#"{"title":"Landing page","kind":"design"}"#))
+		.map_err(|e| crate::Error::Config(e.to_string()))?;
+	let (status, _, body) = call(&app, req).await?;
+	assert_eq!(status, StatusCode::CREATED);
+	let json: Value = serde_json::from_slice(&body).map_err(|e| {
+		crate::Error::Config(format!(
+			"bad artifact response: {}",
+			crate::utils::json_error_location(&e)
+		))
+	})?;
+	let id = json["id"]
+		.as_str()
+		.ok_or_else(|| crate::Error::Config("artifact response has no id".to_string()))?;
+	let artifact_id = ArtifactId::parse(id).map_err(|e| crate::Error::Config(e.to_string()))?;
+	let user_id = json["user_id"]
+		.as_str()
+		.ok_or_else(|| crate::Error::Config("artifact response has no user_id".to_string()))?;
+	let user_id = UserId::parse(user_id).map_err(|e| crate::Error::Config(e.to_string()))?;
+	let folder = artifact_dir(&state.data_dir, user_id, artifact_id)?;
+	let folder = folder.as_ref().as_str().to_string();
+
+	Ok(Fixture {
+		state,
+		app,
+		_dir: dir,
+		cookie,
+		artifact_id,
+		user_id,
+		folder,
+	})
+}
+
+#[tokio::test]
+async fn preview_serves_index_for_empty_path_and_ignores_query() -> crate::Result<()> {
+	let fx = fixture().await?;
+	fx.write("index.html", b"<!doctype html><h1>studio</h1>")?;
+
+	for path in ["", "?t=123", "index.html?t=456"] {
+		let (status, headers, body) = call(&fx.app, fx.preview_request(path)?).await?;
+		assert_eq!(status, StatusCode::OK, "path {path:?}");
+		assert_eq!(body, b"<!doctype html><h1>studio</h1>", "path {path:?}");
+		assert_eq!(header(&headers, "content-type").as_deref(), Some("text/html"), "path {path:?}");
+		assert_eq!(header(&headers, "cache-control").as_deref(), Some("no-store"), "path {path:?}");
+	}
+
+	// `/preview` without the trailing slash is the same empty path
+	for query in ["", "?t=789"] {
+		let uri = format!("/api/v1/artifacts/{}/preview{query}", fx.artifact_id);
+		let (status, headers, body) = call(&fx.app, get_request(&uri, Some(&fx.cookie))?).await?;
+		assert_eq!(status, StatusCode::OK, "query {query:?}");
+		assert_eq!(body, b"<!doctype html><h1>studio</h1>", "query {query:?}");
+		assert_eq!(header(&headers, "content-type").as_deref(), Some("text/html"));
+		assert_eq!(header(&headers, "cache-control").as_deref(), Some("no-store"));
+	}
+	Ok(())
+}
+
+#[tokio::test]
+async fn preview_content_types_match_extension() -> crate::Result<()> {
+	let fx = fixture().await?;
+	let cases = [
+		("index.html", "text/html"),
+		("style.css", "text/css"),
+		("app.js", "text/javascript"),
+		("mod.mjs", "text/javascript"),
+		("data.json", "application/json"),
+		("icon.svg", "image/svg+xml"),
+		("pix.png", "image/png"),
+		("pix.jpg", "image/jpeg"),
+		("pix.jpeg", "image/jpeg"),
+		("pix.webp", "image/webp"),
+		("pix.gif", "image/gif"),
+		("font.woff", "font/woff"),
+		("font.woff2", "font/woff2"),
+		("font.ttf", "font/ttf"),
+		("clip.mp3", "audio/mpeg"),
+		("movie.mp4", "video/mp4"),
+		("movie.webm", "video/webm"),
+		("blob.bin", "application/octet-stream"),
+	];
+
+	for (path, expected) in cases {
+		fx.write(path, b"x")?;
+		let (status, headers, _) = call(&fx.app, fx.preview_request(path)?).await?;
+		assert_eq!(status, StatusCode::OK, "{path}");
+		assert_eq!(header(&headers, "content-type").as_deref(), Some(expected), "{path}");
+		assert_eq!(header(&headers, "cache-control").as_deref(), Some("no-store"), "{path}");
+	}
+	Ok(())
+}
+
+#[tokio::test]
+async fn preview_rejects_traversal_symlinks_and_directory_listing() -> crate::Result<()> {
+	let fx = fixture().await?;
+	fx.write("index.html", b"<h1>ok</h1>")?;
+	fx.write("assets/app.css", b"body{}")?;
+
+	// a real file immediately outside the artifact folder, reached only by
+	// escaping it — never served
+	let escape_rel = format!("{}/artifacts/escape.txt", fx.user_id);
+	fs_handlers::write_file_under(fx.state.data_dir.as_str(), &escape_rel, b"secret")?;
+	let escape_path = format!("{}/{escape_rel}", fx.state.data_dir.as_str());
+	std::os::unix::fs::symlink(&escape_path, format!("{}/link.txt", fx.folder))?;
+
+	for path in [
+		"../escape.txt",
+		"%2e%2e/escape.txt",
+		"%2e%2e%2fescape.txt",
+		"assets/%2e%2e/%2e%2e/escape.txt",
+		"assets/../../escape.txt",
+		"link.txt",
+		"assets",
+		"assets/",
+		"missing.html",
+	] {
+		let (status, _, body) = call(&fx.app, fx.preview_request(path)?).await?;
+		assert_eq!(status, StatusCode::NOT_FOUND, "{path}");
+		assert_ne!(body, b"secret", "{path}");
+	}
+	Ok(())
+}
+
+#[tokio::test]
+async fn preview_is_scoped_to_the_owner() -> crate::Result<()> {
+	let fx = fixture().await?;
+	fx.write("index.html", b"<h1>mine</h1>")?;
+
+	let other = UserId::new();
+	let foreign =
+		create_artifact(&fx.state.db, &fx.state.data_dir, other, design_payload("Theirs")?)?;
+	let foreign_folder = artifact_dir(&fx.state.data_dir, other, foreign.id)?;
+	fs_handlers::write_file_under(
+		foreign_folder.as_ref().as_str(),
+		"index.html",
+		b"<h1>theirs</h1>",
+	)?;
+
+	let uri = format!("/api/v1/artifacts/{}/preview/index.html", foreign.id);
+	let (status, _, body) = call(&fx.app, get_request(&uri, Some(&fx.cookie))?).await?;
+	assert_eq!(status, StatusCode::NOT_FOUND);
+	assert_ne!(body, b"<h1>theirs</h1>");
+
+	// a soft-deleted artifact is gone from the preview too
+	delete_artifact(&fx.state.db, fx.user_id, fx.artifact_id)?;
+	let (status, _, _) = call(&fx.app, fx.preview_request("index.html")?).await?;
+	assert_eq!(status, StatusCode::NOT_FOUND);
+	Ok(())
+}
+
+#[tokio::test]
+async fn preview_requires_authentication() -> crate::Result<()> {
+	let fx = fixture().await?;
+	fx.write("index.html", b"<h1>mine</h1>")?;
+
+	let (status, headers, _) = call(&fx.app, fx.preview_request_unauthed("index.html")?).await?;
+	assert_eq!(status, StatusCode::UNAUTHORIZED);
+	// the auth rejection is not the preview handler, so it keeps global framing
+	assert_eq!(header(&headers, "x-frame-options").as_deref(), Some("DENY"));
+	Ok(())
+}
+
+#[tokio::test]
+async fn preview_route_is_frameable_and_other_routes_keep_global_headers() -> crate::Result<()> {
+	let fx = fixture().await?;
+	fx.write("index.html", b"<h1>hi</h1>")?;
+
+	let (status, headers, _) = call(&fx.app, fx.preview_request("index.html")?).await?;
+	assert_eq!(status, StatusCode::OK);
+	assert_eq!(header(&headers, "x-frame-options"), None);
+	assert_eq!(header(&headers, "content-security-policy").as_deref(), Some(PREVIEW_CSP));
+	assert_eq!(header(&headers, "x-content-type-options").as_deref(), Some("nosniff"));
+	assert_eq!(header(&headers, "referrer-policy").as_deref(), Some("no-referrer"));
+	assert_eq!(
+		header(&headers, "permissions-policy").as_deref(),
+		Some("geolocation=(), camera=(), microphone=()")
+	);
+	assert_eq!(header(&headers, "x-robots-tag").as_deref(), Some("noindex, nofollow"));
+
+	// a preview 404 keeps the same frameable headers so the iframe can show it
+	let (status, headers, _) = call(&fx.app, fx.preview_request("missing.html")?).await?;
+	assert_eq!(status, StatusCode::NOT_FOUND);
+	assert_eq!(header(&headers, "x-frame-options"), None);
+	assert_eq!(header(&headers, "content-security-policy").as_deref(), Some(PREVIEW_CSP));
+
+	// other routes keep the global DENY + app CSP
+	let (status, headers, _) = call(&fx.app, get_request("/healthcheck", None)?).await?;
+	assert_eq!(status, StatusCode::OK);
+	assert_eq!(header(&headers, "x-frame-options").as_deref(), Some("DENY"));
+	assert_eq!(header(&headers, "content-security-policy").as_deref(), Some(APP_CSP));
+
+	let uri = format!("/api/v1/artifacts/{}", fx.artifact_id);
+	let (status, headers, _) = call(&fx.app, get_request(&uri, Some(&fx.cookie))?).await?;
+	assert_eq!(status, StatusCode::OK);
+	assert_eq!(header(&headers, "x-frame-options").as_deref(), Some("DENY"));
+	assert_eq!(header(&headers, "content-security-policy").as_deref(), Some(APP_CSP));
+	Ok(())
+}

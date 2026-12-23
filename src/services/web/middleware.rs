@@ -105,12 +105,41 @@ pub fn map_error(error: Error) -> Response {
 
 // --- Security headers ---
 
-/// Adds the security headers to every response.
+/// Response marker for the artifact preview route: the one frameable route.
+/// `security_headers` omits `X-Frame-Options` and sends the preview CSP in
+/// place of the app's whenever it sees this extension, so the global middleware
+/// never overwrites the preview's framing headers. An extension rather than a
+/// request header, so a client can never opt itself into the override.
+#[derive(Clone, Copy)]
+pub struct PreviewFrame;
+
+/// The SPA's CSP: self-hosted scripts/styles, data: URIs plus blob: object
+/// URLs for images (attachment thumbnails), API calls stay on the same origin;
+/// unsafe-inline style because some libs inject style tags.
+const APP_CSP: &str = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; \
+	img-src 'self' data: blob:; connect-src 'self'; frame-ancestors 'none'";
+
+/// Artifact preview CSP (04 designs, v1): generated pages run in an opaque
+/// sandbox, cannot call the API or reach the network, and are frameable only
+/// by our own origin. `style-src 'unsafe-inline'` covers inline `style=""`
+/// attributes and `<style>` blocks; scripts stay external relative files.
+const PREVIEW_CSP: &str = "default-src 'none'; script-src 'self'; \
+	style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; \
+	font-src 'self' data: blob:; media-src 'self' data: blob:; connect-src 'none'; \
+	form-action 'none'; base-uri 'none'; frame-ancestors 'self'";
+
+/// Adds the security headers to every response. The artifact preview route
+/// (marked with [`PreviewFrame`]) is the only exception: it omits
+/// `X-Frame-Options` and sends [`PREVIEW_CSP`] so the studio iframe can frame
+/// it; every other global header is added to both.
 pub async fn security_headers(req: Request, next: Next) -> Response {
 	let mut response = next.run(req).await;
-
+	let preview = response.extensions().get::<PreviewFrame>().is_some();
 	let headers = response.headers_mut();
-	headers.insert("X-Frame-Options", HeaderValue::from_static("DENY"));
+
+	if !preview {
+		headers.insert("X-Frame-Options", HeaderValue::from_static("DENY"));
+	}
 	headers.insert("X-Content-Type-Options", HeaderValue::from_static("nosniff"));
 	headers.insert("Referrer-Policy", HeaderValue::from_static("no-referrer"));
 	headers.insert(
@@ -120,14 +149,11 @@ pub async fn security_headers(req: Request, next: Next) -> Response {
 	headers.insert("X-Robots-Tag", HeaderValue::from_static("noindex, nofollow"));
 	headers.insert(
 		"Content-Security-Policy",
-		// Same-origin SPA: self-hosted scripts/styles, data: URIs plus blob:
-		// object URLs for images (attachment thumbnails), API calls stay on
-		// the same origin; unsafe-inline style because some libs inject style
-		// tags.
-		HeaderValue::from_static(
-			"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; \
-			 img-src 'self' data: blob:; connect-src 'self'; frame-ancestors 'none'",
-		),
+		HeaderValue::from_static(if preview {
+			PREVIEW_CSP
+		} else {
+			APP_CSP
+		}),
 	);
 
 	response

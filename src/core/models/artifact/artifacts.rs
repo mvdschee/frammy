@@ -84,6 +84,80 @@ impl<'de> Deserialize<'de> for ArtifactKind {
 	}
 }
 
+// --- Preview media types ---
+
+/// Content type for serving one artifact file to the preview iframe: keyed by
+/// the file's extension so HTML, CSS and JS are typed correctly (the generic
+/// share-file sniffing has no web types). Unknown extensions fall back to
+/// `application/octet-stream`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PreviewMediaType {
+	Html,
+	Css,
+	JavaScript,
+	Json,
+	Svg,
+	Png,
+	Jpeg,
+	Webp,
+	Gif,
+	Woff,
+	Woff2,
+	Ttf,
+	Mp3,
+	Mp4,
+	Webm,
+	OctetStream,
+}
+
+impl PreviewMediaType {
+	pub fn for_path(path: &str) -> Self {
+		let filename = path.rsplit('/').next().unwrap_or(path);
+		let extension =
+			filename.rsplit_once('.').map(|(_, ext)| ext.to_ascii_lowercase()).unwrap_or_default();
+
+		match extension.as_str() {
+			"html" => Self::Html,
+			"css" => Self::Css,
+			"js" | "mjs" => Self::JavaScript,
+			"json" => Self::Json,
+			"svg" => Self::Svg,
+			"png" => Self::Png,
+			"jpg" | "jpeg" => Self::Jpeg,
+			"webp" => Self::Webp,
+			"gif" => Self::Gif,
+			"woff" => Self::Woff,
+			"woff2" => Self::Woff2,
+			"ttf" => Self::Ttf,
+			"mp3" => Self::Mp3,
+			"mp4" => Self::Mp4,
+			"webm" => Self::Webm,
+			_ => Self::OctetStream,
+		}
+	}
+
+	pub fn as_str(&self) -> &'static str {
+		match self {
+			Self::Html => "text/html",
+			Self::Css => "text/css",
+			Self::JavaScript => "text/javascript",
+			Self::Json => "application/json",
+			Self::Svg => "image/svg+xml",
+			Self::Png => "image/png",
+			Self::Jpeg => "image/jpeg",
+			Self::Webp => "image/webp",
+			Self::Gif => "image/gif",
+			Self::Woff => "font/woff",
+			Self::Woff2 => "font/woff2",
+			Self::Ttf => "font/ttf",
+			Self::Mp3 => "audio/mpeg",
+			Self::Mp4 => "video/mp4",
+			Self::Webm => "video/webm",
+			Self::OctetStream => "application/octet-stream",
+		}
+	}
+}
+
 // --- Domain structs ---
 
 /// One artifact: a working item the user owns. The row is metadata only; the

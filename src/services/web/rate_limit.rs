@@ -104,6 +104,12 @@ fn rule_for(method: &str, path: &str) -> Limit {
 		// Artifact list/detail reads: one local query per sidebar open or
 		// artifact click.
 		("GET", "/artifacts") | ("GET", "/artifacts/{id}") => Limit::Minimal,
+		// Artifact preview: the studio iframe loads the page plus every
+		// relative asset on each view and reload — automatic, many local reads
+		// per view, so the loosest tier. The empty-path root serves index.html.
+		("GET", "/artifacts/{id}/preview")
+		| ("GET", "/artifacts/{id}/preview/")
+		| ("GET", "/artifacts/{id}/preview/{*path}") => Limit::Minimal,
 		// Interactive authenticated artifact writes: same tier as
 		// conversation CRUD.
 		("POST", "/artifacts") | ("PATCH" | "DELETE", "/artifacts/{id}") => Limit::Low,

@@ -4,7 +4,7 @@ use crate::{
 		handlers::filesystem,
 		models::{
 			artifact::artifacts::{
-				Artifact, ArtifactId, ArtifactListItem, CreateArtifactPayload,
+				Artifact, ArtifactId, ArtifactListItem, CreateArtifactPayload, PreviewMediaType,
 				UpdateArtifactPayload,
 			},
 			auth::UserId,
@@ -122,6 +122,50 @@ pub(crate) fn artifact_dir(
 ) -> Result<ArtifactPath> {
 	filesystem::safe_path(data_dir.as_str(), &format!("{user_id}/artifacts/{artifact_id}"))
 		.map(ArtifactPath::from)
+}
+
+/// Largest preview file read into memory (the share-file cap).
+const PREVIEW_MAX_BYTES: u64 = 25 * 1024 * 1024;
+
+/// One artifact file ready to serve to its owner in the preview iframe.
+pub struct PreviewFile {
+	pub bytes: Vec<u8>,
+	pub media_type: PreviewMediaType,
+}
+
+/// Loads one artifact file for preview serving. Ownership first (another
+/// user's or a soft-deleted artifact reads as not found), an empty path is
+/// the folder's `index.html`, the raw URL path is validated into a relative
+/// path and confined under the artifact folder by `safe_path`, then read
+/// through `read_regular_file` (symlinks and non-regular files rejected, so a
+/// directory never lists). Every file failure reads as not found, so the
+/// route cannot leak what exists.
+pub fn load_preview_file(
+	db: &Database,
+	data_dir: &DataDir,
+	user_id: UserId,
+	artifact_id: ArtifactId,
+	raw_path: &str,
+) -> Result<PreviewFile> {
+	let not_found = || Error::NotFound("file not found".to_string());
+
+	let artifact = load_owned_artifact(db, user_id, artifact_id)?;
+	let folder = artifact_dir(data_dir, artifact.user_id, artifact.id)?;
+
+	let raw_path = if raw_path.is_empty() {
+		"index.html"
+	} else {
+		raw_path
+	};
+	let relative = filesystem::validate_relative(raw_path).map_err(|_| not_found())?;
+	let path = filesystem::safe_path(folder.as_ref().as_str(), relative.as_str())
+		.map_err(|_| not_found())?;
+	let bytes = filesystem::read_regular_file(&path, PREVIEW_MAX_BYTES).map_err(|_| not_found())?;
+
+	Ok(PreviewFile {
+		bytes,
+		media_type: PreviewMediaType::for_path(relative.as_str()),
+	})
 }
 
 #[cfg(test)]
