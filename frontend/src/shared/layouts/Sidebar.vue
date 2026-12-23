@@ -21,6 +21,13 @@
                 </svg>
                 <span>{{ t("chat.new") }}</span>
             </button>
+            <button class="nav" :class="{ active: onArtifactsPage }" @click="onArtifacts">
+                <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                    <rect x="3" y="3" width="18" height="18" rx="3" />
+                    <path d="M3 9h18M9 21V9" />
+                </svg>
+                <span>{{ t("artifacts.libraryTitle") }}</span>
+            </button>
 
             <button class="header" :aria-expanded="!collapsed" @click="collapsed = !collapsed">
                 <span>{{ t("chat.chatsAndTasks") }}</span>
@@ -41,7 +48,7 @@
             <!-- Empty state: nothing to list yet -->
             <p v-if="conversations.length === 0" class="empty">{{ t("chat.noConversations") }}</p>
             <ul v-show="!collapsed">
-                <li v-for="c in conversations" :key="c.id" :class="{ active: c.id === activeId }">
+                <li v-for="c in conversations" :key="c.id" :class="{ active: c.id === activeId && !onArtifactsPage }">
                     <!-- Rename mode: inline input replacing the title -->
                     <form v-if="editing === c.id" class="edit" @submit.prevent="submitRename(c.id)">
                         <input
@@ -59,8 +66,20 @@
                             :aria-pressed="selecting ? selected.includes(c.id) : undefined"
                             @click="selecting ? toggleSelected(c.id) : onSelect(c.id)"
                         >
-                            <!-- The dot morphs into the checkbox when select mode opens -->
+                            <!-- The dot morphs into the checkbox when select mode opens;
+                                 chats linked to an artifact show the artifact mark instead. -->
                             <span
+                                v-if="c.artifact_id && !selecting"
+                                class="artifact-mark"
+                                :title="t('artifacts.linkedChat')"
+                            >
+                                <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                                    <rect x="3" y="3" width="18" height="18" rx="3" />
+                                    <path d="M3 9h18M9 21V9" />
+                                </svg>
+                            </span>
+                            <span
+                                v-else
                                 class="dot"
                                 :class="{ selecting, on: selecting && selected.includes(c.id) }"
                                 aria-hidden="true"
@@ -188,7 +207,7 @@
 
 <script lang="ts" setup>
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
-import { useRouter } from "vue-router";
+import { useRoute, useRouter } from "vue-router";
 import { useChat } from "@/features/chat/composables/useChat";
 import { useAuth } from "@/features/auth/composables/useAuth";
 import { t } from "@/i18n";
@@ -206,8 +225,9 @@ const emit = defineEmits<{
 // Reads the shared chat state directly: sidebar and chat page work on the
 // same conversations. `navigate` fires on every action that moves the user
 // somewhere, so the shell can close the mobile drawer.
-const { conversations, activeId, select, remove, removeBulk, rename, newChat } = useChat();
+const { conversations, activeId, loadConversations, select, remove, removeBulk, rename, newChat } = useChat();
 const { me, logout } = useAuth();
+const route = useRoute();
 const router = useRouter();
 
 // Chat list collapse (header chevron), per-item "…" menu and inline rename state
@@ -217,6 +237,8 @@ const userOpen = ref(false);
 const editing = ref<string | null>(null);
 const editValue = ref("");
 const renameInput = ref<HTMLInputElement | null>(null);
+
+const onArtifactsPage = computed(() => route.path.startsWith("/artifacts"));
 
 // Bulk select mode: pick chats in the list, confirm in a dialog, one undo
 // toast for the whole batch (the undo window replaces "are you sure" for
@@ -315,11 +337,18 @@ watch(editing, () => nextTick(() => renameInput.value?.focus()));
 
 function onSelect(id: string): void {
     select(id);
+    void router.push(`/chat/${id}`);
     emit("navigate");
 }
 
 function onNew(): void {
     newChat();
+    void router.push("/");
+    emit("navigate");
+}
+
+function onArtifacts(): void {
+    void router.push("/artifacts");
     emit("navigate");
 }
 
@@ -408,6 +437,9 @@ onMounted(() => {
     document.addEventListener("click", closeMenus);
     document.addEventListener("keydown", onKeydown);
     document.addEventListener("mousemove", onDocMouseMove);
+    // The sidebar owns the chat list on every internal page, including the
+    // artifacts library, so the initial load lives here rather than ChatPage.
+    void loadConversations();
 });
 onUnmounted(() => {
     document.removeEventListener("click", closeMenus);
@@ -559,7 +591,7 @@ onUnmounted(() => {
     font: inherit;
     font-weight: 600;
     cursor: pointer;
-    margin-bottom: 1.2rem;
+    margin-bottom: 0.45rem;
 
     &:hover {
         background: color-mix(in oklab, var(--accent) 85%, black);
@@ -567,6 +599,32 @@ onUnmounted(() => {
 
     &:active {
         background: color-mix(in oklab, var(--accent) 75%, black);
+    }
+}
+
+// Desktop-style nav row under New (the artifacts library entry).
+.nav {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    width: 100%;
+    text-align: left;
+    padding: 0.55rem 0.6rem;
+    border: none;
+    border-radius: 0.5rem;
+    background: none;
+    color: var(--text);
+    font: inherit;
+    font-weight: 600;
+    cursor: pointer;
+    margin-bottom: 1rem;
+
+    &:hover {
+        background: var(--hover);
+    }
+
+    &.active {
+        background: var(--raised);
     }
 }
 
@@ -603,6 +661,24 @@ onUnmounted(() => {
     margin: 0.5rem 0.2rem;
     color: var(--muted);
     font-size: 0.85rem;
+}
+
+// Chats linked to an artifact carry the artifact mark in place of the dot.
+.artifact-mark {
+    flex-shrink: 0;
+    display: grid;
+    place-items: center;
+    width: 1rem;
+    color: var(--muted);
+
+    .icon {
+        width: 0.9rem;
+        height: 0.9rem;
+    }
+}
+
+ul li.active .artifact-mark {
+    color: var(--accent);
 }
 
 // Select mode: count plus the batch actions, in the accent panel style.

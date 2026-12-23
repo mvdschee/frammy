@@ -489,16 +489,31 @@ export function useChat() {
         void followActiveStream(id);
     }
 
-    async function create(provider: string, model: string, effort: string): Promise<void> {
+    // Creates a conversation on the shared model settings and opens it. An
+    // optional artifact links the new chat to that artifact. Returns null on
+    // failure so a caller (the sidebar's "New design") can offer a retry.
+    async function create(
+        provider: string,
+        model: string,
+        effort: string,
+        artifactId?: string,
+    ): Promise<Conversation | null> {
         error.value = null;
         errorDetail.value = null;
         try {
-            const conversation = await createConversation({ provider, model, effort: effort || null });
+            const conversation = await createConversation({
+                provider,
+                model,
+                effort: effort || null,
+                artifact_id: artifactId ?? null,
+            });
             conversations.value = [conversation, ...conversations.value];
             activeId.value = conversation.id;
             messages.value = [];
+            return conversation;
         } catch {
             error.value = "chat.createFailed";
+            return null;
         }
     }
 

@@ -102,7 +102,7 @@
 </template>
 
 <script lang="ts" setup>
-import { computed, onMounted, onUnmounted, ref, watch } from "vue";
+import { computed, onUnmounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import ModelPicker from "@/features/chat/components/ModelPicker.vue";
 import CompactButton from "@/features/chat/components/CompactButton.vue";
@@ -123,7 +123,6 @@ const {
     error,
     errorDetail,
     compactionStatus,
-    loadConversations,
     create,
     select,
     newChat,
@@ -290,8 +289,6 @@ async function onModelChange(next: { provider: string; model: string; effort: st
         error.value = "chat.updateFailed";
     }
 }
-
-onMounted(loadConversations);
 </script>
 
 <style lang="scss" scoped>

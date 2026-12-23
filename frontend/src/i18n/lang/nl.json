@@ -162,6 +162,27 @@
         "expand": "Zijbalk uitklappen",
         "resize": "Grootte zijbalk aanpassen"
     },
+    "artifacts": {
+        "libraryTitle": "Je artefacten",
+        "newDesign": "Nieuw ontwerp",
+        "defaultTitle": "Naamloos ontwerp",
+        "kindDesign": "Ontwerp",
+        "linkedChat": "Ontwerpgesprek",
+        "empty": "Nog geen ontwerpen.",
+        "previewEmpty": "Nog geen voorbeeld",
+        "menu": "Ontwerp-opties",
+        "newChat": "Nieuw gesprek",
+        "rename": "Hernoemen",
+        "remove": "Verwijderen",
+        "retry": "Opnieuw proberen",
+        "loadFailed": "Kan de ontwerpen niet laden.",
+        "createFailed": "Kan het ontwerp niet maken.",
+        "chatFailed": "Het ontwerp is gemaakt, maar het gesprek kon niet worden gestart.",
+        "renameFailed": "Kan het ontwerp niet hernoemen.",
+        "deleteFailed": "Kan het ontwerp niet verwijderen.",
+        "deleteTitle": "{title} verwijderen?",
+        "deleteBody": "Het ontwerp en de bestanden worden verwijderd. De gesprekken blijven bestaan, maar zijn niet langer aan het ontwerp gekoppeld."
+    },
     "settings": {
         "languageTitle": "Taal",
         "languageHint": "De taal van de interface. Deze keuze geldt op elk apparaat.",

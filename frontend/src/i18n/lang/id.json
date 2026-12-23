@@ -162,6 +162,27 @@
         "expand": "Perluas sidebar",
         "resize": "Ubah ukuran sidebar"
     },
+    "artifacts": {
+        "libraryTitle": "Artefak Anda",
+        "newDesign": "Desain baru",
+        "defaultTitle": "Desain tanpa judul",
+        "kindDesign": "Desain",
+        "linkedChat": "Obrolan desain",
+        "empty": "Belum ada desain.",
+        "previewEmpty": "Belum ada pratinjau",
+        "menu": "Opsi desain",
+        "newChat": "Obrolan baru",
+        "rename": "Ubah nama",
+        "remove": "Hapus",
+        "retry": "Coba lagi",
+        "loadFailed": "Tidak bisa memuat desain.",
+        "createFailed": "Tidak bisa membuat desain.",
+        "chatFailed": "Desain sudah dibuat, tetapi obrolannya tidak bisa dimulai.",
+        "renameFailed": "Tidak bisa mengubah nama desain.",
+        "deleteFailed": "Tidak bisa menghapus desain.",
+        "deleteTitle": "Hapus {title}?",
+        "deleteBody": "Desain dan berkasnya dihapus. Obrolannya tetap ada, tetapi tidak lagi tertaut ke desain ini."
+    },
     "settings": {
         "languageTitle": "Bahasa",
         "languageHint": "Bahasa antarmuka. Pilihan ini mengikuti Anda di setiap perangkat.",

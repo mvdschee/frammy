@@ -8,6 +8,8 @@ export interface Conversation {
     provider: string;
     model: string;
     effort: string | null;
+    // The artifact this chat works in; null = a plain chat.
+    artifact_id: string | null;
     created_at: string;
     updated_at: string;
 }
@@ -150,6 +152,7 @@ export function createConversation(payload: {
     model: string;
     effort?: string | null;
     title?: string;
+    artifact_id?: string | null;
 }): Promise<Conversation> {
     return request("/conversations", { method: "POST", body: JSON.stringify(payload) });
 }

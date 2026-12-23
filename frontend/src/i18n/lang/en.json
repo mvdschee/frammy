@@ -162,6 +162,27 @@
         "expand": "Expand sidebar",
         "resize": "Resize sidebar"
     },
+    "artifacts": {
+        "libraryTitle": "Your artifacts",
+        "newDesign": "New design",
+        "defaultTitle": "Untitled design",
+        "kindDesign": "Design",
+        "linkedChat": "Design chat",
+        "empty": "No designs yet.",
+        "previewEmpty": "No preview yet",
+        "menu": "Design options",
+        "newChat": "New chat",
+        "rename": "Rename",
+        "remove": "Delete",
+        "retry": "Try again",
+        "loadFailed": "Could not load designs.",
+        "createFailed": "Could not create the design.",
+        "chatFailed": "The design was created, but its chat could not be started.",
+        "renameFailed": "Could not rename the design.",
+        "deleteFailed": "Could not delete the design.",
+        "deleteTitle": "Delete {title}?",
+        "deleteBody": "The design and its files are deleted. Its chats stay, but are no longer linked to it."
+    },
     "settings": {
         "languageTitle": "Language",
         "languageHint": "The language the interface speaks. It follows your pick on every device.",
