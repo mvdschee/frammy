@@ -133,6 +133,40 @@ impl From<ArtifactPath> for SafePath {
 	}
 }
 
+// --- TOOL WORKSPACE ---
+newtype!(
+	/// Absolute path of the directory a chat's file tools work in: the
+	/// conversation's workspace, or the linked artifact's folder. Constructed
+	/// only from those two trusted path types, so it is safe to hand to tools
+	/// without further checks.
+	ToolWorkspace(SafePath)
+);
+
+impl From<ConversationPath> for ToolWorkspace {
+	fn from(path: ConversationPath) -> Self {
+		ToolWorkspace(path.0)
+	}
+}
+
+impl From<ArtifactPath> for ToolWorkspace {
+	fn from(path: ArtifactPath) -> Self {
+		ToolWorkspace(path.0)
+	}
+}
+
+/// Unwraps back to the `SafePath` for filesystem handlers.
+impl AsRef<SafePath> for ToolWorkspace {
+	fn as_ref(&self) -> &SafePath {
+		&self.0
+	}
+}
+
+impl From<ToolWorkspace> for SafePath {
+	fn from(path: ToolWorkspace) -> Self {
+		path.0
+	}
+}
+
 // --- RELATIVE PATH ---
 // Workspace-relative path from the model (or a URL), validated and
 // normalized through `SafePath::new`; safe to join with any base directory

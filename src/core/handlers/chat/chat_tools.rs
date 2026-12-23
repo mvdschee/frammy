@@ -4,7 +4,7 @@ use crate::{
 		handlers::{filesystem, memory::memories},
 		models::{
 			chat::conversations::MediaType,
-			filesystem::{ConversationPath, RelativePath, SafePath},
+			filesystem::{ConversationPath, RelativePath, SafePath, ToolWorkspace},
 			memory::memories::{MemoryContent, MemoryPath},
 		},
 		prompts,
@@ -55,13 +55,16 @@ pub enum ToolOutput {
 	},
 }
 
-/// The confined directories tools work in: the conversation's workspace and
-/// the account's memory tree (the `save_memory` tool's base). `search` is
-/// the registered search provider; `None` means web search is off or the
-/// user has no key, and the web tools are not offered at all.
+/// The confined directories tools work in: the workspace the file tools work
+/// in (the linked artifact's folder, or the conversation's own workspace), the
+/// conversation workspace where user attachments stay (`view_image` falls back
+/// to it), and the account's memory tree (the `save_memory` tool's base).
+/// `search` is the registered search provider; `None` means web search is off
+/// or the user has no key, and the web tools are not offered at all.
 #[derive(Clone)]
 pub struct ToolContext {
-	pub workspace: ConversationPath,
+	pub workspace: ToolWorkspace,
+	pub attachments: ConversationPath,
 	pub memories: SafePath,
 	pub search: Option<RegisteredSearchProvider>,
 }
@@ -451,7 +454,14 @@ fn get_current_time() -> Result<String> {
 /// Resolves a validated relative path against the workspace. The path itself
 /// was confined at argument-parse time; this only joins the base.
 fn resolve_in_workspace(ctx: &ToolContext, relative: &RelativePath) -> Result<SafePath> {
-	filesystem::safe_path(ctx.workspace.as_str(), relative.as_str())
+	filesystem::safe_path(ctx.workspace.as_ref().as_str(), relative.as_str())
+}
+
+/// Resolves a path against the conversation workspace where attachments live.
+/// `view_image` falls back to it when the tool workspace is an artifact folder
+/// and the relative path (e.g. `attachments/<id>.jpg`) is not an artifact file.
+fn resolve_in_attachments(ctx: &ToolContext, relative: &RelativePath) -> Result<SafePath> {
+	filesystem::safe_path(ctx.attachments.as_str(), relative.as_str())
 }
 
 fn list_files(ctx: &ToolContext, relative: Option<RelativePath>) -> Result<String> {
@@ -563,6 +573,11 @@ fn delete_memory(memories: &SafePath, path: MemoryPath) -> Result<String> {
 /// accepted; text files should go through `read_file`.
 fn view_image(ctx: &ToolContext, relative: RelativePath) -> Result<ToolOutput> {
 	let path = resolve_in_workspace(ctx, &relative)?;
+	let path = if filesystem::check_path_exists(&path) {
+		path
+	} else {
+		resolve_in_attachments(ctx, &relative)?
+	};
 
 	if !filesystem::check_path_exists(&path) {
 		return Err(Error::Chat(format!("{relative} does not exist")));
@@ -615,3 +630,7 @@ fn share_file(ctx: &ToolContext, relative: RelativePath) -> Result<ToolOutput> {
 	// needs to know it succeeded and what was shared
 	Ok(ToolOutput::Text(format!("shared {filename} with the user as a file card in the chat")))
 }
+
+#[cfg(test)]
+#[path = "chat_tools.test.rs"]
+mod test;

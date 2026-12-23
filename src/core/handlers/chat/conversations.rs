@@ -30,7 +30,7 @@ use crate::{
 				},
 			},
 			config::{DataDir, LocalModelsUrl},
-			filesystem::ConversationPath,
+			filesystem::{ConversationPath, SafePath, ToolWorkspace},
 			settings::ZeroRetention,
 			usage::TaskType,
 		},
@@ -598,8 +598,9 @@ pub async fn send_message(
 /// Runs the reply loop off the request stack: `send_message` returns the
 /// receiver as the SSE body immediately, while this task produces the events.
 ///
-/// Bounded tool-call loop. Every tool is scoped to the conversation's
-/// workspace: `{data_dir}/{user}/workspaces/{conversation}/`.
+/// Bounded tool-call loop. File tools are scoped to the chat's workspace: the
+/// linked artifact's folder when it has one, else
+/// `{data_dir}/{user}/workspaces/{conversation}/`.
 fn spawn_reply_loop(
 	ctx: ReplyContext,
 	data_dir: DataDir,
@@ -618,8 +619,8 @@ fn spawn_reply_loop(
 		} = ctx;
 		let conversation_id = conversation.id;
 
-		let workspace = match workspace_dir(&data_dir, user_id, conversation_id) {
-			Ok(w) => w,
+		let (workspace, attachments) = match tool_roots(&db, &data_dir, user_id, &conversation) {
+			Ok(roots) => roots,
 			Err(e) => {
 				tracing::error!("workspace path for conversation {conversation_id}: {e}");
 				hub.emit(reply_error("workspace could not be prepared"));
@@ -627,7 +628,7 @@ fn spawn_reply_loop(
 				return;
 			},
 		};
-		if let Err(e) = ensure_workspace(&workspace) {
+		if let Err(e) = ensure_workspace(workspace.as_ref()) {
 			tracing::error!("workspace setup for conversation {conversation_id}: {e}");
 			hub.emit(reply_error("workspace could not be prepared"));
 			hub.finish_one();
@@ -643,7 +644,8 @@ fn spawn_reply_loop(
 			},
 		};
 		let tool_ctx = chat_tools::ToolContext {
-			workspace: workspace.clone(),
+			workspace,
+			attachments,
 			memories: memories_root,
 			search: build_search_provider(&db, user_id),
 		};
@@ -1039,7 +1041,7 @@ fn fallback_title(first_message: &str) -> Option<Title> {
 }
 
 /// Per-conversation tool workspace: `{data_dir}/{user}/workspaces/{conversation}`.
-/// Every tool is scoped to it; the workspace-file route shares it.
+/// The file tools work here in a plain chat; the workspace-file route shares it.
 pub(crate) fn workspace_dir(
 	data_dir: &DataDir,
 	user_id: UserId,
@@ -1047,6 +1049,27 @@ pub(crate) fn workspace_dir(
 ) -> Result<ConversationPath> {
 	filesystem::safe_path(data_dir.as_str(), &format!("{user_id}/workspaces/{conversation_id}"))
 		.map(ConversationPath::from)
+}
+
+/// The file-tool workspace and attachments root for a conversation: a chat
+/// linked to an artifact works in the artifact folder, a plain chat in its own
+/// workspace. Attachments always stay in the conversation workspace, returned
+/// alongside so `view_image` can still find them from an artifact chat.
+pub(crate) fn tool_roots(
+	db: &Database,
+	data_dir: &DataDir,
+	user_id: UserId,
+	conversation: &Conversation,
+) -> Result<(ToolWorkspace, ConversationPath)> {
+	let attachments = workspace_dir(data_dir, user_id, conversation.id)?;
+	let workspace: ToolWorkspace = match conversation.artifact_id {
+		Some(artifact_id) => {
+			let artifact = artifact_handlers::load_owned_artifact(db, user_id, artifact_id)?;
+			artifact_handlers::artifact_dir(data_dir, user_id, artifact.id)?.into()
+		},
+		None => attachments.clone().into(),
+	};
+	Ok((workspace, attachments))
 }
 
 /// A workspace file ready to serve to its owner.
@@ -1060,8 +1083,10 @@ pub struct WorkspaceFile {
 /// (another user's conversation reads as not found), then the raw URL path is
 /// validated into a `RelativePath`, confined under the workspace by
 /// `safe_path`, and read through `read_regular_file` (symlinks and
-/// non-regular files rejected, size checked before reading). Every failure
-/// reads as not found, so the endpoint cannot leak what exists.
+/// non-regular files rejected, size checked before reading). A chat linked to
+/// an artifact serves the artifact folder instead of its own workspace, like
+/// the file tools. Every failure reads as not found, so the endpoint cannot
+/// leak what exists.
 pub fn load_workspace_file(
 	db: &Database,
 	data_dir: &DataDir,
@@ -1071,12 +1096,13 @@ pub fn load_workspace_file(
 ) -> Result<WorkspaceFile> {
 	let not_found = || Error::NotFound("file not found".to_string());
 
-	load_owned_conversation(db, user_id, conversation_id)?;
-	let workspace = workspace_dir(data_dir, user_id, conversation_id)?;
+	let conversation = load_owned_conversation(db, user_id, conversation_id)?;
+	let (workspace, _) =
+		tool_roots(db, data_dir, user_id, &conversation).map_err(|_| not_found())?;
 
 	let relative = filesystem::validate_relative(raw_path).map_err(|_| not_found())?;
-	let path =
-		filesystem::safe_path(workspace.as_str(), relative.as_str()).map_err(|_| not_found())?;
+	let path = filesystem::safe_path(workspace.as_ref().as_str(), relative.as_str())
+		.map_err(|_| not_found())?;
 
 	let bytes =
 		filesystem::read_regular_file(&path, SHARE_MAX_BYTES as u64).map_err(|_| not_found())?;
@@ -1089,8 +1115,8 @@ pub fn load_workspace_file(
 	})
 }
 
-fn ensure_workspace(path: &ConversationPath) -> Result<()> {
-	filesystem::create_dir(path.as_ref())
+fn ensure_workspace(path: &SafePath) -> Result<()> {
+	filesystem::create_dir(path)
 }
 
 fn persist_assistant_reply(
