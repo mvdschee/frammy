@@ -8,6 +8,18 @@
                 </button>
             </li>
         </ul>
+        <ul v-if="pendingArtifact" class="artifact-draft">
+            <li>
+                <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                    <rect x="3" y="3" width="18" height="18" rx="3" />
+                    <path d="M3 9h18M9 21V9" />
+                </svg>
+                <span class="name">{{ pendingArtifact.title }}</span>
+                <button type="button" class="remove" :aria-label="t('chat.attachRemove')" @click="clearArtifact">
+                    ✕
+                </button>
+            </li>
+        </ul>
         <textarea
             ref="area"
             v-model="draft"
@@ -21,17 +33,94 @@
         <div class="row">
             <div class="slot">
                 <slot name="left" />
-                <button type="button" class="add" :aria-label="t('chat.attachImage')" @click="picker?.click()">
-                    <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
-                        <path
-                            d="M12 5v14M5 12h14"
-                            fill="none"
-                            stroke="currentColor"
-                            stroke-width="2"
-                            stroke-linecap="round"
-                        />
-                    </svg>
-                </button>
+                <div ref="addWrap" class="add-wrap">
+                    <button
+                        type="button"
+                        class="add"
+                        :aria-label="t('chat.addMenu')"
+                        aria-haspopup="menu"
+                        :aria-expanded="menuOpen"
+                        @click="toggleMenu"
+                    >
+                        <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+                            <path
+                                d="M12 5v14M5 12h14"
+                                fill="none"
+                                stroke="currentColor"
+                                stroke-width="2"
+                                stroke-linecap="round"
+                            />
+                        </svg>
+                    </button>
+                    <div v-if="menuOpen" class="add-menu" role="menu" @click.stop>
+                        <button type="button" class="menu-item" role="menuitem" @click="onAttachImage">
+                            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                                <rect x="3" y="4" width="18" height="16" rx="3" />
+                                <circle cx="8.5" cy="9.5" r="1.5" />
+                                <path d="m4 17 5-5 4 4 3-3 4 4" />
+                            </svg>
+                            <span class="menu-label">{{ t("chat.attachImage") }}</span>
+                        </button>
+                        <template v-if="allowArtifact">
+                            <hr />
+                            <button
+                                type="button"
+                                class="menu-item"
+                                :class="{ active: showArtifacts }"
+                                role="menuitem"
+                                aria-haspopup="menu"
+                                :aria-expanded="showArtifacts"
+                                @click="toggleArtifacts"
+                            >
+                                <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                                    <rect x="3" y="3" width="18" height="18" rx="3" />
+                                    <path d="M3 9h18M9 21V9" />
+                                </svg>
+                                <span class="menu-label">{{ t("artifacts.libraryTitle") }}</span>
+                                <svg class="chev" viewBox="0 0 24 24" aria-hidden="true">
+                                    <path d="m9 6 6 6-6 6" />
+                                </svg>
+                            </button>
+                            <div v-if="showArtifacts" class="submenu" role="menu">
+                                <p v-if="artifactsLoading" class="menu-note">{{ t("page.loading") }}</p>
+                                <p v-else-if="artifactsFailed" class="menu-note">{{ t("artifacts.loadFailed") }}</p>
+                                <p v-else-if="artifacts.length === 0" class="menu-note">{{ t("artifacts.empty") }}</p>
+                                <template v-else>
+                                    <button
+                                        v-for="artifact in artifacts"
+                                        :key="artifact.id"
+                                        type="button"
+                                        class="menu-item"
+                                        role="menuitemradio"
+                                        :aria-checked="pendingArtifact?.id === artifact.id"
+                                        @click="toggleArtifact(artifact)"
+                                    >
+                                        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                                            <rect x="3" y="3" width="18" height="18" rx="3" />
+                                            <path d="M3 9h18M9 21V9" />
+                                        </svg>
+                                        <span class="menu-label">{{ artifact.title }}</span>
+                                        <svg
+                                            v-if="pendingArtifact?.id === artifact.id"
+                                            class="check"
+                                            viewBox="0 0 16 16"
+                                            aria-hidden="true"
+                                        >
+                                            <path
+                                                d="M3 8.5 6.5 12 13 4.5"
+                                                fill="none"
+                                                stroke="currentColor"
+                                                stroke-width="1.8"
+                                                stroke-linecap="round"
+                                                stroke-linejoin="round"
+                                            />
+                                        </svg>
+                                    </button>
+                                </template>
+                            </div>
+                        </template>
+                    </div>
+                </div>
                 <input ref="picker" type="file" accept="image/*" multiple hidden @change="onPicked" />
             </div>
             <div class="slot">
@@ -57,16 +146,93 @@
 </template>
 
 <script lang="ts" setup>
-import { nextTick, ref, watch } from "vue";
+import { nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import { t } from "@/i18n";
 import { useChat } from "@/features/chat/composables/useChat";
+import { listArtifacts, type ArtifactListItem } from "@/features/artifacts/api/artifacts";
 
 // `locked` blocks the composer without the busy state's stop button: the
 // conversation is hard-capped and must be compacted before the next send.
-const props = defineProps<{ busy: boolean; locked?: boolean }>();
+// `allowArtifact` adds the design picker to the "+" menu (hero composer only):
+// an existing chat keeps the artifact it started with.
+const props = defineProps<{ busy: boolean; locked?: boolean; allowArtifact?: boolean }>();
 const emit = defineEmits<{ send: [content: string] }>();
 
-const { pendingAttachments, attachmentError, attach, removePending, stop } = useChat();
+const { pendingAttachments, pendingArtifact, attachmentError, attach, removePending, stop } = useChat();
+
+const menuOpen = ref(false);
+const showArtifacts = ref(false);
+const addWrap = ref<HTMLElement | null>(null);
+const artifacts = ref<ArtifactListItem[]>([]);
+const artifactsLoading = ref(false);
+const artifactsFailed = ref(false);
+
+async function loadArtifacts(): Promise<void> {
+    artifactsLoading.value = true;
+    artifactsFailed.value = false;
+    try {
+        artifacts.value = await listArtifacts();
+    } catch {
+        artifactsFailed.value = true;
+    } finally {
+        artifactsLoading.value = false;
+    }
+}
+
+function toggleMenu(): void {
+    menuOpen.value = !menuOpen.value;
+    if (!menuOpen.value) {
+        showArtifacts.value = false;
+        return;
+    }
+    if (props.allowArtifact) void loadArtifacts();
+}
+
+function closeMenu(): void {
+    menuOpen.value = false;
+    showArtifacts.value = false;
+}
+
+function onAttachImage(): void {
+    closeMenu();
+    picker.value?.click();
+}
+
+function toggleArtifacts(): void {
+    showArtifacts.value = !showArtifacts.value;
+}
+
+function toggleArtifact(artifact: ArtifactListItem): void {
+    pendingArtifact.value = pendingArtifact.value?.id === artifact.id ? null : artifact;
+    closeMenu();
+}
+
+function clearArtifact(): void {
+    pendingArtifact.value = null;
+}
+
+function onDocumentClick(event: MouseEvent): void {
+    if (menuOpen.value && !addWrap.value?.contains(event.target as Node)) closeMenu();
+}
+
+function onDocumentKeydown(event: KeyboardEvent): void {
+    if (event.key !== "Escape" || !menuOpen.value) return;
+    if (showArtifacts.value) {
+        showArtifacts.value = false;
+        return;
+    }
+    closeMenu();
+    addWrap.value?.querySelector<HTMLElement>(".add")?.focus();
+}
+
+onMounted(() => {
+    document.addEventListener("click", onDocumentClick);
+    document.addEventListener("keydown", onDocumentKeydown);
+});
+onUnmounted(() => {
+    document.removeEventListener("click", onDocumentClick);
+    document.removeEventListener("keydown", onDocumentKeydown);
+});
 
 function onStop(): void {
     void stop();
@@ -177,6 +343,64 @@ function submit(): void {
         }
     }
 
+    .artifact-draft {
+        list-style: none;
+        margin: 0 0 0.5rem;
+        padding: 0;
+
+        li {
+            display: inline-flex;
+            align-items: center;
+            gap: 0.4rem;
+            max-width: 100%;
+            padding: 0.25rem 0.45rem 0.25rem 0.55rem;
+            border: 1px solid var(--border);
+            border-radius: 999px;
+            background: var(--bg);
+            font-size: 0.82rem;
+        }
+
+        .icon {
+            flex-shrink: 0;
+            width: 0.9rem;
+            height: 0.9rem;
+            fill: none;
+            stroke: currentColor;
+            stroke-width: 2;
+            stroke-linecap: round;
+            stroke-linejoin: round;
+            color: var(--muted);
+        }
+
+        .name {
+            min-width: 0;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }
+
+        .remove {
+            flex-shrink: 0;
+            display: grid;
+            place-items: center;
+            width: 1.15rem;
+            height: 1.15rem;
+            padding: 0;
+            border: none;
+            border-radius: 50%;
+            background: none;
+            color: var(--muted);
+            font-size: 0.7rem;
+            line-height: 1;
+            cursor: pointer;
+
+            &:hover {
+                color: var(--text);
+                background: var(--hover);
+            }
+        }
+    }
+
     .attach-error {
         color: var(--danger, #d16969);
         font-size: 0.8rem;
@@ -199,22 +423,154 @@ function submit(): void {
         min-width: 0;
     }
 
-    .add {
+    .add-wrap {
+        position: relative;
         flex-shrink: 0;
-        display: grid;
-        place-items: center;
-        width: 2.25rem;
-        height: 2.25rem;
-        padding: 0;
-        border: none;
-        border-radius: 50%;
-        background: none;
-        color: var(--muted);
-        cursor: pointer;
 
-        &:hover {
+        .add {
+            display: grid;
+            place-items: center;
+            width: 2.25rem;
+            height: 2.25rem;
+            padding: 0;
+            border: none;
+            border-radius: 50%;
+            background: none;
+            color: var(--muted);
+            cursor: pointer;
+
+            &:hover {
+                color: var(--text);
+                background: var(--action, #383547);
+            }
+        }
+
+        .add-menu {
+            position: absolute;
+            bottom: calc(100% + 0.4rem);
+            left: 0;
+            z-index: 12;
+            min-width: 13rem;
+            max-width: min(20rem, calc(100vw - 2rem));
+            padding: 0.35rem;
+            border: 1px solid var(--border);
+            border-radius: 0.75rem;
+            background: var(--raised);
+            box-shadow: 0 12px 32px rgb(0 0 0 / 0.35);
+        }
+
+        .menu-note {
+            margin: 0;
+            padding: 0.4rem 0.55rem;
+            color: var(--muted);
+            font-size: 0.8rem;
+        }
+
+        hr {
+            border: none;
+            border-top: 1px solid var(--border);
+            margin: 0.3rem 0.35rem;
+        }
+
+        .menu-item {
+            display: flex;
+            align-items: center;
+            gap: 0.5rem;
+            width: 100%;
+            padding: 0.45rem 0.55rem;
+            border: none;
+            border-radius: 0.5rem;
+            background: none;
             color: var(--text);
-            background: var(--action, #383547);
+            font: inherit;
+            font-size: 0.86rem;
+            text-align: left;
+            cursor: pointer;
+
+            &:hover,
+            &:focus-visible,
+            &.active {
+                background: var(--hover);
+            }
+
+            .icon {
+                flex-shrink: 0;
+                width: 1rem;
+                height: 1rem;
+                fill: none;
+                stroke: currentColor;
+                stroke-width: 2;
+                stroke-linecap: round;
+                stroke-linejoin: round;
+                color: var(--muted);
+            }
+
+            .menu-label {
+                min-width: 0;
+                overflow: hidden;
+                text-overflow: ellipsis;
+                white-space: nowrap;
+            }
+
+            .chev {
+                flex-shrink: 0;
+                width: 0.9rem;
+                height: 0.9rem;
+                margin-left: auto;
+                fill: none;
+                stroke: currentColor;
+                stroke-width: 2;
+                stroke-linecap: round;
+                stroke-linejoin: round;
+                color: var(--muted);
+                transition: transform 0.12s ease;
+            }
+
+            &.active .chev {
+                transform: rotate(90deg);
+            }
+
+            .check {
+                flex-shrink: 0;
+                width: 0.9rem;
+                height: 0.9rem;
+                margin-left: auto;
+                color: var(--accent);
+            }
+        }
+
+        .submenu {
+            position: absolute;
+            bottom: 0;
+            left: calc(100% + 0.35rem);
+            z-index: 13;
+            min-width: 13rem;
+            max-width: min(20rem, calc(100vw - 2rem));
+            max-height: min(18rem, 50vh);
+            overflow-y: auto;
+            padding: 0.35rem;
+            border: 1px solid var(--border);
+            border-radius: 0.75rem;
+            background: var(--raised);
+            box-shadow: 0 12px 32px rgb(0 0 0 / 0.35);
+        }
+
+        // Narrow windows and touch: the sideways flyout would land off-screen,
+        // so the submenu opens as an inline list under its row instead.
+        @media all and (max-width: variables.$l), (hover: none) {
+            .submenu {
+                position: static;
+                min-width: 0;
+                max-width: none;
+                max-height: min(16rem, 40vh);
+                margin: 0.1rem 0 0.1rem 0.6rem;
+                padding: 0 0 0 0.45rem;
+                border: none;
+                border-left: 1px solid var(--border);
+                border-radius: 0;
+                background: none;
+                box-shadow: none;
+            }
         }
     }
 

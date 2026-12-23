@@ -6,7 +6,7 @@
             <Horizon class="hero-horizon" :depth="0.55">
                 <h1 class="greeting">{{ greeting }}</h1>
                 <div class="composer-wrap">
-                    <Composer :busy="stream.active" @send="startConversation" />
+                    <Composer :busy="stream.active" allow-artifact @send="startConversation" />
                     <div class="under-row">
                         <p class="disclaimer">{{ t("chat.disclaimer") }}</p>
                         <ModelPicker />
@@ -123,6 +123,7 @@ const {
     error,
     errorDetail,
     compactionStatus,
+    pendingArtifact,
     create,
     select,
     newChat,
@@ -268,10 +269,11 @@ const greeting = computed(() => {
 });
 
 // First message typed into the hero composer: create the conversation with
-// the shared settings, then send the message into it.
+// the shared settings (and the picked artifact, if any), then send the message
+// into it.
 async function startConversation(content: string): Promise<void> {
     lastContent.value = content;
-    await create(provider.value, model.value, effort.value);
+    await create(provider.value, model.value, effort.value, pendingArtifact.value?.id);
     if (activeId.value) send(content);
 }
 

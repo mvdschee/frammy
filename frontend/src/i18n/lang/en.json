@@ -13,6 +13,7 @@
         "emptyConversation": "No messages yet. Say something.",
         "messagePlaceholder": "Write a message…",
         "attachImage": "Attach image",
+        "addMenu": "Add",
         "attachRemove": "Remove",
         "attachNotImage": "Only images can be attached.",
         "attachTooLarge": "Images are limited to 25 MB.",

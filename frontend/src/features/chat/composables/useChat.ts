@@ -3,6 +3,7 @@ import { t } from "@/i18n";
 import { ApiError } from "@/shared/utils";
 import type { Conversation, Message, MessageAttachment, StreamEvent, ToolCall } from "@/features/chat/api/chat";
 import type { CompactionStatus } from "@/features/chat/api/chat";
+import type { ArtifactListItem } from "@/features/artifacts/api/artifacts";
 import {
     compactConversation,
     createConversation,
@@ -95,6 +96,8 @@ const errorDetail = ref<string | null>(null);
 // Files chosen (or dropped) but not yet sent; they upload with the next send.
 const pendingAttachments = ref<PendingAttachment[]>([]);
 const attachmentError = ref<string | null>(null);
+// Artifact chosen for the next new chat; cleared once the conversation exists.
+const pendingArtifact = ref<ArtifactListItem | null>(null);
 // Compaction status of the active conversation: drives the "compact now"
 // button in the topbar. Refreshed on open and after every send; null when
 // the conversation is closed, not owned, or the fetch failed.
@@ -318,6 +321,7 @@ export function resetChatState(): void {
     error.value = null;
     errorDetail.value = null;
     compactionStatus.value = null;
+    pendingArtifact.value = null;
     clearPending();
 
     // The typewriter's queue and scheduled frame belong to the discarded
@@ -510,6 +514,7 @@ export function useChat() {
             conversations.value = [conversation, ...conversations.value];
             activeId.value = conversation.id;
             messages.value = [];
+            pendingArtifact.value = null;
             return conversation;
         } catch {
             error.value = "chat.createFailed";
@@ -703,6 +708,7 @@ export function useChat() {
         errorDetail,
         pendingAttachments,
         attachmentError,
+        pendingArtifact,
         compactionStatus,
         loadConversations,
         select,

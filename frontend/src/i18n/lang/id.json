@@ -13,6 +13,7 @@
         "emptyConversation": "Belum ada pesan. Mulai katakan sesuatu.",
         "messagePlaceholder": "Tulis pesan…",
         "attachImage": "Lampirkan gambar",
+        "addMenu": "Tambah",
         "attachRemove": "Hapus",
         "attachNotImage": "Hanya gambar yang bisa dilampirkan.",
         "attachTooLarge": "Gambar dibatasi hingga 25 MB.",

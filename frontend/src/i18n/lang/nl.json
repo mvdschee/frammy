@@ -13,6 +13,7 @@
         "emptyConversation": "Nog geen berichten. Zeg iets.",
         "messagePlaceholder": "Schrijf een bericht…",
         "attachImage": "Afbeelding toevoegen",
+        "addMenu": "Toevoegen",
         "attachRemove": "Verwijderen",
         "attachNotImage": "Je kunt alleen afbeeldingen toevoegen.",
         "attachTooLarge": "Afbeeldingen mogen maximaal 25 MB zijn.",
