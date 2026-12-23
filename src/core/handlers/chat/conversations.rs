@@ -2,6 +2,7 @@ use crate::{
 	Error, Result,
 	core::{
 		handlers::{
+			artifact::artifacts as artifact_handlers,
 			chat::{
 				attachments,
 				chat_tools::{self, MAX_TOOL_ROUNDS, SHARE_MAX_BYTES},
@@ -17,6 +18,7 @@ use crate::{
 		},
 		models::{
 			TITLE_MAX_CHARS,
+			artifact::artifacts::ArtifactId,
 			auth::{Caller, UserId},
 			chat::{
 				compaction::EstimatedTokens,
@@ -76,12 +78,15 @@ pub fn create_conversation(
 	user_id: UserId,
 	payload: CreateConversationPayload,
 ) -> Result<Conversation> {
+	validate_optional_artifact(db, user_id, payload.artifact_id)?;
+
 	let conversation = Conversation::try_new(
 		user_id,
 		payload.title,
 		payload.provider,
 		payload.model,
 		payload.effort,
+		payload.artifact_id,
 	)?;
 
 	db.execute(
@@ -169,6 +174,10 @@ pub fn update_conversation(
 	if let Some(effort) = payload.effort {
 		conversation.effort = effort;
 	}
+	if let Some(artifact_id) = payload.artifact_id {
+		validate_optional_artifact(db, user_id, artifact_id)?;
+		conversation.artifact_id = artifact_id;
+	}
 	conversation.updated_at = Utc::now();
 
 	db.execute(
@@ -179,10 +188,25 @@ pub fn update_conversation(
 			DbValue::Text(conversation.provider.to_string()),
 			DbValue::Text(conversation.model.to_string()),
 			DbValue::from_option_text(conversation.effort.map(|e| e.as_str().to_string())),
+			DbValue::from_option_text(conversation.artifact_id.map(|id| id.to_string())),
 			DbValue::Text(conversation.updated_at.to_rfc3339()),
 		],
 	)?;
 	Ok(conversation)
+}
+
+/// An artifact link may only point at the caller's live artifact; `None`
+/// (no artifact) is always valid. Another user's or soft-deleted artifact
+/// reads as not found, so the link cannot reference it.
+fn validate_optional_artifact(
+	db: &Database,
+	user_id: UserId,
+	artifact_id: Option<ArtifactId>,
+) -> Result<()> {
+	match artifact_id {
+		Some(id) => artifact_handlers::load_owned_artifact(db, user_id, id).map(|_| ()),
+		None => Ok(()),
+	}
 }
 
 /// Soft deletes one conversation: the row and its messages stay until the

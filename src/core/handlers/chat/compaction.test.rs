@@ -201,7 +201,10 @@ fn context_window_is_read_from_the_saved_settings() -> Result<()> {
 	let other = AllowedModel::try_new("other")?;
 	assert_eq!(load_context_window(&db, &provider, &other)?, None);
 	assert_eq!(
-		context_window(&db, &Conversation::try_new(UserId::new(), None, provider, other, None)?)?,
+		context_window(
+			&db,
+			&Conversation::try_new(UserId::new(), None, provider, other, None, None)?
+		)?,
 		None
 	);
 	Ok(())

@@ -383,6 +383,7 @@ impl Conversation {
 		provider: ProviderId,
 		model: AllowedModel,
 		effort: Option<Effort>,
+		artifact_id: Option<ArtifactId>,
 	) -> Result<Self> {
 		let now = Utc::now();
 
@@ -393,7 +394,7 @@ impl Conversation {
 			provider,
 			model,
 			effort,
-			artifact_id: None,
+			artifact_id,
 			created_at: now,
 			updated_at: now,
 		})
@@ -507,6 +508,9 @@ pub struct CreateConversationPayload {
 	pub model: AllowedModel,
 	/// Reasoning effort; absent or null = provider default.
 	pub effort: Option<Effort>,
+	/// The artifact this chat works in; absent or null = a plain chat. The
+	/// handler validates that it exists, is live and belongs to the caller.
+	pub artifact_id: Option<ArtifactId>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -522,6 +526,11 @@ pub struct UpdateConversationPayload {
 	/// null (or "") = clear to provider default, a value = set it.
 	#[serde(default, with = "effort_opt")]
 	pub effort: Option<Option<Effort>>,
+	/// Double option (parsed by `artifact_opt`): absent = leave unchanged,
+	/// null (or "") = clear the artifact link, a value = point the chat at
+	/// that artifact (validated owned and live by the handler).
+	#[serde(default, with = "artifact_opt")]
+	pub artifact_id: Option<Option<ArtifactId>>,
 }
 
 /// `Option<Option<Title>>` from the PATCH body: serde alone conflates a JSON
@@ -556,6 +565,26 @@ mod effort_opt {
 			None => Ok(None),
 			Some(s) if s.trim().is_empty() => Ok(Some(None)),
 			Some(s) => s.parse::<Effort>().map(|e| Some(Some(e))).map_err(serde::de::Error::custom),
+		}
+	}
+}
+
+/// `Option<Option<ArtifactId>>` from the PATCH body: serde alone conflates a
+/// JSON `null` with an absent field, and `null` is how the client clears the
+/// artifact link.
+mod artifact_opt {
+	use super::ArtifactId;
+	use serde::{Deserialize, Deserializer};
+
+	pub fn deserialize<'de, D: Deserializer<'de>>(
+		deserializer: D,
+	) -> Result<Option<Option<ArtifactId>>, D::Error> {
+		match Option::<String>::deserialize(deserializer)? {
+			None => Ok(Some(None)),
+			Some(s) if s.trim().is_empty() => Ok(Some(None)),
+			Some(s) => {
+				ArtifactId::parse(&s).map(|id| Some(Some(id))).map_err(serde::de::Error::custom)
+			},
 		}
 	}
 }

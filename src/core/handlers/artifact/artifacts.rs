@@ -59,7 +59,10 @@ pub fn get_artifact(db: &Database, user_id: UserId, artifact_id: ArtifactId) -> 
 	load_owned_artifact(db, user_id, artifact_id)
 }
 
-fn load_owned_artifact(
+/// One live artifact with the ownership check: another user's or a
+/// soft-deleted artifact reads as not found. Shared with the conversation
+/// handlers so an artifact link can only point at the caller's live artifact.
+pub(crate) fn load_owned_artifact(
 	db: &Database,
 	user_id: UserId,
 	artifact_id: ArtifactId,

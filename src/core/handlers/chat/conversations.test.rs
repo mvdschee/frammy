@@ -2,11 +2,27 @@ use crate::{
 	Error, Result,
 	config::{STORE_DB_FILE, STORE_KEY_FILE},
 	core::{
-		handlers::chat::conversations::{
-			delete_conversation, delete_conversations_bulk, list_conversations, list_trashed,
-			purge_expired, restore_conversations_bulk,
+		handlers::{
+			artifact::artifacts::{create_artifact, delete_artifact},
+			chat::conversations::{
+				create_conversation, delete_conversation, delete_conversations_bulk,
+				list_conversations, list_trashed, purge_expired, restore_conversations_bulk,
+				update_conversation,
+			},
 		},
-		models::{auth::UserId, chat::conversations::ConversationId},
+		models::{
+			artifact::artifacts::{
+				Artifact, ArtifactId, ArtifactKind, ArtifactTitle, CreateArtifactPayload,
+			},
+			auth::UserId,
+			chat::conversations::{
+				ConversationId, CreateConversationPayload, UpdateConversationPayload,
+			},
+			config::DataDir,
+			filesystem::SafePath,
+			providers::keys::ProviderId,
+			settings::AllowedModel,
+		},
 	},
 	repository::{
 		db::{Database, DbValue},
@@ -36,6 +52,44 @@ fn open_db(name: &str) -> Result<(Database, TestDir)> {
 	let dir = TestDir::named(name)?;
 	let (db_path, key_path) = temp_paths(dir.path())?;
 	Ok((Database::open(&db_path, &key_path)?, dir))
+}
+
+fn data_dir_for(dir: &TestDir) -> Result<DataDir> {
+	Ok(DataDir::from(SafePath::new(&dir.path_str())?))
+}
+
+fn create_design(db: &Database, data_dir: &DataDir, user: UserId, title: &str) -> Result<Artifact> {
+	create_artifact(
+		db,
+		data_dir,
+		user,
+		CreateArtifactPayload {
+			title: ArtifactTitle::try_new(title)?,
+			kind: ArtifactKind::Design,
+		},
+	)
+}
+
+fn create_conversation_payload(
+	artifact_id: Option<ArtifactId>,
+) -> Result<CreateConversationPayload> {
+	Ok(CreateConversationPayload {
+		title: None,
+		provider: ProviderId::try_new("openrouter")?,
+		model: AllowedModel::try_new("openai/gpt-4o-mini")?,
+		effort: None,
+		artifact_id,
+	})
+}
+
+fn update_payload(artifact_id: Option<Option<ArtifactId>>) -> UpdateConversationPayload {
+	UpdateConversationPayload {
+		title: None,
+		provider: None,
+		model: None,
+		effort: None,
+		artifact_id,
+	}
 }
 
 /// Seeds one live conversation row owned by `user` and returns its id.
@@ -198,5 +252,100 @@ fn the_trash_list_shows_only_the_callers_deleted_chats() -> Result<()> {
 	let foreign = seed_conversation(&db, &other)?;
 	delete_conversation(&db, other, foreign)?;
 	assert!(list_trashed(&db, user)?.is_empty());
+	Ok(())
+}
+
+fn parse_update(json: &str) -> Result<UpdateConversationPayload> {
+	serde_json::from_str(json).map_err(|e| Error::Chat(e.to_string()))
+}
+
+#[test]
+fn a_conversation_links_switches_and_clears_an_artifact() -> Result<()> {
+	let (db, dir) = open_db("frammy-conversations-test-artifact-link")?;
+	let data_dir = data_dir_for(&dir)?;
+	let user = UserId::new();
+	let first = create_design(&db, &data_dir, user, "First")?;
+	let second = create_design(&db, &data_dir, user, "Second")?;
+
+	let created = create_conversation(&db, user, create_conversation_payload(Some(first.id))?)?;
+	assert_eq!(created.artifact_id, Some(first.id));
+	assert_eq!(list_conversations(&db, user)?[0].artifact_id, Some(first.id));
+	let json = serde_json::to_value(&created).map_err(|e| Error::Chat(e.to_string()))?;
+	assert_eq!(json["artifact_id"], first.id.to_string());
+
+	// switch to another artifact
+	let switched =
+		update_conversation(&db, user, created.id, update_payload(Some(Some(second.id))))?;
+	assert_eq!(switched.artifact_id, Some(second.id));
+
+	// an absent field leaves the link unchanged
+	let untouched =
+		update_conversation(&db, user, created.id, parse_update(r#"{"title":"kept"}"#)?)?;
+	assert_eq!(untouched.artifact_id, Some(second.id));
+
+	// sending null clears it — the wire shape serde alone would conflate with
+	// an absent field
+	let cleared =
+		update_conversation(&db, user, created.id, parse_update(r#"{"artifact_id":null}"#)?)?;
+	assert_eq!(cleared.artifact_id, None);
+	assert_eq!(list_conversations(&db, user)?[0].artifact_id, None);
+
+	// re-link and clear with an empty string too
+	update_conversation(&db, user, created.id, update_payload(Some(Some(first.id))))?;
+	let cleared =
+		update_conversation(&db, user, created.id, parse_update(r#"{"artifact_id":""}"#)?)?;
+	assert_eq!(cleared.artifact_id, None);
+	Ok(())
+}
+
+#[test]
+fn another_users_artifact_cannot_be_linked() -> Result<()> {
+	let (db, dir) = open_db("frammy-conversations-test-artifact-foreign")?;
+	let data_dir = data_dir_for(&dir)?;
+	let user = UserId::new();
+	let other = UserId::new();
+	let mine = create_design(&db, &data_dir, user, "Mine")?;
+	let foreign = create_design(&db, &data_dir, other, "Foreign")?;
+
+	// create: rejected and nothing persists
+	let err = create_conversation(&db, user, create_conversation_payload(Some(foreign.id))?);
+	assert!(matches!(err, Err(Error::NotFound(_))));
+	assert!(list_conversations(&db, user)?.is_empty());
+
+	// switch: rejected and the existing link stays
+	let created = create_conversation(&db, user, create_conversation_payload(Some(mine.id))?)?;
+	let err = update_conversation(&db, user, created.id, update_payload(Some(Some(foreign.id))));
+	assert!(matches!(err, Err(Error::NotFound(_))));
+	assert_eq!(list_conversations(&db, user)?[0].artifact_id, Some(mine.id));
+	Ok(())
+}
+
+#[test]
+fn a_deleted_artifact_is_rejected_and_unlinked() -> Result<()> {
+	let (db, dir) = open_db("frammy-conversations-test-artifact-deleted")?;
+	let data_dir = data_dir_for(&dir)?;
+	let user = UserId::new();
+	let artifact = create_design(&db, &data_dir, user, "Design")?;
+
+	let linked = create_conversation(&db, user, create_conversation_payload(Some(artifact.id))?)?;
+	let plain = create_conversation(&db, user, create_conversation_payload(None)?)?;
+
+	delete_artifact(&db, user, artifact.id)?;
+	// deleting the artifact unlinks the live chat
+	let listed = list_conversations(&db, user)?;
+	let linked_after = listed.iter().find(|c| c.id == linked.id).expect("linked chat");
+	assert_eq!(linked_after.artifact_id, None);
+
+	// create with the deleted artifact is rejected
+	let err = create_conversation(&db, user, create_conversation_payload(Some(artifact.id))?);
+	assert!(matches!(err, Err(Error::NotFound(_))));
+
+	// updating a plain chat to the deleted artifact is rejected and leaves it
+	// plain
+	let err = update_conversation(&db, user, plain.id, update_payload(Some(Some(artifact.id))));
+	assert!(matches!(err, Err(Error::NotFound(_))));
+	let listed = list_conversations(&db, user)?;
+	assert_eq!(listed.len(), 2);
+	assert!(listed.iter().all(|c| c.artifact_id.is_none()));
 	Ok(())
 }
