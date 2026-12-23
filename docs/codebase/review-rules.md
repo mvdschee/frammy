@@ -30,4 +30,4 @@ if reviewing here are some rules that are commonly mistaken by agents and they s
 ## rules migrations (/migrations)
 
 - group schema changes by domain into create-table migrations; don't add a one-line migration per column — keep the file count low so the numbers stay single-digit.
-- `migrate()` stores the migration's position in `PRAGMA user_version`; never renumber or rewrite a migration that shipped stores already applied — squash/merge only with a legacy path (`migrations/legacy/`, see `db.rs`) for stores still on the old numbering.
+- `migrate()` stores the migration count in `PRAGMA user_version`; never renumber or rewrite a migration that shipped stores already applied — a squash needs a remap for the old numbers (see `normalize_version` in `db.rs` and the 2026-12-23 DECISIONS entry).

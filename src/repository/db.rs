@@ -11,9 +11,7 @@ use crate::{
 use rusqlite::{Connection, Row, ToSql, params_from_iter, types::Assign};
 use std::sync::Mutex;
 
-/// applied in order to a new store; `user_version` holds `LEGACY_COUNT` plus
-/// the number applied, so squash-era versions (21+) never collide with the
-/// pre-squash chain (1..=20)
+/// applied in order; the count applied is stored in `PRAGMA user_version`
 const MIGRATIONS: &[&str] = &[
 	include_str!("../../migrations/0001_create_auth.sql"),
 	include_str!("../../migrations/0002_create_chat.sql"),
@@ -23,34 +21,9 @@ const MIGRATIONS: &[&str] = &[
 	include_str!("../../migrations/0006_create_memory.sql"),
 ];
 
-/// The pre-squash chain, kept only to upgrade stores created before the
-/// baseline squash: their `user_version` (1..=20) indexes this list. Its final
-/// state is exactly the squashed baseline schema, so finishing the chain lands
-/// the store on `LEGACY_COUNT + MIGRATIONS.len()`.
-const LEGACY_MIGRATIONS: &[&str] = &[
-	include_str!("../../migrations/legacy/0001_create_auth.sql"),
-	include_str!("../../migrations/legacy/0002_create_chat.sql"),
-	include_str!("../../migrations/legacy/0003_create_provider_keys.sql"),
-	include_str!("../../migrations/legacy/0004_create_provider_settings.sql"),
-	include_str!("../../migrations/legacy/0005_add_conversation_effort.sql"),
-	include_str!("../../migrations/legacy/0006_create_model_verifications.sql"),
-	include_str!("../../migrations/legacy/0007_add_provider_compaction.sql"),
-	include_str!("../../migrations/legacy/0008_instance_provider_config.sql"),
-	include_str!("../../migrations/legacy/0009_create_user_kv.sql"),
-	include_str!("../../migrations/legacy/0010_settings_one_blob.sql"),
-	include_str!("../../migrations/legacy/0011_message_attachments.sql"),
-	include_str!("../../migrations/legacy/0012_message_attachments_media_type.sql"),
-	include_str!("../../migrations/legacy/0013_message_reasoning.sql"),
-	include_str!("../../migrations/legacy/0014_usage_accounting.sql"),
-	include_str!("../../migrations/legacy/0015_create_conversation_compactions.sql"),
-	include_str!("../../migrations/legacy/0016_add_conversation_returns.sql"),
-	include_str!("../../migrations/legacy/0017_add_compaction_covered_through.sql"),
-	include_str!("../../migrations/legacy/0018_memory_extraction.sql"),
-	include_str!("../../migrations/legacy/0019_memory_compactions.sql"),
-	include_str!("../../migrations/legacy/0020_conversation_deleted_at.sql"),
-];
-
-const LEGACY_COUNT: u32 = LEGACY_MIGRATIONS.len() as u32;
+/// Migration count of the removed pre-squash chain: a store upgraded through
+/// it was stamped `LEGACY_COUNT + applied`, and the old head was `LEGACY_COUNT`.
+const LEGACY_COUNT: u32 = 20;
 
 pub enum DbValue {
 	Text(String),
@@ -170,38 +143,38 @@ mod tests;
 
 fn migrate(conn: &Connection) -> Result<()> {
 	let version: u32 = conn.pragma_query_value(None, "user_version", |row| row.get(0))?;
+	let version = normalize_version(conn, version)?;
 
-	if version == 0 {
-		apply(conn, MIGRATIONS, 0, |index| LEGACY_COUNT + index as u32 + 1)?;
-		return Ok(());
+	for (index, sql) in MIGRATIONS.iter().enumerate().skip(version as usize) {
+		// migration and version bump in one transaction, so a failure leaves nothing half-applied
+		conn.execute_batch(&format!("BEGIN; {} PRAGMA user_version = {}; COMMIT;", sql, index + 1))
+			.map_err(|e| Error::Database(format!("Migration {} failed: {}", index + 1, e)))?;
 	}
 
-	if version <= LEGACY_COUNT {
-		// store created before the squash: finish the legacy chain, which ends
-		// on the baseline schema, then move it onto the squash-era numbering
-		apply(conn, LEGACY_MIGRATIONS, version as usize, |index| index as u32 + 1)?;
-		let baseline = LEGACY_COUNT + MIGRATIONS.len() as u32;
-		conn.execute_batch(&format!("PRAGMA user_version = {};", baseline))?;
-		return Ok(());
-	}
-
-	let applied = (version - LEGACY_COUNT) as usize;
-	apply(conn, MIGRATIONS, applied, |index| LEGACY_COUNT + index as u32 + 1)?;
 	Ok(())
 }
 
-fn apply(
-	conn: &Connection,
-	migrations: &[&str],
-	from: usize,
-	version_for: impl Fn(usize) -> u32,
-) -> Result<()> {
-	for (index, sql) in migrations.iter().enumerate().skip(from) {
-		let version = version_for(index);
-		// migration and version bump in one transaction, so a failure leaves nothing half-applied
-		conn.execute_batch(&format!("BEGIN; {} PRAGMA user_version = {}; COMMIT;", sql, version))
-			.map_err(|e| Error::Database(format!("Migration {} failed: {}", version, e)))?;
+/// One-time renumbering for stores stamped by the baseline squash: the old
+/// head (`LEGACY_COUNT`) and the offset versions (`LEGACY_COUNT + applied`)
+/// already have the baseline schema, so move them onto the plain count. Older
+/// pre-squash numbers have a partial old schema the removed legacy chain was
+/// needed for.
+fn normalize_version(conn: &Connection, version: u32) -> Result<u32> {
+	let baseline = MIGRATIONS.len() as u32;
+	let plain = if version <= baseline || version > LEGACY_COUNT + baseline {
+		version
+	} else if version == LEGACY_COUNT {
+		baseline
+	} else if version > LEGACY_COUNT {
+		version - LEGACY_COUNT
+	} else {
+		return Err(Error::Database(format!(
+			"Store schema version {} predates the squashed migrations and has no upgrade path",
+			version
+		)));
+	};
+	if plain != version {
+		conn.execute_batch(&format!("PRAGMA user_version = {};", plain))?;
 	}
-
-	Ok(())
+	Ok(plain)
 }

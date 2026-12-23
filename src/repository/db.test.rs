@@ -131,20 +131,7 @@ fn first_admin_insert_only_succeeds_on_an_empty_table() -> Result<()> {
 }
 
 fn baseline_version() -> u32 {
-	super::LEGACY_COUNT + super::MIGRATIONS.len() as u32
-}
-
-/// Seeds an in-memory store the way a pre-squash build left it after `until`
-/// migrations.
-fn seed_legacy_store(conn: &rusqlite::Connection, until: usize) -> Result<()> {
-	for (index, sql) in super::LEGACY_MIGRATIONS.iter().take(until).enumerate() {
-		conn.execute_batch(&format!(
-			"BEGIN; {} PRAGMA user_version = {}; COMMIT;",
-			sql,
-			index + 1
-		))?;
-	}
-	Ok(())
+	super::MIGRATIONS.len() as u32
 }
 
 fn user_version(conn: &rusqlite::Connection) -> Result<u32> {
@@ -172,58 +159,36 @@ fn fresh_store_lands_on_the_squashed_baseline() -> Result<()> {
 }
 
 #[test]
-fn legacy_store_is_upgraded_to_the_squashed_baseline_with_its_data() -> Result<()> {
-	let conn = rusqlite::Connection::open_in_memory()?;
-	// a store last opened by v0.4.1 (old migration 18)
-	seed_legacy_store(&conn, 18)?;
-	conn.execute_batch(
-		"INSERT INTO users (id, email, name, password_hash, role, created_at)
-			VALUES ('u1', 'a@b.co', NULL, 'hash', 'admin', '2026-01-01T00:00:00Z');
-		INSERT INTO conversations (id, user_id, title, provider, model, created_at, updated_at)
-			VALUES ('c1', 'u1', 'kept', 'openrouter', 'm', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z');",
-	)?;
+fn squash_stamped_stores_are_renumbered_onto_the_plain_count() -> Result<()> {
+	for stamped in [super::LEGACY_COUNT, super::LEGACY_COUNT + baseline_version()] {
+		let conn = rusqlite::Connection::open_in_memory()?;
+		// baseline schema (as left by the legacy upgrade) with a row to keep
+		super::migrate(&conn)?;
+		conn.execute_batch(
+			"INSERT INTO users (id, email, name, password_hash, role, created_at)
+				VALUES ('u1', 'a@b.co', NULL, 'hash', 'admin', '2026-01-01T00:00:00Z');",
+		)?;
+		conn.execute_batch(&format!("PRAGMA user_version = {};", stamped))?;
 
-	super::migrate(&conn)?;
+		super::migrate(&conn)?;
 
-	assert_eq!(user_version(&conn)?, baseline_version());
-	// rows survived and the tail of the old chain (memory bookkeeping, soft
-	// delete) landed before the version moved onto the squash-era numbering
-	let title: String =
-		conn.query_row("SELECT title FROM conversations WHERE id = 'c1'", [], |r| r.get(0))?;
-	assert_eq!(title, "kept");
-	let has_deleted_at: i64 = conn.query_row(
-		"SELECT count(*) FROM pragma_table_info('conversations') WHERE name = 'deleted_at'",
-		[],
-		|r| r.get(0),
-	)?;
-	assert_eq!(has_deleted_at, 1);
-	let has_memory_compactions: i64 = conn.query_row(
-		"SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'memory_compactions'",
-		[],
-		|r| r.get(0),
-	)?;
-	assert_eq!(has_memory_compactions, 1);
+		assert_eq!(user_version(&conn)?, baseline_version());
+		let users: i64 = conn.query_row("SELECT count(*) FROM users", [], |r| r.get(0))?;
+		assert_eq!(users, 1);
 
-	// reopening applies nothing
-	super::migrate(&conn)?;
-	assert_eq!(user_version(&conn)?, baseline_version());
+		// reopening applies nothing
+		super::migrate(&conn)?;
+		assert_eq!(user_version(&conn)?, baseline_version());
+	}
 	Ok(())
 }
 
 #[test]
-fn a_store_already_at_the_legacy_head_moves_onto_the_baseline_numbering() -> Result<()> {
+fn a_pre_squash_version_without_the_legacy_chain_is_rejected() -> Result<()> {
 	let conn = rusqlite::Connection::open_in_memory()?;
-	seed_legacy_store(&conn, 20)?;
-	conn.execute_batch(
-		"INSERT INTO users (id, email, name, password_hash, role, created_at)
-			VALUES ('u1', 'a@b.co', NULL, 'hash', 'admin', '2026-01-01T00:00:00Z');",
-	)?;
+	conn.execute_batch("PRAGMA user_version = 18;")?;
 
-	super::migrate(&conn)?;
-
-	assert_eq!(user_version(&conn)?, baseline_version());
-	let users: i64 = conn.query_row("SELECT count(*) FROM users", [], |r| r.get(0))?;
-	assert_eq!(users, 1);
+	assert!(super::migrate(&conn).is_err());
 	Ok(())
 }
 
