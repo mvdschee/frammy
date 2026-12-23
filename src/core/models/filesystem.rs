@@ -106,6 +106,33 @@ impl From<ConversationPath> for SafePath {
 	}
 }
 
+// --- ARTIFACT PATH ---
+newtype!(
+	/// Absolute path of one artifact's folder (`{data_dir}/{user_id}/artifacts/{id}`).
+	/// Constructed through `safe_path` (validated), so it is safe to hand to
+	/// filesystem helpers without further checks.
+	ArtifactPath(SafePath)
+);
+
+impl From<SafePath> for ArtifactPath {
+	fn from(path: SafePath) -> Self {
+		ArtifactPath(path)
+	}
+}
+
+/// Unwraps back to the `SafePath` for filesystem handlers.
+impl AsRef<SafePath> for ArtifactPath {
+	fn as_ref(&self) -> &SafePath {
+		&self.0
+	}
+}
+
+impl From<ArtifactPath> for SafePath {
+	fn from(path: ArtifactPath) -> Self {
+		path.0
+	}
+}
+
 // --- RELATIVE PATH ---
 // Workspace-relative path from the model (or a URL), validated and
 // normalized through `SafePath::new`; safe to join with any base directory

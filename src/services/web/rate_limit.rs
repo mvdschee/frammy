@@ -101,6 +101,12 @@ fn rule_for(method: &str, path: &str) -> Limit {
 		("GET", "/providers/{provider}/account-usage") => Limit::Low,
 		// Usage report: one local query, opened with the panel.
 		("GET", "/usage") => Limit::Minimal,
+		// Artifact list/detail reads: one local query per sidebar open or
+		// artifact click.
+		("GET", "/artifacts") | ("GET", "/artifacts/{id}") => Limit::Minimal,
+		// Interactive authenticated artifact writes: same tier as
+		// conversation CRUD.
+		("POST", "/artifacts") | ("PATCH" | "DELETE", "/artifacts/{id}") => Limit::Low,
 		// The stream attach is a long-lived read (one per conversation open
 		// or reconnect), and stop is a rare click — both must never throttle
 		// normal use.

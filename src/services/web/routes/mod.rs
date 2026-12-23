@@ -6,8 +6,8 @@ use crate::{
 	services::web::{
 		HttpServerState,
 		handlers::{
-			auth, chat, instance_settings, instruction, memories, providers, system, usage,
-			user_settings,
+			artifact, auth, chat, instance_settings, instruction, memories, providers, system,
+			usage, user_settings,
 		},
 		middleware::{admin_only, protected},
 		rate_limit,
@@ -86,6 +86,17 @@ pub fn chat_routes() -> Router<HttpServerState> {
 		.route("/attachments/{id}", get(chat::get_attachment_handler))
 }
 
+/// Protected artifact routes: artifact CRUD. Creating one provisions its
+/// folder; deleting is soft and unlinks linked conversations.
+pub fn artifact_routes() -> Router<HttpServerState> {
+	Router::new()
+		.route("/artifacts", post(artifact::create_artifact_handler))
+		.route("/artifacts", get(artifact::list_artifacts_handler))
+		.route("/artifacts/{id}", get(artifact::get_artifact_handler))
+		.route("/artifacts/{id}", patch(artifact::update_artifact_handler))
+		.route("/artifacts/{id}", delete(artifact::delete_artifact_handler))
+}
+
 /// Public auth routes: register is the only non-admin route that creates an
 /// account; the whitelist gate lives inside the core handlers, the rate
 /// limits in services/web/rate_limit.rs.
@@ -141,6 +152,7 @@ pub fn router(state: &HttpServerState) -> Router<HttpServerState> {
 		.nest("/api/v1", protected(provider_routes(), state))
 		.nest("/api/v1", protected(user_routes(), state))
 		.nest("/api/v1", protected(chat_routes(), state))
+		.nest("/api/v1", protected(artifact_routes(), state))
 		.nest("/api/v1", admin_only(admin_routes(), state))
 		// last, so it only catches paths no route above matched
 		.nest("/api/v1", Router::new().fallback(system::not_found_handler));

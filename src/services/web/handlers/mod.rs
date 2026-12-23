@@ -1,6 +1,7 @@
 //! Web handlers: the HTTP layer for auth, chat, settings, memories, and system
 //! operations.
 
+pub mod artifact;
 pub mod auth;
 pub mod chat;
 pub mod instance_settings;

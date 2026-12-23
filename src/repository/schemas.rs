@@ -91,6 +91,18 @@ pub const CONVERSATIONS_LIST_COMPACTION_CANDIDATES: &str = "SELECT id, user_id, 
 // --- ARTIFACTS ---
 pub const ARTIFACTS_INSERT: &str = "INSERT INTO artifacts (id, user_id, title, kind, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)";
 pub const ARTIFACTS_FIND_BY_ID: &str = "SELECT id, user_id, title, kind, created_at, updated_at FROM artifacts WHERE id = ?1 AND deleted_at IS NULL";
+/// The account's live artifacts, newest activity first, each with the latest
+/// linked non-deleted conversation id (NULL when no live chat points at it).
+pub const ARTIFACTS_LIST_BY_USER: &str = "SELECT a.id, a.user_id, a.title, a.kind, a.created_at, a.updated_at, (SELECT c.id FROM conversations c WHERE c.artifact_id = a.id AND c.deleted_at IS NULL ORDER BY c.updated_at DESC, c.rowid DESC LIMIT 1) AS latest_conversation_id FROM artifacts a WHERE a.user_id = ?1 AND a.deleted_at IS NULL ORDER BY a.updated_at DESC";
+pub const ARTIFACTS_UPDATE_TITLE: &str =
+	"UPDATE artifacts SET title = ?2, updated_at = ?3 WHERE id = ?1 AND deleted_at IS NULL";
+/// Soft delete: the row stays for the undo window; the folder stays on disk.
+pub const ARTIFACTS_SOFT_DELETE: &str =
+	"UPDATE artifacts SET deleted_at = ?2 WHERE id = ?1 AND deleted_at IS NULL";
+/// Unlinks every conversation from a deleted artifact (any live or trashed
+/// chat pointing at it).
+pub const CONVERSATIONS_UNLINK_ARTIFACT: &str =
+	"UPDATE conversations SET artifact_id = NULL WHERE artifact_id = ?1";
 
 // --- MESSAGES ---
 pub const MESSAGES_INSERT: &str = "INSERT INTO messages (id, conversation_id, role, content, reasoning, tool_call_id, tool_calls_json, created_at, prompt_tokens, completion_tokens, cached_tokens, cost_usd) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)";

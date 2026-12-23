@@ -1,8 +1,8 @@
 use crate::{
 	Error, Result,
-	core::models::{TITLE_MAX_CHARS, auth::UserId},
+	core::models::{TITLE_MAX_CHARS, auth::UserId, chat::conversations::ConversationId},
 	id_newtype, newtype,
-	repository::row::{row_datetime, row_uuid},
+	repository::row::{row_datetime, row_uuid, row_uuid_opt},
 };
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -98,6 +98,34 @@ pub struct Artifact {
 	pub updated_at: DateTime<Utc>,
 }
 
+impl Artifact {
+	/// `title` and `kind` arrive validated; the id and timestamps are minted
+	/// here. The folder on disk is derived from `id` and provisioned by the
+	/// create handler.
+	pub fn try_new(user_id: UserId, title: ArtifactTitle, kind: ArtifactKind) -> Result<Self> {
+		let now = Utc::now();
+
+		Ok(Self {
+			id: ArtifactId::new(),
+			user_id,
+			title,
+			kind,
+			created_at: now,
+			updated_at: now,
+		})
+	}
+}
+
+/// One item in the sidebar list: the artifact itself plus the latest linked
+/// non-deleted conversation, so a click opens that chat. No linked chat is
+/// `None`.
+#[derive(Debug, Clone, Serialize)]
+pub struct ArtifactListItem {
+	#[serde(flatten)]
+	pub artifact: Artifact,
+	pub latest_conversation_id: Option<ConversationId>,
+}
+
 // --- Request payloads ---
 
 /// Raw request shape for creating an artifact.
@@ -126,6 +154,18 @@ impl TryFrom<&rusqlite::Row<'_>> for Artifact {
 			kind: ArtifactKind::try_new(&row.get::<_, String>("kind")?)?,
 			created_at: row_datetime(row, "created_at")?,
 			updated_at: row_datetime(row, "updated_at")?,
+		})
+	}
+}
+
+impl TryFrom<&rusqlite::Row<'_>> for ArtifactListItem {
+	type Error = Error;
+
+	fn try_from(row: &rusqlite::Row<'_>) -> Result<Self> {
+		Ok(ArtifactListItem {
+			artifact: Artifact::try_from(row)?,
+			latest_conversation_id: row_uuid_opt(row, "latest_conversation_id")?
+				.map(ConversationId::from),
 		})
 	}
 }
