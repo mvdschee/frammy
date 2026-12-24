@@ -4,10 +4,11 @@ use crate::{
 		handlers::filesystem,
 		models::{
 			artifact::artifacts::{
-				Artifact, ArtifactId, ArtifactListItem, CreateArtifactPayload, PreviewMediaType,
-				UpdateArtifactPayload,
+				Artifact, ArtifactId, ArtifactListItem, ArtifactTitle, CreateArtifactPayload,
+				PreviewMediaType, UpdateArtifactPayload,
 			},
 			auth::UserId,
+			chat::conversations::{ConversationId, Title},
 			config::DataDir,
 			filesystem::ArtifactPath,
 		},
@@ -74,6 +75,41 @@ pub(crate) fn load_owned_artifact(
 		Some(a) if a.user_id == user_id => Ok(a),
 		_ => Err(Error::NotFound("artifact not found".to_string())),
 	}
+}
+
+/// Copies the first linked chat's generated title onto the artifact, so a
+/// design gets a name without a separate title request. Only the earliest
+/// live linked chat may name it, and only while the artifact is untouched
+/// since creation (no rename or earlier adoption).
+pub fn adopt_chat_title(
+	db: &Database,
+	user_id: UserId,
+	artifact_id: ArtifactId,
+	conversation_id: ConversationId,
+	title: &Title,
+) -> Result<()> {
+	let mut artifact = load_owned_artifact(db, user_id, artifact_id)?;
+	if artifact.updated_at != artifact.created_at {
+		return Ok(());
+	}
+	let older = db.count(
+		schemas::CONVERSATIONS_LINKED_OLDER_COUNT,
+		&[DbValue::Text(artifact_id.to_string()), DbValue::Text(conversation_id.to_string())],
+	)?;
+	if older > 0 {
+		return Ok(());
+	}
+	artifact.title = ArtifactTitle::try_new(title)?;
+	artifact.updated_at = Utc::now();
+	db.execute(
+		schemas::ARTIFACTS_UPDATE_TITLE,
+		vec![
+			DbValue::Text(artifact.id.to_string()),
+			DbValue::Text(artifact.title.to_string()),
+			DbValue::Text(artifact.updated_at.to_rfc3339()),
+		],
+	)?;
+	Ok(())
 }
 
 pub fn update_artifact(

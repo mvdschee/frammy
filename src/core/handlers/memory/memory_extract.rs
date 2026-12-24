@@ -453,7 +453,7 @@ async fn run_memory_rounds(rounds: MemoryRounds, writes: &mut usize) -> Result<(
 	let tools = chat_tools::memory_tools();
 	let mut messages = vec![ChatMessage::system(&system), ChatMessage::user(&input)];
 
-	for _round in 0..chat_tools::MAX_TOOL_ROUNDS {
+	for _round in 0..chat_tools::MAX_MEMORY_TOOL_ROUNDS {
 		let request = ChatRequest {
 			model: model.to_string(),
 			messages: messages.clone(),

@@ -31,7 +31,7 @@ interface RoundParts {
     toolBusy?: boolean;
 }
 
-function parseToolCalls(json: string | null): ToolCall[] {
+export function parseToolCalls(json: string | null): ToolCall[] {
     if (!json) return [];
     try {
         const parsed: unknown = JSON.parse(json);

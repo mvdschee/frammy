@@ -51,6 +51,11 @@ pub(crate) enum Limit {
 	/// rows. 30/min. Also the fallback for endpoints not in the rule table,
 	/// so nothing ships unlimited by omission.
 	Minimal,
+	/// Local static reads loaded in whole batches per view: the artifact
+	/// preview page plus every relative asset on each iframe load/reload, and
+	/// one iframe per card in the artifact library (all asset paths share the
+	/// route-pattern bucket). 100/min.
+	Asset,
 }
 
 impl Limit {
@@ -61,6 +66,7 @@ impl Limit {
 			Limit::Medium => (10, Duration::from_secs(60)),
 			Limit::Low => (20, Duration::from_secs(60)),
 			Limit::Minimal => (30, Duration::from_secs(60)),
+			Limit::Asset => (100, Duration::from_secs(60)),
 		}
 	}
 }
@@ -106,10 +112,11 @@ fn rule_for(method: &str, path: &str) -> Limit {
 		("GET", "/artifacts") | ("GET", "/artifacts/{id}") => Limit::Minimal,
 		// Artifact preview: the studio iframe loads the page plus every
 		// relative asset on each view and reload — automatic, many local reads
-		// per view, so the loosest tier. The empty-path root serves index.html.
+		// per view, and the library renders one iframe preview per card. The
+		// empty-path root serves index.html.
 		("GET", "/artifacts/{id}/preview")
 		| ("GET", "/artifacts/{id}/preview/")
-		| ("GET", "/artifacts/{id}/preview/{*path}") => Limit::Minimal,
+		| ("GET", "/artifacts/{id}/preview/{*path}") => Limit::Asset,
 		// Interactive authenticated artifact writes: same tier as
 		// conversation CRUD.
 		("POST", "/artifacts") | ("PATCH" | "DELETE", "/artifacts/{id}") => Limit::Low,
@@ -229,3 +236,7 @@ fn request_ip(state: &HttpServerState, req: &Request) -> String {
 		.unwrap_or_else(|| SocketAddr::new(IpAddr::from([0, 0, 0, 0]), 0));
 	state.client_ip(req.headers(), &addr).to_string()
 }
+
+#[cfg(test)]
+#[path = "rate_limit.test.rs"]
+mod tests;

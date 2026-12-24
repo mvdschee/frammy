@@ -28,6 +28,10 @@ export function createArtifact(payload: { title: string; kind: ArtifactKind }): 
     return request("/artifacts", { method: "POST", body: JSON.stringify(payload) });
 }
 
+export function getArtifact(id: string): Promise<Artifact> {
+    return request(`/artifacts/${id}`);
+}
+
 export function updateArtifact(id: string, payload: { title: string }): Promise<Artifact> {
     return request(`/artifacts/${id}`, { method: "PATCH", body: JSON.stringify(payload) });
 }

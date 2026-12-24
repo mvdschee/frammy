@@ -88,7 +88,9 @@
         "compacted": "Konteks diringkas — pesan yang lebih lama telah dirangkum.",
         "compactedNotice": "Pesan lebih lama dirangkum — ~{before} → ~{after} token",
         "contextFull": "Obrolan ini mencapai batas konteks. Rangkum untuk melanjutkan.",
-        "compactFailed": "Tidak bisa meringkas percakapan."
+        "compactFailed": "Tidak bisa meringkas percakapan.",
+        "viewChat": "Obrolan",
+        "viewPreview": "Pratinjau"
     },
     "auth": {
         "title": "Masuk ke Frammy",
@@ -182,7 +184,14 @@
         "renameFailed": "Tidak bisa mengubah nama desain.",
         "deleteFailed": "Tidak bisa menghapus desain.",
         "deleteTitle": "Hapus {title}?",
-        "deleteBody": "Desain dan berkasnya dihapus. Obrolannya tetap ada, tetapi tidak lagi tertaut ke desain ini."
+        "deleteBody": "Desain dan berkasnya dihapus. Obrolannya tetap ada, tetapi tidak lagi tertaut ke desain ini.",
+        "reloadPreview": "Muat ulang pratinjau",
+        "previewLoading": "Memuat pratinjau…",
+        "resizePreview": "Ubah ukuran pratinjau",
+        "hidePreview": "Sembunyikan pratinjau",
+        "showPreview": "Tampilkan pratinjau",
+        "fullscreenPreview": "Layar penuh",
+        "exitFullscreen": "Keluar dari layar penuh"
     },
     "settings": {
         "languageTitle": "Bahasa",

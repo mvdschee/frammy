@@ -23,7 +23,13 @@ use serde_json::Value;
 use std::fs;
 
 /// Max tool-call rounds per user message, so a looping model cannot spin.
-pub const MAX_TOOL_ROUNDS: usize = 12;
+/// Building a design takes many file edits in a row, so the bound is
+/// generous while still capping a runaway loop.
+pub const MAX_TOOL_ROUNDS: usize = 48;
+
+/// Memory jobs only touch a handful of memory files; the tighter bound keeps
+/// a looping extraction cheap.
+pub const MAX_MEMORY_TOOL_ROUNDS: usize = 12;
 
 /// Hard caps so a tool call cannot exhaust memory or flood the context.
 const READ_MAX_BYTES: usize = 64 * 1024;

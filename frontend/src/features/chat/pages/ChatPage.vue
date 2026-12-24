@@ -1,5 +1,5 @@
 <template>
-    <div class="chat-page" @dragover.prevent @drop.prevent="onDrop">
+    <div ref="pageEl" class="chat-page" @dragover.prevent @drop.prevent="onDrop">
         <Lightbox />
         <!-- Empty state: greeting + first message, no conversation yet -->
         <main v-if="!activeId" class="hero">
@@ -16,9 +16,41 @@
         </main>
 
         <!-- Active chat: top bar, messages, bottom composer -->
-        <main v-else ref="threadEl" class="thread">
+        <main v-else ref="threadEl" class="thread" :class="{ 'mobile-hidden': artifactId && mobileView === 'preview' }">
             <header class="topbar">
                 <span class="title">{{ activeConversation?.title || activeConversation?.model }}</span>
+                <div v-if="artifactId" class="studio-controls">
+                    <button
+                        type="button"
+                        class="studio-collapse"
+                        :aria-label="previewClosed ? t('artifacts.showPreview') : t('artifacts.hidePreview')"
+                        :title="previewClosed ? t('artifacts.showPreview') : t('artifacts.hidePreview')"
+                        @click="previewClosed = !previewClosed"
+                    >
+                        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                            <rect x="3" y="3" width="18" height="18" rx="3" />
+                            <path d="M3 9h18M9 21V9" />
+                        </svg>
+                    </button>
+                    <div class="studio-toggle">
+                        <button
+                            type="button"
+                            :class="{ active: mobileView === 'chat' }"
+                            :aria-pressed="mobileView === 'chat'"
+                            @click="mobileView = 'chat'"
+                        >
+                            {{ t("chat.viewChat") }}
+                        </button>
+                        <button
+                            type="button"
+                            :class="{ active: mobileView === 'preview' }"
+                            :aria-pressed="mobileView === 'preview'"
+                            @click="openMobilePreview"
+                        >
+                            {{ t("chat.viewPreview") }}
+                        </button>
+                    </div>
+                </div>
             </header>
 
             <div
@@ -98,6 +130,38 @@
                 </div>
             </div>
         </main>
+
+        <aside
+            v-if="artifactId"
+            ref="previewEl"
+            class="studio-panel"
+            :class="{ 'mobile-hidden': mobileView === 'chat', 'preview-closed': previewClosed }"
+            :style="previewStyle"
+        >
+            <ArtifactPreview
+                :artifact-id="artifactId"
+                :title="artifactTitle"
+                :messages="messages"
+                :rounds="stream.rounds"
+                :streaming="stream.active"
+                @close="onPreviewClose"
+            />
+            <div
+                class="studio-grip"
+                role="separator"
+                aria-orientation="vertical"
+                tabindex="0"
+                :aria-label="t('artifacts.resizePreview')"
+                :aria-valuemin="PREVIEW_MIN"
+                :aria-valuemax="previewMax"
+                :aria-valuenow="previewWidth ?? undefined"
+                @pointerdown="onGripDown"
+                @pointermove="onGripMove"
+                @pointerup="onGripUp"
+                @pointercancel="onGripUp"
+                @keydown="onGripKey"
+            ></div>
+        </aside>
     </div>
 </template>
 
@@ -106,6 +170,8 @@ import { computed, onUnmounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import ModelPicker from "@/features/chat/components/ModelPicker.vue";
 import CompactButton from "@/features/chat/components/CompactButton.vue";
+import ArtifactPreview from "@/features/chat/components/ArtifactPreview.vue";
+import { getArtifact } from "@/features/artifacts/api/artifacts";
 import { useSettings } from "@/features/settings/api/userSettings";
 import Composer from "../components/Composer.vue";
 import Lightbox from "../components/Lightbox.vue";
@@ -173,6 +239,99 @@ const lastContent = ref("");
 
 const { me } = useAuth();
 
+// Studio mode: a chat linked to an artifact shows the thread beside the live
+// preview. The divider is dragged like the sidebar grip; on narrow screens a
+// toggle swaps between chat and preview instead.
+const pageEl = ref<HTMLElement | null>(null);
+const previewEl = ref<HTMLElement | null>(null);
+const artifactId = computed(() => activeConversation.value?.artifact_id ?? null);
+const artifactTitle = ref("");
+const mobileView = ref<"chat" | "preview">("chat");
+const previewClosed = ref(false);
+
+const PREVIEW_MIN = 320;
+const THREAD_MIN = 320;
+const previewWidth = ref<number | null>(null);
+const pageWidth = ref(0);
+const previewMax = computed(() => Math.max(PREVIEW_MIN, pageWidth.value - THREAD_MIN));
+const drag = ref<{ startX: number; startWidth: number } | null>(null);
+
+const previewStyle = computed(() => (previewWidth.value ? { "--studio-width": `${previewWidth.value}px` } : undefined));
+
+// The preview header's title comes from the artifact; a failed lookup falls
+// back to the generic kind label.
+async function refreshArtifactTitle(id: string): Promise<void> {
+    try {
+        const artifact = await getArtifact(id);
+        if (artifactId.value === id) artifactTitle.value = artifact.title;
+    } catch {
+        if (artifactId.value === id) artifactTitle.value = t("artifacts.kindDesign");
+    }
+}
+
+watch(
+    artifactId,
+    (id) => {
+        mobileView.value = "chat";
+        previewClosed.value = false;
+        artifactTitle.value = "";
+        if (id) void refreshArtifactTitle(id);
+    },
+    { immediate: true },
+);
+
+// The first linked chat's generated title also names the artifact, so a
+// conversation title update refreshes the preview header.
+watch(
+    () => activeConversation.value?.title ?? null,
+    (title) => {
+        const id = artifactId.value;
+        if (title && id) void refreshArtifactTitle(id);
+    },
+);
+
+function clampPreview(value: number): number {
+    return Math.min(previewMax.value, Math.max(PREVIEW_MIN, value));
+}
+
+function onPreviewClose(): void {
+    previewClosed.value = true;
+    mobileView.value = "chat";
+}
+
+function openMobilePreview(): void {
+    previewClosed.value = false;
+    mobileView.value = "preview";
+}
+
+function currentPreviewWidth(): number {
+    return previewWidth.value ?? previewEl.value?.offsetWidth ?? 480;
+}
+
+function onGripDown(event: PointerEvent): void {
+    drag.value = { startX: event.clientX, startWidth: currentPreviewWidth() };
+    (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
+    document.body.style.userSelect = "none";
+}
+
+function onGripMove(event: PointerEvent): void {
+    if (!drag.value) return;
+    previewWidth.value = clampPreview(drag.value.startWidth - (event.clientX - drag.value.startX));
+}
+
+function onGripUp(event: PointerEvent): void {
+    if (!drag.value) return;
+    drag.value = null;
+    document.body.style.userSelect = "";
+    (event.currentTarget as HTMLElement).releasePointerCapture(event.pointerId);
+}
+
+function onGripKey(event: KeyboardEvent): void {
+    if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+    const delta = event.key === "ArrowLeft" ? 16 : -16;
+    previewWidth.value = clampPreview(currentPreviewWidth() + delta);
+}
+
 // Dropping files anywhere on the chat page attaches them to the draft.
 function onDrop(event: DragEvent): void {
     const files = Array.from(event.dataTransfer?.files ?? []);
@@ -182,6 +341,22 @@ function onDrop(event: DragEvent): void {
 const threadEl = ref<HTMLElement | null>(null);
 const composerEl = ref<HTMLElement | null>(null);
 let composerRO: ResizeObserver | null = null;
+
+// The studio width follows the page width (the sidebar or a window resize
+// changes it): the chat keeps at least THREAD_MIN and the preview follows its
+// current width down when the page shrinks.
+let pageRO: ResizeObserver | null = null;
+watch(pageEl, (el) => {
+    pageRO?.disconnect();
+    pageRO = null;
+    if (!el) return;
+    pageRO = new ResizeObserver(() => {
+        pageWidth.value = el.offsetWidth;
+        if (previewWidth.value !== null) previewWidth.value = clampPreview(previewWidth.value);
+    });
+    pageRO.observe(el);
+    pageWidth.value = el.offsetWidth;
+});
 
 // The composer overlays the list, so the list keeps the composer's height
 // as bottom padding and the last message can scroll clear of it.
@@ -195,7 +370,10 @@ watch(composerEl, (el) => {
     sync();
 });
 
-onUnmounted(() => composerRO?.disconnect());
+onUnmounted(() => {
+    composerRO?.disconnect();
+    pageRO?.disconnect();
+});
 
 // Auto-scroll: the view follows new stream content (reasoning, deltas, tool
 // calls) until the user signals intent — any touch or wheel pauses it
@@ -339,6 +517,134 @@ async function onModelChange(next: { provider: string; model: string; effort: st
     display: flex;
     flex-direction: column;
     min-width: 0;
+}
+
+.studio-panel {
+    position: relative;
+    display: flex;
+    flex: 0 0 auto;
+    width: var(--studio-width, 46%);
+    min-width: 0;
+    min-height: 0;
+    border-left: 1px solid var(--border);
+
+    :deep(.artifact-preview) {
+        flex: 1;
+        min-width: 0;
+    }
+}
+
+.studio-controls {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    flex-shrink: 0;
+}
+
+.studio-collapse {
+    display: none;
+    place-items: center;
+    width: 2rem;
+    height: 2rem;
+    border: none;
+    border-radius: 0.4rem;
+    background: none;
+    color: var(--muted);
+    cursor: pointer;
+
+    &:hover {
+        background: var(--hover);
+        color: var(--text);
+    }
+
+    .icon {
+        width: 1rem;
+        height: 1rem;
+        fill: none;
+        stroke: currentColor;
+        stroke-width: 2;
+        stroke-linecap: round;
+        stroke-linejoin: round;
+    }
+}
+
+.studio-grip {
+    position: absolute;
+    top: 0;
+    left: -0.25rem;
+    z-index: 5;
+    width: 0.5rem;
+    height: 100%;
+    border: none;
+    background: transparent;
+    cursor: col-resize;
+    touch-action: none;
+
+    &:hover,
+    &:focus-visible {
+        background: color-mix(in oklab, var(--accent) 25%, transparent);
+    }
+}
+
+.studio-toggle {
+    display: none;
+    flex-shrink: 0;
+    gap: 0.15rem;
+    padding: 0.2rem;
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    background: var(--raised);
+
+    button {
+        padding: 0.3rem 0.75rem;
+        border: none;
+        border-radius: 999px;
+        background: none;
+        color: var(--muted);
+        font: inherit;
+        font-size: 0.78rem;
+        cursor: pointer;
+
+        &.active {
+            background: var(--action);
+            color: var(--text);
+        }
+    }
+}
+
+// Narrow screens: one panel at a time, swapped by the topbar toggle; the
+// drag divider is desktop-only.
+@media all and (max-width: variables.$l) {
+    .studio-toggle {
+        display: flex;
+    }
+
+    .studio-panel {
+        flex: 1 1 auto;
+        width: auto;
+        border-left: none;
+
+        .studio-grip {
+            display: none;
+        }
+    }
+
+    .thread.mobile-hidden,
+    .studio-panel.mobile-hidden {
+        display: none;
+    }
+}
+
+// Wide screens: the topbar button collapses the preview panel to give the
+// chat the full width (the header's own close button does the same).
+@media all and (min-width: variables.$l + 0.02px) {
+    .studio-collapse {
+        display: grid;
+    }
+
+    .studio-panel.preview-closed {
+        display: none;
+    }
 }
 
 .topbar {

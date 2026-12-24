@@ -952,11 +952,25 @@ fn spawn_title_generation(ctx: ReplyContext, first_message: String, hub: Arc<Hub
 		};
 		// A title that does not even validate leaves the conversation untitled.
 		if let Some(title) = title {
-			if let Err(e) = ctx.db.execute(
+			match ctx.db.execute(
 				schemas::CONVERSATIONS_UPDATE_TITLE,
 				vec![DbValue::Text(conversation_id.to_string()), DbValue::Text(title.to_string())],
 			) {
-				tracing::error!("store title (conversation {conversation_id}): {e}");
+				Ok(_) => {
+					if let Some(artifact_id) = ctx.conversation.artifact_id
+						&& let Err(e) = artifact_handlers::adopt_chat_title(
+							&ctx.db,
+							ctx.user_id,
+							artifact_id,
+							conversation_id,
+							&title,
+						) {
+						tracing::warn!(
+							"adopt title on artifact (conversation {conversation_id}): {e}"
+						);
+					}
+				},
+				Err(e) => tracing::error!("store title (conversation {conversation_id}): {e}"),
 			}
 			hub.emit(ReplyEvent::Title(title.to_string()));
 		}

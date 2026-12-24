@@ -94,6 +94,9 @@ pub const ARTIFACTS_FIND_BY_ID: &str = "SELECT id, user_id, title, kind, created
 /// The account's live artifacts, newest activity first, each with the latest
 /// linked non-deleted conversation id (NULL when no live chat points at it).
 pub const ARTIFACTS_LIST_BY_USER: &str = "SELECT a.id, a.user_id, a.title, a.kind, a.created_at, a.updated_at, (SELECT c.id FROM conversations c WHERE c.artifact_id = a.id AND c.deleted_at IS NULL ORDER BY c.updated_at DESC, c.rowid DESC LIMIT 1) AS latest_conversation_id FROM artifacts a WHERE a.user_id = ?1 AND a.deleted_at IS NULL ORDER BY a.updated_at DESC";
+/// Number of the artifact's other live linked chats created before this one
+/// (rowid is insertion order).
+pub const CONVERSATIONS_LINKED_OLDER_COUNT: &str = "SELECT COUNT(*) FROM conversations WHERE artifact_id = ?1 AND deleted_at IS NULL AND rowid < (SELECT rowid FROM conversations WHERE id = ?2)";
 pub const ARTIFACTS_UPDATE_TITLE: &str =
 	"UPDATE artifacts SET title = ?2, updated_at = ?3 WHERE id = ?1 AND deleted_at IS NULL";
 /// Soft delete: the row stays for the undo window; the folder stays on disk.

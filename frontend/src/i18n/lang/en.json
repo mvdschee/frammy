@@ -88,7 +88,9 @@
         "compacted": "Context compacted — the older messages are summarized.",
         "compactedNotice": "Older messages summarized — ~{before} → ~{after} tokens",
         "contextFull": "This chat is at the context limit. Compact to continue.",
-        "compactFailed": "Could not compact the conversation."
+        "compactFailed": "Could not compact the conversation.",
+        "viewChat": "Chat",
+        "viewPreview": "Preview"
     },
     "auth": {
         "title": "Sign in to Frammy",
@@ -182,7 +184,14 @@
         "renameFailed": "Could not rename the design.",
         "deleteFailed": "Could not delete the design.",
         "deleteTitle": "Delete {title}?",
-        "deleteBody": "The design and its files are deleted. Its chats stay, but are no longer linked to it."
+        "deleteBody": "The design and its files are deleted. Its chats stay, but are no longer linked to it.",
+        "reloadPreview": "Reload preview",
+        "previewLoading": "Loading preview…",
+        "resizePreview": "Resize preview",
+        "hidePreview": "Hide preview",
+        "showPreview": "Show preview",
+        "fullscreenPreview": "Fullscreen",
+        "exitFullscreen": "Exit fullscreen"
     },
     "settings": {
         "languageTitle": "Language",

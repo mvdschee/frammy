@@ -88,7 +88,9 @@
         "compacted": "Context samengevat — de oudere berichten zijn opgesomd.",
         "compactedNotice": "Oudere berichten samengevat — ~{before} → ~{after} tokens",
         "contextFull": "Dit gesprek zit aan de contextlimiet. Vat samen om door te gaan.",
-        "compactFailed": "Kon het gesprek niet samenvatten."
+        "compactFailed": "Kon het gesprek niet samenvatten.",
+        "viewChat": "Gesprek",
+        "viewPreview": "Voorbeeld"
     },
     "auth": {
         "title": "Log in bij Frammy",
@@ -182,7 +184,14 @@
         "renameFailed": "Kan het ontwerp niet hernoemen.",
         "deleteFailed": "Kan het ontwerp niet verwijderen.",
         "deleteTitle": "{title} verwijderen?",
-        "deleteBody": "Het ontwerp en de bestanden worden verwijderd. De gesprekken blijven bestaan, maar zijn niet langer aan het ontwerp gekoppeld."
+        "deleteBody": "Het ontwerp en de bestanden worden verwijderd. De gesprekken blijven bestaan, maar zijn niet langer aan het ontwerp gekoppeld.",
+        "reloadPreview": "Voorbeeld herladen",
+        "previewLoading": "Voorbeeld laden…",
+        "resizePreview": "Voorbeeldgrootte aanpassen",
+        "hidePreview": "Voorbeeld verbergen",
+        "showPreview": "Voorbeeld tonen",
+        "fullscreenPreview": "Schermvullend",
+        "exitFullscreen": "Schermvullend sluiten"
     },
     "settings": {
         "languageTitle": "Taal",

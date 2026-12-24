@@ -3,7 +3,10 @@ use crate::{
 	config::{STORE_DB_FILE, STORE_KEY_FILE},
 	core::{
 		handlers::{
-			artifact::artifacts::{artifact_dir, create_artifact, delete_artifact},
+			artifact::artifacts::{
+				adopt_chat_title, artifact_dir, create_artifact, delete_artifact, get_artifact,
+				update_artifact,
+			},
 			chat::conversations::{
 				create_conversation, delete_conversation, delete_conversations_bulk,
 				list_conversations, list_trashed, load_workspace_file, purge_expired,
@@ -14,10 +17,11 @@ use crate::{
 		models::{
 			artifact::artifacts::{
 				Artifact, ArtifactId, ArtifactKind, ArtifactTitle, CreateArtifactPayload,
+				UpdateArtifactPayload,
 			},
 			auth::UserId,
 			chat::conversations::{
-				ConversationId, CreateConversationPayload, ServeMediaType,
+				ConversationId, CreateConversationPayload, ServeMediaType, Title,
 				UpdateConversationPayload,
 			},
 			config::DataDir,
@@ -297,6 +301,38 @@ fn a_conversation_links_switches_and_clears_an_artifact() -> Result<()> {
 	let cleared =
 		update_conversation(&db, user, created.id, parse_update(r#"{"artifact_id":""}"#)?)?;
 	assert_eq!(cleared.artifact_id, None);
+	Ok(())
+}
+
+#[test]
+fn the_first_linked_chat_names_the_artifact() -> Result<()> {
+	let (db, dir) = open_db("frammy-conversations-test-artifact-title")?;
+	let data_dir = data_dir_for(&dir)?;
+	let user = UserId::new();
+	let artifact = create_design(&db, &data_dir, user, "Untitled design")?;
+	let first = create_conversation(&db, user, create_conversation_payload(Some(artifact.id))?)?;
+	let second = create_conversation(&db, user, create_conversation_payload(Some(artifact.id))?)?;
+
+	adopt_chat_title(&db, user, artifact.id, first.id, &Title::try_new("Coffee shop")?)?;
+	assert_eq!(get_artifact(&db, user, artifact.id)?.title, ArtifactTitle::try_new("Coffee shop")?);
+
+	// a later chat's title leaves the design name alone
+	adopt_chat_title(&db, user, artifact.id, second.id, &Title::try_new("Menu tweak")?)?;
+	assert_eq!(get_artifact(&db, user, artifact.id)?.title, ArtifactTitle::try_new("Coffee shop")?);
+
+	// a manually renamed design is never overwritten
+	let renamed = create_design(&db, &data_dir, user, "Untitled design")?;
+	let chat = create_conversation(&db, user, create_conversation_payload(Some(renamed.id))?)?;
+	update_artifact(
+		&db,
+		user,
+		renamed.id,
+		UpdateArtifactPayload {
+			title: ArtifactTitle::try_new("My brand")?,
+		},
+	)?;
+	adopt_chat_title(&db, user, renamed.id, chat.id, &Title::try_new("Other")?)?;
+	assert_eq!(get_artifact(&db, user, renamed.id)?.title, ArtifactTitle::try_new("My brand")?);
 	Ok(())
 }
 
