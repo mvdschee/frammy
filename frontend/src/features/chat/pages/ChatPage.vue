@@ -144,6 +144,7 @@
                 :messages="messages"
                 :rounds="stream.rounds"
                 :streaming="stream.active"
+                :active="previewVisible"
                 @close="onPreviewClose"
             />
             <div
@@ -166,7 +167,7 @@
 </template>
 
 <script lang="ts" setup>
-import { computed, onUnmounted, ref, watch } from "vue";
+import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import ModelPicker from "@/features/chat/components/ModelPicker.vue";
 import CompactButton from "@/features/chat/components/CompactButton.vue";
@@ -179,6 +180,7 @@ import MessageList from "../components/MessageList.vue";
 import { useChat } from "@/features/chat/composables/useChat";
 import { useAuth } from "@/features/auth/composables/useAuth";
 import Horizon from "@/shared/components/Horizon.vue";
+import { BREAKPOINTS } from "@/shared/config/breakpoints";
 import { t } from "@/i18n";
 
 const {
@@ -248,6 +250,17 @@ const artifactId = computed(() => activeConversation.value?.artifact_id ?? null)
 const artifactTitle = ref("");
 const mobileView = ref<"chat" | "preview">("chat");
 const previewClosed = ref(false);
+
+// Mirrors the narrow/wide CSS breakpoint so the preview knows when it is
+// actually on screen: hiding it revokes its preview token.
+const narrowQuery = window.matchMedia(`(max-width: ${BREAKPOINTS.l}px)`);
+const narrow = ref(narrowQuery.matches);
+function onNarrowChange(event: MediaQueryListEvent): void {
+    narrow.value = event.matches;
+}
+const previewVisible = computed(
+    () => artifactId.value !== null && !previewClosed.value && (!narrow.value || mobileView.value === "preview"),
+);
 
 const PREVIEW_MIN = 320;
 const THREAD_MIN = 320;
@@ -370,9 +383,12 @@ watch(composerEl, (el) => {
     sync();
 });
 
+onMounted(() => narrowQuery.addEventListener("change", onNarrowChange));
+
 onUnmounted(() => {
     composerRO?.disconnect();
     pageRO?.disconnect();
+    narrowQuery.removeEventListener("change", onNarrowChange);
 });
 
 // Auto-scroll: the view follows new stream content (reasoning, deltas, tool

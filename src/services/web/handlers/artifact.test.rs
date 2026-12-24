@@ -89,6 +89,7 @@ struct Fixture {
 	app: Router,
 	_dir: TestDir,
 	cookie: String,
+	preview_token: String,
 	artifact_id: ArtifactId,
 	user_id: UserId,
 	folder: String,
@@ -101,18 +102,47 @@ impl Fixture {
 	}
 
 	fn preview_request(&self, path_and_query: &str) -> crate::Result<Request<Body>> {
-		get_request(
-			&format!("/api/v1/artifacts/{}/preview/{path_and_query}", self.artifact_id),
-			Some(&self.cookie),
-		)
+		let uri = format!(
+			"/api/v1/artifacts/{}/preview/{}/{path_and_query}",
+			self.artifact_id, self.preview_token
+		);
+		get_request(&uri, None)
 	}
 
-	fn preview_request_unauthed(&self, path_and_query: &str) -> crate::Result<Request<Body>> {
-		get_request(
-			&format!("/api/v1/artifacts/{}/preview/{path_and_query}", self.artifact_id),
-			None,
-		)
+	fn preview_request_with(
+		&self,
+		artifact_id: ArtifactId,
+		token: &str,
+		path: &str,
+	) -> crate::Result<Request<Body>> {
+		get_request(&format!("/api/v1/artifacts/{artifact_id}/preview/{token}/{path}"), None)
 	}
+}
+
+async fn mint_preview_token(
+	app: &Router,
+	cookie: &str,
+	artifact_id: ArtifactId,
+) -> crate::Result<String> {
+	let req = Request::builder()
+		.method("POST")
+		.uri(format!("/api/v1/artifacts/{artifact_id}/preview-token"))
+		.header("cookie", cookie)
+		.body(Body::empty())
+		.map_err(|e| crate::Error::Config(e.to_string()))?;
+	let (status, headers, body) = call(app, req).await?;
+	assert_eq!(status, StatusCode::OK);
+	assert_eq!(header(&headers, "set-cookie"), None);
+	let json: Value = serde_json::from_slice(&body).map_err(|e| {
+		crate::Error::Config(format!(
+			"bad preview-token response: {}",
+			crate::utils::json_error_location(&e)
+		))
+	})?;
+	json["token"]
+		.as_str()
+		.map(str::to_owned)
+		.ok_or_else(|| crate::Error::Config("preview-token response has no token".to_string()))
 }
 
 async fn fixture() -> crate::Result<Fixture> {
@@ -145,12 +175,14 @@ async fn fixture() -> crate::Result<Fixture> {
 	let user_id = UserId::parse(user_id).map_err(|e| crate::Error::Config(e.to_string()))?;
 	let folder = artifact_dir(&state.data_dir, user_id, artifact_id)?;
 	let folder = folder.as_ref().as_str().to_string();
+	let preview_token = mint_preview_token(&app, &cookie, artifact_id).await?;
 
 	Ok(Fixture {
 		state,
 		app,
 		_dir: dir,
 		cookie,
+		preview_token,
 		artifact_id,
 		user_id,
 		folder,
@@ -170,10 +202,11 @@ async fn preview_serves_index_for_empty_path_and_ignores_query() -> crate::Resul
 		assert_eq!(header(&headers, "cache-control").as_deref(), Some("no-store"), "path {path:?}");
 	}
 
-	// `/preview` without the trailing slash is the same empty path
+	// `/preview/{token}` without the trailing slash is the same empty path
 	for query in ["", "?t=789"] {
-		let uri = format!("/api/v1/artifacts/{}/preview{query}", fx.artifact_id);
-		let (status, headers, body) = call(&fx.app, get_request(&uri, Some(&fx.cookie))?).await?;
+		let uri =
+			format!("/api/v1/artifacts/{}/preview/{}{query}", fx.artifact_id, fx.preview_token);
+		let (status, headers, body) = call(&fx.app, get_request(&uri, None)?).await?;
 		assert_eq!(status, StatusCode::OK, "query {query:?}");
 		assert_eq!(body, b"<!doctype html><h1>studio</h1>", "query {query:?}");
 		assert_eq!(header(&headers, "content-type").as_deref(), Some("text/html"));
@@ -262,10 +295,23 @@ async fn preview_is_scoped_to_the_owner() -> crate::Result<()> {
 		b"<h1>theirs</h1>",
 	)?;
 
-	let uri = format!("/api/v1/artifacts/{}/preview/index.html", foreign.id);
-	let (status, _, body) = call(&fx.app, get_request(&uri, Some(&fx.cookie))?).await?;
-	assert_eq!(status, StatusCode::NOT_FOUND);
+	// a token minted for the owner's artifact does not open a foreign artifact
+	let (status, _, body) =
+		call(&fx.app, fx.preview_request_with(foreign.id, &fx.preview_token, "index.html")?)
+			.await?;
+	assert_eq!(status, StatusCode::UNAUTHORIZED);
 	assert_ne!(body, b"<h1>theirs</h1>");
+
+	// minting a token for a foreign artifact reads as not found
+	let mint = Request::builder()
+		.method("POST")
+		.uri(format!("/api/v1/artifacts/{}/preview-token", foreign.id))
+		.header("cookie", &fx.cookie)
+		.body(Body::empty())
+		.map_err(|e| crate::Error::Config(e.to_string()))?;
+	let (status, headers, _) = call(&fx.app, mint).await?;
+	assert_eq!(status, StatusCode::NOT_FOUND);
+	assert_eq!(header(&headers, "set-cookie"), None);
 
 	// a soft-deleted artifact is gone from the preview too
 	delete_artifact(&fx.state.db, fx.user_id, fx.artifact_id)?;
@@ -279,10 +325,82 @@ async fn preview_requires_authentication() -> crate::Result<()> {
 	let fx = fixture().await?;
 	fx.write("index.html", b"<h1>mine</h1>")?;
 
-	let (status, headers, _) = call(&fx.app, fx.preview_request_unauthed("index.html")?).await?;
+	// a bogus token is rejected with the preview framing headers
+	let (status, headers, _) =
+		call(&fx.app, fx.preview_request_with(fx.artifact_id, "not-a-token", "index.html")?)
+			.await?;
 	assert_eq!(status, StatusCode::UNAUTHORIZED);
-	// the auth rejection is not the preview handler, so it keeps global framing
-	assert_eq!(header(&headers, "x-frame-options").as_deref(), Some("DENY"));
+	assert_eq!(header(&headers, "x-frame-options"), None);
+	assert_eq!(header(&headers, "content-security-policy").as_deref(), Some(PREVIEW_CSP));
+
+	// the session cookie alone does not authenticate the preview route
+	let uri = format!("/api/v1/artifacts/{}/preview/index.html", fx.artifact_id);
+	let (status, _, _) = call(&fx.app, get_request(&uri, Some(&fx.cookie))?).await?;
+	assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+	// the preview token does not authenticate any normal API route as a session
+	let session = format!("jwt_token={}", fx.preview_token);
+	let (status, _, _) = call(&fx.app, get_request("/api/v1/artifacts", Some(&session))?).await?;
+	assert_eq!(status, StatusCode::UNAUTHORIZED);
+	Ok(())
+}
+
+#[tokio::test]
+async fn preview_token_is_minted_as_json_not_a_cookie() -> crate::Result<()> {
+	let fx = fixture().await?;
+	let token = mint_preview_token(&fx.app, &fx.cookie, fx.artifact_id).await?;
+	assert!(!token.is_empty());
+	Ok(())
+}
+
+#[tokio::test]
+async fn preview_token_is_single_active_and_revocable() -> crate::Result<()> {
+	let fx = fixture().await?;
+	fx.write("index.html", b"<h1>live</h1>")?;
+	let old = fx.preview_token.clone();
+
+	// A fresh mint replaces the live token id; the old token is dead at once.
+	let fresh = mint_preview_token(&fx.app, &fx.cookie, fx.artifact_id).await?;
+	assert_ne!(old, fresh);
+	let (status, _, _) =
+		call(&fx.app, fx.preview_request_with(fx.artifact_id, &old, "index.html")?).await?;
+	assert_eq!(status, StatusCode::UNAUTHORIZED);
+	let (status, _, _) =
+		call(&fx.app, fx.preview_request_with(fx.artifact_id, &fresh, "index.html")?).await?;
+	assert_eq!(status, StatusCode::OK);
+
+	// Revoking deletes the live token id; the token stops working immediately.
+	let revoke = Request::builder()
+		.method("DELETE")
+		.uri(format!("/api/v1/artifacts/{}/preview-token", fx.artifact_id))
+		.header("cookie", &fx.cookie)
+		.body(Body::empty())
+		.map_err(|e| crate::Error::Config(e.to_string()))?;
+	let (status, _, _) = call(&fx.app, revoke).await?;
+	assert_eq!(status, StatusCode::NO_CONTENT);
+	let (status, _, _) =
+		call(&fx.app, fx.preview_request_with(fx.artifact_id, &fresh, "index.html")?).await?;
+	assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+	// Revoking a foreign/unknown artifact reads as not found.
+	let unknown = ArtifactId::new();
+	let revoke_unknown = Request::builder()
+		.method("DELETE")
+		.uri(format!("/api/v1/artifacts/{unknown}/preview-token"))
+		.header("cookie", &fx.cookie)
+		.body(Body::empty())
+		.map_err(|e| crate::Error::Config(e.to_string()))?;
+	let (status, _, _) = call(&fx.app, revoke_unknown).await?;
+	assert_eq!(status, StatusCode::NOT_FOUND);
+
+	// Revoking without a session is rejected.
+	let revoke_unauthed = Request::builder()
+		.method("DELETE")
+		.uri(format!("/api/v1/artifacts/{}/preview-token", fx.artifact_id))
+		.body(Body::empty())
+		.map_err(|e| crate::Error::Config(e.to_string()))?;
+	let (status, _, _) = call(&fx.app, revoke_unauthed).await?;
+	assert_eq!(status, StatusCode::UNAUTHORIZED);
 	Ok(())
 }
 

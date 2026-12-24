@@ -11,7 +11,10 @@
 use crate::{
 	Error,
 	core::models::auth::Claims,
-	services::web::{HttpServerState, middleware::map_error},
+	services::web::{
+		HttpServerState,
+		middleware::{PreviewGrant, map_error},
+	},
 };
 use axum::{
 	extract::{ConnectInfo, MatchedPath, Request, State},
@@ -52,9 +55,10 @@ pub(crate) enum Limit {
 	/// so nothing ships unlimited by omission.
 	Minimal,
 	/// Local static reads loaded in whole batches per view: the artifact
-	/// preview page plus every relative asset on each iframe load/reload, and
-	/// one iframe per card in the artifact library (all asset paths share the
-	/// route-pattern bucket). 100/min.
+	/// preview page plus every relative asset on each iframe load/reload, the
+	/// preview-token mint that precedes them, and one iframe per card in the
+	/// artifact library (all asset paths share the route-pattern bucket).
+	/// 100/min.
 	Asset,
 }
 
@@ -113,10 +117,12 @@ fn rule_for(method: &str, path: &str) -> Limit {
 		// Artifact preview: the studio iframe loads the page plus every
 		// relative asset on each view and reload — automatic, many local reads
 		// per view, and the library renders one iframe preview per card. The
-		// empty-path root serves index.html.
-		("GET", "/artifacts/{id}/preview")
-		| ("GET", "/artifacts/{id}/preview/")
-		| ("GET", "/artifacts/{id}/preview/{*path}") => Limit::Asset,
+		// token segment precedes index.html and every asset. The token mint and
+		// revoke ride the same burst around each load/teardown.
+		("GET", "/artifacts/{id}/preview/{token}")
+		| ("GET", "/artifacts/{id}/preview/{token}/")
+		| ("GET", "/artifacts/{id}/preview/{token}/{*path}")
+		| ("POST" | "DELETE", "/artifacts/{id}/preview-token") => Limit::Asset,
 		// Interactive authenticated artifact writes: same tier as
 		// conversation CRUD.
 		("POST", "/artifacts") | ("PATCH" | "DELETE", "/artifacts/{id}") => Limit::Low,
@@ -185,9 +191,9 @@ pub fn enforced(
 }
 
 /// The limiter middleware: looks the endpoint up in `rule_for` and counts
-/// one fixed-window hit per caller — the authenticated user when claims are
-/// present, the client IP for public routes. Requests without a matched
-/// path pass through.
+/// one fixed-window hit per caller — the authenticated user when claims or a
+/// preview grant are present, the client IP for public routes. Requests without
+/// a matched path pass through.
 pub async fn enforce(State(state): State<HttpServerState>, req: Request, next: Next) -> Response {
 	let method = req.method().as_str().to_owned();
 	let Some(path) = req
@@ -201,7 +207,10 @@ pub async fn enforce(State(state): State<HttpServerState>, req: Request, next: N
 
 	let identity = match req.extensions().get::<Claims>() {
 		Some(claims) => format!("user:{}", claims.sub),
-		None => format!("ip:{}", request_ip(&state, &req)),
+		None => match req.extensions().get::<PreviewGrant>() {
+			Some(grant) => format!("user:{}", grant.user_id),
+			None => format!("ip:{}", request_ip(&state, &req)),
+		},
 	};
 	let key = format!("limit:{method}:{path}:{identity}");
 	let (limit, window) = level.preset();

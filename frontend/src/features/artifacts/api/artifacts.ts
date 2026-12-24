@@ -2,6 +2,7 @@
 // Auth is cookie-based (httpOnly), so calls just send credentials.
 
 import { request, requestVoid } from "@/shared/utils";
+import { fetchAuthed } from "@/shared/authedFetch";
 
 export type ArtifactKind = "design";
 
@@ -38,4 +39,26 @@ export function updateArtifact(id: string, payload: { title: string }): Promise<
 
 export function deleteArtifact(id: string): Promise<void> {
     return requestVoid(`/artifacts/${id}`, { method: "DELETE" });
+}
+
+interface PreviewTokenResponse {
+    token: string;
+}
+
+/**
+ * Mints the short-lived preview token for the preview URL path. The opaque
+ * sandbox iframe cannot rely on cookies for its cross-site asset requests
+ * (Firefox omits them), so the token goes into the first path segment instead.
+ */
+export async function mintPreviewToken(id: string): Promise<string> {
+    const res = await fetchAuthed(`/api/v1/artifacts/${id}/preview-token`, { method: "POST" });
+    if (!res.ok) throw new Error(`API /artifacts/${id}/preview-token: ${res.status}`);
+    const body = (await res.json()) as PreviewTokenResponse;
+    return body.token;
+}
+
+/** Revokes the artifact's live preview token; safe to call fire-and-forget. */
+export async function revokePreviewToken(id: string): Promise<void> {
+    const res = await fetchAuthed(`/api/v1/artifacts/${id}/preview-token`, { method: "DELETE" });
+    if (!res.ok) throw new Error(`API /artifacts/${id}/preview-token: ${res.status}`);
 }

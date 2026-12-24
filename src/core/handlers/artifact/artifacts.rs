@@ -5,9 +5,10 @@ use crate::{
 		models::{
 			artifact::artifacts::{
 				Artifact, ArtifactId, ArtifactListItem, ArtifactTitle, CreateArtifactPayload,
-				PreviewMediaType, UpdateArtifactPayload,
+				MintedPreviewToken, PreviewClaims, PreviewMediaType, PreviewToken,
+				UpdateArtifactPayload, VerifiedPreviewToken,
 			},
-			auth::UserId,
+			auth::{JwtId, JwtSecret, UnixSeconds, UserId},
 			chat::conversations::{ConversationId, Title},
 			config::DataDir,
 			filesystem::ArtifactPath,
@@ -19,6 +20,7 @@ use crate::{
 	},
 };
 use chrono::Utc;
+use jsonwebtoken::{Algorithm, DecodingKey, EncodingKey, Header, Validation, decode, encode};
 
 /// Creates an artifact and provisions its folder
 /// `{data_dir}/{user_id}/artifacts/{id}`. The folder is created before the row
@@ -162,6 +164,68 @@ pub(crate) fn artifact_dir(
 
 /// Largest preview file read into memory (the share-file cap).
 const PREVIEW_MAX_BYTES: u64 = 25 * 1024 * 1024;
+
+/// Lifetime of a preview token: only needs to cover loading the page and its
+/// assets; every reload/focus mints a fresh one.
+pub const PREVIEW_TOKEN_TTL_SECS: usize = 2 * 60;
+
+/// Audience claim that separates preview tokens from session access tokens.
+pub const PREVIEW_TOKEN_AUDIENCE: &str = "artifact-preview";
+
+/// Mints a preview token for one live artifact the caller owns. Not owned,
+/// unknown or deleted reads as not found (no token for anything else).
+pub fn mint_preview_token(
+	db: &Database,
+	user_id: UserId,
+	artifact_id: ArtifactId,
+	jwt_secret: &JwtSecret,
+) -> Result<MintedPreviewToken> {
+	load_owned_artifact(db, user_id, artifact_id)?;
+
+	let now = Utc::now().timestamp() as usize;
+	let jti = JwtId::new();
+	let claims = PreviewClaims {
+		sub: user_id,
+		art: artifact_id,
+		aud: PREVIEW_TOKEN_AUDIENCE.to_string(),
+		exp: UnixSeconds::new(now + PREVIEW_TOKEN_TTL_SECS),
+		iat: UnixSeconds::new(now),
+		jti,
+	};
+	let key =
+		EncodingKey::from_secret(jwt_secret.as_bytes()).map_err(|e| Error::Auth(e.to_string()))?;
+
+	let token = encode(&Header::default(), &claims, &key)
+		.map_err(|e| Error::Auth(e.to_string()))
+		.map(PreviewToken::new)?;
+	Ok(MintedPreviewToken {
+		token,
+		jti,
+	})
+}
+
+/// Verifies a preview token and returns the user and token id it carries. The
+/// artifact id must match the claim, and the audience/expiry checks reject
+/// session tokens, tampered tokens and expired previews.
+pub fn verify_preview_token(
+	token: &PreviewToken,
+	jwt_secret: &JwtSecret,
+	artifact_id: ArtifactId,
+) -> Result<VerifiedPreviewToken> {
+	let key = DecodingKey::from_secret(jwt_secret.as_bytes())?;
+	let mut validation = Validation::new(Algorithm::HS256);
+	validation.set_audience(&[PREVIEW_TOKEN_AUDIENCE]);
+	validation.set_required_spec_claims(&["exp", "aud"]);
+
+	let claims = decode::<PreviewClaims>(token.expose(), &key, &validation)?.claims;
+	if claims.art != artifact_id {
+		return Err(Error::InvalidToken);
+	}
+	Ok(VerifiedPreviewToken {
+		user_id: claims.sub,
+		jti: claims.jti,
+	})
+}
 
 /// One artifact file ready to serve to its owner in the preview iframe.
 pub struct PreviewFile {

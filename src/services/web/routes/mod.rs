@@ -9,7 +9,7 @@ use crate::{
 			artifact, auth, chat, instance_settings, instruction, memories, providers, system,
 			usage, user_settings,
 		},
-		middleware::{admin_only, protected},
+		middleware::{admin_only, preview_protected, protected},
 		rate_limit,
 	},
 };
@@ -86,9 +86,9 @@ pub fn chat_routes() -> Router<HttpServerState> {
 		.route("/attachments/{id}", get(chat::get_attachment_handler))
 }
 
-/// Protected artifact routes: artifact CRUD and the frameable preview file
-/// route. Creating an artifact provisions its folder; deleting is soft and
-/// unlinks linked conversations.
+/// Protected artifact routes: artifact CRUD and preview-token minting. Creating
+/// an artifact provisions its folder; deleting is soft and unlinks linked
+/// conversations.
 pub fn artifact_routes() -> Router<HttpServerState> {
 	Router::new()
 		.route("/artifacts", post(artifact::create_artifact_handler))
@@ -96,9 +96,29 @@ pub fn artifact_routes() -> Router<HttpServerState> {
 		.route("/artifacts/{id}", get(artifact::get_artifact_handler))
 		.route("/artifacts/{id}", patch(artifact::update_artifact_handler))
 		.route("/artifacts/{id}", delete(artifact::delete_artifact_handler))
-		.route("/artifacts/{id}/preview", get(artifact::get_artifact_preview_index_handler))
-		.route("/artifacts/{id}/preview/", get(artifact::get_artifact_preview_index_handler))
-		.route("/artifacts/{id}/preview/{*path}", get(artifact::get_artifact_preview_handler))
+		.route("/artifacts/{id}/preview-token", post(artifact::get_artifact_preview_token_handler))
+		.route(
+			"/artifacts/{id}/preview-token",
+			delete(artifact::delete_artifact_preview_token_handler),
+		)
+}
+
+/// Preview routes: authenticated by the short-lived preview token in the URL
+/// path, minted via `POST /artifacts/{id}/preview-token` (the sandboxed
+/// iframe's asset requests cannot rely on cookies in all browsers). The token
+/// segment precedes the file tree so relative assets inherit it; empty path
+/// serves index.html.
+pub fn preview_routes() -> Router<HttpServerState> {
+	Router::new()
+		.route("/artifacts/{id}/preview/{token}", get(artifact::get_artifact_preview_index_handler))
+		.route(
+			"/artifacts/{id}/preview/{token}/",
+			get(artifact::get_artifact_preview_index_handler),
+		)
+		.route(
+			"/artifacts/{id}/preview/{token}/{*path}",
+			get(artifact::get_artifact_preview_handler),
+		)
 }
 
 /// Public auth routes: register is the only non-admin route that creates an
@@ -157,6 +177,7 @@ pub fn router(state: &HttpServerState) -> Router<HttpServerState> {
 		.nest("/api/v1", protected(user_routes(), state))
 		.nest("/api/v1", protected(chat_routes(), state))
 		.nest("/api/v1", protected(artifact_routes(), state))
+		.nest("/api/v1", preview_protected(preview_routes(), state))
 		.nest("/api/v1", admin_only(admin_routes(), state))
 		// last, so it only catches paths no route above matched
 		.nest("/api/v1", Router::new().fallback(system::not_found_handler));

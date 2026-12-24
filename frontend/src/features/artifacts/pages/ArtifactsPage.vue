@@ -133,7 +133,14 @@ import { formatDate } from "@/shared/utils";
 import { toastError } from "@/shared/composables/useToast";
 import { useArtifactChat } from "@/shared/composables/useArtifactChat";
 import ConfirmDialog from "@/shared/components/ConfirmDialog.vue";
-import { createArtifact, deleteArtifact, listArtifacts, updateArtifact } from "@/features/artifacts/api/artifacts";
+import {
+    createArtifact,
+    deleteArtifact,
+    listArtifacts,
+    mintPreviewToken,
+    revokePreviewToken,
+    updateArtifact,
+} from "@/features/artifacts/api/artifacts";
 import type { ArtifactListItem } from "@/features/artifacts/api/artifacts";
 
 // The artifacts library: one card per artifact with a live preview thumbnail.
@@ -156,27 +163,89 @@ const artifactToDelete = ref<ArtifactListItem | null>(null);
 // Whether `index.html` exists: an empty folder would load the 404 body into
 // the thumbnail, so a HEAD probe decides between the iframe and a placeholder.
 const previewOk = ref<Record<string, boolean>>({});
+const previewTokens = ref<Record<string, string>>({});
+let pageMounted = false;
+let operations: Promise<void> = Promise.resolve();
 
-function previewUrl(artifact: ArtifactListItem): string {
-    return `/api/v1/artifacts/${artifact.id}/preview/index.html?t=${encodeURIComponent(artifact.updated_at)}`;
+function enqueue(op: () => Promise<void>): void {
+    operations = operations.then(op).catch(() => undefined);
 }
 
-async function checkPreview(artifact: ArtifactListItem): Promise<void> {
-    let ok = false;
+async function revoke(id: string): Promise<void> {
     try {
-        const res = await fetch(previewUrl(artifact), { method: "HEAD", credentials: "same-origin" });
-        ok = res.ok;
+        await revokePreviewToken(id);
     } catch {
-        ok = false;
+        // Best effort: the token also expires shortly anyway.
     }
-    previewOk.value = { ...previewOk.value, [artifact.id]: ok };
+}
+
+function previewUrl(artifact: ArtifactListItem): string {
+    const token = previewTokens.value[artifact.id] ?? "";
+    return `/api/v1/artifacts/${artifact.id}/preview/${encodeURIComponent(token)}/index.html?t=${encodeURIComponent(artifact.updated_at)}`;
+}
+
+// Serialized with the hide/unmount revokes so ordering can never leave a
+// stale token live or kill a newer one.
+function checkPreview(artifact: ArtifactListItem): void {
+    enqueue(async () => {
+        let ok = false;
+        let token = "";
+        try {
+            // The preview route is authenticated by the path token, so mint
+            // one before probing or loading the frame.
+            token = await mintPreviewToken(artifact.id);
+            if (!pageMounted || document.visibilityState === "hidden") {
+                await revoke(artifact.id);
+                return;
+            }
+            previewTokens.value = { ...previewTokens.value, [artifact.id]: token };
+            const res = await fetch(previewUrl(artifact), { method: "HEAD", credentials: "same-origin" });
+            ok = res.ok;
+        } catch {
+            ok = false;
+        }
+        if (!pageMounted) {
+            if (token) await revoke(artifact.id);
+            return;
+        }
+        if (!ok) {
+            // Nothing is displayed for an empty/failed artifact, so don't
+            // leave its token live.
+            await revoke(artifact.id);
+            const tokens = { ...previewTokens.value };
+            delete tokens[artifact.id];
+            previewTokens.value = tokens;
+        }
+        previewOk.value = { ...previewOk.value, [artifact.id]: ok };
+    });
+}
+
+function revokeAllPreviewTokens(): void {
+    enqueue(async () => {
+        for (const id of Object.keys(previewTokens.value)) {
+            await revoke(id);
+        }
+    });
+}
+
+// Leaving the library or backgrounding the tab revokes the live tokens;
+// returning mints fresh ones and refreshes the thumbnails.
+function onVisibility(): void {
+    if (document.visibilityState === "hidden") {
+        enqueue(async () => {
+            for (const artifact of artifacts.value) await revoke(artifact.id);
+        });
+    } else {
+        for (const artifact of artifacts.value) checkPreview(artifact);
+    }
 }
 
 async function loadArtifacts(): Promise<void> {
     loadFailed.value = false;
     try {
         artifacts.value = await listArtifacts();
-        for (const artifact of artifacts.value) void checkPreview(artifact);
+        if (!pageMounted) return;
+        for (const artifact of artifacts.value) checkPreview(artifact);
     } catch {
         loadFailed.value = true;
     }
@@ -257,7 +326,9 @@ function submitRename(id: string): void {
     if (current?.title === title) return;
     updateArtifact(id, { title })
         .then((updated) => {
-            artifacts.value = artifacts.value.map((a) => (a.id === id ? { ...a, ...updated } : a));
+            const merged = { ...current, ...updated };
+            artifacts.value = artifacts.value.map((a) => (a.id === id ? merged : a));
+            checkPreview(merged);
         })
         .catch(() => toastError("artifacts.renameFailed"));
 }
@@ -274,6 +345,12 @@ async function confirmDelete(): Promise<void> {
     try {
         await deleteArtifact(artifact.id);
         artifacts.value = artifacts.value.filter((a) => a.id !== artifact.id);
+        const tokens = { ...previewTokens.value };
+        delete tokens[artifact.id];
+        previewTokens.value = tokens;
+        const okMap = { ...previewOk.value };
+        delete okMap[artifact.id];
+        previewOk.value = okMap;
         if (failedArtifact.value?.id === artifact.id) failedArtifact.value = null;
         // The server unlinks the artifact's chats; refresh so their local
         // artifact_id clears (the chats themselves stay).
@@ -290,10 +367,17 @@ function closeMenus(event: MouseEvent): void {
 }
 
 onMounted(() => {
+    pageMounted = true;
     document.addEventListener("click", closeMenus);
+    document.addEventListener("visibilitychange", onVisibility);
     void loadArtifacts();
 });
-onUnmounted(() => document.removeEventListener("click", closeMenus));
+onUnmounted(() => {
+    pageMounted = false;
+    document.removeEventListener("click", closeMenus);
+    document.removeEventListener("visibilitychange", onVisibility);
+    revokeAllPreviewTokens();
+});
 </script>
 
 <style lang="scss" scoped>

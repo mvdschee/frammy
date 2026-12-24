@@ -139,7 +139,7 @@ export type StreamEvent =
 // --- REST ---
 
 import { request, requestVoid, ApiError } from "@/shared/utils";
-import { fetchAuthed } from "@/features/chat/api/stream";
+import { fetchAuthed } from "@/shared/authedFetch";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 

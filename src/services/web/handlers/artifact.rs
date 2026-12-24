@@ -3,13 +3,13 @@ use crate::{
 		handlers::artifact::artifacts as core_artifacts,
 		models::{
 			artifact::artifacts::{ArtifactId, CreateArtifactPayload, UpdateArtifactPayload},
-			auth::Claims,
+			auth::{Claims, UserId},
 		},
 	},
 	services::web::{
 		HttpServerState,
 		extractors::AppJson,
-		middleware::{PreviewFrame, map_error},
+		middleware::{PreviewFrame, PreviewGrant, map_error, preview_token_cache_key},
 	},
 };
 use axum::{
@@ -18,6 +18,7 @@ use axum::{
 	http::{StatusCode, header},
 	response::{IntoResponse, Response},
 };
+use serde::Serialize;
 
 pub async fn create_artifact_handler(
 	State(state): State<HttpServerState>,
@@ -79,48 +80,109 @@ pub async fn delete_artifact_handler(
 	tracing::trace!("DELETE /api/v1/artifacts/{artifact_id}");
 
 	match core_artifacts::delete_artifact(&state.db, claims.sub, artifact_id) {
-		Ok(()) => StatusCode::OK.into_response(),
+		Ok(()) => match state.cache.delete(&preview_token_cache_key(artifact_id)) {
+			Ok(()) => StatusCode::OK.into_response(),
+			Err(e) => map_error(e),
+		},
+		Err(e) => map_error(e),
+	}
+}
+
+#[derive(Serialize)]
+struct PreviewTokenResponse {
+	token: String,
+}
+
+/// Mints the short-lived preview token for the preview URL path. The token
+/// rides in the path (not a cookie): the opaque-origin sandbox makes the
+/// iframe's asset requests cross-site, and browsers such as Firefox omit even
+/// `SameSite=None` cookies from those subresources.
+pub async fn get_artifact_preview_token_handler(
+	State(state): State<HttpServerState>,
+	Extension(claims): Extension<Claims>,
+	Path(artifact_id): Path<ArtifactId>,
+) -> Response {
+	tracing::trace!("POST /api/v1/artifacts/{artifact_id}/preview-token");
+
+	match core_artifacts::mint_preview_token(&state.db, claims.sub, artifact_id, &state.jwt_secret)
+	{
+		Ok(minted) => {
+			// Only the latest token id is live for this artifact.
+			let stored = state.cache.set(
+				&preview_token_cache_key(artifact_id),
+				&minted.jti.to_string(),
+				core_artifacts::PREVIEW_TOKEN_TTL_SECS as u64,
+			);
+			if let Err(e) = stored {
+				return map_error(e);
+			}
+			Json(PreviewTokenResponse {
+				token: minted.token.expose().to_string(),
+			})
+			.into_response()
+		},
+		Err(e) => map_error(e),
+	}
+}
+
+/// Revokes this artifact's live preview token (the preview is hidden, the
+/// page left, or the browser tab backgrounded). Ownership checked; unknown or
+/// foreign artifacts read as not found.
+pub async fn delete_artifact_preview_token_handler(
+	State(state): State<HttpServerState>,
+	Extension(claims): Extension<Claims>,
+	Path(artifact_id): Path<ArtifactId>,
+) -> Response {
+	tracing::trace!("DELETE /api/v1/artifacts/{artifact_id}/preview-token");
+
+	match core_artifacts::get_artifact(&state.db, claims.sub, artifact_id) {
+		Ok(_) => match state.cache.delete(&preview_token_cache_key(artifact_id)) {
+			Ok(()) => StatusCode::NO_CONTENT.into_response(),
+			Err(e) => map_error(e),
+		},
 		Err(e) => map_error(e),
 	}
 }
 
 /// The preview route: serves one artifact file inline with its real content
-/// type and `no-store` (cache-busting queries are ignored). Empty path serves
-/// `index.html`; ownership and path confinement live in core, and every file
-/// failure reads as 404. Marked with [`PreviewFrame`] so `security_headers`
-/// drops `X-Frame-Options` and sends the preview CSP for this route only.
+/// type and `no-store` (cache-busting queries are ignored). The token is the
+/// first path segment after `/preview`, so relative assets keep it; empty path
+/// serves `index.html`. Ownership and path confinement live in core, and every
+/// file failure reads as 404. Authenticated by [`preview_auth`] (the handler
+/// reads the injected [`PreviewGrant`]); marked with [`PreviewFrame`] so
+/// `security_headers` drops `X-Frame-Options` and sends the preview CSP.
 pub async fn get_artifact_preview_handler(
 	State(state): State<HttpServerState>,
-	Extension(claims): Extension<Claims>,
-	Path((artifact_id, raw_path)): Path<(ArtifactId, String)>,
+	Extension(grant): Extension<PreviewGrant>,
+	Path((artifact_id, _token, raw_path)): Path<(ArtifactId, String, String)>,
 ) -> Response {
 	tracing::trace!("GET /api/v1/artifacts/{artifact_id}/preview");
 
-	serve_preview(&state, claims, artifact_id, &raw_path)
+	serve_preview(&state, grant.user_id, artifact_id, &raw_path)
 }
 
-/// The empty-path preview (`/preview` and `/preview/` serve `index.html`):
-/// the wildcard route only matches one or more path segments.
+/// The empty-path preview (`/preview/{token}` and `/preview/{token}/` serve
+/// `index.html`): the wildcard route only matches one or more path segments.
 pub async fn get_artifact_preview_index_handler(
 	State(state): State<HttpServerState>,
-	Extension(claims): Extension<Claims>,
-	Path(artifact_id): Path<ArtifactId>,
+	Extension(grant): Extension<PreviewGrant>,
+	Path((artifact_id, _token)): Path<(ArtifactId, String)>,
 ) -> Response {
 	tracing::trace!("GET /api/v1/artifacts/{artifact_id}/preview");
 
-	serve_preview(&state, claims, artifact_id, "")
+	serve_preview(&state, grant.user_id, artifact_id, "")
 }
 
 fn serve_preview(
 	state: &HttpServerState,
-	claims: Claims,
+	user_id: UserId,
 	artifact_id: ArtifactId,
 	raw_path: &str,
 ) -> Response {
 	let response = match core_artifacts::load_preview_file(
 		&state.db,
 		&state.data_dir,
-		claims.sub,
+		user_id,
 		artifact_id,
 		raw_path,
 	) {

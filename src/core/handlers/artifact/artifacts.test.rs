@@ -1,6 +1,6 @@
 use super::{
-	artifact_dir, create_artifact, delete_artifact, get_artifact, list_artifacts,
-	load_preview_file, update_artifact,
+	PREVIEW_TOKEN_AUDIENCE, artifact_dir, create_artifact, delete_artifact, get_artifact,
+	list_artifacts, load_preview_file, mint_preview_token, update_artifact, verify_preview_token,
 };
 use crate::{
 	Error, Result,
@@ -9,10 +9,10 @@ use crate::{
 		handlers::{chat::conversations::delete_conversation, filesystem as fs_handlers},
 		models::{
 			artifact::artifacts::{
-				ArtifactId, ArtifactKind, ArtifactTitle, CreateArtifactPayload, PreviewMediaType,
-				UpdateArtifactPayload,
+				ArtifactId, ArtifactKind, ArtifactTitle, CreateArtifactPayload, PreviewClaims,
+				PreviewMediaType, PreviewToken, UpdateArtifactPayload,
 			},
-			auth::UserId,
+			auth::{JwtSecret, UnixSeconds, UserId},
 			chat::conversations::{Conversation, ConversationId},
 			config::DataDir,
 			filesystem::SafePath,
@@ -335,6 +335,60 @@ fn preview_file_hides_foreign_and_deleted_artifacts() -> Result<()> {
 		load_preview_file(&db, &data_dir, owner, artifact.id, "index.html"),
 		Err(Error::NotFound(_))
 	));
+	Ok(())
+}
+
+#[test]
+fn preview_tokens_are_scoped_to_owner_artifact_and_lifetime() -> Result<()> {
+	let (db, data_dir, _dir) = open_store("frammy-artifacts-test-preview-token")?;
+	let owner = UserId::new();
+	let other = UserId::new();
+	let secret = JwtSecret::try_new("p".repeat(64))?;
+	let artifact = create_artifact(&db, &data_dir, owner, create_payload("Design")?)?;
+	let other_artifact = create_artifact(&db, &data_dir, owner, create_payload("Other")?)?;
+
+	let minted = mint_preview_token(&db, owner, artifact.id, &secret)?;
+	let token = minted.token;
+	assert_eq!(verify_preview_token(&token, &secret, artifact.id)?.user_id, owner);
+	let second = mint_preview_token(&db, owner, artifact.id, &secret)?;
+	assert_ne!(minted.jti, second.jti);
+
+	// The artifact id is part of the claim: the token does not open a sibling.
+	assert!(matches!(
+		verify_preview_token(&token, &secret, other_artifact.id),
+		Err(Error::InvalidToken)
+	));
+	// A different signing key rejects the token.
+	let wrong_secret = JwtSecret::try_new("q".repeat(64))?;
+	assert!(verify_preview_token(&token, &wrong_secret, artifact.id).is_err());
+
+	// Only the owner gets a token; a foreign artifact reads as not found.
+	let foreign = create_artifact(&db, &data_dir, other, create_payload("Theirs")?)?;
+	assert!(matches!(mint_preview_token(&db, owner, foreign.id, &secret), Err(Error::NotFound(_))));
+	delete_artifact(&db, owner, artifact.id)?;
+	assert!(matches!(
+		mint_preview_token(&db, owner, artifact.id, &secret),
+		Err(Error::NotFound(_))
+	));
+
+	// An expired token with the right audience is still rejected.
+	let (db, data_dir, _dir) = open_store("frammy-artifacts-test-preview-expired")?;
+	let artifact = create_artifact(&db, &data_dir, owner, create_payload("Expired")?)?;
+	let claims = PreviewClaims {
+		sub: owner,
+		art: artifact.id,
+		aud: PREVIEW_TOKEN_AUDIENCE.to_string(),
+		exp: UnixSeconds::new(1),
+		iat: UnixSeconds::new(1),
+		jti: crate::core::models::auth::JwtId::new(),
+	};
+	let key = jsonwebtoken::EncodingKey::from_secret(secret.as_bytes())
+		.map_err(|e| Error::Auth(e.to_string()))?;
+	let expired = PreviewToken::new(
+		jsonwebtoken::encode(&jsonwebtoken::Header::default(), &claims, &key)
+			.map_err(|e| Error::Auth(e.to_string()))?,
+	);
+	assert!(verify_preview_token(&expired, &secret, artifact.id).is_err());
 	Ok(())
 }
 

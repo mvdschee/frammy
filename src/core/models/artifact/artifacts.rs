@@ -1,8 +1,13 @@
 use crate::{
 	Error, Result,
-	core::models::{TITLE_MAX_CHARS, auth::UserId, chat::conversations::ConversationId},
+	core::models::{
+		TITLE_MAX_CHARS,
+		auth::{JwtId, UnixSeconds, UserId},
+		chat::conversations::ConversationId,
+	},
 	id_newtype, newtype,
 	repository::row::{row_datetime, row_uuid, row_uuid_opt},
+	safe_newtype,
 };
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -82,6 +87,39 @@ impl<'de> Deserialize<'de> for ArtifactKind {
 		let s = String::deserialize(deserializer)?;
 		ArtifactKind::try_new(&s).map_err(serde::de::Error::custom)
 	}
+}
+
+// --- Preview token ---
+
+safe_newtype! {
+	/// Opaque preview token (a short-lived JWT) presented in the preview
+	/// cookie. Never logged or displayed.
+	PreviewToken
+}
+
+/// Claims of a preview token: scoped to one user and one artifact, and
+/// audience-marked so it cannot be replayed as a session access token.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct PreviewClaims {
+	pub sub: UserId,
+	pub art: ArtifactId,
+	pub aud: String,
+	pub exp: UnixSeconds,
+	pub iat: UnixSeconds,
+	pub jti: JwtId,
+}
+
+/// A freshly minted preview token plus its id, which the web layer stores as
+/// the artifact's single live preview token.
+pub struct MintedPreviewToken {
+	pub token: PreviewToken,
+	pub jti: JwtId,
+}
+
+/// A verified preview token's owner and id.
+pub struct VerifiedPreviewToken {
+	pub user_id: UserId,
+	pub jti: JwtId,
 }
 
 // --- Preview media types ---

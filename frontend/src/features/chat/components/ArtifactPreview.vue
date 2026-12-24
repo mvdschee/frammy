@@ -49,9 +49,10 @@
         </header>
         <div class="preview-body">
             <iframe
+                v-if="frameSrc"
                 ref="frameEl"
                 class="preview-frame"
-                :src="src"
+                :src="frameSrc"
                 :title="title"
                 sandbox="allow-scripts allow-forms allow-popups"
                 @load="loading = false"
@@ -65,7 +66,8 @@
 </template>
 
 <script lang="ts" setup>
-import { computed, onMounted, onUnmounted, ref, watch } from "vue";
+import { onMounted, onUnmounted, ref, watch } from "vue";
+import { mintPreviewToken, revokePreviewToken } from "@/features/artifacts/api/artifacts";
 import type { Message } from "@/features/chat/api/chat";
 import type { StreamRound } from "@/features/chat/composables/useChat";
 import { parseToolCalls } from "../lib/turn";
@@ -82,8 +84,9 @@ const props = withDefaults(
         messages: Message[];
         rounds?: StreamRound[];
         streaming?: boolean;
+        active?: boolean;
     }>(),
-    { rounds: () => [], streaming: false },
+    { rounds: () => [], streaming: false, active: true },
 );
 const emit = defineEmits<{ close: [] }>();
 
@@ -91,12 +94,15 @@ const MUTATING_TOOLS = new Set(["write_file", "edit_file"]);
 const RELOAD_DEBOUNCE_MS = 300;
 
 const frameEl = ref<HTMLIFrameElement | null>(null);
+const frameSrc = ref<string | null>(null);
 const loading = ref(true);
 const expanded = ref(false);
 const bust = ref(Date.now());
 let timer: ReturnType<typeof setTimeout> | null = null;
-
-const src = computed(() => `/api/v1/artifacts/${props.artifactId}/preview/index.html?t=${bust.value}`);
+let mintedId: string | null = null;
+let operations: Promise<void> = Promise.resolve();
+let opQueued = false;
+let mounted = false;
 
 // A stable key for every file-mutating tool call seen in the persisted history
 // or the active stream; any change means the files may have changed.
@@ -128,22 +134,91 @@ function cancelPending(): void {
     }
 }
 
-function bump(): void {
+function shouldShow(): boolean {
+    return mounted && props.active && document.visibilityState === "visible";
+}
+
+function enqueue(op: () => Promise<void>): void {
+    operations = operations.then(op).catch(() => undefined);
+}
+
+async function revoke(id: string): Promise<void> {
+    try {
+        await revokePreviewToken(id);
+    } catch {
+        // Best effort: the token also expires shortly anyway.
+    }
+}
+
+// All mint/revoke work is serialized so a revoke queued by hiding/switching
+// always lands after an in-flight mint; otherwise a late mint could re-arm the
+// token after the revoke deleted it.
+function scheduleSync(): void {
+    if (opQueued) return;
+    opQueued = true;
+    enqueue(async () => {
+        opQueued = false;
+        await syncToken();
+    });
+}
+
+// The preview iframe authenticates with the short-lived token in the URL
+// path, so relative assets inherit it; mint a fresh one right before each
+// load, and revoke it whenever the preview stops being shown.
+async function syncToken(): Promise<void> {
+    if (!shouldShow()) {
+        frameSrc.value = null;
+        loading.value = true;
+        if (mintedId !== null) {
+            const id = mintedId;
+            mintedId = null;
+            await revoke(id);
+        }
+        return;
+    }
+
+    const desired = props.artifactId;
+    if (mintedId !== null && mintedId !== desired) {
+        const old = mintedId;
+        mintedId = null;
+        await revoke(old);
+    }
+
     loading.value = true;
+    let token = "";
+    try {
+        token = await mintPreviewToken(desired);
+        mintedId = desired;
+    } catch {
+        loading.value = false;
+        return;
+    }
+    // A hide/switch queued behind this op will revoke and clear the frame.
+    if (!shouldShow() || props.artifactId !== desired) return;
     bust.value = Math.max(Date.now(), bust.value + 1);
+    frameSrc.value = `/api/v1/artifacts/${desired}/preview/${encodeURIComponent(token)}/index.html?t=${bust.value}`;
 }
 
 function scheduleReload(): void {
     cancelPending();
     timer = setTimeout(() => {
         timer = null;
-        bump();
+        scheduleSync();
     }, RELOAD_DEBOUNCE_MS);
 }
 
 function reloadNow(): void {
     cancelPending();
-    bump();
+    scheduleSync();
+}
+
+function onVisibility(): void {
+    if (document.visibilityState === "hidden") {
+        cancelPending();
+        scheduleSync();
+    } else {
+        scheduleReload();
+    }
 }
 
 function onClose(): void {
@@ -172,12 +247,25 @@ watch(
     },
 );
 
-// A different artifact in the same slot loads a fresh document.
+// A different artifact in the same slot revokes the old token and loads a
+// fresh document.
 watch(
     () => props.artifactId,
     () => {
         cancelPending();
+        frameSrc.value = null;
         loading.value = true;
+        scheduleSync();
+    },
+);
+
+// Visibility changes (panel closed on wide, toggled away on narrow): hide
+// revokes and clears; showing again mints and loads.
+watch(
+    () => props.active,
+    () => {
+        cancelPending();
+        scheduleSync();
     },
 );
 
@@ -191,15 +279,27 @@ function onMessage(event: MessageEvent): void {
 }
 
 onMounted(() => {
+    mounted = true;
     window.addEventListener("focus", scheduleReload);
     window.addEventListener("message", onMessage);
+    document.addEventListener("visibilitychange", onVisibility);
+    scheduleSync();
 });
 
 onUnmounted(() => {
+    mounted = false;
     window.removeEventListener("focus", scheduleReload);
     window.removeEventListener("message", onMessage);
+    document.removeEventListener("visibilitychange", onVisibility);
     window.removeEventListener("keydown", onKey);
     cancelPending();
+    enqueue(async () => {
+        if (mintedId !== null) {
+            const id = mintedId;
+            mintedId = null;
+            await revoke(id);
+        }
+    });
 });
 </script>
 

@@ -5,7 +5,7 @@
 // the last seen sequence number instead of losing the reply.
 
 import { ApiError } from "@/shared/utils";
-import { useAuth } from "@/features/auth/composables/useAuth";
+import { fetchAuthed } from "@/shared/authedFetch";
 import type { StreamEvent } from "@/features/chat/api/chat";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -27,20 +27,6 @@ export class StreamResetError extends Error {
     constructor() {
         super("SSE buffer overflow, reset");
     }
-}
-
-// The access cookie lives 15 min; the session watch refreshes it on activity,
-// but a request right after an idle stretch can still hit 401. One retry
-// through a freshly rotated cookie absorbs that instead of failing the call.
-export async function fetchAuthed(url: string, init: RequestInit): Promise<Response> {
-    // foxguard: ignore[js/no-ssrf]
-    // browser API client; every call is the app's own same-origin `/api/v1`
-    const send = () => fetch(url, { credentials: "same-origin", ...init });
-    let res = await send();
-    if (res.status === 401 && (await useAuth().recover())) {
-        res = await send();
-    }
-    return res;
 }
 
 /**

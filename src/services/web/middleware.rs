@@ -4,8 +4,11 @@
 use crate::{
 	Error,
 	core::{
-		handlers::auth::verify_access_token,
-		models::auth::{AccessToken, Claims, ClientIp, Role, User},
+		handlers::{artifact::artifacts as core_artifacts, auth::verify_access_token},
+		models::{
+			artifact::artifacts::{ArtifactId, PreviewToken},
+			auth::{AccessToken, Claims, ClientIp, Role, User, UserId},
+		},
 	},
 	repository::{
 		cache::CacheRepository,
@@ -16,7 +19,7 @@ use crate::{
 };
 use axum::{
 	Json, Router,
-	extract::{Request, State},
+	extract::{Path, Request, State},
 	http::{HeaderMap, HeaderValue, StatusCode},
 	middleware::{self, Next},
 	response::{IntoResponse, Response},
@@ -24,6 +27,7 @@ use axum::{
 use axum_extra::extract::CookieJar;
 use serde_json::{Value, json};
 use std::{
+	collections::HashMap,
 	net::{IpAddr, SocketAddr},
 	sync::Arc,
 };
@@ -315,4 +319,76 @@ pub fn admin_only(
 ) -> Router<HttpServerState> {
 	rate_limit::enforced(router, state)
 		.layer(middleware::from_fn_with_state(state.clone(), current_admin))
+}
+
+// --- Preview auth middleware ---
+
+/// The preview caller a handler acts for, resolved by [`preview_auth`].
+#[derive(Clone, Copy)]
+pub struct PreviewGrant {
+	pub user_id: UserId,
+}
+
+/// Cache key for one artifact's single live preview token id. A new mint
+/// overwrites it (invalidating previous tokens); revoke deletes it.
+pub(crate) fn preview_token_cache_key(artifact_id: ArtifactId) -> String {
+	format!("preview_token:{artifact_id}")
+}
+
+fn preview_auth_failure(error: Error) -> Response {
+	let mut response = map_error(error);
+	// Keep preview framing/CSP headers on auth rejections too, so the route
+	// stays the one frameable exception consistently.
+	response.extensions_mut().insert(PreviewFrame);
+	response
+}
+
+/// Preview check for the preview route group: verifies the path token, checks
+/// it is the artifact's current live token id (in the cache), then injects a
+/// [`PreviewGrant`]. Rejections keep the preview framing headers.
+pub async fn preview_auth(
+	State(state): State<HttpServerState>,
+	Path(params): Path<HashMap<String, String>>,
+	req: Request,
+	next: Next,
+) -> Result<Response, Response> {
+	let artifact_id = params
+		.get("id")
+		.and_then(|raw| ArtifactId::parse(raw).ok())
+		.ok_or_else(|| preview_auth_failure(Error::InvalidToken))?;
+	let token =
+		params.get("token").cloned().ok_or_else(|| preview_auth_failure(Error::InvalidToken))?;
+
+	let token = PreviewToken::new(token);
+	let verified = core_artifacts::verify_preview_token(&token, &state.jwt_secret, artifact_id)
+		.map_err(preview_auth_failure)?;
+	// Deleted/unknown artifacts stay 404 before the live-token check (missing
+	// cache entry would otherwise turn them into a 401).
+	core_artifacts::get_artifact(&state.db, verified.user_id, artifact_id)
+		.map_err(preview_auth_failure)?;
+
+	let live = state
+		.cache
+		.get(&preview_token_cache_key(artifact_id))
+		.map_err(preview_auth_failure)?
+		.ok_or_else(|| preview_auth_failure(Error::InvalidToken))?;
+	if live != verified.jti.to_string() {
+		return Err(preview_auth_failure(Error::InvalidToken));
+	}
+
+	let mut req = req;
+	req.extensions_mut().insert(PreviewGrant {
+		user_id: verified.user_id,
+	});
+	Ok(next.run(req).await)
+}
+
+/// Wraps the preview route group with [`preview_auth`] and the rate limiter
+/// (same ordering as [`protected`]).
+pub fn preview_protected(
+	router: Router<HttpServerState>,
+	state: &HttpServerState,
+) -> Router<HttpServerState> {
+	rate_limit::enforced(router, state)
+		.layer(middleware::from_fn_with_state(state.clone(), preview_auth))
 }
