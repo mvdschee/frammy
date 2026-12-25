@@ -59,7 +59,9 @@ never render raw provider output.
 
 ## Model switching
 
-`ModelPicker` changes the model/effort of a conversation between messages
-(`updateConversation` PATCH; `effort: null` clears to the provider default —
-the "double option" in `api/chat.ts`). New conversations start on the
-account's server-stored pick (`features/settings/api/userSettings.ts`).
+`ModelPicker` (`shared/components/`) changes the model/effort of a
+conversation between messages (`updateConversation` PATCH; `effort: null`
+clears to the provider default — the "double option" in `api/chat.ts`). New
+conversations start on the account's server-stored default, picked in
+Settings > General and shown read-only on the hero
+(`features/settings/api/userSettings.ts`).

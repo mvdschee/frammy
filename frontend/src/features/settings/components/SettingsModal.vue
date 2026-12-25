@@ -20,6 +20,9 @@
 
                     <div class="body">
                         <nav class="nav" :aria-label="t('page.settings')">
+                            <button class="item" :class="{ active: active === 'general' }" @click="active = 'general'">
+                                {{ t("settings.general") }}
+                            </button>
                             <button class="item" :class="{ active: active === 'account' }" @click="active = 'account'">
                                 {{ t("settings.account") }}
                             </button>
@@ -54,7 +57,8 @@
                         </nav>
 
                         <div class="content">
-                            <AccountSection v-if="active === 'account'" />
+                            <GeneralSection v-if="active === 'general'" />
+                            <AccountSection v-else-if="active === 'account'" />
                             <template v-else-if="active === 'tasks'">
                                 <TaskSection />
                                 <CompactionSection class="compaction" />
@@ -76,6 +80,7 @@
 import { nextTick, onUnmounted, ref, watch } from "vue";
 import { t } from "@/i18n";
 import { useAuth } from "@/features/auth/composables/useAuth";
+import GeneralSection from "@/features/settings/components/sections/GeneralSection.vue";
 import AccountSection from "@/features/settings/components/sections/AccountSection.vue";
 import TaskSection from "@/features/settings/components/sections/TaskSection.vue";
 import CompactionSection from "@/features/settings/components/sections/CompactionSection.vue";
@@ -90,8 +95,8 @@ import UsageSection from "@/features/usage/components/UsageSection.vue";
 // The dialog traps keyboard focus and restores it to the trigger on close.
 const open = defineModel<boolean>("open", { default: false });
 
-type Section = "account" | "tasks" | "instruction" | "trash" | "keys" | "usage" | "admin";
-const active = ref<Section>("account");
+type Section = "general" | "account" | "tasks" | "instruction" | "trash" | "keys" | "usage" | "admin";
+const active = ref<Section>("general");
 const { isAdmin } = useAuth();
 
 const panel = ref<HTMLElement | null>(null);
@@ -123,9 +128,9 @@ function onKeydown(event: KeyboardEvent): void {
     if (event.key !== "Tab") return;
     const focusables = Array.from(
         panel.value.querySelectorAll<HTMLElement>(
-            'button, input, select, textarea, a[href], [tabindex]:not([tabindex="-1"])',
+            'button, input, select, textarea, a[href], summary, [tabindex]:not([tabindex="-1"])',
         ),
-    ).filter((el) => !el.hasAttribute("disabled"));
+    ).filter((el) => !el.hasAttribute("disabled") && el.getClientRects().length > 0);
     if (focusables.length === 0) {
         event.preventDefault();
         return;

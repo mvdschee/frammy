@@ -9,7 +9,10 @@
                     <Composer :busy="stream.active" allow-artifact @send="startConversation" />
                     <div class="under-row">
                         <p class="disclaimer">{{ t("chat.disclaimer") }}</p>
-                        <ModelPicker />
+                        <span class="model-readout" :title="t('settings.defaultForNewChats')">
+                            <span class="model">{{ model || t("settings.modelPlaceholder") }}</span>
+                            <span v-if="model" class="effort">{{ effort || "—" }}</span>
+                        </span>
                     </div>
                 </div>
             </Horizon>
@@ -169,7 +172,7 @@
 <script lang="ts" setup>
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
-import ModelPicker from "@/features/chat/components/ModelPicker.vue";
+import ModelPicker from "@/shared/components/ModelPicker.vue";
 import CompactButton from "@/features/chat/components/CompactButton.vue";
 import ArtifactPreview from "@/features/chat/components/ArtifactPreview.vue";
 import { getArtifact } from "@/features/artifacts/api/artifacts";
@@ -836,6 +839,34 @@ async function onModelChange(next: { provider: string; model: string; effort: st
     margin: 0;
     min-width: 0;
     width: fit-content;
+}
+
+// The hero's default model, read-only: changing it lives in Settings > General.
+.model-readout {
+    display: flex;
+    align-items: baseline;
+    gap: 0.45rem;
+    max-width: 16rem;
+    padding: 0.4rem 0.6rem;
+
+    .model {
+        color: var(--text);
+        font-size: 0.9rem;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+
+    .effort {
+        color: var(--muted);
+        font-size: 0.9rem;
+        text-transform: capitalize;
+        flex-shrink: 0;
+    }
+
+    @media (pointer: coarse) {
+        padding: 0.55rem 0.7rem;
+    }
 }
 
 .reconnecting {

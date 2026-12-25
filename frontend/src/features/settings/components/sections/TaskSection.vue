@@ -3,23 +3,6 @@
         <h3 class="block-title">{{ t("settings.taskTitle") }}</h3>
         <p class="section-hint">{{ t("settings.taskSectionHint") }}</p>
 
-        <!-- The badge follows the toggle: with local tasks on, tasks run on
-             the local provider's model, not the default provider's. -->
-        <template v-if="effectiveModel">
-            <div class="row">
-                <div class="copy">
-                    <span class="label">{{ t("settings.taskModel") }}</span>
-                    <span class="hint">
-                        {{ t(local ? "settings.localTasksHint" : "settings.taskModelRule") }}
-                    </span>
-                </div>
-                <ModelBadge :provider="effectiveModel.provider" :model="effectiveModel.model" />
-            </div>
-        </template>
-        <p v-else-if="defaultProvider && !local" class="hint">
-            {{ t("settings.taskFallback").replace("{p}", defaultProvider) }}
-        </p>
-
         <!-- Shown only when the admin has allowed a local model (the local
              provider is enabled with a task model picked): otherwise this
              would be an option that can never work. -->
@@ -68,11 +51,9 @@ import {
     localTasks,
     saveBackgroundMemories,
     saveLocalTasks,
-    useSettings,
 } from "@/features/settings/api/userSettings";
 import { getSettings } from "@/features/admin/api/settings";
 import { memoryRuns, type MemoryRunStatusDto } from "@/features/personality/api/memories";
-import ModelBadge from "@/shared/components/ModelBadge.vue";
 import { toastError, toastSuccess } from "@/shared/composables/useToast";
 import { formatDateTime } from "@/shared/utils";
 
@@ -86,43 +67,17 @@ const local = ref(localTasks());
 const memories = ref(backgroundMemories());
 const run = ref<MemoryRunStatusDto | null>(null);
 
-// The task model of the default provider — the one the account's chats
-// usually run on — straight from the instance settings. Chats on other
-// providers use their own provider's model or their own model; the rule text
-// under the row says so.
-const { provider: defaultProvider } = useSettings();
-const taskModel = ref<string | null>(null);
-// The local provider with a task model picked: the gate for the toggle, and
-// the badge's provider while the toggle is on.
+// The local provider with a task model picked: the gate for the toggle.
 const localAllowed = ref(false);
-const localTaskModel = ref<string | null>(null);
-
-// What the tasks actually run on right now, mirroring the server's
-// resolution: the local provider's task model while the toggle is on, else
-// the default provider's task model.
-const effectiveModel = computed(() => {
-    if (local.value && localAllowed.value && localTaskModel.value) {
-        return { provider: "local", model: localTaskModel.value };
-    }
-    if (defaultProvider.value && taskModel.value) {
-        return { provider: defaultProvider.value, model: taskModel.value };
-    }
-    return null;
-});
 
 onMounted(() => {
     void getSettings()
         .then((saved) => {
-            taskModel.value =
-                saved.providers.find((p) => p.provider === defaultProvider.value && p.enabled)?.task_model ?? null;
             const localProvider = saved.providers.find((p) => p.provider === "local");
             localAllowed.value = Boolean(localProvider?.enabled && localProvider.task_model);
-            localTaskModel.value = localProvider?.task_model ?? null;
         })
         .catch(() => {
-            taskModel.value = null;
             localAllowed.value = false;
-            localTaskModel.value = null;
         });
     void memoryRuns()
         .then((status) => (run.value = status))

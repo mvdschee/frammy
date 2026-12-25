@@ -1,14 +1,10 @@
 <template>
-    <details ref="picker" class="picker" @toggle="onToggle">
+    <details ref="picker" class="picker" :class="{ inline }" @toggle="onToggle">
         <summary class="trigger">
             <span class="model">{{ model || t("settings.modelPlaceholder") }}</span>
             <span v-if="model" class="effort">{{ effort || "—" }}</span>
         </summary>
         <div class="panel">
-            <div v-if="!conversation" class="caption">
-                <span class="caption-title">{{ t("settings.defaultForNewChats") }}</span>
-                <span class="caption-hint">{{ t("settings.defaultForNewChatsHint") }}</span>
-            </div>
             <div class="list">
                 <template v-for="p in enabledProviders" :key="p">
                     <p class="group">
@@ -97,14 +93,17 @@ import { useLocalAvailability } from "@/shared/composables/useLocalAvailability"
 import type { ModelSettings } from "@/features/settings/api/userSettings";
 import { t } from "@/i18n";
 import { getSettings, type SettingsDto } from "@/features/admin/api/settings";
-import type { Conversation } from "@/features/chat/api/chat";
 
 const EFFORTS = ["minimal", "low", "medium", "high", "xhigh", "max"] as const;
 
 // Without a conversation the picker edits the shared settings; with one, it
 // edits that conversation's settings and reports the change upward for
-// persistence.
-const props = defineProps<{ conversation?: Conversation | null }>();
+// persistence. `inline` is for the settings modal: the panel opens downward
+// and effort picks expand inline, so nothing overflows the modal's clip.
+const props = defineProps<{
+    conversation?: { provider: string; model: string; effort: string | null } | null;
+    inline?: boolean;
+}>();
 const emit = defineEmits<{ change: [next: ModelSettings] }>();
 
 const { provider: sharedProvider, model: sharedModel, effort: sharedEffort } = useSettings();
@@ -173,6 +172,10 @@ function setEffort(e: string): void {
 const effortOpen = ref(false);
 
 function toggleEffort(): void {
+    if (props.inline) {
+        effortOpen.value = !effortOpen.value;
+        return;
+    }
     const touch = window.matchMedia("(hover: none)").matches;
     const narrow = window.matchMedia(`(max-width: ${BREAKPOINTS.l}px)`).matches;
     if (!touch && !narrow) return;
@@ -193,6 +196,8 @@ function onDocumentClick(event: MouseEvent): void {
 
 function onDocumentKeydown(event: KeyboardEvent): void {
     if (event.key === "Escape" && picker.value?.open) {
+        // Keep the settings modal open underneath the picker.
+        event.stopPropagation();
         closePicker();
         picker.value.querySelector("summary")?.focus();
     }
@@ -263,27 +268,6 @@ onUnmounted(() => {
         border-radius: 0.9rem;
         background: var(--raised);
         box-shadow: 0 12px 32px rgb(0 0 0 / 0.35);
-
-        .caption {
-            display: flex;
-            flex-direction: column;
-            gap: 0.15rem;
-            padding: 0.35rem 0.55rem 0.55rem;
-            border-bottom: 1px solid var(--border);
-            margin-bottom: 0.35rem;
-
-            .caption-title {
-                color: var(--text);
-                font-size: 0.85rem;
-                font-weight: 600;
-            }
-
-            .caption-hint {
-                color: var(--muted);
-                font-size: 0.78rem;
-                line-height: 1.4;
-            }
-        }
 
         hr {
             border: none;
@@ -471,6 +455,56 @@ onUnmounted(() => {
 
         .effort-host::after {
             display: none;
+        }
+
+        .submenu {
+            position: static;
+            display: none;
+            flex: 1 1 100%;
+            width: auto;
+            max-height: none;
+            overflow: visible;
+            margin: 0.35rem 0 0.1rem;
+            padding: 0;
+            border: none;
+            border-top: 1px solid var(--border);
+            border-radius: 0;
+            background: none;
+            box-shadow: none;
+            visibility: visible;
+            opacity: 1;
+            pointer-events: auto;
+            transition: none;
+        }
+
+        .effort-host.open .submenu {
+            display: block;
+        }
+    }
+
+    // Settings modal: the panel drops down under the trigger and the effort
+    // pick expands inline, so nothing overflows the modal's clip.
+    &.inline {
+        .panel {
+            top: calc(100% + 0.4rem);
+            bottom: auto;
+        }
+
+        .effort-host {
+            flex-wrap: wrap;
+            cursor: pointer;
+
+            &::after {
+                display: none;
+            }
+
+            .chev {
+                transition: transform 0.12s ease;
+            }
+
+            &.open .chev {
+                transform: rotate(90deg);
+            }
         }
 
         .submenu {
