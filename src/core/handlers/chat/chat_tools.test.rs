@@ -14,6 +14,7 @@ use crate::{
 	utils::TestDir,
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
+use image::GenericImageView;
 use serde_json::json;
 use std::{fs, os::unix::fs::PermissionsExt};
 
@@ -409,6 +410,104 @@ fn edit_file_enforces_the_write_size_cap() -> Result<()> {
 
 	let read = text(execute_tool(&call("read_file", json!({"path": "index.html"})), &ctx)?)?;
 	assert_eq!(read, "a");
+	Ok(())
+}
+
+#[test]
+fn render_preview_validates_its_page_before_touching_a_browser() -> Result<()> {
+	let dir = TestDir::named("frammy-chat-tools-test-render-errors")?;
+	let ctx = context(&dir, true)?;
+
+	execute_tool(
+		&call(
+			"write_file",
+			json!({
+				"path": "index.html",
+				"content": "<h1>studio</h1>"
+			}),
+		),
+		&ctx,
+	)?;
+
+	// the page must exist
+	let message =
+		tool_error(execute_tool(&call("render_preview", json!({"path": "missing.html"})), &ctx))?;
+	assert!(message.contains("does not exist"));
+
+	// a directory is not a page
+	let pages = filesystem::safe_path(&dir.path_str(), "user/artifacts/design/pages")?;
+	filesystem::create_dir(&pages)?;
+	let message =
+		tool_error(execute_tool(&call("render_preview", json!({"path": "pages"})), &ctx))?;
+	assert!(message.contains("not a regular file"));
+
+	// a symlink pointing out of the workspace is rejected
+	let secret = filesystem::safe_path(&dir.path_str(), "user/workspaces/chat/secret.html")?;
+	filesystem::write_file_under(&dir.path_str(), "user/workspaces/chat/secret.html", b"secret")?;
+	let link = filesystem::safe_path(&dir.path_str(), "user/artifacts/design/link.html")?;
+	std::os::unix::fs::symlink(secret.as_str(), link.as_str())?;
+	let message =
+		tool_error(execute_tool(&call("render_preview", json!({"path": "link.html"})), &ctx))?;
+	assert!(message.contains("is a symlink"));
+
+	// traversal is rejected at argument parse time
+	let err = execute_tool(
+		&call("render_preview", json!({"path": "../workspaces/chat/secret.html"})),
+		&ctx,
+	);
+	assert!(matches!(err, Err(Error::Chat(_))));
+
+	// dimensions are bounded and must be numbers
+	let message = tool_error(execute_tool(&call("render_preview", json!({"width": 0})), &ctx))?;
+	assert!(message.contains("must be greater than zero"));
+	let message =
+		tool_error(execute_tool(&call("render_preview", json!({"height": 99999})), &ctx))?;
+	assert!(message.contains("too large"));
+	let message =
+		tool_error(execute_tool(&call("render_preview", json!({"width": "wide"})), &ctx))?;
+	assert!(message.contains("must be a number"));
+	let message = tool_error(execute_tool(&call("render_preview", json!({"height": 1.5})), &ctx))?;
+	assert!(message.contains("must be a positive integer"));
+	Ok(())
+}
+
+#[test]
+fn render_preview_returns_a_png_when_a_browser_is_available() -> Result<()> {
+	let dir = TestDir::named("frammy-chat-tools-test-render")?;
+	let ctx = context(&dir, true)?;
+
+	execute_tool(
+		&call(
+			"write_file",
+			json!({
+				"path": "index.html",
+				"content": "<!doctype html><body style=\"background:#eee\"><h1>studio</h1></body>"
+			}),
+		),
+		&ctx,
+	)?;
+
+	let output =
+		match execute_tool(&call("render_preview", json!({"width": 320, "height": 200})), &ctx) {
+			Ok(output) => output,
+			// no headless browser installed: the tool's skip rule
+			Err(Error::Chat(message)) if message.contains("no browser available") => return Ok(()),
+			Err(e) => return Err(e),
+		};
+
+	match output {
+		ToolOutput::Image {
+			media_type,
+			data,
+			note,
+		} => {
+			assert_eq!(media_type, MediaType::Png);
+			assert!(note.contains("index.html"));
+			let image = image::load_from_memory(&data).map_err(|e| Error::Image(e.to_string()))?;
+			assert_eq!(image.dimensions(), (320, 200));
+		},
+		ToolOutput::Text(_) => return Err(Error::Chat("expected an image output".to_string())),
+	}
 	Ok(())
 }
 

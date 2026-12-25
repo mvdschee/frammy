@@ -102,6 +102,8 @@ For a production build, `make build` builds the frontend into `frontend/dist` an
 
 All settings have defaults, so no environment variables are required. Data and keys live in `.data/` in the project root.
 
+The design studio's `render_preview` tool needs a headless browser on the machine: `chrome-headless-shell` (preferred) or Ladybird. The Docker image includes `chrome-headless-shell`; from source, install one of them or set `SCREENSHOT_BIN` / `CHROME_HEADLESS_SHELL_BIN` / `LADYBIRD_BIN`. Without a browser the tool returns a clear "no browser available" error and everything else keeps working.
+
 ## Configuration
 
 | Variable           | Default                              | Description                                                                                                                                     |
@@ -114,6 +116,9 @@ All settings have defaults, so no environment variables are required. Data and k
 | `TRUST_PROXY`      | `false`                              | Trust client-IP headers from a reverse proxy (`CF-Connecting-IP` / `X-Forwarded-For`). Leave off when the server is directly reachable.         |
 | `JWT_SECRET`       | generated `jwt.key` in `DATA_DIR`    | Optional HS256 override, at least 32 bytes. Useful when several instances share a secret.                                                       |
 | `LOCAL_MODELS_URL` | unset                                | OpenAI-compatible endpoint for the `local` provider. Unset disables the provider.                                                               |
+| `SCREENSHOT_BIN`   | unset                                | Path to the headless browser for `render_preview`; the engine is picked from the file name (`ladybird` → Ladybird, else `chrome-headless-shell`). |
+| `CHROME_HEADLESS_SHELL_BIN` | unset                       | Path to `chrome-headless-shell` for `render_preview`, overriding PATH and standard install paths.                                               |
+| `LADYBIRD_BIN`     | unset                                | Path to Ladybird for `render_preview`; taken before PATH and standard install paths.                                                            |
 | `RUST_LOG`         | `frammy=info,tower_http=info`        | Log filter.                                                                                                                                     |
 
 ## Local models (Ollama, LM Studio)

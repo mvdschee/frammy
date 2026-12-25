@@ -12,6 +12,7 @@ use crate::{
 	services::{
 		image_processing,
 		providers::{ToolCall, ToolDef},
+		screenshot::{self, ScreenshotHeight, ScreenshotWidth},
 		search::{
 			MaxFetchChars, RegisteredSearchProvider, SearchHit, SearchOptions, SearchProvider,
 			SearchQuery, WebUrl,
@@ -240,6 +241,31 @@ fn workspace_tools() -> Vec<ToolDef> {
 			}),
 		},
 		ToolDef {
+			name: "render_preview".to_string(),
+			description: "Renders a page from the workspace (default `index.html`) in a headless \
+			              browser and returns a PNG screenshot you can see. Use it to check how a \
+			              design looks after editing, before presenting the change."
+				.to_string(),
+			parameters: serde_json::json!({
+				"type": "object",
+				"properties": {
+					"path": {
+						"type": "string",
+						"description": "Page path relative to the workspace root (default index.html)."
+					},
+					"width": {
+						"type": "integer",
+						"description": "Viewport width in pixels (default 1280, max 2560)."
+					},
+					"height": {
+						"type": "integer",
+						"description": "Viewport height in pixels (default 800, max 2560)."
+					}
+				},
+				"additionalProperties": false
+			}),
+		},
+		ToolDef {
 			name: "share_file".to_string(),
 			description: "Gives a workspace file to the user in the chat as a file card."
 				.to_string(),
@@ -339,6 +365,12 @@ pub fn execute_tool(call: &ToolCall, ctx: &ToolContext) -> Result<ToolOutput> {
 		)
 		.map(ToolOutput::Text),
 		"view_image" => view_image(ctx, require_relative(&args, "path")?),
+		"render_preview" => render_preview(
+			ctx,
+			arg_relative(&args, "path")?,
+			arg_dimension(&args, "width", screenshot::DEFAULT_WIDTH, ScreenshotWidth::try_new)?,
+			arg_dimension(&args, "height", screenshot::DEFAULT_HEIGHT, ScreenshotHeight::try_new)?,
+		),
 		"share_file" => share_file(ctx, require_relative(&args, "path")?),
 		"read_memory" | "save_memory" | "delete_memory" => execute_memory_tool(call, &ctx.memories),
 		other => Err(Error::Chat(format!("unknown tool {other}"))),
@@ -481,6 +513,26 @@ fn arg_replace_all(args: &Value) -> Result<ReplaceAll> {
 		Some(Value::Bool(value)) => Ok(ReplaceAll::new(*value)),
 		Some(_) => Err(Error::Chat("tool argument replace_all must be a boolean".to_string())),
 	}
+}
+
+/// Parses an optional model-supplied viewport dimension and validates it
+/// through the dimension type's `try_new`, where the bounds live.
+fn arg_dimension<T>(
+	args: &Value,
+	key: &str,
+	default: u32,
+	build: fn(u32) -> Result<T>,
+) -> Result<T> {
+	let raw = match args.get(key) {
+		None | Some(Value::Null) => default,
+		Some(Value::Number(value)) => {
+			value.as_u64().and_then(|value| u32::try_from(value).ok()).ok_or_else(|| {
+				Error::Chat(format!("tool argument {key} must be a positive integer"))
+			})?
+		},
+		Some(_) => return Err(Error::Chat(format!("tool argument {key} must be a number"))),
+	};
+	build(raw).map_err(|e| Error::Chat(format!("tool argument {key}: {e}")))
 }
 
 /// Parses a model-supplied memory path argument and validates it into a
@@ -708,6 +760,39 @@ fn view_image(ctx: &ToolContext, relative: RelativePath) -> Result<ToolOutput> {
 		media_type,
 		note: format!("image loaded: {relative} ({})", media_type.as_str()),
 		data: bytes,
+	})
+}
+
+/// Renders a workspace page to a PNG the model can see, using the local
+/// headless browser (`chrome-headless-shell`, Ladybird fallback). The page
+/// must be an existing regular file; the default is `index.html`. In an
+/// artifact chat the tool workspace is the artifact folder, so this renders
+/// the design preview.
+fn render_preview(
+	ctx: &ToolContext,
+	page: Option<RelativePath>,
+	width: ScreenshotWidth,
+	height: ScreenshotHeight,
+) -> Result<ToolOutput> {
+	let relative = match page {
+		Some(path) if !path.as_str().is_empty() => path,
+		_ => filesystem::validate_relative("index.html")
+			.map_err(|e| Error::Chat(format!("default preview page: {e}")))?,
+	};
+	let path = resolve_in_workspace(ctx, &relative)?;
+
+	if !filesystem::check_path_exists(&path) {
+		return Err(Error::Chat(format!("{relative} does not exist")));
+	}
+	filesystem::regular_file_metadata(&path)
+		.map_err(|e| Error::Chat(format!("cannot render {relative}: {e}")))?;
+
+	let shot = screenshot::capture(&path, width, height)?;
+
+	Ok(ToolOutput::Image {
+		media_type: MediaType::Png,
+		data: shot.png,
+		note: format!("screenshot of {relative} ({}x{})", width.value(), height.value()),
 	})
 }
 

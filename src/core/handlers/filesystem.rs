@@ -81,13 +81,14 @@ pub fn write_file_under(base: &str, relative_path: &str, content: &[u8]) -> Resu
 	Ok(full)
 }
 
-/// Reads bytes for serving to a client: rejects symlinks (an escape hatch out
-/// of a confined directory) and everything that is not a regular file (a FIFO
-/// would block the read, a device node could flood it), and checks `max_bytes`
-/// from the metadata before reading.
-pub fn read_regular_file(file_path: &SafePath, max_bytes: u64) -> Result<Vec<u8>> {
+/// Metadata for a regular file that is safe to hand out: rejects symlinks (an
+/// escape hatch out of a confined directory) and everything that is not a
+/// regular file (a FIFO would block the read, a device node could flood it).
+/// A lexical `SafePath` cannot see a symlink, so callers that pass the path to
+/// another process (the screenshot browser) run this check too.
+pub fn regular_file_metadata(file_path: &SafePath) -> Result<fs::Metadata> {
 	// foxguard: ignore[rs/no-path-traversal]
-	// validated with SafePath; symlink and file-type checked below
+	// validated with SafePath; symlink and file-type checked here
 	let metadata = fs::symlink_metadata(file_path.as_str())
 		.map_err(|e| Error::FileSystem(format!("Failed to stat {}: {e}", file_path)))?;
 
@@ -98,6 +99,13 @@ pub fn read_regular_file(file_path: &SafePath, max_bytes: u64) -> Result<Vec<u8>
 	if !file_type.is_file() {
 		return Err(Error::FileSystem(format!("{} is not a regular file", file_path)));
 	}
+	Ok(metadata)
+}
+
+/// Reads bytes for serving to a client: [`regular_file_metadata`] guards, then
+/// checks `max_bytes` from the metadata before reading.
+pub fn read_regular_file(file_path: &SafePath, max_bytes: u64) -> Result<Vec<u8>> {
+	let metadata = regular_file_metadata(file_path)?;
 	if metadata.len() > max_bytes {
 		return Err(Error::FileSystem(format!(
 			"{} is {} bytes, over the {max_bytes}-byte limit",

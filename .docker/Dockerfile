@@ -42,11 +42,29 @@ RUN cargo build --release --locked --bin frammy ${CARGO_BUILD_EXTRA} \
 
 
 # --- runtime: CA certs for HTTPS (TLS is statically linked), curl for the
-# --- HEALTHCHECK against the /healthcheck endpoint ---
+# --- HEALTHCHECK, and chrome-headless-shell + fonts for render_preview ---
 FROM debian:trixie-slim
 
+# Chrome for Testing stable, used by the design studio screenshot tool.
+ARG CHROME_HEADLESS_SHELL_VERSION=159.0.8154.112
+
 RUN apt-get update \
-  && apt-get install -y --no-install-recommends ca-certificates curl \
+  && apt-get install -y --no-install-recommends \
+    ca-certificates curl unzip \
+    fonts-dejavu-core fonts-liberation \
+    libasound2t64 libatk-bridge2.0-0t64 libatk1.0-0t64 libcairo2 libcups2t64 \
+    libdbus-1-3 libdrm2 libexpat1 libgbm1 libglib2.0-0t64 libnspr4 libnss3 \
+    libpango-1.0-0 libx11-6 libxcb1 libxcomposite1 libxdamage1 libxext6 \
+    libxfixes3 libxkbcommon0 libxrandr2 \
+  && case "$(uname -m)" in \
+       aarch64|arm64) platform=linux-arm64 ;; \
+       *) platform=linux64 ;; \
+     esac \
+  && curl -fsSL "https://storage.googleapis.com/chrome-for-testing-public/${CHROME_HEADLESS_SHELL_VERSION}/${platform}/chrome-headless-shell-${platform}.zip" -o /tmp/chrome-headless-shell.zip \
+  && unzip -q /tmp/chrome-headless-shell.zip -d /opt \
+  && ln -s "/opt/chrome-headless-shell-${platform}/chrome-headless-shell" /usr/local/bin/chrome-headless-shell \
+  && rm /tmp/chrome-headless-shell.zip \
+  && apt-get remove -y unzip \
   && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
