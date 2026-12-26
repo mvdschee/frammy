@@ -2,13 +2,18 @@
     <li class="bubble user">
         <p v-if="message.content" class="content">{{ message.content }}</p>
         <div v-if="message.attachments.length" class="attachments">
-            <AttachmentImage v-for="attachment in message.attachments" :key="attachment.id" :id="attachment.id" />
+            <template v-for="attachment in message.attachments" :key="attachment.id">
+                <AttachmentImage v-if="isImageAttachment(attachment.media_type)" :id="attachment.id" />
+                <AttachmentFile v-else :attachment="attachment" />
+            </template>
         </div>
     </li>
 </template>
 
 <script lang="ts" setup>
 import type { Message } from "@/features/chat/api/chat";
+import { isImageAttachment } from "../lib/attachments";
+import AttachmentFile from "./AttachmentFile.vue";
 import AttachmentImage from "./AttachmentImage.vue";
 
 defineProps<{ message: Message }>();

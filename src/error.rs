@@ -77,6 +77,11 @@ pub enum Error {
 	#[error("project error: {0}")]
 	Project(String),
 
+	/// Uploaded-file failure with a client-safe reason (over the size cap,
+	/// invalid file name). Client: 4xx with the reason.
+	#[error("upload error: {0}")]
+	Upload(String),
+
 	/// The next send would exceed the conversation's hard cap: compaction is
 	/// required before the turn (docs/compaction.md, Path B). The envelope
 	/// carries code `context_hard_cap` so the chat UI can offer the compact

@@ -1,6 +1,7 @@
 //! Filesystem: the path validation and safe path types.
 
 use crate::{Error, Result, newtype};
+use serde::{Deserialize, Serialize};
 use std::path::{Component, Path, PathBuf};
 
 // --- SAFEPATH ---
@@ -229,6 +230,47 @@ impl RelativePath {
 	/// The base directory itself (empty normalized path).
 	pub fn root() -> Self {
 		RelativePath(SafePath::root())
+	}
+}
+
+// --- UPLOAD FILE NAME ---
+newtype!(
+	/// A file name uploaded by a user: a single path segment, trimmed, bounded,
+	/// no control characters. Construction is the validation, so every upload
+	/// route shares the same rules. Folder-specific restrictions (like hidden
+	/// names in a project folder) wrap this type.
+	UploadFileName(String),
+	derive(Serialize, Eq)
+);
+
+impl UploadFileName {
+	pub fn try_new(raw: &str) -> Result<Self> {
+		let name = raw.trim();
+		if name.is_empty() {
+			return Err(Error::Upload("file name must not be empty".to_string()));
+		}
+		if name == "." || name == ".." {
+			return Err(Error::Upload("file name must not be a dot entry".to_string()));
+		}
+		if name.contains('/') || name.contains('\\') {
+			return Err(Error::Upload("file name must not contain path separators".to_string()));
+		}
+		if name.chars().any(char::is_control) {
+			return Err(Error::Upload("file name must not contain control characters".to_string()));
+		}
+		if name.chars().count() > 255 {
+			return Err(Error::Upload("file name must not exceed 255 characters".to_string()));
+		}
+		Ok(Self(name.to_string()))
+	}
+}
+
+impl<'de> Deserialize<'de> for UploadFileName {
+	fn deserialize<D: serde::Deserializer<'de>>(
+		deserializer: D,
+	) -> std::result::Result<Self, D::Error> {
+		let s = String::deserialize(deserializer)?;
+		UploadFileName::try_new(&s).map_err(serde::de::Error::custom)
 	}
 }
 

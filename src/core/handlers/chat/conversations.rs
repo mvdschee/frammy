@@ -8,7 +8,7 @@ use crate::{
 			artifact::artifacts as artifact_handlers,
 			chat::{
 				attachments,
-				chat_tools::{self, MAX_TOOL_ROUNDS, SHARE_MAX_BYTES},
+				chat_tools::{self, MAX_TOOL_ROUNDS},
 				compaction::{
 					EST_CHARS_PER_TOKEN, get_compacted_history, hard_cap_check, note_return,
 				},
@@ -345,7 +345,8 @@ fn insert_message(db: &Database, message: &Message) -> Result<()> {
 
 /// Storage row → provider-facing message. Tool calls stay the raw JSON string
 /// the model produced. Attached images are read off disk and base64'd here, at
-/// send time — message content itself stays text.
+/// send time — message content itself stays text; file attachments become
+/// text parts (inlined text or metadata).
 pub fn to_chat_message(m: &Message, data_dir: &DataDir, user_id: UserId) -> Result<ChatMessage> {
 	let tool_calls = match m.tool_calls_json.as_deref() {
 		None => Vec::new(),
@@ -359,7 +360,7 @@ pub fn to_chat_message(m: &Message, data_dir: &DataDir, user_id: UserId) -> Resu
 	};
 
 	let content = if m.role == ChatRole::User && !m.attachments.is_empty() {
-		ChatContent::Multimodal(user_multimodal_parts(m, data_dir, user_id)?)
+		ChatContent::Multimodal(user_multimodal_parts(m, data_dir)?)
 	} else {
 		ChatContent::Text(m.content.clone())
 	};
@@ -372,21 +373,24 @@ pub fn to_chat_message(m: &Message, data_dir: &DataDir, user_id: UserId) -> Resu
 	})
 }
 
-/// Text part first, then one base64 image part per attachment.
-fn user_multimodal_parts(
-	m: &Message,
-	data_dir: &DataDir,
-	user_id: UserId,
-) -> Result<Vec<ChatPart>> {
+/// Text part first, then one part per attachment: base64 image parts for
+/// images, text parts for files.
+fn user_multimodal_parts(m: &Message, data_dir: &DataDir) -> Result<Vec<ChatPart>> {
 	let mut parts = vec![ChatPart::Text(m.content.clone())];
 
 	for attachment in &m.attachments {
-		let content = attachments::read_stored(data_dir, attachment)
-			.map_err(|e| Error::Database(format!("load attachment {}: {e}", attachment.id)))?;
-		parts.push(ChatPart::Image {
-			media_type: content.media_type,
-			data: BASE64.encode(&content.bytes),
-		});
+		if let Some(image) = attachment.media_type.image_type() {
+			let content = attachments::read_stored(data_dir, attachment)
+				.map_err(|e| Error::Database(format!("load attachment {}: {e}", attachment.id)))?;
+			parts.push(ChatPart::Image {
+				media_type: image,
+				data: BASE64.encode(&content.bytes),
+			});
+		} else {
+			let text = attachments::file_prompt(data_dir, attachment)
+				.map_err(|e| Error::Database(format!("load attachment {}: {e}", attachment.id)))?;
+			parts.push(ChatPart::Text(text));
+		}
 	}
 
 	Ok(parts)
@@ -433,16 +437,22 @@ fn insert_attachment_rows(
 
 		// Uploaded earlier via POST .../attachments: this confirms it exists,
 		// learns its media type and gives the file its final name.
-		let (size, media_type) =
-			attachments::finalize_pending(data_dir, user_id, conversation_id, id).map_err(|e| {
-				match e {
-					Error::NotFound(_) => {
-						// a missing file means the client sent a fabricated or stale id
-						Error::Chat(format!("attachment {} is not uploaded", id))
-					},
-					other => other,
-				}
-			})?;
+		let (size, media_type) = attachments::finalize_pending(
+			data_dir,
+			user_id,
+			conversation_id,
+			id,
+			input.file_name.as_ref(),
+		)
+		.map_err(|e| {
+			match e {
+				Error::NotFound(_) => {
+					// a missing file means the client sent a fabricated or stale id
+					Error::Chat(format!("attachment {} is not uploaded", id))
+				},
+				other => other,
+			}
+		})?;
 
 		db.execute(
 			schemas::ATTACHMENTS_INSERT,
@@ -454,6 +464,9 @@ fn insert_attachment_rows(
 				DbValue::Integer(size.value() as i64),
 				DbValue::Text(Utc::now().to_rfc3339()),
 				DbValue::Text(media_type.as_str().to_string()),
+				DbValue::Text(
+					input.file_name.as_ref().map(|n| n.as_str().to_string()).unwrap_or_default(),
+				),
 			],
 		)?;
 	}
@@ -1237,7 +1250,7 @@ pub fn load_workspace_file(
 	let (workspace, _) =
 		tool_roots(db, data_dir, user_id, &conversation).map_err(|_| not_found())?;
 
-	filesystem::serve_file_under(workspace.as_ref(), raw_path, SHARE_MAX_BYTES as u64)
+	filesystem::serve_file_under(workspace.as_ref(), raw_path, filesystem::MAX_UPLOAD_BYTES as u64)
 		.map_err(|_| not_found())
 }
 

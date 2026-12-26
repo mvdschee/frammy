@@ -129,22 +129,23 @@
 
                         <section class="panel-card">
                             <header class="panel-head">
-                                <h2>{{ t("projects.memory") }}</h2>
-                            </header>
-                            <p class="panel-hint">{{ t("projects.memoryHint") }}</p>
-                            <button class="btn btn-secondary" type="button" @click="openSettings('instruction')">
-                                {{ t("projects.viewMemory") }}
-                            </button>
-                        </section>
-
-                        <section class="panel-card">
-                            <header class="panel-head">
                                 <h2>{{ t("projects.files") }}</h2>
                                 <button class="panel-toggle" :aria-label="t('projects.reloadFiles')" @click="loadFiles">
                                     ↻
                                 </button>
                             </header>
                             <p class="panel-hint">{{ t("projects.filesHint") }}</p>
+                            <div class="files-actions">
+                                <button
+                                    class="btn btn-secondary"
+                                    type="button"
+                                    :disabled="uploadingFiles"
+                                    @click="pickFiles"
+                                >
+                                    {{ uploadingFiles ? t("projects.uploading") : t("projects.upload") }}
+                                </button>
+                                <input ref="fileInput" type="file" multiple hidden @change="onFilesPicked" />
+                            </div>
                             <p v-if="filesError" class="failed" role="alert">{{ t("projects.filesLoadFailed") }}</p>
                             <p v-else-if="files.length === 0" class="panel-hint">{{ t("projects.filesEmpty") }}</p>
                             <ul v-else class="files">
@@ -179,26 +180,23 @@
 <script lang="ts" setup>
 // One project's home page: title and description, a composer that starts a
 // chat filed in the project, its recent chats, and the side panel with the
-// project instruction, a shortcut to the account memory, and the shared folder
-// files its chats wrote.
+// project instruction and the shared folder files.
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { t, useLang } from "@/i18n";
-import { formatDate, toErrorKey } from "@/shared/utils";
+import { MAX_UPLOAD_BYTES, formatBytes, formatDate, toErrorKey } from "@/shared/utils";
 import { toastError, toastSuccess } from "@/shared/composables/useToast";
-import { useSettingsModal } from "@/shared/composables/useSettingsModal";
 import StatusNote from "@/shared/components/StatusNote.vue";
 import ConfirmDialog from "@/shared/components/ConfirmDialog.vue";
 import Composer from "@/features/chat/components/Composer.vue";
 import { useProjectChat } from "@/shared/composables/useProjectChat";
-import { downloadProjectFile, listProjectFiles, type ProjectFileEntry } from "../api/projects";
+import { downloadProjectFile, listProjectFiles, uploadProjectFile, type ProjectFileEntry } from "../api/projects";
 import { useProjects } from "../composables/useProjects";
 
 const route = useRoute();
 const router = useRouter();
 const lang = useLang();
 const { projects, refresh, save, remove } = useProjects();
-const { openSettings } = useSettingsModal();
 const { conversations, stream, model, effort, startProjectChat, clearPendingContainer, loadConversations } =
     useProjectChat();
 
@@ -226,6 +224,8 @@ const savingInstruction = ref(false);
 // Shared folder files
 const files = ref<ProjectFileEntry[]>([]);
 const filesError = ref(false);
+const fileInput = ref<HTMLInputElement | null>(null);
+const uploadingFiles = ref(false);
 
 // Composer state
 const sending = ref(false);
@@ -320,18 +320,38 @@ async function saveInstruction(): Promise<void> {
     }
 }
 
+function pickFiles(): void {
+    fileInput.value?.click();
+}
+
+async function onFilesPicked(event: Event): Promise<void> {
+    const input = event.target as HTMLInputElement;
+    const picked = input.files ? Array.from(input.files) : [];
+    input.value = "";
+    if (picked.length === 0 || uploadingFiles.value) return;
+    if (picked.some((file) => file.size > MAX_UPLOAD_BYTES)) {
+        toastError("projects.uploadTooLarge");
+        return;
+    }
+    uploadingFiles.value = true;
+    try {
+        for (const file of picked) {
+            await uploadProjectFile(projectId.value, file);
+        }
+    } catch (e) {
+        toastError(toErrorKey(e, "projects.uploadFailed"));
+    } finally {
+        uploadingFiles.value = false;
+        await loadFiles();
+    }
+}
+
 async function downloadFile(path: string): Promise<void> {
     try {
         await downloadProjectFile(projectId.value, path);
     } catch {
         toastError("projects.downloadFailed");
     }
-}
-
-function formatBytes(size: number): string {
-    if (size < 1024) return `${size} B`;
-    if (size < 1024 * 1024) return `${(size / 1024).toFixed(1)} KB`;
-    return `${(size / 1024 / 1024).toFixed(1)} MB`;
 }
 
 async function onSend(content: string): Promise<void> {
@@ -758,6 +778,10 @@ textarea {
     align-items: center;
     gap: 0.6rem;
     margin-top: 0.7rem;
+}
+
+.files-actions {
+    margin-bottom: 0.6rem;
 }
 
 .files {

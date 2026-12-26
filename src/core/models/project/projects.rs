@@ -4,7 +4,10 @@
 use crate::{
 	Error, Result,
 	core::models::{
-		TITLE_MAX_CHARS, auth::UserId, chat::conversations::StoredBytes, filesystem::RelativePath,
+		TITLE_MAX_CHARS,
+		auth::UserId,
+		chat::conversations::StoredBytes,
+		filesystem::{RelativePath, UploadFileName},
 		user_settings::INSTRUCTION_MAX_CHARS,
 	},
 	id_newtype, newtype,
@@ -113,6 +116,27 @@ impl<'de> Deserialize<'de> for ProjectInstruction {
 	) -> std::result::Result<Self, D::Error> {
 		let s = String::deserialize(deserializer)?;
 		ProjectInstruction::try_new(&s).map_err(serde::de::Error::custom)
+	}
+}
+
+newtype!(
+	/// A file name uploaded into a project's shared folder: an
+	/// [`UploadFileName`] that is not hidden (project listings skip dot
+	/// entries).
+	ProjectFileName(UploadFileName)
+);
+
+impl ProjectFileName {
+	pub fn try_new(raw: &str) -> Result<Self> {
+		let name = UploadFileName::try_new(raw)?;
+		if name.starts_with('.') {
+			return Err(Error::Project("file name must not start with a dot".to_string()));
+		}
+		Ok(Self(name))
+	}
+
+	pub fn as_str(&self) -> &str {
+		self.0.as_str()
 	}
 }
 

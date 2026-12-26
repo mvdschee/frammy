@@ -50,9 +50,6 @@ const LIST_MAX_ENTRIES: usize = 200;
 /// Cap on the image bytes `view_image` will hand to the model; comfortably
 /// above the post-processing attachment maximum.
 const IMAGE_MAX_BYTES: usize = 5 * 1024 * 1024;
-/// Cap on the bytes `share_file` will share and the workspace-file route
-/// will serve; matches the upload attachment maximum.
-pub const SHARE_MAX_BYTES: usize = 25 * 1024 * 1024;
 /// Hits per `web_search` call: enough to pick a fetch target, small enough
 /// to keep the result out of the context budget.
 const SEARCH_MAX_RESULTS: u8 = 5;
@@ -974,9 +971,11 @@ fn share_file(ctx: &ToolContext, relative: RelativePath) -> Result<ToolOutput> {
 
 	let size = filesystem::file_size(&path)
 		.map_err(|e| Error::Chat(format!("cannot read {relative}: {e}")))?;
-	if size > SHARE_MAX_BYTES as u64 {
+
+	if size > filesystem::MAX_UPLOAD_BYTES as u64 {
 		return Err(Error::Chat(format!(
-			"{relative} is {size} bytes, over the {SHARE_MAX_BYTES}-byte share limit"
+			"{relative} is {size} bytes, over the {}-byte share limit",
+			filesystem::MAX_UPLOAD_BYTES
 		)));
 	}
 

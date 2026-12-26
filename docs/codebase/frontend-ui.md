@@ -92,11 +92,11 @@ directly, no `@use` needed.
   settings documents (instance + account) before `/` and `/welcome`. Pages
   toggle their own sub-states with local state. App-level composition
   (auth + admin) lives in the router guard, not inside features.
-- **Streaming**: SSE is parsed manually in the api module (`sendMessageStream`
-  in `features/chat/api/chat.ts`; POST + fetch because EventSource cannot
+- **Streaming**: SSE is parsed manually in the api module (`openStream` in
+  `features/chat/api/stream.ts`; POST + fetch because EventSource cannot
   POST). Event unions (`delta`, `reasoning`, `tool_delta`, `done`, `error`,
-  `title`) live next to it. Image attachments upload via plain fetch
-  (multipart) in the same module; `lib/attachments.ts` handles the client
+  `title`) live next to it. File attachments upload via the shared
+  `uploadFile` helper (multipart); `lib/attachments.ts` handles the client
   side.
 - **Auth state**: `features/auth/composables/useAuth.ts` exposes shared
   module-level refs (`state: checking | guest | authed`, `me`, `isAdmin`).

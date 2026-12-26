@@ -111,6 +111,9 @@ fn rule_for(method: &str, path: &str) -> Limit {
 		| ("PATCH" | "DELETE", "/groups/{id}")
 		| ("POST", "/projects")
 		| ("PATCH" | "DELETE", "/projects/{id}")
+		// Project file uploads: interactive writes, same tier as the
+		// conversation attachment upload.
+		| ("POST", "/projects/{id}/files")
 		| ("GET", "/providers/{provider}/models") => Limit::Low,
 		// Group and project list/detail reads: one local query per sidebar or
 		// project page open.
@@ -159,6 +162,8 @@ fn rule_for(method: &str, path: &str) -> Limit {
 		// Shared workspace files: fired per file card (render or download) —
 		// a handful per reply, so interactive use stays far under the cap.
 		("GET", "/conversations/{id}/files/{*path}") => Limit::Minimal,
+		// Attachment thumbnails and file chips: one automatic read each per view.
+		("GET", "/attachments/{id}") => Limit::Minimal,
 		// The memory export is a local zip build per click — local IO only.
 		("GET", "/user/memories/export") => Limit::Critical,
 		// Background memory extraction status: one local query per settings

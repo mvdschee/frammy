@@ -197,9 +197,9 @@ pub const MODEL_PRICING_DELETE: &str =
 	"DELETE FROM model_pricing WHERE provider = ?1 AND model = ?2";
 
 // --- MESSAGE ATTACHMENTS ---
-pub const ATTACHMENTS_INSERT: &str = "INSERT INTO message_attachments (message_id, id, user_id, conversation_id, size, created_at, media_type) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)";
-pub const ATTACHMENTS_LIST_BY_CONVERSATION: &str = "SELECT message_id, id, user_id, conversation_id, size, created_at, media_type FROM message_attachments WHERE conversation_id = ?1 ORDER BY rowid";
-pub const ATTACHMENTS_FIND_BY_ID: &str = "SELECT message_id, id, user_id, conversation_id, size, created_at, media_type FROM message_attachments WHERE id = ?1";
+pub const ATTACHMENTS_INSERT: &str = "INSERT INTO message_attachments (message_id, id, user_id, conversation_id, size, created_at, media_type, file_name) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)";
+pub const ATTACHMENTS_LIST_BY_CONVERSATION: &str = "SELECT message_id, id, user_id, conversation_id, size, created_at, media_type, file_name FROM message_attachments WHERE conversation_id = ?1 ORDER BY rowid";
+pub const ATTACHMENTS_FIND_BY_ID: &str = "SELECT message_id, id, user_id, conversation_id, size, created_at, media_type, file_name FROM message_attachments WHERE id = ?1";
 
 // --- PROVIDER KEYS ---
 // The api_key column is never selected by an API path.

@@ -39,13 +39,20 @@ export interface Message {
 
 export interface MessageAttachment {
     id: string;
+    file_name: string | null;
     size: number;
+    // MIME string, e.g. "image/jpeg", "text/plain", "application/pdf".
+    media_type: string;
     created_at: string;
 }
 
-export interface UploadedAttachment {
+export interface UploadedAttachment extends Omit<MessageAttachment, "created_at"> {}
+
+// One uploaded attachment referenced by a send: the id from upload plus the
+// original file name for file attachments.
+export interface AttachmentInput {
     id: string;
-    size: number;
+    file_name: string | null;
 }
 
 // The compaction status the chat UI shows the "compact now" button from
@@ -148,8 +155,8 @@ export type StreamEvent =
 
 // --- REST ---
 
-import { request, requestVoid, ApiError } from "@/shared/utils";
-import { fetchAuthed } from "@/shared/authedFetch";
+import { request, requestVoid } from "@/shared/utils";
+import { uploadFile } from "@/shared/authedFetch";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -234,23 +241,13 @@ export async function getMessages(conversationId: string): Promise<Message[]> {
     return all.filter((m) => m.role !== "tool");
 }
 
-// Uploads one image for the next message. Plain fetch (not request()): the
-// JSON Content-Type it forces would break the multipart boundary.
+// Uploads one file (image or document) for the next message.
 export async function uploadAttachment(conversationId: string, file: File): Promise<UploadedAttachment> {
     // The id is interpolated into the fetch URL, so only a backend-issued UUIDv4
     // may pass — that format check is the allowlist for the outbound path.
     if (!UUID_RE.test(conversationId)) {
         throw new Error("API attachments: invalid conversation id");
     }
-    const form = new FormData();
-    form.append("file", file);
-    const res = await fetchAuthed(`/api/v1/conversations/${conversationId}/attachments`, {
-        method: "POST",
-        body: form,
-    });
-    if (!res.ok) {
-        throw new ApiError(`conversations/${conversationId}/attachments`, res.status);
-    }
-    const uploaded = (await res.json()) as UploadedAttachment[];
+    const uploaded = await uploadFile<UploadedAttachment[]>(`/conversations/${conversationId}/attachments`, file);
     return uploaded[0];
 }

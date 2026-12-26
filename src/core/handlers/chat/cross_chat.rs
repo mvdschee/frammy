@@ -128,9 +128,15 @@ fn render_message(out: &mut String, message: &Message) {
 			out.push_str(&truncate_body(&message.content));
 			out.push('\n');
 			for attachment in &message.attachments {
+				let name = attachment
+					.file_name
+					.as_ref()
+					.map(|name| format!("{name}, "))
+					.unwrap_or_default();
 				out.push_str(&format!(
-					"  [attachment {} ({}, {} bytes)]\n",
+					"  [attachment {} ({}{}, {} bytes)]\n",
 					attachment.id,
+					name,
 					attachment.media_type.as_str(),
 					attachment.size.value()
 				));

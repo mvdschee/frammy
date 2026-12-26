@@ -6,14 +6,21 @@ use crate::{
 		handlers::project::projects as core_projects,
 		models::{
 			auth::Claims,
-			project::projects::{CreateProjectPayload, ProjectId, UpdateProjectPayload},
+			project::projects::{
+				CreateProjectPayload, ProjectFileName, ProjectId, UpdateProjectPayload,
+			},
 		},
 	},
-	services::web::{HttpServerState, extractors::AppJson, middleware::map_error},
+	services::web::{
+		HttpServerState,
+		extractors::AppJson,
+		handlers::upload,
+		middleware::{error_json, map_error},
+	},
 };
 use axum::{
 	Extension, Json,
-	extract::{Path, State},
+	extract::{Multipart, Path, State},
 	http::{StatusCode, header},
 	response::{IntoResponse, Response},
 };
@@ -95,6 +102,42 @@ pub async fn list_project_files_handler(
 
 	match core_projects::list_project_files(&state.db, &state.data_dir, claims.sub, project_id) {
 		Ok(files) => Json(files).into_response(),
+		Err(e) => map_error(e),
+	}
+}
+
+/// POST /api/v1/projects/{id}/files — multipart upload of one file into an
+/// owned project's shared folder. The file name is validated in core; an
+/// existing file of the same name is replaced.
+pub async fn upload_project_file_handler(
+	State(state): State<HttpServerState>,
+	Extension(claims): Extension<Claims>,
+	Path(project_id): Path<ProjectId>,
+	mut multipart: Multipart,
+) -> Response {
+	tracing::trace!("POST /api/v1/projects/{project_id}/files");
+
+	let field = match upload::next_upload_field(&mut multipart).await {
+		Ok(Some(field)) => field,
+		Ok(None) => return upload::no_file_response(),
+		Err(response) => return response,
+	};
+	let Some(raw_name) = field.file_name else {
+		return (StatusCode::BAD_REQUEST, error_json("file name is missing")).into_response();
+	};
+	let file_name = match ProjectFileName::try_new(&raw_name) {
+		Ok(name) => name,
+		Err(e) => return map_error(e),
+	};
+	match core_projects::upload_project_file(
+		&state.db,
+		&state.data_dir,
+		claims.sub,
+		project_id,
+		file_name,
+		field.bytes.as_ref(),
+	) {
+		Ok(entry) => (StatusCode::CREATED, Json(entry)).into_response(),
 		Err(e) => map_error(e),
 	}
 }

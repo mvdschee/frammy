@@ -21,6 +21,7 @@ const MIGRATIONS: &[&str] = &[
 	include_str!("../../migrations/0006_create_memory.sql"),
 	include_str!("../../migrations/0007_create_artifacts.sql"),
 	include_str!("../../migrations/0008_create_groups_projects.sql"),
+	include_str!("../../migrations/0009_add_attachment_files.sql"),
 ];
 
 pub enum DbValue {

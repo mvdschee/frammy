@@ -1,12 +1,24 @@
 <template>
-    <div ref="pageEl" class="chat-page" @dragover.prevent @drop.prevent="onDrop">
+    <div
+        ref="pageEl"
+        class="chat-page"
+        @dragenter.prevent="onDragEnter"
+        @dragover.prevent
+        @dragleave.prevent="onDragLeave"
+        @drop.prevent="onDrop"
+    >
         <Lightbox />
         <!-- Empty state: greeting + first message, no conversation yet -->
         <main v-if="!activeId" class="hero">
             <Horizon class="hero-horizon" :depth="0.55">
                 <h1 class="greeting">{{ greeting }}</h1>
                 <div class="composer-wrap">
-                    <Composer :busy="stream.active" allow-artifact @send="startConversation" />
+                    <Composer
+                        :busy="stream.active"
+                        :dragging-files="draggingFiles"
+                        allow-artifact
+                        @send="startConversation"
+                    />
                     <div class="under-row">
                         <p class="disclaimer">{{ t("chat.disclaimer") }}</p>
                         <span class="model-readout" :title="t('settings.defaultForNewChats')">
@@ -132,7 +144,12 @@
                         <button @click="send(lastContent)">{{ t("chat.tryAgain") }}</button>
                     </span>
                 </p>
-                <Composer :busy="stream.active" :locked="compactionStatus?.hard_capped ?? false" @send="onSend" />
+                <Composer
+                    :busy="stream.active"
+                    :locked="compactionStatus?.hard_capped ?? false"
+                    :dragging-files="draggingFiles"
+                    @send="onSend"
+                />
                 <div class="under-row">
                     <p class="disclaimer">{{ t("chat.disclaimer") }}</p>
                     <ModelPicker :conversation="activeConversation" @change="onModelChange" />
@@ -363,8 +380,31 @@ function onGripKey(event: KeyboardEvent): void {
     previewWidth.value = clampPreview(currentPreviewWidth() + delta);
 }
 
-// Dropping files anywhere on the chat page attaches them to the draft.
+// Dropping files anywhere on the chat page attaches them to the draft; the
+// composers show a drop overlay while a file drag is over the page.
+const dragDepth = ref(0);
+const draggingFiles = computed(() => dragDepth.value > 0);
+
+function hasDragFiles(event: DragEvent): boolean {
+    return Array.from(event.dataTransfer?.types ?? []).includes("Files");
+}
+
+function onDragEnter(event: DragEvent): void {
+    if (hasDragFiles(event)) dragDepth.value += 1;
+}
+
+function onDragLeave(event: DragEvent): void {
+    if (dragDepth.value === 0) return;
+    const next = event.relatedTarget as Node | null;
+    if (!next || !(event.currentTarget as HTMLElement).contains(next)) {
+        dragDepth.value = 0;
+        return;
+    }
+    dragDepth.value = Math.max(0, dragDepth.value - 1);
+}
+
 function onDrop(event: DragEvent): void {
+    dragDepth.value = 0;
     const files = Array.from(event.dataTransfer?.files ?? []);
     if (files.length) attach(files);
 }

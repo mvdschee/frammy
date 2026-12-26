@@ -4,14 +4,15 @@
 use crate::{
 	Error, Result,
 	core::{
-		handlers::{chat::chat_tools::SHARE_MAX_BYTES, filesystem},
+		handlers::filesystem,
 		models::{
 			auth::UserId,
 			chat::conversations::StoredBytes,
 			config::DataDir,
 			filesystem::ProjectPath,
 			project::projects::{
-				CreateProjectPayload, Project, ProjectFileEntry, ProjectId, UpdateProjectPayload,
+				CreateProjectPayload, Project, ProjectFileEntry, ProjectFileName, ProjectId,
+				UpdateProjectPayload,
 			},
 		},
 	},
@@ -174,6 +175,28 @@ pub fn list_project_files(
 		.collect())
 }
 
+/// Writes one uploaded file into an owned project's shared folder, at the
+/// root under its validated file name (an existing file of the same name is
+/// replaced).
+pub fn upload_project_file(
+	db: &Database,
+	data_dir: &DataDir,
+	user_id: UserId,
+	project_id: ProjectId,
+	file_name: ProjectFileName,
+	content: &[u8],
+) -> Result<ProjectFileEntry> {
+	filesystem::check_upload_size(content)?;
+	let project = load_owned_project(db, user_id, project_id)?;
+	let folder = project_dir(data_dir, project.user_id, project.id)?;
+	filesystem::write_file_under(folder.as_ref().as_str(), file_name.as_str(), content)?;
+
+	Ok(ProjectFileEntry {
+		path: filesystem::validate_relative(file_name.as_str())?,
+		size: StoredBytes::new(content.len() as u64),
+	})
+}
+
 /// Serves one file from an owned project's shared folder. Ownership first
 /// (another user's or unknown project reads as not found), then the path is
 /// validated and confined under the folder; every file failure reads as not
@@ -188,7 +211,7 @@ pub fn load_project_file(
 	let not_found = || Error::NotFound("file not found".to_string());
 	load_owned_project(db, user_id, project_id)?;
 	let folder = project_dir(data_dir, user_id, project_id)?;
-	filesystem::serve_file_under(folder.as_ref(), raw_path, SHARE_MAX_BYTES as u64)
+	filesystem::serve_file_under(folder.as_ref(), raw_path, filesystem::MAX_UPLOAD_BYTES as u64)
 		.map_err(|_| not_found())
 }
 

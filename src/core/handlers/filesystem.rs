@@ -12,10 +12,23 @@ use crate::{
 use chrono::{DateTime, Utc};
 use std::{
 	fs::{self, DirBuilder},
-	io::Write,
+	io::{Read, Write},
 	os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt},
 	path::Path,
 };
+
+/// Largest single file an upload, share, or serving route accepts.
+pub const MAX_UPLOAD_BYTES: usize = 25 * 1024 * 1024;
+/// Multipart upload route body limit (one file plus multipart overhead).
+pub const UPLOAD_BODY_LIMIT: usize = MAX_UPLOAD_BYTES + 5 * 1024 * 1024;
+
+/// Rejects content over [`MAX_UPLOAD_BYTES`]; the message is client-safe.
+pub fn check_upload_size(content: &[u8]) -> Result<()> {
+	if content.len() > MAX_UPLOAD_BYTES {
+		return Err(Error::Upload(format!("file exceeds the {MAX_UPLOAD_BYTES}-byte limit")));
+	}
+	Ok(())
+}
 
 pub fn create_dir(dir_path: &SafePath) -> Result<()> {
 	// foxguard: ignore[rs/no-path-traversal]
@@ -59,6 +72,23 @@ pub fn read_file(file_path: &SafePath) -> Result<Vec<u8>> {
 		.map_err(|e| Error::FileSystem(format!("Failed to read {}: {}", file_path, e)))?;
 
 	Ok(file)
+}
+
+/// Reads at most `max_bytes` bytes from the start of a regular file: the
+/// [`regular_file_metadata`] guards, then a bounded read. Used for inlining
+/// text attachments without loading a whole large file.
+pub fn read_file_prefix(file_path: &SafePath, max_bytes: usize) -> Result<Vec<u8>> {
+	let metadata = regular_file_metadata(file_path)?;
+	let to_read = metadata.len().min(max_bytes as u64);
+	// foxguard: ignore[rs/no-path-traversal]
+	// validated with SafePath
+	let file = fs::File::open(file_path.as_str())
+		.map_err(|e| Error::FileSystem(format!("Failed to open {}: {e}", file_path)))?;
+	let mut bytes = Vec::with_capacity(to_read as usize);
+	file.take(to_read)
+		.read_to_end(&mut bytes)
+		.map_err(|e| Error::FileSystem(format!("Failed to read {}: {e}", file_path)))?;
+	Ok(bytes)
 }
 
 /// Writes a file under `base` at a validated relative path: the path is
@@ -142,6 +172,7 @@ pub fn serve_file_under(base: &SafePath, raw_path: &str, max_bytes: u64) -> Resu
 	let path = safe_path(base.as_str(), relative.as_str())?;
 	let bytes = read_regular_file(&path, max_bytes)?;
 	let name = relative.as_str();
+
 	Ok(ServedFile {
 		media_type: sniff_media_type(&bytes, name),
 		filename: sanitize_filename(name.rsplit('/').next().unwrap_or(name)),

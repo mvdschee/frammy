@@ -184,7 +184,7 @@ fn migration_to_artifacts_preserves_existing_conversations() -> Result<()> {
 	super::migrate(&conn)?;
 
 	// One version bump, the old row survives unchanged and reads as a plain chat.
-	assert_eq!(user_version(&conn)?, 8);
+	assert_eq!(user_version(&conn)?, super::MIGRATIONS.len() as u32);
 	assert_eq!(
 		conn.query_row("SELECT title FROM conversations WHERE id = ?1", [id], |row| {
 			row.get::<_, String>(0)

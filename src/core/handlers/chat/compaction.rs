@@ -713,9 +713,15 @@ pub(crate) fn render_messages(messages: &[Message]) -> String {
 			ChatRole::User => {
 				rendered.push_str(&format!("[msg {}] user: {}\n", message.id, message.content));
 				for attachment in &message.attachments {
+					let name = attachment
+						.file_name
+						.as_ref()
+						.map(|name| format!("{name}, "))
+						.unwrap_or_default();
 					rendered.push_str(&format!(
-						"  [attachment {} ({}, {} bytes)]\n",
+						"  [attachment {} ({}{}, {} bytes)]\n",
 						attachment.id,
+						name,
 						attachment.media_type.as_str(),
 						attachment.size.value()
 					));

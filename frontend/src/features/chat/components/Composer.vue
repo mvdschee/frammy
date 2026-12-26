@@ -1,8 +1,30 @@
 <template>
-    <form class="composer" @submit.prevent="submit">
+    <form class="composer" :class="{ 'drop-active': draggingFiles }" @submit.prevent="submit">
+        <div v-if="draggingFiles" class="drop-overlay" aria-hidden="true">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z" />
+                <path d="M14 2v4a2 2 0 0 0 2 2h4" />
+                <path d="M12 18v-6M9 15l3-3 3 3" />
+            </svg>
+            <span>{{ t("chat.dropFiles") }}</span>
+        </div>
         <ul v-if="pendingAttachments.length" class="attachments">
-            <li v-for="(pending, index) in pendingAttachments" :key="pending.url">
-                <img :src="pending.url" alt="" />
+            <li
+                v-for="(pending, index) in pendingAttachments"
+                :key="pending.key"
+                :class="{ image: pending.url, file: !pending.url }"
+            >
+                <img v-if="pending.url" :src="pending.url" alt="" />
+                <template v-else>
+                    <svg class="file-icon" viewBox="0 0 24 24" aria-hidden="true">
+                        <path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z" />
+                        <path d="M14 2v4a2 2 0 0 0 2 2h4" />
+                    </svg>
+                    <span class="file-meta">
+                        <span class="file-name">{{ pending.file.name }}</span>
+                        <span class="file-size">{{ formatBytes(pending.file.size) }}</span>
+                    </span>
+                </template>
                 <button type="button" class="remove" :aria-label="t('chat.attachRemove')" @click="removePending(index)">
                     ✕
                 </button>
@@ -76,13 +98,12 @@
                         </svg>
                     </button>
                     <div v-if="menuOpen" class="add-menu" role="menu" @click.stop>
-                        <button type="button" class="menu-item" role="menuitem" @click="onAttachImage">
+                        <button type="button" class="menu-item" role="menuitem" @click="onAttachFiles">
                             <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
-                                <rect x="3" y="4" width="18" height="16" rx="3" />
-                                <circle cx="8.5" cy="9.5" r="1.5" />
-                                <path d="m4 17 5-5 4 4 3-3 4 4" />
+                                <path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z" />
+                                <path d="M14 2v4a2 2 0 0 0 2 2h4" />
                             </svg>
-                            <span class="menu-label">{{ t("chat.attachImage") }}</span>
+                            <span class="menu-label">{{ t("chat.attachFiles") }}</span>
                         </button>
                         <template v-if="allowArtifact">
                             <hr />
@@ -144,7 +165,7 @@
                         </template>
                     </div>
                 </div>
-                <input ref="picker" type="file" accept="image/*" multiple hidden @change="onPicked" />
+                <input ref="picker" type="file" multiple hidden @change="onPicked" />
             </div>
             <div class="slot">
                 <slot name="right" />
@@ -171,14 +192,21 @@
 <script lang="ts" setup>
 import { nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import { t } from "@/i18n";
+import { formatBytes } from "@/shared/utils";
 import { useChat } from "@/features/chat/composables/useChat";
 import { listArtifacts, type ArtifactListItem } from "@/features/artifacts/api/artifacts";
 
 // `locked` blocks the composer without the busy state's stop button: the
 // conversation is hard-capped and must be compacted before the next send.
 // `allowArtifact` adds the design picker to the "+" menu (hero composer only):
-// an existing chat keeps the artifact it started with.
-const props = defineProps<{ busy: boolean; locked?: boolean; allowArtifact?: boolean }>();
+// an existing chat keeps the artifact it started with. `draggingFiles` drives
+// the drag-over highlight/overlay while files are dragged anywhere on the page.
+const props = defineProps<{
+    busy: boolean;
+    locked?: boolean;
+    allowArtifact?: boolean;
+    draggingFiles?: boolean;
+}>();
 const emit = defineEmits<{ send: [content: string] }>();
 
 const {
@@ -225,7 +253,7 @@ function closeMenu(): void {
     showArtifacts.value = false;
 }
 
-function onAttachImage(): void {
+function onAttachFiles(): void {
     closeMenu();
     picker.value?.click();
 }
@@ -292,7 +320,7 @@ function onPicked(): void {
 
 function submit(): void {
     const content = draft.value.trim();
-    // An image-only message is valid: text may be empty while files wait.
+    // An attachment-only message is valid: text may be empty while files wait.
     if ((!content && !pendingAttachments.value.length) || props.busy || props.locked) return;
     emit("send", content);
     draft.value = "";
@@ -301,13 +329,46 @@ function submit(): void {
 
 <style lang="scss" scoped>
 .composer {
+    position: relative;
     background: var(--raised);
     border: 1px solid var(--border);
     border-radius: 1.25rem;
     padding: 0.9rem 1rem 0.55rem;
 
-    &:focus-within {
+    &:focus-within,
+    &.drop-active {
         border-color: color-mix(in oklab, var(--accent) 45%, var(--border));
+    }
+
+    &.drop-active {
+        border-color: var(--accent);
+    }
+
+    .drop-overlay {
+        position: absolute;
+        inset: 0;
+        z-index: 6;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 0.35rem;
+        border: 1px dashed var(--accent);
+        border-radius: inherit;
+        background: color-mix(in oklab, var(--accent) 12%, var(--raised));
+        color: var(--text);
+        font-size: 0.85rem;
+        pointer-events: none;
+
+        svg {
+            width: 1.35rem;
+            height: 1.35rem;
+            fill: none;
+            stroke: currentColor;
+            stroke-width: 2;
+            stroke-linecap: round;
+            stroke-linejoin: round;
+        }
     }
 
     @media all and (max-width: variables.$m) {
@@ -346,8 +407,22 @@ function submit(): void {
 
         li {
             position: relative;
-            width: 4rem;
             height: 4rem;
+        }
+
+        li.image {
+            width: 4rem;
+        }
+
+        li.file {
+            display: flex;
+            align-items: center;
+            gap: 0.5rem;
+            max-width: 13rem;
+            padding: 0.55rem 1.4rem 0.55rem 0.65rem;
+            border: 1px solid var(--border);
+            border-radius: 0.6rem;
+            background: var(--bg);
         }
 
         img {
@@ -356,6 +431,36 @@ function submit(): void {
             object-fit: cover;
             border-radius: 0.6rem;
             display: block;
+        }
+
+        .file-icon {
+            flex-shrink: 0;
+            width: 1.2rem;
+            height: 1.2rem;
+            fill: none;
+            stroke: currentColor;
+            stroke-width: 2;
+            stroke-linecap: round;
+            stroke-linejoin: round;
+            color: var(--accent);
+        }
+
+        .file-meta {
+            display: flex;
+            flex-direction: column;
+            min-width: 0;
+        }
+
+        .file-name {
+            font-size: 0.8rem;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }
+
+        .file-size {
+            font-size: 0.7rem;
+            color: var(--muted);
         }
 
         .remove {

@@ -3,25 +3,25 @@
 use crate::{
 	Error,
 	core::{
-		handlers::chat::{
-			attachments, compaction as core_compaction, conversations as core_chat,
-			conversations::ReplyEvent,
+		handlers::{
+			chat::{
+				attachments, compaction as core_compaction, conversations as core_chat,
+				conversations::ReplyEvent,
+			},
+			filesystem,
 		},
 		models::{
 			auth::{Caller, Claims},
 			chat::conversations::{
 				AttachmentId, ConversationId, CreateConversationPayload, SendMessagePayload,
-				UpdateConversationPayload,
+				ServeMediaType, UpdateConversationPayload,
 			},
+			filesystem::UploadFileName,
 		},
 	},
 	services::{
 		providers::ProviderEvent,
-		web::{
-			HttpServerState,
-			extractors::AppJson,
-			middleware::{error_json, map_error},
-		},
+		web::{HttpServerState, extractors::AppJson, handlers::upload, middleware::map_error},
 	},
 };
 use axum::{
@@ -361,11 +361,13 @@ const STOP_SETTLE_INTERVAL: Duration = Duration::from_millis(100);
 struct UploadedAttachment {
 	id: AttachmentId,
 	size: u64,
+	file_name: Option<UploadFileName>,
+	media_type: ServeMediaType,
 }
 
-/// Multipart upload of one or more images. Each field is preprocessed
-/// (EXIF fix, downscale, JPEG re-encode) and stored in the conversation's
-/// workspace; the response carries the ids the send payload later references.
+/// Multipart upload of one or more files. Images are preprocessed (EXIF fix,
+/// downscale, JPEG re-encode); other files are stored unchanged. The response
+/// carries the ids and names the send payload later references.
 pub async fn upload_attachment_handler(
 	State(state): State<HttpServerState>,
 	Extension(claims): Extension<Claims>,
@@ -375,47 +377,47 @@ pub async fn upload_attachment_handler(
 	tracing::trace!("POST /api/v1/conversations/{conversation_id}/attachments");
 
 	let mut uploaded: Vec<UploadedAttachment> = Vec::new();
-	while let Some(field) = match multipart.next_field().await {
+	while let Some(field) = match upload::next_upload_field(&mut multipart).await {
 		Ok(field) => field,
-		Err(e) => {
-			return (StatusCode::BAD_REQUEST, error_json(&format!("invalid upload: {e}")))
-				.into_response();
-		},
+		Err(response) => return response,
 	} {
-		let bytes = match field.bytes().await {
-			Ok(bytes) => bytes,
-			Err(e) => {
-				return (StatusCode::BAD_REQUEST, error_json(&format!("invalid upload: {e}")))
-					.into_response();
+		let file_name = match field.file_name {
+			Some(raw) => match UploadFileName::try_new(&raw) {
+				Ok(name) => Some(name),
+				Err(e) => return map_error(e),
 			},
+			None => None,
 		};
-
 		match attachments::upload_attachment(
 			&state.db,
 			&state.data_dir,
 			claims.sub,
 			conversation_id,
-			bytes.into(),
+			file_name,
+			field.bytes.into(),
 		)
 		.await
 		{
 			Ok(saved) => uploaded.push(UploadedAttachment {
 				id: saved.id,
 				size: saved.size.value(),
+				file_name: saved.file_name,
+				media_type: saved.media_type,
 			}),
 			Err(e) => return map_error(e),
 		}
 	}
 
 	if uploaded.is_empty() {
-		return (StatusCode::BAD_REQUEST, error_json("no file in upload")).into_response();
+		return upload::no_file_response();
 	}
 	Json(uploaded).into_response()
 }
 
 /// Serves one stored attachment's bytes; another user's id reads as 404 (no
-/// existence leak). Responses are private-cacheable: immutable content keyed
-/// by an unguessable id.
+/// existence leak). Images render inline, other files download with their
+/// upload name. Responses are private-cacheable: immutable content keyed by
+/// an unguessable id.
 pub async fn get_attachment_handler(
 	State(state): State<HttpServerState>,
 	Extension(claims): Extension<Claims>,
@@ -424,14 +426,30 @@ pub async fn get_attachment_handler(
 	tracing::trace!("GET /api/v1/attachments/{id}");
 
 	match attachments::load_attachment(&state.db, &state.data_dir, claims.sub, id) {
-		Ok(content) => (
-			[
-				(header::CONTENT_TYPE, content.media_type.as_str().to_string()),
-				(header::CACHE_CONTROL, "private, max-age=86400".to_string()),
-			],
-			content.bytes,
-		)
-			.into_response(),
+		Ok(content) => {
+			let disposition = if content.media_type.inline_render() {
+				"inline"
+			} else {
+				"attachment"
+			};
+			let filename = content
+				.file_name
+				.as_ref()
+				.map(|name| filesystem::sanitize_filename(name.as_str()))
+				.unwrap_or_else(|| format!("attachment.{}", content.media_type.ext()));
+			(
+				[
+					(header::CONTENT_TYPE, content.media_type.as_str().to_string()),
+					(
+						header::CONTENT_DISPOSITION,
+						format!("{disposition}; filename=\"{filename}\""),
+					),
+					(header::CACHE_CONTROL, "private, max-age=86400".to_string()),
+				],
+				content.bytes,
+			)
+				.into_response()
+		},
 		Err(e) => map_error(e),
 	}
 }

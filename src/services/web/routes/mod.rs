@@ -2,7 +2,7 @@
 //! memories, providers, system).
 
 use crate::{
-	core::handlers::chat::attachments as attachments_core,
+	core::handlers::filesystem,
 	services::web::{
 		HttpServerState,
 		handlers::{
@@ -86,7 +86,7 @@ pub fn chat_routes() -> Router<HttpServerState> {
 		.route(
 			"/conversations/{id}/attachments",
 			post(chat::upload_attachment_handler)
-				.layer(DefaultBodyLimit::max(attachments_core::UPLOAD_BODY_LIMIT)),
+				.layer(DefaultBodyLimit::max(filesystem::UPLOAD_BODY_LIMIT)),
 		)
 		.route("/attachments/{id}", get(chat::get_attachment_handler))
 }
@@ -119,6 +119,11 @@ pub fn project_routes() -> Router<HttpServerState> {
 		.route("/projects/{id}", patch(project::update_project_handler))
 		.route("/projects/{id}", delete(project::delete_project_handler))
 		.route("/projects/{id}/files", get(project::list_project_files_handler))
+		.route(
+			"/projects/{id}/files",
+			post(project::upload_project_file_handler)
+				.layer(DefaultBodyLimit::max(filesystem::UPLOAD_BODY_LIMIT)),
+		)
 		.route("/projects/{id}/files/{*path}", get(project::get_project_file_handler))
 }
 

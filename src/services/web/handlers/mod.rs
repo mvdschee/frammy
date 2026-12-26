@@ -11,5 +11,6 @@ pub mod memories;
 pub mod project;
 pub mod providers;
 pub mod system;
+pub mod upload;
 pub mod usage;
 pub mod user_settings;

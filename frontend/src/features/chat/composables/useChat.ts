@@ -1,7 +1,8 @@
 import { computed, ref } from "vue";
 import { t } from "@/i18n";
-import { ApiError } from "@/shared/utils";
+import { ApiError, MAX_UPLOAD_BYTES } from "@/shared/utils";
 import type {
+    AttachmentInput,
     ChatContainer,
     CompactionStatus,
     Conversation,
@@ -35,16 +36,17 @@ import {
 } from "@/features/chat/api/stream";
 import { toastError, toastSuccess, toastUndo } from "@/shared/composables/useToast";
 
-// Client-side limits, mirroring the server's (core/handlers/attachments.rs).
+// Client-side limits, mirroring the server's.
 export const MAX_ATTACHMENTS = 4;
-export const MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024;
 
 // A file attached to the draft but not yet sent. `url` is a local object URL
-// for the thumbnail; the upload happens at send time (the hero composer has
-// no conversation to upload into before the first message).
+// for image thumbnails (null for other files); the upload happens at send
+// time (the hero composer has no conversation to upload into before the
+// first message).
 export interface PendingAttachment {
+    key: number;
     file: File;
-    url: string;
+    url: string | null;
 }
 
 // One round of the live reply. It becomes exactly one persisted assistant
@@ -312,7 +314,9 @@ const activeConversation = computed(() => conversations.value.find((c) => c.id =
 // Revokes the pending attachments' object URLs and clears the strip. Shared,
 // so the session reset below reuses it.
 function clearPending(): void {
-    for (const file of pendingAttachments.value) URL.revokeObjectURL(file.url);
+    for (const file of pendingAttachments.value) {
+        if (file.url) URL.revokeObjectURL(file.url);
+    }
     pendingAttachments.value = [];
     attachmentError.value = null;
 }
@@ -448,19 +452,16 @@ async function compact(id: string): Promise<void> {
     }
 }
 
+let pendingSequence = 0;
+
 export function useChat() {
     // Adds files to the pending strip, with the same guards the server enforces:
-    // images only, ≤ 5 MB each, ≤ 4 per message. Rejected files surface a
-    // single error message; accepted ones keep a local object URL for the
-    // thumbnail.
+    // ≤ 25 MB each, ≤ 4 per message. Images get a local object URL for the
+    // thumbnail; other files render as file chips.
     function attach(files: File[]): void {
         attachmentError.value = null;
         for (const file of files) {
-            if (!file.type.startsWith("image/")) {
-                attachmentError.value = "chat.attachNotImage";
-                continue;
-            }
-            if (file.size > MAX_ATTACHMENT_BYTES) {
+            if (file.size > MAX_UPLOAD_BYTES) {
                 attachmentError.value = "chat.attachTooLarge";
                 continue;
             }
@@ -468,13 +469,18 @@ export function useChat() {
                 attachmentError.value = "chat.attachLimit";
                 break;
             }
-            pendingAttachments.value.push({ file, url: URL.createObjectURL(file) });
+            const isImage = file.type.startsWith("image/");
+            pendingAttachments.value.push({
+                key: pendingSequence++,
+                file,
+                url: isImage ? URL.createObjectURL(file) : null,
+            });
         }
     }
 
     function removePending(index: number): void {
         const [removed] = pendingAttachments.value.splice(index, 1);
-        if (removed) URL.revokeObjectURL(removed.url);
+        if (removed?.url) URL.revokeObjectURL(removed.url);
         attachmentError.value = null;
     }
 
@@ -637,7 +643,7 @@ export function useChat() {
         stopController = new AbortController();
         stream.value = { active: true, reconnecting: false, rounds: [newRound()] };
         // The bubble shown while the uploads and stream run; its attachments
-        // are filled in below so the images never disappear from the chat.
+        // are filled in below so files never disappear from the chat.
         const optimistic: Message = {
             id: `local-${Date.now()}`,
             conversation_id: conversationId,
@@ -651,26 +657,28 @@ export function useChat() {
         };
         messages.value = [...messages.value, optimistic];
 
-        // Upload the pending images first; on failure they stay pending so
+        // Upload the pending files first; on failure they stay pending so
         // the user can retry.
-        let attachmentIds: string[] = [];
+        let attachmentInputs: AttachmentInput[] = [];
         if (pendingAttachments.value.length > 0) {
             try {
                 const uploaded = await Promise.all(
                     pendingAttachments.value.map((pendingFile) => uploadAttachment(conversationId, pendingFile.file)),
                 );
-                attachmentIds = uploaded.map((u) => u.id);
+                attachmentInputs = uploaded.map((u) => ({ id: u.id, file_name: u.file_name }));
                 // The ids are stored already, so the optimistic bubble renders
-                // the images through the normal (cached) attachment path while
+                // the files through the normal (cached) attachment path while
                 // the reply streams — and the refetch reuses the same cache.
                 // The bubble must be swapped in immutably: `optimistic` is the
                 // raw object behind the reactive array, so assigning to it
-                // would not trigger a re-render and the images would only
+                // would not trigger a re-render and the files would only
                 // appear after the stream ends.
                 const now = new Date().toISOString();
                 const attachments: MessageAttachment[] = uploaded.map((u) => ({
                     id: u.id,
+                    file_name: u.file_name,
                     size: u.size,
+                    media_type: u.media_type,
                     created_at: now,
                 }));
                 messages.value = messages.value.map((m) => (m.id === optimistic.id ? { ...m, attachments } : m));
@@ -685,7 +693,7 @@ export function useChat() {
         try {
             // The response is the reply's SSE; streamLoop re-attaches to the
             // server-side run if the connection drops or stalls.
-            const res = await openStream(conversationId, content, attachmentIds);
+            const res = await openStream(conversationId, content, attachmentInputs);
             await streamLoop(conversationId, res, stopController.signal);
         } catch (e) {
             if (activeId.value === conversationId) {

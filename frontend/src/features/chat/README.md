@@ -38,8 +38,13 @@ navigation.
 
 ## Attachments
 
-Images only, ≤ 25 MB, ≤ 4 per message — the client mirrors
-`src/core/handlers/attachments.rs`; changing one means checking the other.
+Any file, ≤ 25 MB, ≤ 4 per message — the client mirrors
+`src/core/handlers/chat/attachments.rs`; changing one means checking the
+other. Images are preprocessed and sent to the model as image parts; other
+files keep their upload name, append as file chips in the composer and
+message bubble, and reach the model as text (valid UTF-8, capped) or a
+metadata line (binary). Drag and drop anywhere on the chat page attaches the
+dropped files and lights up the composer's drop overlay.
 Workspace files the model creates are shared into the chat by the
 `share_file` tool (`core/handlers/chat_tools.rs`), whose void result the
 model never echoes; `FileCard.vue` renders each card from the tool call

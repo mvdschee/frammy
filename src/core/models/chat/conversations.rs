@@ -7,6 +7,7 @@ use crate::{
 		artifact::artifacts::ArtifactId,
 		auth::UserId,
 		chat::groups::GroupId,
+		filesystem::UploadFileName,
 		project::projects::ProjectId,
 		providers::keys::{Effort, ProviderId},
 		settings::AllowedModel,
@@ -48,10 +49,9 @@ id_newtype!(
 	AttachmentId
 );
 
-/// The media types an attachment may carry: the formats the upload pipeline
-/// can produce or pass through, and that browsers render and the models
-/// accept. Anything else is not stored. Byte-sniffing lives in
-/// `services/image_processing`; this enum is the stored/wire form.
+/// The image types the model accepts as inline image parts and the upload
+/// pipeline can produce or pass through. Byte-sniffing lives in
+/// `services/image_processing`; this enum is the image-specific stored form.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum MediaType {
 	Jpeg,
@@ -71,18 +71,6 @@ impl MediaType {
 			Self::Webp => "image/webp",
 			Self::Bmp => "image/bmp",
 			Self::Tiff => "image/tiff",
-		}
-	}
-
-	/// Canonical file-name extension, used for the stored attachment file.
-	pub fn ext(&self) -> &'static str {
-		match self {
-			Self::Jpeg => "jpg",
-			Self::Png => "png",
-			Self::Gif => "gif",
-			Self::Webp => "webp",
-			Self::Bmp => "bmp",
-			Self::Tiff => "tiff",
 		}
 	}
 
@@ -180,9 +168,10 @@ impl StoredBytes {
 
 // --- Serving media types ---
 
-/// Media type for serving a stored file to a browser: the image types the
+/// Media type for a stored attachment or shared file: the image types the
 /// sniffer detects, plus the extension-based fallbacks, plus the generic
-/// default. The serve-route inline/attachment decision lives on the type.
+/// default. The serve-route inline/attachment decision lives on the type;
+/// non-image attachments are stored and served as files.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ServeMediaType {
 	Jpeg,
@@ -224,6 +213,74 @@ impl ServeMediaType {
 	/// downloads.
 	pub fn inline_render(self) -> bool {
 		matches!(self, Self::Jpeg | Self::Png | Self::Gif | Self::Webp | Self::Bmp | Self::Tiff)
+	}
+
+	/// The image media type for image parts the model can see; `None` for
+	/// file attachments.
+	pub fn image_type(self) -> Option<MediaType> {
+		match self {
+			Self::Jpeg => Some(MediaType::Jpeg),
+			Self::Png => Some(MediaType::Png),
+			Self::Gif => Some(MediaType::Gif),
+			Self::Webp => Some(MediaType::Webp),
+			Self::Bmp => Some(MediaType::Bmp),
+			Self::Tiff => Some(MediaType::Tiff),
+			_ => None,
+		}
+	}
+
+	/// Canonical file-name extension for the stored attachment file.
+	pub fn ext(self) -> &'static str {
+		match self {
+			Self::Jpeg => "jpg",
+			Self::Png => "png",
+			Self::Gif => "gif",
+			Self::Webp => "webp",
+			Self::Bmp => "bmp",
+			Self::Tiff => "tiff",
+			Self::Text => "txt",
+			Self::Pdf => "pdf",
+			Self::Zip => "zip",
+			Self::Svg => "svg",
+			Self::Audio => "mp3",
+			Self::Video => "mp4",
+			Self::OctetStream => "bin",
+		}
+	}
+
+	/// Parses the stored `media_type` column text (the `as_str` form).
+	pub fn parse(s: &str) -> Option<Self> {
+		if let Some(image) = MediaType::parse(s) {
+			return Some(Self::from(image));
+		}
+		match s {
+			"text/plain" => Some(Self::Text),
+			"application/pdf" => Some(Self::Pdf),
+			"application/zip" => Some(Self::Zip),
+			"image/svg+xml" => Some(Self::Svg),
+			"audio/mpeg" => Some(Self::Audio),
+			"video/mp4" => Some(Self::Video),
+			"application/octet-stream" => Some(Self::OctetStream),
+			_ => None,
+		}
+	}
+}
+
+impl Serialize for ServeMediaType {
+	fn serialize<S: serde::Serializer>(
+		&self,
+		serializer: S,
+	) -> std::result::Result<S::Ok, S::Error> {
+		serializer.serialize_str(self.as_str())
+	}
+}
+
+impl<'de> Deserialize<'de> for ServeMediaType {
+	fn deserialize<D: serde::Deserializer<'de>>(
+		deserializer: D,
+	) -> std::result::Result<Self, D::Error> {
+		let raw = String::deserialize(deserializer)?;
+		ServeMediaType::parse(&raw).ok_or_else(|| serde::de::Error::custom("unknown media type"))
 	}
 }
 
@@ -408,17 +465,19 @@ pub struct Message {
 	pub attachments: Vec<MessageAttachment>,
 }
 
-/// One image attached to a message. `id` is also the stored file's name
-/// (with the media type's extension) in the conversation's workspace;
-/// `size` is the stored byte count.
+/// One file attached to a message. `id` is also the stored file's name (with
+/// the media type's extension) in the conversation's workspace; `size` is
+/// the stored byte count. Images are shown inline and sent as image parts;
+/// other files keep their `file_name` and are sent as text or metadata.
 #[derive(Clone, Serialize, Deserialize)]
 pub struct MessageAttachment {
 	pub message_id: ChatMessageId,
 	pub id: AttachmentId,
 	pub user_id: UserId,
 	pub conversation_id: ConversationId,
+	pub file_name: Option<UploadFileName>,
 	pub size: StoredBytes,
-	pub media_type: MediaType,
+	pub media_type: ServeMediaType,
 	pub created_at: DateTime<Utc>,
 }
 
@@ -428,14 +487,16 @@ impl MessageAttachment {
 		id: AttachmentId,
 		user_id: UserId,
 		conversation_id: ConversationId,
+		file_name: Option<UploadFileName>,
 		size: StoredBytes,
-		media_type: MediaType,
+		media_type: ServeMediaType,
 	) -> Result<Self> {
 		Ok(Self {
 			message_id,
 			id,
 			user_id,
 			conversation_id,
+			file_name,
 			size,
 			media_type,
 			created_at: Utc::now(),
@@ -678,7 +739,7 @@ pub const MAX_ATTACHMENTS: usize = 4;
 #[derive(Debug, Clone)]
 pub struct SendMessagePayload {
 	pub content: String,
-	/// Uploaded images (by their upload id) riding along this message.
+	/// Uploaded files (by their upload id) riding along this message.
 	pub attachments: Option<Vec<AttachmentInput>>,
 }
 
@@ -714,6 +775,10 @@ impl<'de> Deserialize<'de> for SendMessagePayload {
 #[derive(Debug, Clone, Deserialize)]
 pub struct AttachmentInput {
 	pub id: AttachmentId,
+	/// The original upload name, echoed back from the upload response; file
+	/// attachments need it for the stored extension and model metadata.
+	#[serde(default)]
+	pub file_name: Option<UploadFileName>,
 }
 
 // --- Row decoding ---
@@ -802,13 +867,23 @@ impl TryFrom<&rusqlite::Row<'_>> for MessageAttachment {
 
 	fn try_from(row: &rusqlite::Row<'_>) -> Result<Self> {
 		let size: i64 = row.get("size")?;
+		let raw_file_name: String = row.get("file_name")?;
+		let file_name = if raw_file_name.trim().is_empty() {
+			None
+		} else {
+			Some(
+				UploadFileName::try_new(&raw_file_name)
+					.map_err(|e| Error::Database(format!("invalid attachment file_name: {e}")))?,
+			)
+		};
 		Ok(MessageAttachment {
 			message_id: row_uuid(row, "message_id")?.into(),
 			id: row_uuid(row, "id")?.into(),
 			user_id: row_uuid(row, "user_id")?.into(),
 			conversation_id: row_uuid(row, "conversation_id")?.into(),
+			file_name,
 			size: StoredBytes::new(size.max(0) as u64),
-			media_type: MediaType::parse(&row.get::<_, String>("media_type")?).ok_or_else(
+			media_type: ServeMediaType::parse(&row.get::<_, String>("media_type")?).ok_or_else(
 				|| Error::Database("invalid media_type in attachment row".to_string()),
 			)?,
 			created_at: row_datetime(row, "created_at")?,

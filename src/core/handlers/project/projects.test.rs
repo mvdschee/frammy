@@ -1,6 +1,6 @@
 use super::{
 	create_project, delete_project, file_index, get_project, list_project_files, load_project_file,
-	project_dir, update_project,
+	project_dir, update_project, upload_project_file,
 };
 use crate::{
 	Error, Result,
@@ -13,8 +13,8 @@ use crate::{
 			config::DataDir,
 			filesystem::SafePath,
 			project::projects::{
-				CreateProjectPayload, ProjectDescription, ProjectInstruction, ProjectTitle,
-				UpdateProjectPayload,
+				CreateProjectPayload, ProjectDescription, ProjectFileName, ProjectInstruction,
+				ProjectTitle, UpdateProjectPayload,
 			},
 			providers::keys::ProviderId,
 			settings::AllowedModel,
@@ -149,6 +149,56 @@ fn project_files_list_serve_and_stay_confined() -> Result<()> {
 	let other = UserId::new();
 	assert!(matches!(
 		load_project_file(&db, &data_dir, other, project.id, "notes.txt"),
+		Err(Error::NotFound(_))
+	));
+	Ok(())
+}
+
+#[test]
+fn project_files_upload_and_replace() -> Result<()> {
+	let (db, data_dir, _dir) = open_store("frammy-projects-test-upload")?;
+	let user = UserId::new();
+	let project = create_project(&db, &data_dir, user, create_payload("Voorra")?)?;
+
+	let entry = upload_project_file(
+		&db,
+		&data_dir,
+		user,
+		project.id,
+		ProjectFileName::try_new("brief.md")?,
+		b"first",
+	)?;
+	assert_eq!(entry.path.as_str(), "brief.md");
+	assert_eq!(entry.size.value(), 5);
+
+	upload_project_file(
+		&db,
+		&data_dir,
+		user,
+		project.id,
+		ProjectFileName::try_new("brief.md")?,
+		b"second",
+	)?;
+	let listed = list_project_files(&db, &data_dir, user, project.id)?;
+	assert_eq!(listed.len(), 1);
+	assert_eq!(listed[0].size.value(), 6);
+
+	// invalid names are rejected at construction
+	for raw in ["", "  ", ".hidden", "..", "a/b.txt", "a\\b.txt", "a\nb"] {
+		assert!(ProjectFileName::try_new(raw).is_err(), "{raw:?}");
+	}
+
+	// another user's project reads as not found
+	let other = UserId::new();
+	assert!(matches!(
+		upload_project_file(
+			&db,
+			&data_dir,
+			other,
+			project.id,
+			ProjectFileName::try_new("other.txt")?,
+			b"nope",
+		),
 		Err(Error::NotFound(_))
 	));
 	Ok(())

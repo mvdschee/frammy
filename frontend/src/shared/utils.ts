@@ -4,6 +4,9 @@
 import { t, type AcceptedLanguages } from "@/i18n";
 import { toastError } from "@/shared/composables/useToast";
 
+/** Largest single file upload accepted by the server (core/handlers/filesystem.rs). */
+export const MAX_UPLOAD_BYTES = 25 * 1024 * 1024;
+
 /** A failed API call that carries the HTTP status, so callers can act on it (401, 429, …), plus the
  * machine-readable error `code` for the few failures the client branches on (e.g. `context_hard_cap`). */
 export class ApiError extends Error {
@@ -113,4 +116,11 @@ export function formatTokenCount(value: number): string {
     if (value < 1000) return String(value);
     if (value < 1_000_000) return `${short(value / 1000)}K`;
     return `${short(value / 1_000_000)}M`;
+}
+
+/** A file size: 512 B, 12.3 KB, 1.2 MB. */
+export function formatBytes(size: number): string {
+    if (size < 1024) return `${size} B`;
+    if (size < 1024 * 1024) return `${(size / 1024).toFixed(1)} KB`;
+    return `${(size / 1024 / 1024).toFixed(1)} MB`;
 }

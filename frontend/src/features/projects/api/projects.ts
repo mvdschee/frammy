@@ -2,7 +2,7 @@
 // Auth is cookie-based (httpOnly), so calls just send credentials.
 
 import { request, requestVoid } from "@/shared/utils";
-import { fetchAuthed } from "@/shared/authedFetch";
+import { fetchAuthed, uploadFile } from "@/shared/authedFetch";
 
 export interface Project {
     id: string;
@@ -50,6 +50,11 @@ export function deleteProject(id: string): Promise<void> {
 
 export function listProjectFiles(id: string): Promise<ProjectFileEntry[]> {
     return request(`/projects/${id}/files`);
+}
+
+// Uploads one file into the project's shared folder under its file name.
+export function uploadProjectFile(id: string, file: File): Promise<ProjectFileEntry> {
+    return uploadFile<ProjectFileEntry>(`/projects/${id}/files`, file);
 }
 
 // Downloads one shared project file: same-origin GET with cookie auth, turned

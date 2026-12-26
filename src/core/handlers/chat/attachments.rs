@@ -7,10 +7,10 @@ use crate::{
 		models::{
 			auth::UserId,
 			chat::conversations::{
-				AttachmentId, ConversationId, MediaType, MessageAttachment, StoredBytes,
+				AttachmentId, ConversationId, MessageAttachment, ServeMediaType, StoredBytes,
 			},
 			config::DataDir,
-			filesystem::SafePath,
+			filesystem::{SafePath, UploadFileName},
 		},
 	},
 	repository::{
@@ -20,67 +20,66 @@ use crate::{
 	services::image_processing,
 };
 
-/// Per-message attachment byte limit, mirrored by the composer's client-side
-/// guards. The per-message count cap lives in `models/chat.rs`
-/// (`MAX_ATTACHMENTS`), where the send payload validates it.
-pub const MAX_ATTACHMENT_BYTES: usize = 25 * 1024 * 1024;
-/// Upload route body limit (a request carries one file plus multipart
-/// overhead); comfortably above the per-file cap.
-pub const UPLOAD_BODY_LIMIT: usize = 30 * 1024 * 1024;
+/// Most bytes of a text attachment inlined into the model message. Files
+/// larger than this are truncated; binary files are never inlined.
+pub const ATTACHMENT_TEXT_MAX_BYTES: usize = 64 * 1024;
 
 /// One uploaded attachment, stored on disk in the conversation's workspace.
 pub struct SavedAttachment {
 	pub id: AttachmentId,
-	/// Stored (post-compression) byte count.
+	/// Stored (post-compression for images) byte count.
 	pub size: StoredBytes,
+	pub file_name: Option<UploadFileName>,
+	pub media_type: ServeMediaType,
 }
 
-/// The bytes of a stored attachment plus the media type to serve them under.
+/// The bytes of a stored attachment plus the media type and name to serve it
+/// under.
 pub struct AttachmentContent {
 	pub bytes: Vec<u8>,
-	pub media_type: MediaType,
+	pub media_type: ServeMediaType,
+	pub file_name: Option<UploadFileName>,
 }
 
-/// Processes and stores one uploaded image: decode → EXIF orientation →
-/// downscale → JPEG (see `image_processing`), then writes the result to the
-/// conversation's workspace (`{data_dir}/{user}/workspaces/{conversation}/
-/// attachments/{id}.{ext}`), so the model can reach it again through its
-/// workspace tools. Animated GIFs are stored unchanged. Files that are not an
-/// allowed image type are rejected, so a stored attachment always has a known
-/// media type. Later attachment kinds (documents etc.) skip the processing
-/// step but land in the same place.
+/// Stores one uploaded file in the conversation's workspace. Images go
+/// through the existing preprocessing pipeline (decode, EXIF orientation,
+/// downscale, JPEG); anything else is stored unchanged under the media type
+/// its bytes and file name imply. A file attachment needs its upload name;
+/// an image can fall back to an id-based name.
 pub async fn upload_attachment(
 	db: &Database,
 	data_dir: &DataDir,
 	user_id: UserId,
 	conversation_id: ConversationId,
+	file_name: Option<UploadFileName>,
 	raw: Vec<u8>,
 ) -> Result<SavedAttachment> {
-	if raw.len() > MAX_ATTACHMENT_BYTES {
-		return Err(Error::Chat(format!(
-			"attachment exceeds the {MAX_ATTACHMENT_BYTES}-byte limit"
-		)));
-	}
+	filesystem::check_upload_size(&raw)?;
 
 	conversations::load_owned_conversation(db, user_id, conversation_id)?;
 
-	// CPU-bound decode/encode: keep it off the async runtime's workers. HEIC
-	// (iPhone photos) gets its own named rejection: the image crate cannot
-	// decode it, so the user is told what to do instead of guessing.
-	let heic = image_processing::is_heic(&raw);
-	let processed = tokio::task::spawn_blocking(move || image_processing::process_image(&raw))
-		.await
-		.map_err(|e| Error::Image(format!("attachment preprocessing: {e}")))?
-		.ok_or_else(|| {
-			if heic {
-				Error::Chat(
-					"HEIC images (iPhone photos) are not supported: convert to JPG or PNG"
-						.to_string(),
-				)
-			} else {
-				Error::Chat("unsupported image format".to_string())
-			}
+	let sniffed = image_processing::sniff(&raw);
+	let (bytes, media_type) = if sniffed.is_some() {
+		// CPU-bound decode/encode: keep it off the async runtime's workers.
+		let processed = tokio::task::spawn_blocking(move || image_processing::process_image(&raw))
+			.await
+			.map_err(|e| Error::Image(format!("attachment preprocessing: {e}")))?
+			.ok_or_else(|| Error::Chat("unsupported image format".to_string()))?;
+		(processed.bytes, ServeMediaType::from(processed.media_type))
+	} else {
+		// HEIC (iPhone photos) gets its own named rejection: the image crate
+		// cannot decode it, so the user is told what to do instead of guessing.
+		if image_processing::is_heic(&raw) {
+			return Err(Error::Chat(
+				"HEIC images (iPhone photos) are not supported: convert to JPG or PNG".to_string(),
+			));
+		}
+		let name = file_name.as_ref().ok_or_else(|| {
+			Error::Upload("file name is required for file attachments".to_string())
 		})?;
+		let media_type = filesystem::sniff_media_type(&raw, name.as_str());
+		(raw, media_type)
+	};
 
 	let id = AttachmentId::new();
 	let path = pending_path(data_dir, user_id, conversation_id, id)?;
@@ -90,11 +89,13 @@ pub async fn upload_attachment(
 		&filesystem::parent_dir(&path)
 			.ok_or_else(|| Error::FileSystem("attachment path has no parent".to_string()))?,
 	)?;
-	filesystem::write_file(&path, &processed.bytes)?;
+	filesystem::write_file(&path, &bytes)?;
 
 	Ok(SavedAttachment {
 		id,
-		size: StoredBytes::new(processed.bytes.len() as u64),
+		size: StoredBytes::new(bytes.len() as u64),
+		file_name,
+		media_type,
 	})
 }
 
@@ -116,9 +117,9 @@ pub fn load_attachment(
 	}
 }
 
-/// Reads a stored attachment's bytes plus its media type straight off disk,
-/// without the serve-route ownership check (used at send time, where the
-/// attachment rows were already loaded).
+/// Reads a stored attachment's bytes plus its media type and file name
+/// straight off disk, without the serve-route ownership check (used at send
+/// time, where the attachment rows were already loaded).
 pub fn read_stored(
 	data_dir: &DataDir,
 	attachment: &MessageAttachment,
@@ -135,27 +136,35 @@ pub fn read_stored(
 	Ok(AttachmentContent {
 		bytes,
 		media_type: attachment.media_type,
+		file_name: attachment.file_name.clone(),
 	})
 }
 
 /// Send-time step between upload and the message's attachment row: confirms
-/// the pending file exists, sniffs its media type (the upload pipeline
-/// already validated it) and renames it to its final `{id}.{ext}` name.
+/// the pending file exists, decides its media type (image sniffing first,
+/// then the upload name), and renames it to its final `{id}.{ext}` name.
 /// Returns the stored byte count and media type for the row.
 pub(crate) fn finalize_pending(
 	data_dir: &DataDir,
 	user_id: UserId,
 	conversation_id: ConversationId,
 	id: AttachmentId,
-) -> Result<(StoredBytes, MediaType)> {
+	file_name: Option<&UploadFileName>,
+) -> Result<(StoredBytes, ServeMediaType)> {
 	let pending = pending_path(data_dir, user_id, conversation_id, id)?;
 	if !filesystem::check_path_exists(&pending) {
 		return Err(Error::NotFound("attachment not uploaded".to_string()));
 	}
 
 	let bytes = filesystem::read_file(&pending)?;
-	let media_type = image_processing::sniff(&bytes)
-		.ok_or_else(|| Error::Chat("attachment is not an image".to_string()))?;
+	let media_type = if let Some(image) = image_processing::sniff(&bytes) {
+		ServeMediaType::from(image)
+	} else {
+		let name = file_name.ok_or_else(|| {
+			Error::Upload("file name is required for file attachments".to_string())
+		})?;
+		filesystem::sniff_media_type(&bytes, name.as_str())
+	};
 	filesystem::rename(
 		&pending,
 		&attachment_path(data_dir, user_id, conversation_id, id, media_type)?,
@@ -164,15 +173,87 @@ pub(crate) fn finalize_pending(
 	Ok((StoredBytes::new(bytes.len() as u64), media_type))
 }
 
+/// Prompt text for a non-image attachment: text-like files (valid UTF-8,
+/// bounded) are inlined; binary files carry name/type/size metadata only.
+pub fn file_prompt(data_dir: &DataDir, attachment: &MessageAttachment) -> Result<String> {
+	let name = attachment
+		.file_name
+		.as_ref()
+		.map(|name| name.as_str().to_string())
+		.unwrap_or_else(|| format!("attachment.{}", attachment.media_type.ext()));
+	let header = format!(
+		"Attached file: {name} ({}, {} bytes)",
+		attachment.media_type.as_str(),
+		attachment.size.value()
+	);
+
+	let text_like = matches!(
+		attachment.media_type,
+		ServeMediaType::Text | ServeMediaType::Svg | ServeMediaType::OctetStream
+	);
+	if !text_like {
+		return Ok(format!("{header}. Binary file contents are not included."));
+	}
+
+	let path = attachment_path(
+		data_dir,
+		attachment.user_id,
+		attachment.conversation_id,
+		attachment.id,
+		attachment.media_type,
+	)?;
+	let bytes = filesystem::read_file_prefix(&path, ATTACHMENT_TEXT_MAX_BYTES + 4)?;
+	let Some(text) = decode_text_prefix(&bytes) else {
+		return Ok(format!("{header}. Binary file contents are not included."));
+	};
+	let truncated = attachment.size.value() > text.len() as u64;
+	let text = truncate_at_char_boundary(text, ATTACHMENT_TEXT_MAX_BYTES);
+	if text.is_empty() {
+		return Ok(format!("{header}\n\n(empty file)"));
+	}
+	if truncated {
+		Ok(format!("{header} (first {ATTACHMENT_TEXT_MAX_BYTES} bytes)\n\n{text}\n\n[truncated]"))
+	} else {
+		Ok(format!("{header}\n\n{text}"))
+	}
+}
+
+/// Decodes the longest valid UTF-8 prefix; `None` when the bytes are binary
+/// (an invalid sequence or a NUL byte).
+fn decode_text_prefix(bytes: &[u8]) -> Option<&str> {
+	let text = match std::str::from_utf8(bytes) {
+		Ok(text) => text,
+		// An incomplete sequence at the end means the read window split a
+		// character; the prefix before it is still valid text.
+		Err(e) if e.error_len().is_none() => std::str::from_utf8(&bytes[..e.valid_up_to()]).ok()?,
+		Err(_) => return None,
+	};
+	if text.contains('\0') {
+		return None;
+	}
+	Some(text)
+}
+
+fn truncate_at_char_boundary(text: &str, max_bytes: usize) -> &str {
+	if text.len() <= max_bytes {
+		return text;
+	}
+	let mut end = max_bytes;
+	while end > 0 && !text.is_char_boundary(end) {
+		end -= 1;
+	}
+	&text[..end]
+}
+
 /// `{data_dir}/{user}/workspaces/{conversation}/attachments/{id}.{ext}` —
-/// inside the model's tool workspace, so attachments are reachable again
-/// after compaction, and with an extension so the model can tell the type.
+/// inside the model's tool workspace and with an extension so the model can
+/// tell the type.
 pub(crate) fn attachment_path(
 	data_dir: &DataDir,
 	user_id: UserId,
 	conversation_id: ConversationId,
 	id: AttachmentId,
-	media_type: MediaType,
+	media_type: ServeMediaType,
 ) -> Result<SafePath> {
 	filesystem::safe_path(
 		data_dir.as_str(),
@@ -193,3 +274,7 @@ fn pending_path(
 		&format!("{user_id}/workspaces/{conversation_id}/attachments/{id}"),
 	)
 }
+
+#[cfg(test)]
+#[path = "attachments.test.rs"]
+mod tests;

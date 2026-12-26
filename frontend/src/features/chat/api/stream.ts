@@ -6,7 +6,7 @@
 
 import { ApiError } from "@/shared/utils";
 import { fetchAuthed } from "@/shared/authedFetch";
-import type { StreamEvent } from "@/features/chat/api/chat";
+import type { AttachmentInput, StreamEvent } from "@/features/chat/api/chat";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -33,17 +33,18 @@ export class StreamResetError extends Error {
  * Opens the send stream: POST the message, response is the reply's SSE.
  * The response carries the run's events from sequence 0 on.
  */
-export async function openStream(conversationId: string, content: string, attachmentIds: string[]): Promise<Response> {
+export async function openStream(
+    conversationId: string,
+    content: string,
+    attachments: AttachmentInput[],
+): Promise<Response> {
     if (!UUID_RE.test(conversationId)) {
         throw new Error("API messages: invalid conversation id");
     }
     return fetchAuthed(`/api/v1/conversations/${conversationId}/messages`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-            content,
-            attachments: attachmentIds.map((id) => ({ id })),
-        }),
+        body: JSON.stringify({ content, attachments }),
     });
 }
 

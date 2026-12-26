@@ -3,6 +3,14 @@
 const MAX_CACHED = 20;
 const cache = new Map<string, Promise<string>>();
 
+// Stored media types that render as image thumbnails; everything else is a
+// downloadable file chip (SVG is served as a download, never inline).
+const INLINE_IMAGE_TYPES = new Set(["image/jpeg", "image/png", "image/gif", "image/webp", "image/bmp", "image/tiff"]);
+
+export function isImageAttachment(mediaType: string): boolean {
+    return INLINE_IMAGE_TYPES.has(mediaType);
+}
+
 export function attachmentUrl(id: string): Promise<string> {
     let url = cache.get(id);
     if (!url) {
@@ -23,6 +31,11 @@ export function attachmentUrl(id: string): Promise<string> {
         }
     }
     return url;
+}
+
+// Downloads one file attachment by its stored id and upload name.
+export async function downloadAttachment(id: string, name: string): Promise<void> {
+    await downloadFile(`/api/v1/attachments/${id}`, name);
 }
 
 // Downloads one file-card target: workspace files the model shared via

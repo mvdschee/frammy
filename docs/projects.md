@@ -40,10 +40,11 @@ workspace in this order:
 2. **Project folder** when `project_id` is set.
 3. The conversation's own workspace otherwise.
 
-Attachments (uploaded images) always stay in the conversation workspace
-(`{data_dir}/{user_id}/workspaces/{conversation_id}/attachments/`), never in
-the project folder: they are message-scoped, shown to the model as multimodal
-message content, and reachable by `view_image` through the attachments root.
+Attachments (uploaded images and files) always stay in the conversation
+workspace (`{data_dir}/{user_id}/workspaces/{conversation_id}/attachments/`),
+never in the project folder: they are message-scoped, shown to the model as
+multimodal message content (images as image parts, files as text or metadata
+parts), and images reachable by `view_image` through the attachments root.
 
 An artifact-linked chat inside a project keeps the artifact folder as its
 workspace and gets one extra read-only tool, `read_project_file`, to read the
@@ -76,9 +77,13 @@ capped).
 
 - The folder is provisioned on project create (`create_project`), before the
   row is inserted, like an artifact folder.
-- Project files are written by the chats' file tools. The project page lists
-  them and downloads single files through:
+- Project files are written by the chats' file tools and uploaded from the
+  project page. The project page lists them, uploads files, and downloads
+  single files through:
   - `GET /projects/{id}/files` — `ProjectFileEntry { path, size }`, capped.
+  - `POST /projects/{id}/files` — multipart upload of one file into the root
+    of the folder; the file name is validated (`ProjectFileName`), capped at
+    `MAX_UPLOAD_BYTES`, and replaces an existing file of the same name.
   - `GET /projects/{id}/files/{*path}` — confined read, same rules as the
     conversation workspace file route (`serve_file_under`).
 - Deleting a project unlinks its chats and deletes the row; the folder stays
@@ -109,6 +114,7 @@ mark in the formatted results matches the current chat's filing.
 | `GET /projects`, `POST /projects` | list / create (provisions folder) | Minimal / Low |
 | `GET /projects/{id}`, `PATCH /projects/{id}`, `DELETE /projects/{id}` | get / title+description+instruction / unlink + delete | Minimal / Low / Low |
 | `GET /projects/{id}/files`, `GET /projects/{id}/files/{*path}` | list / serve | Minimal |
+| `POST /projects/{id}/files` | upload file | Low |
 
 Moving a chat uses the existing `PATCH /conversations/{id}` with a single
 tagged `container` value: absent leaves it unchanged; `{"kind":"group","id":"…"}`
@@ -125,8 +131,8 @@ the same `container` value optionally.
   chats (and chats whose container is not loaded yet) stay in the unfiled list.
 - Projects library `/projects` (`features/projects/pages/ProjectsPage.vue`) and
   project home `/projects/:id` (`ProjectPage.vue`): title/description, composer
-  that starts chats inside the project, recent chats, and the Instructions,
-  Memory (opens the account memory in settings) and Shared files panels.
+  that starts chats inside the project, recent chats, and the Instructions
+  and Shared files panels.
 - A chat inside a project shows a project link chip in the chat topbar.
 - Starting a chat from a project passes `project_id` explicitly; a group or
   project picked in the sidebar section menu for a new chat travels through
