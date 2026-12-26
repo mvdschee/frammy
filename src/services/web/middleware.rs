@@ -52,40 +52,53 @@ pub fn error_json_with_code(message: &str, code: &str) -> Json<Value> {
 
 /// Logs the full error server-side, returns the generic 500 envelope. Every
 /// 500 path goes through here; DB causes and stack traces never reach the wire.
+/// Internal causes are app-owned diagnostics, so their detail stays in the log.
 pub fn internal_error(context: &str, error: &dyn std::fmt::Display) -> Response {
 	tracing::error!("internal error ({context}): {error}");
 	(StatusCode::INTERNAL_SERVER_ERROR, error_json("An internal error occurred.")).into_response()
 }
 
-/// Maps an [`Error`] to a status + error envelope. Client-safe variants carry
-/// their reason (see `error.rs` doc comments); anything else becomes a generic
-/// 500 via [`internal_error`].
+/// The one machine-readable code the chat UI branches on: the client offers
+/// the compact action instead of a generic error line.
+const CONTEXT_HARD_CAP_CODE: &str = "context_hard_cap";
+
+/// Maps an [`Error`] to a status + generic error envelope. The `error` text
+/// never carries the reason: inner messages can contain provider bodies,
+/// validation input or other user content, so the client only ever gets
+/// generic wording. The one body special case is the machine `code` for the
+/// failures the UI branches on (`context_hard_cap`), which decides behavior,
+/// not displayed text. Internal variants log their full Display through
+/// [`internal_error`]; content-bearing failures log metadata at their source.
 pub fn map_error(error: Error) -> Response {
 	let (status, message, code) = match &error {
-		Error::InvalidCredentials => {
-			(StatusCode::UNAUTHORIZED, "invalid credentials".to_string(), None)
-		},
+		Error::InvalidCredentials => (StatusCode::UNAUTHORIZED, "invalid credentials", None),
 		Error::InvalidToken | Error::Jwt(_) => {
-			(StatusCode::UNAUTHORIZED, "invalid or expired token".to_string(), None)
+			(StatusCode::UNAUTHORIZED, "invalid or expired token", None)
 		},
-		Error::Auth(reason) => (StatusCode::BAD_REQUEST, reason.clone(), None),
-		Error::Chat(reason) => (StatusCode::BAD_REQUEST, reason.clone(), None),
-		Error::Artifact(reason) => (StatusCode::BAD_REQUEST, reason.clone(), None),
-		Error::Project(reason) => (StatusCode::BAD_REQUEST, reason.clone(), None),
-		Error::Upload(reason) => (StatusCode::BAD_REQUEST, reason.clone(), None),
-		// The one failure the client branches on: the chat UI offers the
-		// compact action instead of a generic error line.
-		Error::ContextHardCap(reason) => {
-			(StatusCode::BAD_REQUEST, reason.clone(), Some("context_hard_cap"))
+		Error::Auth(_)
+		| Error::Chat(_)
+		| Error::Artifact(_)
+		| Error::Project(_)
+		| Error::Upload(_) => (StatusCode::BAD_REQUEST, "invalid request", None),
+		Error::ContextHardCap(_) => {
+			tracing::debug!("context hard cap gate hit");
+			(
+				StatusCode::BAD_REQUEST,
+				"context limit reached; compact the conversation first",
+				Some(CONTEXT_HARD_CAP_CODE),
+			)
 		},
-		Error::NotFound(reason) => (StatusCode::NOT_FOUND, reason.clone(), None),
-		// The provider's own message, so the user can act on it (rate limit,
-		// unknown model, ...) instead of guessing behind a generic 502.
-		Error::Provider(reason) => (StatusCode::BAD_GATEWAY, reason.clone(), None),
-		Error::EmailExists => (StatusCode::CONFLICT, "email already exists".to_string(), None),
-		Error::Conflict(reason) => (StatusCode::CONFLICT, reason.clone(), None),
+		Error::NotFound(_) => (StatusCode::NOT_FOUND, "not found", None),
+		Error::Provider(_) => {
+			// The provider's message stays out of the response and the log: it
+			// is untrusted text that can echo request content. The event itself
+			// is still logged without it.
+			tracing::warn!("provider request failed");
+			(StatusCode::BAD_GATEWAY, "provider request failed", None)
+		},
+		Error::EmailExists | Error::Conflict(_) => (StatusCode::CONFLICT, "conflict", None),
 		Error::RateLimited => {
-			(StatusCode::TOO_MANY_REQUESTS, "too many requests, try again later".to_string(), None)
+			(StatusCode::TOO_MANY_REQUESTS, "too many requests, try again later", None)
 		},
 		Error::Cache(_)
 		| Error::FileSystem(_)
@@ -102,8 +115,8 @@ pub fn map_error(error: Error) -> Response {
 	};
 
 	let body = match code {
-		Some(code) => error_json_with_code(&message, code),
-		None => error_json(&message),
+		Some(code) => error_json_with_code(message, code),
+		None => error_json(message),
 	};
 
 	(status, body).into_response()
@@ -128,11 +141,15 @@ const APP_CSP: &str = "default-src 'self'; script-src 'self'; style-src 'self' '
 /// Artifact preview CSP (04 designs, v1): generated pages run in an opaque
 /// sandbox, cannot call the API or reach the network, and are frameable only
 /// by our own origin. `style-src 'unsafe-inline'` covers inline `style=""`
-/// attributes and `<style>` blocks; scripts stay external relative files.
+/// attributes and `<style>` blocks; scripts stay external relative files. The
+/// `sandbox` directive mirrors the frontend iframe's sandbox attribute so a
+/// direct navigation to the preview URL (not only a framed embed) still runs
+/// the model-generated page in an opaque origin.
 const PREVIEW_CSP: &str = "default-src 'none'; script-src 'self'; \
 	style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; \
 	font-src 'self' data: blob:; media-src 'self' data: blob:; connect-src 'none'; \
-	form-action 'none'; base-uri 'none'; frame-ancestors 'self'";
+	form-action 'none'; base-uri 'none'; frame-ancestors 'self'; \
+	sandbox allow-scripts allow-forms allow-popups";
 
 /// Adds the security headers to every response. The artifact preview route
 /// (marked with [`PreviewFrame`]) is the only exception: it omits
@@ -207,9 +224,9 @@ impl HttpServerState {
 
 /// The client as the trusted reverse proxy reports it, never as the raw
 /// request claims it. `CF-Connecting-IP` wins: the edge proxy overwrites it,
-/// so a client cannot spoof it. Otherwise the *leftmost* `X-Forwarded-For`
+/// so a client cannot spoof it. Otherwise the *rightmost* `X-Forwarded-For`
 /// entry is taken — the trusted proxy appends the real client IP last, while
-/// client-supplied entries sit leftmost. Trusting the rightmost entry would
+/// client-supplied entries sit leftmost. Trusting the leftmost entry would
 /// let a client rotate fake header values and bypass the rate limiter's IP
 /// key entirely. Values must parse as an IP, so garbage never reaches a
 /// cache key or a log line.
@@ -225,7 +242,7 @@ fn trusted_client_ip(headers: &HeaderMap) -> Option<IpAddr> {
 				.flat_map(|v| v.to_str().ok())
 				.flat_map(|v| v.split(','))
 				.filter_map(|part| part.trim().parse::<IpAddr>().ok())
-				.next()
+				.next_back()
 		})
 }
 

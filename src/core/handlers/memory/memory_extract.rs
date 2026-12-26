@@ -153,7 +153,7 @@ pub fn trigger_all(ctx: MemoryContext, admin: UserId) -> Result<()> {
 		)
 		.await
 		{
-			tracing::warn!("memory extraction manual pass: {e}");
+			tracing::warn!("memory extraction manual pass: {}", e.label());
 		}
 	});
 	Ok(())
@@ -169,7 +169,7 @@ async fn pass(ctx: &MemoryContext, mode: Pass) -> Result<()> {
 	let users: Vec<UserRow> = ctx.db.get_records(schemas::USERS_LIST_IDS, vec![])?;
 	for user in users {
 		if let Err(e) = run_user(ctx, user.id, mode).await {
-			tracing::warn!("memory extraction (user {}): {e}", user.id);
+			tracing::warn!("memory extraction (user {}): {}", user.id, e.label());
 		}
 	}
 	Ok(())
@@ -199,12 +199,12 @@ async fn run_user(ctx: &MemoryContext, user_id: UserId, mode: Pass) -> Result<()
 	tracing::info!("memory extraction (user {user_id}): starting via {}", provider);
 
 	if let Err(e) = extract(ctx, user_id, &provider, &model).await {
-		record_failure(&ctx.db, user_id, run.as_ref(), &e.to_string())?;
+		record_failure(&ctx.db, user_id, run.as_ref(), e.label())?;
 		return Err(e);
 	}
 	// Best-effort: a failed compaction is logged, the run still succeeds.
 	if let Err(e) = compact(ctx, user_id, &provider, &model).await {
-		tracing::warn!("memory compaction (user {user_id}): {e}");
+		tracing::warn!("memory compaction (user {user_id}): {}", e.label());
 	}
 	record_success(&ctx.db, user_id)
 }
@@ -357,8 +357,9 @@ async fn extract(
 		.await
 		{
 			tracing::warn!(
-				"memory extraction (user {user_id}, conversation {}): {e}",
-				conversation.id
+				"memory extraction (user {user_id}, conversation {}): {}",
+				conversation.id,
+				e.label()
 			);
 			failed += 1;
 			continue;
@@ -486,7 +487,7 @@ async fn run_memory_rounds(rounds: MemoryRounds, writes: &mut usize) -> Result<(
 							TaskType::Memories,
 							&usage,
 						) {
-						tracing::warn!("record memory task usage: {e}");
+						tracing::warn!("record memory task usage: {}", e.label());
 					}
 					break;
 				},
@@ -555,16 +556,12 @@ async fn run_memory_tool(
 			..
 		}) => note,
 		Err(e) => {
-			tracing::warn!("memory extraction: {} failed: {e}", call.name);
+			tracing::warn!("memory extraction: {} failed: {}", call.name, e.label());
 			format!("tool error: {e}")
 		},
 	};
 
-	if call.name == "read_memory" {
-		tracing::debug!("memory job: {} -> {} bytes", call.name, text.len());
-	} else {
-		tracing::debug!("memory job: {} -> {text}", call.name);
-	}
+	tracing::debug!("memory job: {} -> {} bytes", call.name, text.len());
 	text
 }
 

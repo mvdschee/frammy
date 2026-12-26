@@ -434,6 +434,14 @@ pub struct TrashedConversation {
 	pub deleted_at: DateTime<Utc>,
 }
 
+/// One soft-deleted conversation past its retention window: its row and
+/// workspace are removed together by the purge.
+#[derive(Debug, Clone, Copy)]
+pub struct ExpiredConversation {
+	pub id: ConversationId,
+	pub user_id: UserId,
+}
+
 /// One stored message. `tool_calls_json` (assistant) and `tool_call_id` (tool)
 /// carry the tool-call round-trip; see providers::ChatMessage for the
 /// provider-facing shape. `reasoning` (assistant) keeps the thinking text
@@ -827,6 +835,17 @@ impl TryFrom<&rusqlite::Row<'_>> for TrashedConversation {
 			artifact_id: row_uuid_opt(row, "artifact_id")?.map(ArtifactId::from),
 			updated_at: row_datetime(row, "updated_at")?,
 			deleted_at: row_datetime(row, "deleted_at")?,
+		})
+	}
+}
+
+impl TryFrom<&rusqlite::Row<'_>> for ExpiredConversation {
+	type Error = Error;
+
+	fn try_from(row: &rusqlite::Row<'_>) -> Result<Self> {
+		Ok(ExpiredConversation {
+			id: row_uuid(row, "id")?.into(),
+			user_id: row_uuid(row, "user_id")?.into(),
 		})
 	}
 }

@@ -169,6 +169,11 @@ fn browser_command_uses_engine_specific_flags() -> Result<()> {
 	assert!(args.contains(&"--window-size=640,480".to_string()));
 	assert!(args.contains(&"--hide-scrollbars".to_string()));
 	assert!(args.contains(&"--user-data-dir=/tmp/render-test/profile".to_string()));
+	// untrusted model-written pages stay offline: no DNS, all HTTP(S) through
+	// a dead proxy (loopback included)
+	assert!(args.contains(&"--host-resolver-rules=MAP * ~NOTFOUND".to_string()));
+	assert!(args.contains(&"--proxy-server=http://127.0.0.1:9".to_string()));
+	assert!(args.contains(&"--proxy-bypass-list=<-loopback>".to_string()));
 	assert_eq!(args.last().map(String::as_str), Some("file:///tmp/index.html"));
 
 	let ladybird = browser_command(

@@ -29,9 +29,9 @@ use crate::{
 				compaction::EstimatedTokens,
 				conversations::{
 					AttachmentInput, ChatMessageId, ChatRole, Container, Conversation,
-					ConversationId, CreateConversationPayload, Message, MessageAttachment,
-					SendMessagePayload, ServeMediaType, StoredBytes, Title, ToolCallId,
-					TrashedConversation, UpdateConversationPayload,
+					ConversationId, CreateConversationPayload, ExpiredConversation, Message,
+					MessageAttachment, SendMessagePayload, ServeMediaType, StoredBytes, Title,
+					ToolCallId, TrashedConversation, UpdateConversationPayload,
 				},
 			},
 			config::{DataDir, LocalModelsUrl},
@@ -79,6 +79,7 @@ pub fn create_conversation(
 	user_id: UserId,
 	payload: CreateConversationPayload,
 ) -> Result<Conversation> {
+	instance_settings::ensure_provider_allowed(db, &payload.provider, &payload.model)?;
 	validate_optional_artifact(db, user_id, payload.artifact_id)?;
 	let container = payload.container.unwrap_or(Container::Unfiled);
 	validate_container(db, user_id, container)?;
@@ -165,6 +166,7 @@ pub fn update_conversation(
 	payload: UpdateConversationPayload,
 ) -> Result<Conversation> {
 	let mut conversation = load_owned_conversation(db, user_id, conversation_id)?;
+	let provider_or_model_changed = payload.provider.is_some() || payload.model.is_some();
 
 	// absent or null = unchanged, "" = clear, a value = set (payload fields
 	// carry Option<Option<Title>> / Option<Option<Effort>>)
@@ -176,6 +178,13 @@ pub fn update_conversation(
 	}
 	if let Some(model) = payload.model {
 		conversation.model = model;
+	}
+	if provider_or_model_changed {
+		instance_settings::ensure_provider_allowed(
+			db,
+			&conversation.provider,
+			&conversation.model,
+		)?;
 	}
 	if let Some(effort) = payload.effort {
 		conversation.effort = effort;
@@ -299,18 +308,46 @@ pub fn restore_conversations_bulk(
 	)
 }
 
-/// Removes conversations soft-deleted before `cutoff`, messages and
-/// attachment rows first (no foreign_keys pragma, so no cascade fires). The
+/// Removes conversations soft-deleted before `cutoff`, their workspaces on
+/// disk first, then messages and attachment rows (no foreign_keys pragma, so
+/// no cascade fires). Workspace removal runs before the row deletes, but a
+/// removal failure (e.g. permissions) is only logged and the purge still
+/// proceeds — an unremovable directory is left for manual cleanup. The
 /// statements run in that order without a transaction on purpose: a crash
 /// between them only leaves rows of still-soft-deleted conversations, which
 /// the next run re-attempts; the conversation row is deleted last, so
 /// partially-purged data is never visible.
-pub fn purge_expired(db: &Database, cutoff: DateTime<Utc>) -> Result<()> {
+pub fn purge_expired(db: &Database, data_dir: &DataDir, cutoff: DateTime<Utc>) -> Result<()> {
+	let expired: Vec<ExpiredConversation> =
+		db.get_records(schemas::CONVERSATIONS_EXPIRED, vec![DbValue::Text(cutoff.to_rfc3339())])?;
+	for conversation in expired {
+		if let Err(e) = remove_workspace(data_dir, conversation.user_id, conversation.id) {
+			tracing::warn!(
+				"purge workspace (conversation {}, user {}): {}",
+				conversation.id,
+				conversation.user_id,
+				e.label()
+			);
+		}
+	}
+
 	let cutoff = cutoff.to_rfc3339();
 	db.execute(schemas::CONVERSATIONS_PURGE_MESSAGES, vec![DbValue::Text(cutoff.clone())])?;
 	db.execute(schemas::CONVERSATIONS_PURGE_ATTACHMENTS, vec![DbValue::Text(cutoff.clone())])?;
 	db.execute(schemas::CONVERSATIONS_PURGE, vec![DbValue::Text(cutoff)])?;
 	Ok(())
+}
+
+/// Removes one conversation's on-disk workspace (tool files, attachments and
+/// pending uploads) when its conversation is purged. A missing directory is
+/// already the goal.
+fn remove_workspace(
+	data_dir: &DataDir,
+	user_id: UserId,
+	conversation_id: ConversationId,
+) -> Result<()> {
+	let workspace = workspace_dir(data_dir, user_id, conversation_id)?;
+	filesystem::remove_dir_tree(&workspace)
 }
 
 // --- Message storage helpers ---
@@ -602,6 +639,7 @@ pub async fn send_message(
 ) -> Result<Arc<HubStream>> {
 	let user_id = caller.id;
 	let conversation = load_owned_conversation(&db, user_id, conversation_id)?;
+	instance_settings::ensure_provider_allowed(&db, &conversation.provider, &conversation.model)?;
 
 	// A send after the idle threshold is a return (the user came back to
 	// this conversation later); the count gates background compaction. Must
@@ -727,7 +765,7 @@ fn spawn_reply_loop(
 		let (workspace, attachments) = match tool_roots(&db, &data_dir, user_id, &conversation) {
 			Ok(roots) => roots,
 			Err(e) => {
-				tracing::error!("workspace path for conversation {conversation_id}: {e}");
+				tracing::error!("workspace path for conversation {conversation_id}: {}", e.label());
 				hub.emit(reply_error("workspace could not be prepared"));
 				hub.finish_one();
 				return;
@@ -735,7 +773,7 @@ fn spawn_reply_loop(
 		};
 
 		if let Err(e) = ensure_workspace(workspace.as_ref()) {
-			tracing::error!("workspace setup for conversation {conversation_id}: {e}");
+			tracing::error!("workspace setup for conversation {conversation_id}: {}", e.label());
 			hub.emit(reply_error("workspace could not be prepared"));
 			hub.finish_one();
 			return;
@@ -744,7 +782,17 @@ fn spawn_reply_loop(
 		let memories_root = match memories::memories_dir(&data_dir, user_id) {
 			Ok(root) => root,
 			Err(e) => {
-				tracing::error!("memories path for user {user_id}: {e}");
+				tracing::error!("memories path for user {user_id}: {}", e.label());
+				hub.emit(reply_error("workspace could not be prepared"));
+				hub.finish_one();
+				return;
+			},
+		};
+
+		let storage_root = match filesystem::user_root(&data_dir, user_id) {
+			Ok(root) => root,
+			Err(e) => {
+				tracing::error!("storage root for user {user_id}: {}", e.label());
 				hub.emit(reply_error("workspace could not be prepared"));
 				hub.finish_one();
 				return;
@@ -761,7 +809,10 @@ fn spawn_reply_loop(
 				match project_handlers::project_dir(&data_dir, user_id, project_id) {
 					Ok(folder) => Some(folder.as_ref().clone()),
 					Err(e) => {
-						tracing::error!("project path for conversation {conversation_id}: {e}");
+						tracing::error!(
+							"project path for conversation {conversation_id}: {}",
+							e.label()
+						);
 						hub.emit(reply_error("workspace could not be prepared"));
 						hub.finish_one();
 						return;
@@ -775,6 +826,7 @@ fn spawn_reply_loop(
 			workspace,
 			attachments,
 			memories: memories_root,
+			storage_root,
 			search: build_search_provider(&db, user_id),
 			user_id,
 			db: Some(Arc::clone(&db)),
@@ -822,7 +874,8 @@ fn spawn_reply_loop(
 				Ok(s) => s,
 				Err(e) => {
 					// What the admin needs to diagnose a rejection: the exact
-					// request shape that failed. Content itself never appears.
+					// request shape that failed. The error text can carry the
+					// provider's own body, which may echo content: log its kind.
 					tracing::error!(
 						user = %actor,
 						provider = %conversation.provider,
@@ -831,7 +884,8 @@ fn spawn_reply_loop(
 						zero_retention = zero_retention.value(),
 						messages = messages.len(),
 						round,
-						"provider stream start (conversation {conversation_id}): {e}"
+						error = %e.label(),
+						"provider stream start (conversation {conversation_id})"
 					);
 					hub.emit(reply_error(&e.to_string()));
 					hub.finish_one();
@@ -869,6 +923,8 @@ fn spawn_reply_loop(
 						round_usage = usage;
 					},
 					ProviderEvent::Error(message) => {
+						// The provider's error text is untrusted and can echo
+						// content: log only the shape of the failure.
 						tracing::error!(
 							user = %actor,
 							provider = %conversation.provider,
@@ -877,7 +933,8 @@ fn spawn_reply_loop(
 							zero_retention = zero_retention.value(),
 							messages = messages.len(),
 							round,
-							"provider stream error (conversation {conversation_id}): {message}"
+							error_chars = message.chars().count(),
+							"provider stream error (conversation {conversation_id})"
 						);
 						persist_assistant_reply(
 							&db,
@@ -1007,7 +1064,10 @@ fn spawn_reply_loop(
 					})
 					.and_then(|message| insert_message(&db, &message))
 				{
-					tracing::error!("persist tool result (conversation {conversation_id}): {e}");
+					tracing::error!(
+						"persist tool result (conversation {conversation_id}): {}",
+						e.label()
+					);
 				}
 				messages.push(ChatMessage {
 					role: providers::ChatRole::Tool,
@@ -1039,7 +1099,7 @@ fn build_search_provider(db: &Database, user_id: UserId) -> Option<RegisteredSea
 		Ok(Some(id)) => id,
 		Ok(None) => return None,
 		Err(e) => {
-			tracing::warn!("web search settings unavailable for user {user_id}: {e}");
+			tracing::warn!("web search settings unavailable for user {user_id}: {}", e.label());
 			return None;
 		},
 	};
@@ -1047,14 +1107,14 @@ fn build_search_provider(db: &Database, user_id: UserId) -> Option<RegisteredSea
 		Ok(key) => key,
 		Err(Error::NotFound(_)) => return None,
 		Err(e) => {
-			tracing::warn!("search key for `{provider_id}` unavailable: {e}");
+			tracing::warn!("search key for `{provider_id}` unavailable: {}", e.label());
 			return None;
 		},
 	};
 	match RegisteredSearchProvider::for_id(&provider_id, &key) {
 		Ok(provider) => Some(provider),
 		Err(e) => {
-			tracing::warn!("search provider `{provider_id}` unavailable: {e}");
+			tracing::warn!("search provider `{provider_id}` unavailable: {}", e.label());
 			None
 		},
 	}
@@ -1077,7 +1137,7 @@ fn spawn_title_generation(ctx: ReplyContext, first_message: String, hub: Arc<Hub
 				.ok()
 				.or_else(|| fallback_title(&first_message)),
 			Err(e) => {
-				tracing::debug!("title generation (conversation {conversation_id}): {e}");
+				tracing::debug!("title generation (conversation {conversation_id}): {}", e.label());
 				fallback_title(&first_message)
 			},
 		};
@@ -1101,7 +1161,9 @@ fn spawn_title_generation(ctx: ReplyContext, first_message: String, hub: Arc<Hub
 						);
 					}
 				},
-				Err(e) => tracing::error!("store title (conversation {conversation_id}): {e}"),
+				Err(e) => {
+					tracing::error!("store title (conversation {conversation_id}): {}", e.label())
+				},
 			}
 			hub.emit(ReplyEvent::Title(title.to_string()));
 		}
@@ -1158,7 +1220,7 @@ async fn generate_title(ctx: &ReplyContext, first_message: &str) -> Result<Strin
 						TaskType::Title,
 						&usage,
 					) {
-					tracing::warn!("record title usage ({}): {e}", ctx.conversation.id);
+					tracing::warn!("record title usage ({}): {}", ctx.conversation.id, e.label());
 				}
 				break;
 			},
@@ -1300,16 +1362,16 @@ fn persist_assistant_reply(
 				) {
 					Ok(cost) => cost,
 					Err(e) => {
-						tracing::error!("resolve usage cost (round {round}): {e}");
+						tracing::error!("resolve usage cost (round {round}): {}", e.label());
 						usage.cost
 					},
 				};
 			}
 			if let Err(e) = insert_message(db, &message) {
-				tracing::error!("persist assistant reply (round {round}): {e}");
+				tracing::error!("persist assistant reply (round {round}): {}", e.label());
 			}
 		},
-		Err(e) => tracing::error!("build assistant reply (round {round}): {e}"),
+		Err(e) => tracing::error!("build assistant reply (round {round}): {}", e.label()),
 	}
 }
 

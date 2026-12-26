@@ -4,7 +4,9 @@ use crate::{
 	Error, Result,
 	config::{DIR_PERMISSION, FILE_PERMISSION},
 	core::models::{
-		chat::conversations::{MediaType, ServeMediaType},
+		auth::UserId,
+		chat::conversations::{MediaType, ServeMediaType, StoredBytes},
+		config::DataDir,
 		filesystem::{RelativePath, SafePath},
 	},
 	services::image_processing,
@@ -21,6 +23,9 @@ use std::{
 pub const MAX_UPLOAD_BYTES: usize = 25 * 1024 * 1024;
 /// Multipart upload route body limit (one file plus multipart overhead).
 pub const UPLOAD_BODY_LIMIT: usize = MAX_UPLOAD_BYTES + 5 * 1024 * 1024;
+/// Most bytes one account's data directory may hold across uploads,
+/// workspaces, project folders, artifacts and memories.
+pub const USER_STORAGE_MAX_BYTES: u64 = 5 * 1024 * 1024 * 1024;
 
 /// Rejects content over [`MAX_UPLOAD_BYTES`]; the message is client-safe.
 pub fn check_upload_size(content: &[u8]) -> Result<()> {
@@ -28,6 +33,80 @@ pub fn check_upload_size(content: &[u8]) -> Result<()> {
 		return Err(Error::Upload(format!("file exceeds the {MAX_UPLOAD_BYTES}-byte limit")));
 	}
 	Ok(())
+}
+
+/// One account's root directory under the data dir: every user-owned file
+/// (workspaces, projects, artifacts, memories) lives below it.
+pub fn user_root(data_dir: &DataDir, user_id: UserId) -> Result<SafePath> {
+	safe_path(data_dir.as_str(), &user_id.to_string())
+}
+
+/// Total bytes of regular files under `base`, stopping once the sum passes
+/// `limit`. Symlinks are skipped (the same escape-hatch rule as
+/// [`list_regular_files`]); a missing base directory is 0 bytes.
+pub fn dir_size_bytes(base: &SafePath, limit: u64) -> Result<u64> {
+	if !check_path_exists(base) {
+		return Ok(0);
+	}
+	let mut total = 0u64;
+	let mut stack = vec![base.clone()];
+	while let Some(dir) = stack.pop() {
+		if total > limit {
+			break;
+		}
+		// foxguard: ignore[rs/no-path-traversal]
+		// validated with SafePath: `dir` is `base` or a child joined below
+		let read = fs::read_dir(dir.as_str())
+			.map_err(|e| Error::FileSystem(format!("Failed to list {}: {e}", dir.as_str())))?;
+		for entry in read {
+			let entry =
+				entry.map_err(|e| Error::FileSystem(format!("Failed to list directory: {e}")))?;
+			let file_type = entry
+				.file_type()
+				.map_err(|e| Error::FileSystem(format!("Failed to inspect entry: {e}")))?;
+			if file_type.is_symlink() {
+				continue;
+			}
+			let name = entry.file_name().to_string_lossy().into_owned();
+			if name.contains('/') {
+				continue;
+			}
+			if file_type.is_dir() {
+				stack.push(safe_path(dir.as_str(), &name)?);
+			} else if file_type.is_file() {
+				// DirEntry::metadata does not follow symlinks
+				let metadata = entry
+					.metadata()
+					.map_err(|e| Error::FileSystem(format!("Failed to inspect entry: {e}")))?;
+				total = total.saturating_add(metadata.len());
+				if total > limit {
+					return Ok(total);
+				}
+			}
+		}
+	}
+	Ok(total)
+}
+
+/// Rejects a write of `incoming` bytes that would push the account past
+/// [`USER_STORAGE_MAX_BYTES`]; the message is client-safe.
+pub fn check_storage_quota(root: &SafePath, incoming: StoredBytes) -> Result<()> {
+	let used = dir_size_bytes(root, USER_STORAGE_MAX_BYTES)?;
+	if used.saturating_add(incoming.value()) > USER_STORAGE_MAX_BYTES {
+		return Err(Error::Upload(format!(
+			"account storage limit of {USER_STORAGE_MAX_BYTES} bytes reached"
+		)));
+	}
+	Ok(())
+}
+
+/// [`check_storage_quota`] for the account's root directory.
+pub fn check_user_storage(
+	data_dir: &DataDir,
+	user_id: UserId,
+	incoming: StoredBytes,
+) -> Result<()> {
+	check_storage_quota(&user_root(data_dir, user_id)?, incoming)
 }
 
 pub fn create_dir(dir_path: &SafePath) -> Result<()> {
@@ -46,6 +125,19 @@ pub fn write_file(file_path: &SafePath, content: &[u8]) -> Result<()> {
 		&& !parent.exists()
 	{
 		return Err(Error::FileSystem(format!("Parent directory {:?} does not exist", parent)));
+	}
+
+	// a symlink or directory at the target would redirect or fail the write;
+	// refuse it before opening (symlink_metadata never follows the link)
+	// foxguard: ignore[rs/no-path-traversal]
+	// validated with SafePath; symlink and file type checked here
+	if let Ok(metadata) = fs::symlink_metadata(file_path.as_str()) {
+		if metadata.file_type().is_symlink() {
+			return Err(Error::FileSystem(format!("{file_path} is a symlink")));
+		}
+		if !metadata.file_type().is_file() {
+			return Err(Error::FileSystem(format!("{file_path} is not a regular file")));
+		}
 	}
 
 	// for safty we use 0600 (owner only read/write) as read/write permission
@@ -257,6 +349,29 @@ pub fn rename(from: &SafePath, to: &SafePath) -> Result<()> {
 	// both validated with SafePath
 	fs::rename(from.as_str(), to.as_str())
 		.map_err(|e| Error::FileSystem(format!("Failed to rename {}: {}", from.as_str(), e)))
+}
+
+/// Removes a validated directory tree if it exists. A missing tree is already
+/// the goal (idempotent purge).
+pub fn remove_dir_tree(path: &SafePath) -> Result<()> {
+	// foxguard: ignore[rs/fs-remove-all]
+	// `path` is a SafePath built from validated ids under the data dir
+	match fs::remove_dir_all(path.as_str()) {
+		Ok(()) => Ok(()),
+		Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+		Err(e) => Err(Error::FileSystem(format!("Failed to remove {}: {e}", path.as_str()))),
+	}
+}
+
+/// Removes one validated file if it exists (idempotent sweep).
+pub fn remove_file(path: &SafePath) -> Result<()> {
+	// foxguard: ignore[rs/no-path-traversal]
+	// validated with SafePath
+	match fs::remove_file(path.as_str()) {
+		Ok(()) => Ok(()),
+		Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+		Err(e) => Err(Error::FileSystem(format!("Failed to remove {}: {e}", path.as_str()))),
+	}
 }
 
 /// The size of an existing file, in bytes.

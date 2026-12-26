@@ -75,6 +75,45 @@ fn corrupt_bytes_are_rejected() {
 	assert!(process_image(&vec![7u8; 512]).is_none());
 }
 
+fn crc32(bytes: &[u8]) -> u32 {
+	let mut crc = 0xffff_ffffu32;
+	for &byte in bytes {
+		crc ^= u32::from(byte);
+		for _ in 0..8 {
+			let mask = (crc & 1).wrapping_neg();
+			crc = (crc >> 1) ^ (0xedb8_8320 & mask);
+		}
+	}
+	!crc
+}
+
+fn png_chunk(kind: &[u8; 4], data: &[u8]) -> Vec<u8> {
+	let mut chunk = Vec::new();
+	chunk.extend_from_slice(&(data.len() as u32).to_be_bytes());
+	chunk.extend_from_slice(kind);
+	chunk.extend_from_slice(data);
+	let crc = crc32(&chunk[4..]);
+	chunk.extend_from_slice(&crc.to_be_bytes());
+	chunk
+}
+
+/// A PNG header only: a tiny file declaring huge 8-bit RGBA dimensions.
+fn huge_png_header(width: u32, height: u32) -> Vec<u8> {
+	let mut bytes = vec![0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a];
+	let mut ihdr = Vec::new();
+	ihdr.extend_from_slice(&width.to_be_bytes());
+	ihdr.extend_from_slice(&height.to_be_bytes());
+	ihdr.extend_from_slice(&[8, 6, 0, 0, 0]);
+	bytes.extend_from_slice(&png_chunk(b"IHDR", &ihdr));
+	bytes.extend_from_slice(&png_chunk(b"IEND", &[]));
+	bytes
+}
+
+#[test]
+fn oversized_dimensions_are_rejected_before_decoding() {
+	assert!(process_image(&huge_png_header(20_000, 20_000)).is_none());
+}
+
 /// Minimal iPhone-style HEIC header: box size, `ftyp`, major brand, minor
 /// version, compat brands. Enough for the container check, not decodable.
 fn heic_bytes(brand: &[u8; 4]) -> Vec<u8> {

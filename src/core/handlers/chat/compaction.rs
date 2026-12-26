@@ -183,7 +183,11 @@ pub async fn tick(ctx: CompactionContext) -> Result<()> {
 
 	for conversation in candidates {
 		if let Err(e) = compact_if_eligible(&ctx, &conversation).await {
-			tracing::warn!("background compaction (conversation {}): {e}", conversation.id);
+			tracing::warn!(
+				"background compaction (conversation {}): {}",
+				conversation.id,
+				e.label()
+			);
 		}
 	}
 	Ok(())

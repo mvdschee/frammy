@@ -57,7 +57,10 @@ pub const CONVERSATIONS_BULK_SOFT_DELETE_PREFIX: &str = "UPDATE conversations SE
 pub const CONVERSATIONS_BULK_RESTORE_PREFIX: &str = "UPDATE conversations SET deleted_at = NULL WHERE user_id = ?1 AND deleted_at IS NOT NULL AND id IN (";
 /// The three purge statements run in order (messages, attachments, then
 /// conversations) so a crash between them leaves no visible state: rows of a
-/// still-soft-deleted conversation are re-attempted next run.
+/// still-soft-deleted conversation are re-attempted next run. The expired
+/// list is read first so each conversation's workspace files go with it.
+pub const CONVERSATIONS_EXPIRED: &str =
+	"SELECT id, user_id FROM conversations WHERE deleted_at IS NOT NULL AND deleted_at < ?1";
 pub const CONVERSATIONS_PURGE_MESSAGES: &str = "DELETE FROM messages WHERE conversation_id IN (SELECT id FROM conversations WHERE deleted_at IS NOT NULL AND deleted_at < ?1)";
 pub const CONVERSATIONS_PURGE_ATTACHMENTS: &str = "DELETE FROM message_attachments WHERE conversation_id IN (SELECT id FROM conversations WHERE deleted_at IS NOT NULL AND deleted_at < ?1)";
 pub const CONVERSATIONS_PURGE: &str =

@@ -19,7 +19,7 @@ use crate::{
 			filesystem as fs_handlers,
 			memory::memories,
 			project::projects as project_handlers,
-			settings::user_settings as user_settings_core,
+			settings::{instance_settings, user_settings as user_settings_core},
 		},
 		models::{
 			artifact::artifacts::{
@@ -38,7 +38,7 @@ use crate::{
 			filesystem::SafePath,
 			project::projects::{CreateProjectPayload, Project, ProjectInstruction, ProjectTitle},
 			providers::keys::ProviderId,
-			settings::AllowedModel,
+			settings::{AllowedModel, InstanceSettings},
 			user_settings::{SystemInstruction, UserSettings},
 		},
 	},
@@ -224,11 +224,18 @@ fn a_stale_restore_fails_instead_of_succeeding_silently() -> Result<()> {
 
 #[test]
 fn a_purge_removes_only_expired_rows() -> Result<()> {
-	let (db, _dir) = open_db("frammy-conversations-test-purge")?;
+	let (db, dir) = open_db("frammy-conversations-test-purge")?;
+	let data_dir = data_dir_for(&dir)?;
 	let user = UserId::new();
 	let old = seed_conversation(&db, &user)?;
 	seed_message(&db, &old, "to be purged")?;
 	let fresh = seed_conversation(&db, &user)?;
+
+	// on-disk workspaces for both: only the expired one's goes away
+	let old_workspace = workspace_dir(&data_dir, user, old)?;
+	let fresh_workspace = workspace_dir(&data_dir, user, fresh)?;
+	fs_handlers::write_file_under(old_workspace.as_str(), "notes.txt", b"old")?;
+	fs_handlers::write_file_under(fresh_workspace.as_str(), "notes.txt", b"fresh")?;
 
 	// Two deletes; the old one's timestamp is moved back past the cutoff by
 	// hand (the purge only removes what was deleted before it), the fresh
@@ -243,17 +250,61 @@ fn a_purge_removes_only_expired_rows() -> Result<()> {
 			DbValue::Text((Utc::now() - chrono::Duration::hours(48)).to_rfc3339()),
 		],
 	)?;
-	purge_expired(&db, cutoff)?;
+	purge_expired(&db, &data_dir, cutoff)?;
 
-	// The old set is fully gone (messages with it); the fresh one survives
-	// and can still be restored.
+	// The old set is fully gone (messages and workspace with it); the fresh
+	// one survives and can still be restored.
 	assert!(!row_exists(&db, &old)?);
+	assert!(!Path::new(old_workspace.as_str()).exists());
+	assert!(Path::new(fresh_workspace.as_str()).join("notes.txt").exists());
 	let messages: Vec<crate::core::models::chat::conversations::Message> = db.get_records(
 		"SELECT id, conversation_id, role, content, reasoning, tool_call_id, tool_calls_json, created_at, prompt_tokens, completion_tokens, cached_tokens, cost_usd FROM messages WHERE conversation_id = ?1",
 		vec![DbValue::Text(old.to_string())],
 	)?;
 	assert!(messages.is_empty());
 	assert!(restore_conversations_bulk(&db, user, &[fresh])? == 1);
+	Ok(())
+}
+
+#[test]
+fn configured_providers_and_models_gate_conversation_selection() -> Result<()> {
+	let (db, _dir) = open_db("frammy-conversations-test-provider-gate")?;
+	let user = UserId::new();
+	let settings: InstanceSettings = serde_json::from_str(
+		r#"{"providers":[{"provider":"openrouter","enabled":false,"zero_retention":true,"models":["openai/gpt-4o-mini"]}]}"#,
+	)
+	.map_err(|e| Error::Database(format!("settings json: {e}")))?;
+	instance_settings::update_settings(&db, &settings)?;
+
+	// a disabled provider is refused at create
+	let err = create_conversation(&db, user, create_conversation_payload(None)?);
+	assert!(matches!(err, Err(Error::Chat(message)) if message.contains("disabled")));
+
+	// an unconfigured provider is refused too
+	let mut payload = create_conversation_payload(None)?;
+	payload.provider = ProviderId::try_new("local")?;
+	let err = create_conversation(&db, user, payload);
+	assert!(matches!(err, Err(Error::Chat(message)) if message.contains("not configured")));
+
+	let enabled: InstanceSettings = serde_json::from_str(
+		r#"{"providers":[{"provider":"openrouter","enabled":true,"zero_retention":true,"models":["openai/gpt-4o-mini","openai/gpt-4o"]}]}"#,
+	)
+	.map_err(|e| Error::Database(format!("settings json: {e}")))?;
+	instance_settings::update_settings(&db, &enabled)?;
+
+	let created = create_conversation(&db, user, create_conversation_payload(None)?)?;
+
+	// switching to a model outside the allowlist is refused
+	let mut update = update_payload(None);
+	update.model = Some(AllowedModel::try_new("openai/other")?);
+	let err = update_conversation(&db, user, created.id, update);
+	assert!(matches!(err, Err(Error::Chat(message)) if message.contains("not allowed")));
+
+	// switching to an allowed model works
+	let mut update = update_payload(None);
+	update.model = Some(AllowedModel::try_new("openai/gpt-4o")?);
+	let moved = update_conversation(&db, user, created.id, update)?;
+	assert_eq!(moved.model.as_str(), "openai/gpt-4o");
 	Ok(())
 }
 

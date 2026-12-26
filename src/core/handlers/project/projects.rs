@@ -188,6 +188,7 @@ pub fn upload_project_file(
 ) -> Result<ProjectFileEntry> {
 	filesystem::check_upload_size(content)?;
 	let project = load_owned_project(db, user_id, project_id)?;
+	filesystem::check_user_storage(data_dir, user_id, StoredBytes::new(content.len() as u64))?;
 	let folder = project_dir(data_dir, project.user_id, project.id)?;
 	filesystem::write_file_under(folder.as_ref().as_str(), file_name.as_str(), content)?;
 

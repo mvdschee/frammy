@@ -444,7 +444,7 @@ pub async fn get_attachment_handler(
 						header::CONTENT_DISPOSITION,
 						format!("{disposition}; filename=\"{filename}\""),
 					),
-					(header::CACHE_CONTROL, "private, max-age=86400".to_string()),
+					(header::CACHE_CONTROL, "private, no-store".to_string()),
 				],
 				content.bytes,
 			)
@@ -488,7 +488,7 @@ pub async fn get_workspace_file_handler(
 						header::CONTENT_DISPOSITION,
 						format!("{disposition}; filename=\"{}\"", file.filename),
 					),
-					(header::CACHE_CONTROL, "private, max-age=86400".to_string()),
+					(header::CACHE_CONTROL, "private, no-store".to_string()),
 				],
 				file.bytes,
 			)

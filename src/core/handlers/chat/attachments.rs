@@ -19,10 +19,14 @@ use crate::{
 	},
 	services::image_processing,
 };
+use chrono::{DateTime, Utc};
 
 /// Most bytes of a text attachment inlined into the model message. Files
 /// larger than this are truncated; binary files are never inlined.
 pub const ATTACHMENT_TEXT_MAX_BYTES: usize = 64 * 1024;
+
+/// Most pending-attachment files one sweep pass inspects per conversation.
+const PENDING_SWEEP_MAX_ENTRIES: usize = 1000;
 
 /// One uploaded attachment, stored on disk in the conversation's workspace.
 pub struct SavedAttachment {
@@ -57,6 +61,7 @@ pub async fn upload_attachment(
 	filesystem::check_upload_size(&raw)?;
 
 	conversations::load_owned_conversation(db, user_id, conversation_id)?;
+	filesystem::check_user_storage(data_dir, user_id, StoredBytes::new(raw.len() as u64))?;
 
 	let sniffed = image_processing::sniff(&raw);
 	let (bytes, media_type) = if sniffed.is_some() {
@@ -273,6 +278,47 @@ fn pending_path(
 		data_dir.as_str(),
 		&format!("{user_id}/workspaces/{conversation_id}/attachments/{id}"),
 	)
+}
+
+/// The attachments folder inside a conversation's workspace.
+fn attachments_dir(
+	data_dir: &DataDir,
+	user_id: UserId,
+	conversation_id: ConversationId,
+) -> Result<SafePath> {
+	filesystem::safe_path(
+		data_dir.as_str(),
+		&format!("{user_id}/workspaces/{conversation_id}/attachments"),
+	)
+}
+
+/// Removes uploads that were stored but never sent, once they are older than
+/// `cutoff`. Pending files are stored extension-less under their attachment
+/// id, while a finalized file always carries its media-type extension, so only
+/// bare attachment-id names are candidates. Returns how many files were
+/// removed.
+pub fn sweep_pending(
+	data_dir: &DataDir,
+	user_id: UserId,
+	conversation_id: ConversationId,
+	cutoff: DateTime<Utc>,
+) -> Result<usize> {
+	let dir = attachments_dir(data_dir, user_id, conversation_id)?;
+	let entries = filesystem::list_regular_files(&dir, PENDING_SWEEP_MAX_ENTRIES)?;
+	let mut removed = 0;
+	for (relative, _) in entries {
+		let name = relative.as_str();
+		if name.contains('.') || AttachmentId::parse(name).is_err() {
+			continue;
+		}
+		let path = filesystem::safe_path(dir.as_str(), name)?;
+		if filesystem::file_modified(&path)? >= cutoff {
+			continue;
+		}
+		filesystem::remove_file(&path)?;
+		removed += 1;
+	}
+	Ok(removed)
 }
 
 #[cfg(test)]

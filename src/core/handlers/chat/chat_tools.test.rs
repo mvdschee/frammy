@@ -57,6 +57,7 @@ fn context(dir: &TestDir, linked: bool) -> Result<ToolContext> {
 		workspace,
 		attachments: ConversationPath::from(workspace_dir),
 		memories: filesystem::safe_path(&base, "user/memories")?,
+		storage_root: filesystem::safe_path(&base, "user")?,
 		search: None,
 		user_id: UserId::new(),
 		db: None,
@@ -542,6 +543,100 @@ fn edit_file_rejects_traversal() -> Result<()> {
 
 	let secret = filesystem::safe_path(&dir.path_str(), "user/workspaces/chat/secret.txt")?;
 	assert_eq!(filesystem::read_file(&secret)?, b"secret");
+	Ok(())
+}
+
+#[test]
+fn file_tools_reject_symlinks() -> Result<()> {
+	let dir = TestDir::named("frammy-chat-tools-test-symlink")?;
+	let ctx = context(&dir, true)?;
+	write_under(&dir, "user/workspaces/chat/secret.txt", b"secret")?;
+	let secret = filesystem::safe_path(&dir.path_str(), "user/workspaces/chat/secret.txt")?;
+	let link = filesystem::safe_path(&dir.path_str(), "user/artifacts/design/link.txt")?;
+	std::os::unix::fs::symlink(secret.as_str(), link.as_str())?;
+
+	// reading a symlink is rejected, and it does not appear in the listing
+	let message = tool_error(execute_tool(&call("read_file", json!({"path": "link.txt"})), &ctx))?;
+	assert!(message.contains("is a symlink"));
+	let listing = text(execute_tool(&call("list_files", json!({})), &ctx)?)?;
+	assert!(!listing.contains("link.txt"));
+
+	// writing through (or over) a symlink is refused too
+	let err = execute_tool(
+		&call(
+			"write_file",
+			json!({
+				"path": "link.txt",
+				"content": "changed"
+			}),
+		),
+		&ctx,
+	);
+	assert!(matches!(err, Err(Error::Chat(_))));
+	assert_eq!(filesystem::read_file(&secret)?, b"secret");
+	Ok(())
+}
+
+#[test]
+fn file_writes_enforce_the_account_storage_quota() -> Result<()> {
+	let dir = TestDir::named("frammy-chat-tools-test-quota")?;
+	let ctx = context(&dir, true)?;
+
+	// one tiny file first, then a sparse file fills the account quota exactly
+	execute_tool(
+		&call(
+			"write_file",
+			json!({
+				"path": "index.html",
+				"content": "a"
+			}),
+		),
+		&ctx,
+	)?;
+	let full = filesystem::safe_path(&dir.path_str(), "user/workspaces/chat/full.bin")?;
+	let file = fs::File::create(full.as_str())?;
+	file.set_len(filesystem::USER_STORAGE_MAX_BYTES - 1)?;
+
+	// a new file over the quota fails and is not created
+	let message = tool_error(execute_tool(
+		&call(
+			"write_file",
+			json!({
+				"path": "extra.html",
+				"content": "x"
+			}),
+		),
+		&ctx,
+	))?;
+	assert!(message.contains("storage limit"));
+	assert!(!exists(&dir, "user/artifacts/design/extra.html")?);
+
+	// an overwrite that does not grow the file still fits
+	execute_tool(
+		&call(
+			"edit_file",
+			json!({
+				"path": "index.html",
+				"old_string": "a",
+				"new_string": "b"
+			}),
+		),
+		&ctx,
+	)?;
+
+	// growing it does not
+	let message = tool_error(execute_tool(
+		&call(
+			"edit_file",
+			json!({
+				"path": "index.html",
+				"old_string": "b",
+				"new_string": "bc"
+			}),
+		),
+		&ctx,
+	))?;
+	assert!(message.contains("storage limit"));
 	Ok(())
 }
 

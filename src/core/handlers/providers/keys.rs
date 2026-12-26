@@ -31,7 +31,7 @@ pub fn set_key(
 		vec![
 			DbValue::Text(user_id.to_string()),
 			DbValue::Text(provider.to_string()),
-			DbValue::Text(api_key.to_string()),
+			DbValue::Text(api_key.expose().to_string()),
 			DbValue::Text(Utc::now().to_rfc3339()),
 		],
 	)?;

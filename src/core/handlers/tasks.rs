@@ -97,7 +97,7 @@ pub fn spawn(ctx: JobContext) {
 			loop {
 				sleep(job.interval).await;
 				if let Err(e) = (job.run)(ctx.clone()).await {
-					tracing::warn!("background task '{}' failed: {e}", job.name);
+					tracing::warn!("background task '{}' failed: {}", job.name, e.label());
 				}
 			}
 		});

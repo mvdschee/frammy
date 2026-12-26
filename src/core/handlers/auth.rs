@@ -50,7 +50,7 @@ fn insert_reset_token(cache: &CacheRepository, user_id: UserId) -> Result<ResetT
 
 /// One-time use: the token is consumed whether or not it is still valid.
 fn take_reset_token(cache: &CacheRepository, token: &ResetToken) -> Result<Option<UserId>> {
-	let taken = cache.take(&reset_token_key(&token_hash(token)))?;
+	let taken = cache.take(&reset_token_key(&token_hash(token.expose())))?;
 	Ok(taken.as_deref().and_then(|v| UserId::parse(v).ok()))
 }
 
@@ -169,7 +169,7 @@ fn create_refresh_token(db: &Database, user_id: UserId) -> Result<RefreshToken> 
 		vec![
 			DbValue::Text(record.id.to_string()),
 			DbValue::Text(record.user_id.to_string()),
-			DbValue::Text(record.token_hash.to_string()),
+			DbValue::Text(record.token_hash.expose().to_string()),
 			DbValue::Text(record.expires_at.to_rfc3339()),
 			DbValue::Text(record.created_at.to_rfc3339()),
 		],
@@ -219,7 +219,7 @@ fn register_account(
 			DbValue::Text(user.id.to_string()),
 			email_param(&user.email),
 			name_param(user.name.as_ref()),
-			DbValue::Text(user.password_hash.to_string()),
+			DbValue::Text(user.password_hash.expose().to_string()),
 			DbValue::Text(user.role.to_string()),
 			DbValue::Text(user.created_at.to_rfc3339()),
 		],
@@ -267,7 +267,7 @@ pub async fn login(
 				DbValue::Text(user.id.to_string()),
 				email_param(&user.email),
 				DbValue::Null,
-				DbValue::Text(user.password_hash.to_string()),
+				DbValue::Text(user.password_hash.expose().to_string()),
 				DbValue::Text(user.role.to_string()),
 				DbValue::Text(user.created_at.to_rfc3339()),
 			],
@@ -323,7 +323,7 @@ pub async fn logout(
 	if let Some(refresh_token) = refresh_token {
 		db.execute(
 			schemas::REFRESH_TOKENS_DELETE,
-			vec![DbValue::Text(token_hash(refresh_token).to_string())],
+			vec![DbValue::Text(token_hash(refresh_token.expose()).expose().to_string())],
 		)?;
 	}
 
@@ -351,7 +351,7 @@ pub async fn refresh(
 	let old = db
 		.get_record::<RefreshTokenRecord>(
 			schemas::REFRESH_TOKENS_TAKE_BY_HASH,
-			vec![DbValue::Text(token_hash(refresh_token).to_string())],
+			vec![DbValue::Text(token_hash(refresh_token.expose()).expose().to_string())],
 		)?
 		.filter(|t| t.expires_at > Utc::now())
 		.ok_or(Error::InvalidToken)?;
@@ -403,7 +403,7 @@ pub async fn reset_password(
 	db.execute(
 		schemas::USERS_UPDATE_PASSWORD,
 		vec![
-			DbValue::Text(hash_password(new_password)?.to_string()),
+			DbValue::Text(hash_password(new_password)?.expose().to_string()),
 			DbValue::Text(user.id.to_string()),
 		],
 	)?;

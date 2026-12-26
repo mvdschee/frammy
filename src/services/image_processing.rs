@@ -16,6 +16,12 @@ use std::io::Cursor;
 const MAX_DIMENSION: u32 = 1568;
 const JPEG_QUALITY: u8 = 80;
 
+/// Most pixels and decoded buffer bytes one upload may expand to. Decoding
+/// allocates the full pixel buffer before any downscale, so a tiny file
+/// declaring huge dimensions would otherwise be a decompression bomb.
+const MAX_DECODE_PIXELS: u64 = 64 * 1024 * 1024;
+const MAX_DECODE_BYTES: u64 = 256 * 1024 * 1024;
+
 /// Sniffs the media type of stored image bytes; `None` for corrupt or
 /// unsupported data. Used at upload and when recording the attachment row.
 ///
@@ -74,6 +80,13 @@ pub fn process_image(raw_bytes: &[u8]) -> Option<ProcessedImage> {
 			.into_decoder()
 			.map_err(|e| format!("image decoder init: {e}"))
 			.ok()?;
+
+		let (width, height) = decoder.dimensions();
+		let pixels = u64::from(width) * u64::from(height);
+		if pixels > MAX_DECODE_PIXELS || decoder.total_bytes() > MAX_DECODE_BYTES {
+			tracing::debug!(width, height, "rejected oversized image");
+			return None;
+		}
 
 		let orientation =
 			decoder.orientation().unwrap_or(image::metadata::Orientation::NoTransforms);

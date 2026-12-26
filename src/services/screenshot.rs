@@ -326,7 +326,21 @@ fn browser_command(
 				.arg(format!("--screenshot={}", output.as_str()))
 				.arg(format!("--window-size={},{}", width.value(), height.value()))
 				.arg("--hide-scrollbars")
-				.arg(format!("--user-data-dir={}", profile.as_str()));
+				.arg(format!("--user-data-dir={}", profile.as_str()))
+				// The page is model-written and untrusted: no DNS, no proxy-free
+				// HTTP(S) (loopback included), no background services. All
+				// requests go to a dead proxy, so even raw-IP targets cannot be
+				// reached; the file:// page itself needs no network.
+				.arg("--host-resolver-rules=MAP * ~NOTFOUND")
+				.arg("--proxy-server=http://127.0.0.1:9")
+				.arg("--proxy-bypass-list=<-loopback>")
+				.arg("--disable-background-networking")
+				.arg("--disable-component-update")
+				.arg("--disable-default-apps")
+				.arg("--disable-extensions")
+				.arg("--disable-sync")
+				.arg("--disable-translate")
+				.arg("--no-first-run");
 			if running_as_root() {
 				// the container runs as root: Chromium refuses its sandbox
 				// there, and Docker's 64 MB /dev/shm is small for a page

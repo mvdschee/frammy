@@ -41,6 +41,39 @@ pub fn get_settings(db: &Database) -> Result<InstanceSettings> {
 	}
 }
 
+/// Rejects a provider/model pair the instance settings do not allow: once the
+/// admin has configured providers, only an enabled provider and one of its
+/// allowed models can be selected. A store with no provider entries yet (a
+/// fresh instance) does not constrain the pair.
+pub fn ensure_provider_allowed(
+	db: &Database,
+	provider: &ProviderId,
+	model: &AllowedModel,
+) -> Result<()> {
+	let settings = get_settings(db)?;
+	if settings.providers.is_empty() {
+		return Ok(());
+	}
+
+	let entry = settings
+		.providers
+		.iter()
+		.find(|p| &p.provider == provider)
+		.ok_or_else(|| Error::Chat(format!("provider `{provider}` is not configured")))?;
+
+	if !*entry.enabled {
+		return Err(Error::Chat(format!("provider `{provider}` is disabled")));
+	}
+
+	if !entry.models.iter().any(|allowed| allowed == model) {
+		return Err(Error::Chat(format!(
+			"model `{model}` is not allowed for provider `{provider}`"
+		)));
+	}
+
+	Ok(())
+}
+
 /// Full replace of the instance settings document, stored as one JSON blob
 /// (removed when empty). Admin-only: the router gates the PUT.
 pub fn update_settings(db: &Database, settings: &InstanceSettings) -> Result<()> {
@@ -114,7 +147,7 @@ pub fn resolve_task_model(
 	provider: &ProviderId,
 	fallback: AllowedModel,
 ) -> Result<(ProviderId, AllowedModel)> {
-	if user_settings_core::local_tasks(db, user_id)?.on() {
+	let resolved = if user_settings_core::local_tasks(db, user_id)?.on() {
 		let local = ProviderId::try_new(LOCAL_PROVIDER_ID)?;
 		let model = load_task_model(db, &local)?.ok_or_else(|| {
 			Error::Chat(
@@ -122,9 +155,12 @@ pub fn resolve_task_model(
 					.to_string(),
 			)
 		})?;
-		return Ok((local, model));
-	}
-	Ok((provider.clone(), load_task_model(db, provider)?.unwrap_or(fallback)))
+		(local, model)
+	} else {
+		(provider.clone(), load_task_model(db, provider)?.unwrap_or(fallback))
+	};
+	ensure_provider_allowed(db, &resolved.0, &resolved.1)?;
+	Ok(resolved)
 }
 
 /// The enabled search provider, if the admin turned web search on. Chat

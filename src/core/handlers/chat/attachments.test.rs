@@ -1,9 +1,9 @@
-use super::{decode_text_prefix, file_prompt, finalize_pending, upload_attachment};
+use super::{decode_text_prefix, file_prompt, finalize_pending, sweep_pending, upload_attachment};
 use crate::{
 	Error, Result,
 	config::{STORE_DB_FILE, STORE_KEY_FILE},
 	core::{
-		handlers::chat::conversations::create_conversation,
+		handlers::{chat::conversations::create_conversation, filesystem},
 		models::{
 			auth::UserId,
 			chat::conversations::{
@@ -157,6 +157,71 @@ async fn file_uploads_need_a_name_and_heic_is_rejected() -> Result<()> {
 	)
 	.await;
 	assert!(matches!(rejected, Err(Error::Chat(_))));
+	Ok(())
+}
+
+#[tokio::test]
+async fn pending_uploads_are_swept_only_when_old_and_unsent() -> Result<()> {
+	let (db, data_dir, _dir) = open_store("frammy-attachments-test-sweep")?;
+	let user = UserId::new();
+	let conversation = create_chat(&db, user)?;
+	let name = UploadFileName::try_new("notes.md")?;
+
+	let pending = upload_attachment(
+		&db,
+		&data_dir,
+		user,
+		conversation.id,
+		Some(name.clone()),
+		b"draft".to_vec(),
+	)
+	.await?;
+	// a sent attachment is finalized with an extension and must survive
+	let sent = upload_attachment(
+		&db,
+		&data_dir,
+		user,
+		conversation.id,
+		Some(name.clone()),
+		b"sent".to_vec(),
+	)
+	.await?;
+	finalize_pending(&data_dir, user, conversation.id, sent.id, Some(&name))?;
+	// a model-written file that is not an attachment id must survive too
+	let folder = filesystem::safe_path(
+		data_dir.as_str(),
+		&format!("{user}/workspaces/{}/attachments", conversation.id),
+	)?;
+	filesystem::write_file_under(folder.as_str(), "keep.txt", b"keep")?;
+
+	let future = chrono::Utc::now() + chrono::Duration::minutes(1);
+	assert_eq!(sweep_pending(&data_dir, user, conversation.id, future)?, 1);
+
+	let pending_path = filesystem::safe_path(
+		data_dir.as_str(),
+		&format!("{user}/workspaces/{}/attachments/{}", conversation.id, pending.id),
+	)?;
+	assert!(!filesystem::check_path_exists(&pending_path));
+	let sent_path = filesystem::safe_path(
+		data_dir.as_str(),
+		&format!("{user}/workspaces/{}/attachments/{}.txt", conversation.id, sent.id),
+	)?;
+	assert!(filesystem::check_path_exists(&sent_path));
+	assert!(filesystem::check_path_exists(&filesystem::safe_path(folder.as_str(), "keep.txt")?));
+
+	// a fresh pending upload is untouched by an older cutoff, then swept by a
+	// newer one
+	let fresh =
+		upload_attachment(&db, &data_dir, user, conversation.id, Some(name), b"new".to_vec())
+			.await?;
+	let past = chrono::Utc::now() - chrono::Duration::hours(1);
+	assert_eq!(sweep_pending(&data_dir, user, conversation.id, past)?, 0);
+	assert_eq!(sweep_pending(&data_dir, user, conversation.id, future)?, 1);
+	let fresh_path = filesystem::safe_path(
+		data_dir.as_str(),
+		&format!("{user}/workspaces/{}/attachments/{}", conversation.id, fresh.id),
+	)?;
+	assert!(!filesystem::check_path_exists(&fresh_path));
 	Ok(())
 }
 

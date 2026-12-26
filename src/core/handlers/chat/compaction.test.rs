@@ -391,10 +391,11 @@ fn seed_window(db: &Database, window: u64) -> Result<()> {
 }
 
 /// Saves an instance settings blob that makes the local provider ready for
-/// the local-only run: enabled, with a compaction model (`llama3`).
+/// the local-only run: enabled, with a compaction model (`llama3`). Openrouter
+/// stays enabled too, because the test's fallback conversation runs there.
 fn seed_local_ready(db: &Database) -> Result<()> {
 	let settings: InstanceSettings = serde_json::from_str(
-		r#"{"providers":[{"provider":"local","enabled":true,"zero_retention":true,"models":["llama3"],"compaction_model":"llama3","default_model":null}]}"#,
+		r#"{"providers":[{"provider":"local","enabled":true,"zero_retention":true,"models":["llama3"],"compaction_model":"llama3","default_model":null},{"provider":"openrouter","enabled":true,"zero_retention":false,"models":["openai/gpt-4o-mini"],"compaction_model":null,"default_model":null}]}"#,
 	)
 	.map_err(|e| Error::Database(format!("settings json: {e}")))?;
 	update_settings(db, &settings)
