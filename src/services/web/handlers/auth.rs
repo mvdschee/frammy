@@ -85,7 +85,7 @@ pub async fn register_handler(
 	headers: HeaderMap,
 	AppJson(payload): AppJson<UserPayload>,
 ) -> Response {
-	tracing::trace!("POST /api/v1/auth/register");
+	tracing::debug!("POST /api/v1/auth/register");
 
 	match core_auth::register(
 		&state.db,
@@ -107,7 +107,7 @@ pub async fn login_handler(
 	headers: HeaderMap,
 	AppJson(payload): AppJson<LoginPayload>,
 ) -> Response {
-	tracing::trace!("POST /api/v1/auth/login");
+	tracing::debug!("POST /api/v1/auth/login");
 
 	match core_auth::login(
 		&state.db,
@@ -143,7 +143,7 @@ pub async fn refresh_handler(State(state): State<HttpServerState>, jar: CookieJa
 }
 
 pub async fn logout_handler(State(state): State<HttpServerState>, jar: CookieJar) -> Response {
-	tracing::trace!("POST /api/v1/auth/logout");
+	tracing::debug!("POST /api/v1/auth/logout");
 
 	let access_token = jar.get(JWT_COOKIE).map(|c| AccessToken::new(c.value().to_string()));
 	let refresh_token = jar.get(REFRESH_COOKIE).map(|c| RefreshToken::new(c.value().to_string()));
@@ -167,7 +167,7 @@ pub async fn forgot_password_handler(
 	State(state): State<HttpServerState>,
 	AppJson(payload): AppJson<ForgotPayload>,
 ) -> Response {
-	tracing::trace!("POST /api/v1/auth/forgot-password");
+	tracing::debug!("POST /api/v1/auth/forgot-password");
 
 	match core_auth::forgot_password(&state.db, &state.cache, &payload.email).await {
 		Ok(()) => StatusCode::OK.into_response(),
@@ -179,7 +179,7 @@ pub async fn reset_password_handler(
 	State(state): State<HttpServerState>,
 	AppJson(payload): AppJson<ResetPayload>,
 ) -> Response {
-	tracing::trace!("POST /api/v1/auth/reset-password");
+	tracing::debug!("POST /api/v1/auth/reset-password");
 
 	match core_auth::reset_password(
 		&state.db,
@@ -250,7 +250,7 @@ pub async fn whitelist_invite_handler(
 	State(state): State<HttpServerState>,
 	AppJson(payload): AppJson<WhitelistEmailPayload>,
 ) -> Response {
-	tracing::trace!("POST /api/v1/admin/whitelist");
+	tracing::debug!("POST /api/v1/admin/whitelist");
 
 	match core_auth::whitelist_invite(&state.db, &payload.email).await {
 		Ok(()) => StatusCode::OK.into_response(),
@@ -271,7 +271,7 @@ pub async fn whitelist_remove_handler(
 	State(state): State<HttpServerState>,
 	AppJson(payload): AppJson<WhitelistEmailPayload>,
 ) -> Response {
-	tracing::trace!("DELETE /api/v1/admin/whitelist");
+	tracing::debug!("DELETE /api/v1/admin/whitelist");
 
 	match core_auth::whitelist_remove(&state.db, &payload.email).await {
 		Ok(()) => StatusCode::OK.into_response(),
