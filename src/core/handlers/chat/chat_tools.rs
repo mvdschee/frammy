@@ -1,14 +1,23 @@
 use crate::{
 	Error, Result,
 	core::{
-		handlers::{filesystem, memory::memories},
+		handlers::{chat::cross_chat, filesystem, memory::memories},
 		models::{
-			chat::conversations::MediaType,
+			artifact::artifacts::ArtifactId,
+			auth::UserId,
+			chat::{
+				conversations::{ConversationId, MediaType},
+				search::{
+					ArtifactOnly, ChatReadLimit, ChatSearchQuery, ChatSearchResult,
+					READ_DEFAULT_LIMIT,
+				},
+			},
 			filesystem::{ConversationPath, RelativePath, ReplaceAll, SafePath, ToolWorkspace},
 			memory::memories::{MemoryContent, MemoryPath},
 		},
 		prompts,
 	},
+	repository::db::Database,
 	services::{
 		image_processing,
 		providers::{ToolCall, ToolDef},
@@ -21,7 +30,7 @@ use crate::{
 	utils::json_error_location,
 };
 use serde_json::Value;
-use std::fs;
+use std::{fs, sync::Arc};
 
 /// Max tool-call rounds per user message, so a looping model cannot spin.
 /// Building a design takes many file edits in a row, so the bound is
@@ -68,24 +77,85 @@ pub enum ToolOutput {
 /// to it), and the account's memory tree (the `save_memory` tool's base).
 /// `search` is the registered search provider; `None` means web search is off
 /// or the user has no key, and the web tools are not offered at all.
+/// `db` is the account's store for the cross-chat tools; `user_id` scopes
+/// every query to the caller (another user's chats never leak), and
+/// `artifact_id` is the artifact this chat is linked to, when any, so
+/// `chat_search` can prefer (or narrow to) its chats.
 #[derive(Clone)]
 pub struct ToolContext {
 	pub workspace: ToolWorkspace,
 	pub attachments: ConversationPath,
 	pub memories: SafePath,
 	pub search: Option<RegisteredSearchProvider>,
+	pub user_id: UserId,
+	pub db: Option<Arc<Database>>,
+	pub artifact_id: Option<ArtifactId>,
 }
 
 /// Tools offered to the model, in a stable order. Path tools are scoped to
 /// the session workspace; `save_memory` to the account's memory tree; the
-/// web tools appear only when a search provider is configured.
+/// web tools appear only when a search provider is configured; the
+/// cross-chat tools when the account store is reachable.
 pub fn registered_tools(ctx: &ToolContext) -> Vec<ToolDef> {
 	let mut tools = workspace_tools();
 	tools.extend(memory_tools());
 	if ctx.search.is_some() {
 		tools.extend(web_tools());
 	}
+	if ctx.db.is_some() {
+		tools.extend(cross_chat_tools());
+	}
 	tools
+}
+
+/// The cross-chat tools: search the account's other conversations and read
+/// one bounded transcript. The when-not-to-use rules live in the
+/// `CROSS_CHAT_TOOLS` system-prompt section, so the descriptions stay terse.
+fn cross_chat_tools() -> Vec<ToolDef> {
+	vec![
+		ToolDef {
+			name: "chat_search".to_string(),
+			description: "Searches the user's other chats by title and last assistant response; \
+				chats linked to the current artifact come first. Follow the Earlier chats rules."
+				.to_string(),
+			parameters: serde_json::json!({
+				"type": "object",
+				"properties": {
+					"query": {
+						"type": "string",
+						"description": "Search words."
+					},
+					"artifact_only": {
+						"type": "boolean",
+						"description": "Only chats linked to the current artifact."
+					}
+				},
+				"required": ["query"],
+				"additionalProperties": false
+			}),
+		},
+		ToolDef {
+			name: "chat_read".to_string(),
+			description: "Reads one earlier chat: compaction summary plus recent messages \
+				(tool-call names kept, bodies capped). Use an id from chat_search."
+				.to_string(),
+			parameters: serde_json::json!({
+				"type": "object",
+				"properties": {
+					"conversation_id": {
+						"type": "string",
+						"description": "Id from chat_search."
+					},
+					"limit": {
+						"type": "integer",
+						"description": "Message count (default 10, max 20)."
+					}
+				},
+				"required": ["conversation_id"],
+				"additionalProperties": false
+			}),
+		},
+	]
 }
 
 /// The web tools: search (titles + descriptions) and fetch (one page as
@@ -95,16 +165,14 @@ fn web_tools() -> Vec<ToolDef> {
 		ToolDef {
 			name: "web_search".to_string(),
 			description: "Searches the web and returns titles, URLs and short descriptions. \
-				Report the findings in your reply: summarize what you found and cite the \
-				titles with their URLs, then fetch a page with web_fetch only when you \
-				need more detail than the descriptions give."
+				Report findings and cite titles with URLs; use web_fetch only for more detail."
 				.to_string(),
 			parameters: serde_json::json!({
 				"type": "object",
 				"properties": {
 					"query": {
 						"type": "string",
-						"description": "The search query."
+						"description": "Search query."
 					}
 				},
 				"required": ["query"],
@@ -194,21 +262,19 @@ fn workspace_tools() -> Vec<ToolDef> {
 		},
 		ToolDef {
 			name: "edit_file".to_string(),
-			description:
-				"Edits an existing UTF-8 text file in the workspace by replacing an exact \
-			              string. `old_string` must match exactly once unless `replace_all` is true. \
-			              Use this to change part of a file instead of rewriting it with write_file."
-					.to_string(),
+			description: "Edits an existing file by replacing exact text. `old_string` must match \
+				once unless `replace_all`. Prefer over write_file."
+				.to_string(),
 			parameters: serde_json::json!({
 				"type": "object",
 				"properties": {
 					"path": {
 						"type": "string",
-						"description": "File path relative to the workspace root."
+						"description": "Workspace path."
 					},
 					"old_string": {
 						"type": "string",
-						"description": "Exact text to replace; must be non-empty."
+						"description": "Exact text to find (non-empty)."
 					},
 					"new_string": {
 						"type": "string",
@@ -216,7 +282,7 @@ fn workspace_tools() -> Vec<ToolDef> {
 					},
 					"replace_all": {
 						"type": "boolean",
-						"description": "Replace every match instead of requiring a unique one (default false)."
+						"description": "Replace every match (default false)."
 					}
 				},
 				"required": ["path", "old_string", "new_string"],
@@ -242,24 +308,23 @@ fn workspace_tools() -> Vec<ToolDef> {
 		},
 		ToolDef {
 			name: "render_preview".to_string(),
-			description: "Renders a page from the workspace (default `index.html`) in a headless \
-			              browser and returns a PNG screenshot you can see. Use it to check how a \
-			              design looks after editing, before presenting the change."
+			description: "Renders a workspace page (default `index.html`) to a PNG screenshot. \
+				Check a design after editing."
 				.to_string(),
 			parameters: serde_json::json!({
 				"type": "object",
 				"properties": {
 					"path": {
 						"type": "string",
-						"description": "Page path relative to the workspace root (default index.html)."
+						"description": "Page path."
 					},
 					"width": {
 						"type": "integer",
-						"description": "Viewport width in pixels (default 1280, max 2560)."
+						"description": "Width in px (default 1280, max 2560)."
 					},
 					"height": {
 						"type": "integer",
-						"description": "Viewport height in pixels (default 800, max 2560)."
+						"description": "Height in px (default 800, max 2560)."
 					}
 				},
 				"additionalProperties": false
@@ -372,6 +437,14 @@ pub fn execute_tool(call: &ToolCall, ctx: &ToolContext) -> Result<ToolOutput> {
 			arg_dimension(&args, "height", screenshot::DEFAULT_HEIGHT, ScreenshotHeight::try_new)?,
 		),
 		"share_file" => share_file(ctx, require_relative(&args, "path")?),
+		"chat_search" => {
+			chat_search(ctx, &require_string_arg(&args, "query")?, arg_artifact_only(&args)?)
+		},
+		"chat_read" => chat_read(
+			ctx,
+			require_conversation_id(&args, "conversation_id")?,
+			arg_read_limit(&args)?,
+		),
 		"read_memory" | "save_memory" | "delete_memory" => execute_memory_tool(call, &ctx.memories),
 		other => Err(Error::Chat(format!("unknown tool {other}"))),
 	}
@@ -513,6 +586,39 @@ fn arg_replace_all(args: &Value) -> Result<ReplaceAll> {
 		Some(Value::Bool(value)) => Ok(ReplaceAll::new(*value)),
 		Some(_) => Err(Error::Chat("tool argument replace_all must be a boolean".to_string())),
 	}
+}
+
+/// Parses the optional `artifact_only` flag for `chat_search`; absent means
+/// search every chat in the account.
+fn arg_artifact_only(args: &Value) -> Result<ArtifactOnly> {
+	match args.get("artifact_only") {
+		None | Some(Value::Null) => Ok(ArtifactOnly::new(false)),
+		Some(Value::Bool(value)) => Ok(ArtifactOnly::new(*value)),
+		Some(_) => Err(Error::Chat("tool argument artifact_only must be a boolean".to_string())),
+	}
+}
+
+/// Parses the `chat_read` conversation id argument; it must be a canonical
+/// uuid before it reaches any query.
+fn require_conversation_id(args: &Value, key: &str) -> Result<ConversationId> {
+	let raw = require_string_arg(args, key)?;
+	ConversationId::parse(raw.trim())
+		.map_err(|_| Error::Chat(format!("tool argument {key} is not a valid conversation id")))
+}
+
+/// Parses the optional `limit` for `chat_read`, defaulting to the bounded
+/// default and validating through `ChatReadLimit::try_new`.
+fn arg_read_limit(args: &Value) -> Result<ChatReadLimit> {
+	let raw = match args.get("limit") {
+		None | Some(Value::Null) => READ_DEFAULT_LIMIT,
+		Some(Value::Number(value)) => {
+			value.as_u64().and_then(|value| usize::try_from(value).ok()).ok_or_else(|| {
+				Error::Chat("tool argument limit must be a positive integer".to_string())
+			})?
+		},
+		Some(_) => return Err(Error::Chat("tool argument limit must be a number".to_string())),
+	};
+	ChatReadLimit::try_new(raw).map_err(|e| Error::Chat(format!("tool argument limit: {e}")))
 }
 
 /// Parses an optional model-supplied viewport dimension and validates it
@@ -822,6 +928,66 @@ fn share_file(ctx: &ToolContext, relative: RelativePath) -> Result<ToolOutput> {
 	// void URL-wise: the card is rendered from the tool call; the model only
 	// needs to know it succeeded and what was shared
 	Ok(ToolOutput::Text(format!("shared {filename} with the user as a file card in the chat")))
+}
+
+/// Searches the account's other chats (title + last assistant response) and
+/// formats the bounded result list for the model.
+fn chat_search(
+	ctx: &ToolContext,
+	raw_query: &str,
+	artifact_only: ArtifactOnly,
+) -> Result<ToolOutput> {
+	let db =
+		ctx.db.as_deref().ok_or_else(|| Error::Chat("chat history is unavailable".to_string()))?;
+	let query = ChatSearchQuery::try_new(raw_query)
+		.map_err(|e| Error::Chat(format!("tool argument query: {e}")))?;
+	let results =
+		cross_chat::search_conversations(db, ctx.user_id, ctx.artifact_id, &query, artifact_only)?;
+	Ok(ToolOutput::Text(format_chat_search(&results, ctx.artifact_id)))
+}
+
+/// Formats one `chat_search` result per chat: id, title, date, optional
+/// "linked to this artifact" mark, and the last-response snippet.
+fn format_chat_search(
+	results: &[ChatSearchResult],
+	current_artifact: Option<ArtifactId>,
+) -> String {
+	if results.is_empty() {
+		return "No matching chats found.".to_string();
+	}
+	let mut out = String::from("Chat search results:\n\n");
+	for result in results {
+		out.push_str(&format!("- id: {}\n", result.id));
+		out.push_str(&format!(
+			"  title: {}\n",
+			result
+				.title
+				.as_ref()
+				.map(|title| title.to_string())
+				.unwrap_or_else(|| "(untitled)".to_string())
+		));
+		out.push_str(&format!("  date: {}\n", result.updated_at.format("%Y-%m-%d")));
+		if result.artifact_id.is_some() && result.artifact_id == current_artifact {
+			out.push_str("  artifact: linked to this artifact\n");
+		}
+		if !result.snippet.is_empty() {
+			out.push_str(&format!("  snippet: {}\n", result.snippet));
+		}
+		out.push('\n');
+	}
+	out
+}
+
+/// Reads one earlier conversation as a bounded transcript and returns it as
+/// the tool result.
+fn chat_read(
+	ctx: &ToolContext,
+	conversation_id: ConversationId,
+	limit: ChatReadLimit,
+) -> Result<ToolOutput> {
+	let db =
+		ctx.db.as_deref().ok_or_else(|| Error::Chat("chat history is unavailable".to_string()))?;
+	cross_chat::read_conversation(db, ctx.user_id, conversation_id, limit).map(ToolOutput::Text)
 }
 
 #[cfg(test)]

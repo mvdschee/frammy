@@ -24,6 +24,18 @@ pub const DESIGN_STUDIO: &str = "## Design studio\n\nThe files of this design ar
 	external relative `.js` files. Before presenting a change, check the rendered page with \
 	`render_preview` when that tool is available and fix what looks wrong.";
 
+/// Cross-chat tools (`chat_search`, `chat_read`): strict rules on when not to
+/// use them. Placed in the system prompt whenever those tools are offered, so
+/// an unnecessary search is the exception, not the default.
+pub const CROSS_CHAT_TOOLS: &str = "## Earlier chats\n\nYou can search the user's other \
+	conversations with `chat_search` and read one with `chat_read`, for example to find what \
+	was tried before on the same design. Use them only when the user asks about earlier chats \
+	or when the answer is genuinely not in the current conversation, its summary or your \
+	memories. Never search just to get oriented: every call adds tokens and a round trip, so \
+	an unnecessary search is worse than no search. At most one search per turn unless the user \
+	pushes back on the results, and read only the chats the results clearly make relevant. \
+	Prefer chats linked to the current artifact when there are any.";
+
 /// Asks the compacting model for a short conversation title from the user's
 /// first message.
 pub const TITLE: &str = "Give a short 4-6 word title for the conversation the user starts below. \

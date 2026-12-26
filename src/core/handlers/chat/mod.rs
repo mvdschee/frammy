@@ -5,6 +5,7 @@ pub mod attachments;
 pub mod chat_tools;
 pub mod compaction;
 pub mod conversations;
+pub mod cross_chat;
 pub mod diff;
 pub mod model_verification;
 pub mod stream_hub;

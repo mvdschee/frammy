@@ -87,6 +87,13 @@ pub const CONVERSATIONS_RETURNS_INC: &str =
 /// message is an assistant turn (nobody is mid-turn), the user has come
 /// back to it at least ?3 times (returns), oldest first, bounded by ?2.
 pub const CONVERSATIONS_LIST_COMPACTION_CANDIDATES: &str = "SELECT id, user_id, title, provider, model, effort, artifact_id, created_at, updated_at FROM conversations WHERE deleted_at IS NULL AND updated_at < ?1 AND (SELECT role FROM messages WHERE conversation_id = conversations.id ORDER BY rowid DESC LIMIT 1) = 'assistant' AND returns >= ?3 ORDER BY updated_at LIMIT ?2";
+/// Cross-chat search (`chat_search`): the account's live conversations whose
+/// title or last non-empty assistant response contains the query (LIKE
+/// pattern with escaped wildcards at ?2). Chats linked to the current
+/// artifact (?3, empty string when there is none) sort first, then newest
+/// activity; ?4 bounds the results and ?5 (0/1) narrows to chats linked to
+/// ?3.
+pub const CONVERSATIONS_SEARCH_BY_USER: &str = "SELECT s.id, s.title, s.artifact_id, s.updated_at, s.last_response FROM (SELECT c.id, c.title, c.artifact_id, c.updated_at, (SELECT m.content FROM messages m WHERE m.conversation_id = c.id AND m.role = 'assistant' AND TRIM(m.content) != '' ORDER BY m.created_at DESC, m.rowid DESC LIMIT 1) AS last_response FROM conversations c WHERE c.user_id = ?1 AND c.deleted_at IS NULL) s WHERE (COALESCE(s.title, '') LIKE ?2 ESCAPE '\\' OR COALESCE(s.last_response, '') LIKE ?2 ESCAPE '\\') AND (?5 = 0 OR s.artifact_id = ?3) ORDER BY (s.artifact_id IS NOT NULL AND s.artifact_id = ?3) DESC, s.updated_at DESC LIMIT ?4";
 
 // --- ARTIFACTS ---
 pub const ARTIFACTS_INSERT: &str = "INSERT INTO artifacts (id, user_id, title, kind, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)";

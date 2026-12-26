@@ -534,6 +534,8 @@ pub async fn send_message(
 		},
 		None => prompts::SYSTEM.to_string(),
 	};
+	system_prompt.push_str("\n\n");
+	system_prompt.push_str(prompts::CROSS_CHAT_TOOLS);
 	if let Some(instruction) = instruction.as_deref().map(|s| s.trim()).filter(|s| !s.is_empty()) {
 		system_prompt.push_str("\n\n## User instruction\n\n");
 		system_prompt.push_str(instruction);
@@ -654,6 +656,9 @@ fn spawn_reply_loop(
 			attachments,
 			memories: memories_root,
 			search: build_search_provider(&db, user_id),
+			user_id,
+			db: Some(Arc::clone(&db)),
+			artifact_id: conversation.artifact_id,
 		};
 		let tools = chat_tools::registered_tools(&tool_ctx);
 		let mut accumulated = String::new();

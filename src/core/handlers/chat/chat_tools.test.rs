@@ -6,7 +6,9 @@ use crate::{
 			filesystem,
 		},
 		models::{
-			chat::conversations::MediaType,
+			artifact::artifacts::ArtifactId,
+			auth::UserId,
+			chat::conversations::{ConversationId, MediaType},
 			filesystem::{ArtifactPath, ConversationPath, SafePath, ToolWorkspace},
 		},
 	},
@@ -54,6 +56,9 @@ fn context(dir: &TestDir, linked: bool) -> Result<ToolContext> {
 		attachments: ConversationPath::from(workspace_dir),
 		memories: filesystem::safe_path(&base, "user/memories")?,
 		search: None,
+		user_id: UserId::new(),
+		db: None,
+		artifact_id: linked.then(ArtifactId::new),
 	})
 }
 
@@ -532,5 +537,47 @@ fn edit_file_rejects_traversal() -> Result<()> {
 
 	let secret = filesystem::safe_path(&dir.path_str(), "user/workspaces/chat/secret.txt")?;
 	assert_eq!(filesystem::read_file(&secret)?, b"secret");
+	Ok(())
+}
+
+#[test]
+fn cross_chat_tools_validate_arguments_and_need_the_store() -> Result<()> {
+	let dir = TestDir::named("frammy-chat-tools-test-cross-chat")?;
+	let ctx = context(&dir, false)?;
+
+	// without an account store the tools fail with a plain tool error
+	let message = tool_error(execute_tool(&call("chat_search", json!({"query": "design"})), &ctx))?;
+	assert!(message.contains("chat history is unavailable"));
+
+	// the conversation id is validated before any query
+	let message = tool_error(execute_tool(
+		&call("chat_read", json!({"conversation_id": "not-a-uuid"})),
+		&ctx,
+	))?;
+	assert!(message.contains("not a valid conversation id"));
+
+	let message = tool_error(execute_tool(
+		&call(
+			"chat_search",
+			json!({
+				"query": "design",
+				"artifact_only": "yes"
+			}),
+		),
+		&ctx,
+	))?;
+	assert!(message.contains("must be a boolean"));
+
+	let message = tool_error(execute_tool(
+		&call(
+			"chat_read",
+			json!({
+				"conversation_id": ConversationId::new().to_string(),
+				"limit": 0
+			}),
+		),
+		&ctx,
+	))?;
+	assert!(message.contains("greater than zero"));
 	Ok(())
 }
