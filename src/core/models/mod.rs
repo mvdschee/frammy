@@ -9,6 +9,7 @@ pub mod config;
 pub mod filesystem;
 pub mod memory;
 pub mod model_verification;
+pub mod project;
 pub mod providers;
 pub mod settings;
 pub mod usage;

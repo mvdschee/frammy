@@ -5,7 +5,11 @@ use crate::{
 	Error, Result,
 	core::models::{
 		artifact::artifacts::ArtifactId,
-		chat::conversations::{ConversationId, Title},
+		chat::{
+			conversations::{ConversationId, Title},
+			groups::GroupId,
+		},
+		project::projects::ProjectId,
 	},
 	newtype,
 	repository::row::{row_datetime, row_uuid, row_uuid_opt},
@@ -109,8 +113,8 @@ impl ArtifactOnly {
 }
 
 /// One conversation a `chat_search` matched: identity, title, last activity,
-/// the snippet of its last assistant response, and its artifact link so the
-/// caller can mark chats from the current artifact.
+/// the snippet of its last assistant response, and its artifact/project/group
+/// links so the caller can mark chats related to the current one.
 #[derive(Debug, Clone)]
 pub struct ChatSearchResult {
 	pub id: ConversationId,
@@ -118,6 +122,8 @@ pub struct ChatSearchResult {
 	pub updated_at: DateTime<Utc>,
 	pub snippet: ChatSearchSnippet,
 	pub artifact_id: Option<ArtifactId>,
+	pub project_id: Option<ProjectId>,
+	pub group_id: Option<GroupId>,
 }
 
 impl TryFrom<&rusqlite::Row<'_>> for ChatSearchResult {
@@ -136,6 +142,8 @@ impl TryFrom<&rusqlite::Row<'_>> for ChatSearchResult {
 			updated_at: row_datetime(row, "updated_at")?,
 			snippet: ChatSearchSnippet::from_response(last_response.as_deref().unwrap_or("")),
 			artifact_id: row_uuid_opt(row, "artifact_id")?.map(ArtifactId::from),
+			project_id: row_uuid_opt(row, "project_id")?.map(ProjectId::from),
+			group_id: row_uuid_opt(row, "group_id")?.map(GroupId::from),
 		})
 	}
 }

@@ -50,3 +50,11 @@ scoped by `user_id` so one user's chats never leak into another.
 - Whether search extends to attached files (images, PDFs) or message content
   only.
 - Ranking: recency vs. relevance mixing for many matches.
+
+## Ranking note (groups and projects)
+
+`CONVERSATIONS_SEARCH_BY_USER` now boosts chats in the current chat's filing
+before recency: artifact match, then same project, then same group, then
+`updated_at DESC`. The boost only matters at the `CHAT_SEARCH_MAX_RESULTS`
+cut-off (8 results): with more matches, a relevant older same-project chat
+otherwise falls out of the list. See [projects.md](projects.md).

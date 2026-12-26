@@ -1,0 +1,197 @@
+//! Project store: CRUD, the shared working folder, its file listing and
+//! serving.
+
+use crate::{
+	Error, Result,
+	core::{
+		handlers::{chat::chat_tools::SHARE_MAX_BYTES, filesystem},
+		models::{
+			auth::UserId,
+			chat::conversations::StoredBytes,
+			config::DataDir,
+			filesystem::ProjectPath,
+			project::projects::{
+				CreateProjectPayload, Project, ProjectFileEntry, ProjectId, UpdateProjectPayload,
+			},
+		},
+	},
+	repository::{
+		db::{Database, DbValue},
+		schemas,
+	},
+};
+use chrono::Utc;
+
+/// Most files the project page lists from the shared folder.
+pub const PROJECT_FILES_LIST_MAX: usize = 200;
+/// Most files the system prompt's project files index includes.
+pub const PROJECT_FILES_PROMPT_MAX: usize = 100;
+
+/// Creates a project and provisions its shared folder
+/// `{data_dir}/{user_id}/projects/{id}`. The folder is created before the row
+/// is inserted, so a provisioning failure never leaves a listed project
+/// without its folder.
+pub fn create_project(
+	db: &Database,
+	data_dir: &DataDir,
+	user_id: UserId,
+	payload: CreateProjectPayload,
+) -> Result<Project> {
+	let project =
+		Project::try_new(user_id, payload.title, payload.description, payload.instruction)?;
+	let folder = project_dir(data_dir, user_id, project.id)?;
+	filesystem::create_dir(folder.as_ref())?;
+
+	db.execute(
+		schemas::PROJECTS_INSERT,
+		vec![
+			DbValue::Text(project.id.to_string()),
+			DbValue::Text(project.user_id.to_string()),
+			DbValue::Text(project.title.to_string()),
+			DbValue::Text(project.description.clone().map(|d| d.to_string()).unwrap_or_default()),
+			DbValue::Text(project.instruction.clone().map(|i| i.to_string()).unwrap_or_default()),
+			DbValue::Text(project.created_at.to_rfc3339()),
+			DbValue::Text(project.updated_at.to_rfc3339()),
+		],
+	)?;
+	Ok(project)
+}
+
+/// The account's projects, newest activity first.
+pub fn list_projects(db: &Database, user_id: UserId) -> Result<Vec<Project>> {
+	db.get_records(schemas::PROJECTS_LIST_BY_USER, vec![DbValue::Text(user_id.to_string())])
+}
+
+/// One project with the ownership check: another user's or unknown project
+/// reads as not found (no existence leak).
+pub fn get_project(db: &Database, user_id: UserId, project_id: ProjectId) -> Result<Project> {
+	load_owned_project(db, user_id, project_id)
+}
+
+/// One owned project. Shared with the conversation handlers so a chat can
+/// only belong to the caller's own project.
+pub(crate) fn load_owned_project(
+	db: &Database,
+	user_id: UserId,
+	project_id: ProjectId,
+) -> Result<Project> {
+	let project: Option<Project> =
+		db.get_record(schemas::PROJECTS_FIND_BY_ID, vec![DbValue::Text(project_id.to_string())])?;
+
+	match project {
+		Some(p) if p.user_id == user_id => Ok(p),
+		_ => Err(Error::NotFound("project not found".to_string())),
+	}
+}
+
+/// Updates one owned project's title, description and instruction. Absent
+/// payload fields stay unchanged; the handler's double options already
+/// resolved clears to `None`.
+pub fn update_project(
+	db: &Database,
+	user_id: UserId,
+	project_id: ProjectId,
+	payload: UpdateProjectPayload,
+) -> Result<Project> {
+	let mut project = load_owned_project(db, user_id, project_id)?;
+	if let Some(title) = payload.title {
+		project.title = title;
+	}
+	if let Some(description) = payload.description {
+		project.description = description;
+	}
+	if let Some(instruction) = payload.instruction {
+		project.instruction = instruction;
+	}
+	project.updated_at = Utc::now();
+
+	db.execute(
+		schemas::PROJECTS_UPDATE,
+		vec![
+			DbValue::Text(project.id.to_string()),
+			DbValue::Text(project.title.to_string()),
+			DbValue::Text(project.description.clone().map(|d| d.to_string()).unwrap_or_default()),
+			DbValue::Text(project.instruction.clone().map(|i| i.to_string()).unwrap_or_default()),
+			DbValue::Text(project.updated_at.to_rfc3339()),
+		],
+	)?;
+	Ok(project)
+}
+
+/// Deletes one owned project and unlinks its chats (they stay, unfiled). The
+/// shared folder stays on disk like an artifact folder.
+pub fn delete_project(db: &Database, user_id: UserId, project_id: ProjectId) -> Result<()> {
+	load_owned_project(db, user_id, project_id)?;
+
+	db.execute(schemas::CONVERSATIONS_UNLINK_PROJECT, vec![DbValue::Text(project_id.to_string())])?;
+	db.execute(schemas::PROJECTS_DELETE, vec![DbValue::Text(project_id.to_string())])?;
+
+	Ok(())
+}
+
+/// A project's shared folder: `{data_dir}/{user_id}/projects/{id}`, derived
+/// from the id (never stored) and confined under the data dir via `safe_path`.
+pub(crate) fn project_dir(
+	data_dir: &DataDir,
+	user_id: UserId,
+	project_id: ProjectId,
+) -> Result<ProjectPath> {
+	filesystem::safe_path(data_dir.as_str(), &format!("{user_id}/projects/{project_id}"))
+		.map(ProjectPath::from)
+}
+
+/// Up to [`PROJECT_FILES_PROMPT_MAX`] relative paths in the project's shared
+/// folder, for the system prompt index. The caller has already loaded the
+/// owned project.
+pub fn file_index(
+	data_dir: &DataDir,
+	user_id: UserId,
+	project_id: ProjectId,
+) -> Result<Vec<String>> {
+	let folder = project_dir(data_dir, user_id, project_id)?;
+	let entries = filesystem::list_regular_files(folder.as_ref(), PROJECT_FILES_PROMPT_MAX)?;
+
+	Ok(entries.into_iter().map(|(path, _)| path.as_str().to_string()).collect())
+}
+
+/// Lists the files in an owned project's shared folder for the project page.
+pub fn list_project_files(
+	db: &Database,
+	data_dir: &DataDir,
+	user_id: UserId,
+	project_id: ProjectId,
+) -> Result<Vec<ProjectFileEntry>> {
+	load_owned_project(db, user_id, project_id)?;
+	let folder = project_dir(data_dir, user_id, project_id)?;
+	let entries = filesystem::list_regular_files(folder.as_ref(), PROJECT_FILES_LIST_MAX)?;
+
+	Ok(entries
+		.into_iter()
+		.map(|(path, size)| ProjectFileEntry {
+			path,
+			size: StoredBytes::new(size),
+		})
+		.collect())
+}
+
+/// Serves one file from an owned project's shared folder. Ownership first
+/// (another user's or unknown project reads as not found), then the path is
+/// validated and confined under the folder; every file failure reads as not
+/// found so the route cannot leak what exists.
+pub fn load_project_file(
+	db: &Database,
+	data_dir: &DataDir,
+	user_id: UserId,
+	project_id: ProjectId,
+	raw_path: &str,
+) -> Result<filesystem::ServedFile> {
+	let not_found = || Error::NotFound("file not found".to_string());
+	load_owned_project(db, user_id, project_id)?;
+	let folder = project_dir(data_dir, user_id, project_id)?;
+	filesystem::serve_file_under(folder.as_ref(), raw_path, SHARE_MAX_BYTES as u64)
+		.map_err(|_| not_found())
+}
+
+#[cfg(test)]
+#[path = "projects.test.rs"]
+mod tests;

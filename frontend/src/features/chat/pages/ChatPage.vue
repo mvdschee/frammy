@@ -22,6 +22,12 @@
         <main v-else ref="threadEl" class="thread" :class="{ 'mobile-hidden': artifactId && mobileView === 'preview' }">
             <header class="topbar">
                 <span class="title">{{ activeConversation?.title || activeConversation?.model }}</span>
+                <router-link v-if="projectId" class="project-chip" :to="`/projects/${projectId}`">
+                    <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                        <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
+                    </svg>
+                    <span>{{ projectName }}</span>
+                </router-link>
                 <div v-if="artifactId" class="studio-controls">
                     <button
                         type="button"
@@ -177,6 +183,7 @@ import CompactButton from "@/features/chat/components/CompactButton.vue";
 import ArtifactPreview from "@/features/chat/components/ArtifactPreview.vue";
 import { getArtifact } from "@/features/artifacts/api/artifacts";
 import { useSettings } from "@/features/settings/api/userSettings";
+import { useProjects } from "@/features/projects/composables/useProjects";
 import Composer from "../components/Composer.vue";
 import Lightbox from "../components/Lightbox.vue";
 import MessageList from "../components/MessageList.vue";
@@ -195,6 +202,8 @@ const {
     errorDetail,
     compactionStatus,
     pendingArtifact,
+    pendingGroup,
+    pendingProject,
     create,
     select,
     newChat,
@@ -204,6 +213,7 @@ const {
     attach,
 } = useChat();
 const { provider, model, effort } = useSettings();
+const { projects } = useProjects();
 
 // Disables the button for the click's duration so a double-click cannot
 // start two compaction runs.
@@ -250,6 +260,11 @@ const { me } = useAuth();
 const pageEl = ref<HTMLElement | null>(null);
 const previewEl = ref<HTMLElement | null>(null);
 const artifactId = computed(() => activeConversation.value?.artifact_id ?? null);
+const projectId = computed(() => activeConversation.value?.project_id ?? null);
+const projectName = computed(() => {
+    const project = projects.value.find((p) => p.id === projectId.value);
+    return project?.title ?? t("projects.projectFallback");
+});
 const artifactTitle = ref("");
 const mobileView = ref<"chat" | "preview">("chat");
 const previewClosed = ref(false);
@@ -470,7 +485,14 @@ const greeting = computed(() => {
 // into it.
 async function startConversation(content: string): Promise<void> {
     lastContent.value = content;
-    await create(provider.value, model.value, effort.value, pendingArtifact.value?.id);
+    await create(
+        provider.value,
+        model.value,
+        effort.value,
+        pendingArtifact.value?.id,
+        pendingGroup.value?.id,
+        pendingProject.value?.id,
+    );
     if (activeId.value) send(content);
 }
 
@@ -682,6 +704,42 @@ async function onModelChange(next: { provider: string; model: string; effort: st
         overflow: hidden;
         text-overflow: ellipsis;
         white-space: nowrap;
+    }
+
+    .project-chip {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.35rem;
+        flex-shrink: 0;
+        max-width: 12rem;
+        padding: 0.25rem 0.55rem;
+        border: 1px solid var(--border);
+        border-radius: 999px;
+        color: var(--muted);
+        font-size: 0.8rem;
+        text-decoration: none;
+
+        &:hover {
+            background: var(--hover);
+            color: var(--text);
+        }
+
+        .icon {
+            width: 0.9rem;
+            height: 0.9rem;
+            flex-shrink: 0;
+            fill: none;
+            stroke: currentColor;
+            stroke-width: 2;
+            stroke-linecap: round;
+            stroke-linejoin: round;
+        }
+
+        span {
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }
     }
 
     .model {

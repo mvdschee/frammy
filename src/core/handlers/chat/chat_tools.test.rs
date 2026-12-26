@@ -2,7 +2,9 @@ use crate::{
 	Error, Result,
 	core::{
 		handlers::{
-			chat::chat_tools::{ToolContext, ToolOutput, WRITE_MAX_BYTES, execute_tool},
+			chat::chat_tools::{
+				ToolContext, ToolOutput, WRITE_MAX_BYTES, execute_tool, registered_tools,
+			},
 			filesystem,
 		},
 		models::{
@@ -59,6 +61,9 @@ fn context(dir: &TestDir, linked: bool) -> Result<ToolContext> {
 		user_id: UserId::new(),
 		db: None,
 		artifact_id: linked.then(ArtifactId::new),
+		project_id: None,
+		group_id: None,
+		project_files: None,
 	})
 }
 
@@ -537,6 +542,56 @@ fn edit_file_rejects_traversal() -> Result<()> {
 
 	let secret = filesystem::safe_path(&dir.path_str(), "user/workspaces/chat/secret.txt")?;
 	assert_eq!(filesystem::read_file(&secret)?, b"secret");
+	Ok(())
+}
+
+#[test]
+fn project_file_tool_reads_the_project_folder_without_writes() -> Result<()> {
+	let dir = TestDir::named("frammy-chat-tools-test-project-file")?;
+	let mut ctx = context(&dir, true)?;
+	let has_project_tool = |ctx: &ToolContext| {
+		registered_tools(ctx).iter().any(|tool| tool.name == "read_project_file")
+	};
+
+	// not offered until the project folder is handed in as a separate root
+	assert!(!has_project_tool(&ctx));
+
+	let project_dir = filesystem::safe_path(&dir.path_str(), "user/projects/voorra")?;
+	filesystem::create_dir(&project_dir)?;
+	filesystem::write_file_under(project_dir.as_str(), "notes.txt", b"project notes")?;
+	ctx.project_files = Some(project_dir.clone());
+	assert!(has_project_tool(&ctx));
+
+	let read = text(execute_tool(&call("read_project_file", json!({"path": "notes.txt"})), &ctx)?)?;
+	assert_eq!(read, "project notes");
+
+	// the regular file tools stay in the artifact workspace; nothing is written
+	// into the project folder through them
+	execute_tool(
+		&call(
+			"write_file",
+			json!({
+				"path": "design.html",
+				"content": "<h1>artifact</h1>"
+			}),
+		),
+		&ctx,
+	)?;
+	assert!(exists(&dir, "user/artifacts/design/design.html")?);
+	assert!(!exists(&dir, "user/projects/voorra/design.html")?);
+
+	// traversal out of the project folder is rejected
+	let err = execute_tool(
+		&call("read_project_file", json!({"path": "../artifacts/design/design.html"})),
+		&ctx,
+	);
+	assert!(matches!(err, Err(Error::Chat(_))));
+
+	// without the project root the tool errors clearly
+	ctx.project_files = None;
+	let message =
+		tool_error(execute_tool(&call("read_project_file", json!({"path": "notes.txt"})), &ctx))?;
+	assert!(message.contains("not available in this chat"));
 	Ok(())
 }
 

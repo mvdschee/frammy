@@ -1,3 +1,6 @@
+use super::stream_hub::{
+	HubStream, REPLY_LOOP_AND_TITLE_FINISHERS, REPLY_LOOP_FINISHERS, StreamRegistry,
+};
 use crate::{
 	Error, Result,
 	core::{
@@ -9,9 +12,11 @@ use crate::{
 				compaction::{
 					EST_CHARS_PER_TOKEN, get_compacted_history, hard_cap_check, note_return,
 				},
+				groups as group_handlers,
 			},
-			filesystem::{self, sanitize_filename},
+			filesystem::{self},
 			memory::memories,
+			project::projects as project_handlers,
 			providers::keys as provider_keys,
 			settings::{instance_settings, user_settings as user_settings_core},
 			usage as usage_accounting,
@@ -23,10 +28,10 @@ use crate::{
 			chat::{
 				compaction::EstimatedTokens,
 				conversations::{
-					AttachmentInput, ChatMessageId, ChatRole, Conversation, ConversationId,
-					CreateConversationPayload, Message, MessageAttachment, SendMessagePayload,
-					ServeMediaType, StoredBytes, Title, ToolCallId, TrashedConversation,
-					UpdateConversationPayload,
+					AttachmentInput, ChatMessageId, ChatRole, Container, Conversation,
+					ConversationId, CreateConversationPayload, Message, MessageAttachment,
+					SendMessagePayload, ServeMediaType, StoredBytes, Title, ToolCallId,
+					TrashedConversation, UpdateConversationPayload,
 				},
 			},
 			config::{DataDir, LocalModelsUrl},
@@ -56,10 +61,6 @@ use futures_util::StreamExt;
 use std::{collections::HashMap, sync::Arc};
 use tokio::{spawn, task::spawn_blocking};
 
-use super::stream_hub::{
-	HubStream, REPLY_LOOP_AND_TITLE_FINISHERS, REPLY_LOOP_FINISHERS, StreamRegistry,
-};
-
 /// One event of the reply stream: whatever the provider emits, plus the
 /// title this handler generates.
 #[derive(Debug, Clone, PartialEq)]
@@ -79,6 +80,8 @@ pub fn create_conversation(
 	payload: CreateConversationPayload,
 ) -> Result<Conversation> {
 	validate_optional_artifact(db, user_id, payload.artifact_id)?;
+	let container = payload.container.unwrap_or(Container::Unfiled);
+	validate_container(db, user_id, container)?;
 
 	let conversation = Conversation::try_new(
 		user_id,
@@ -87,6 +90,7 @@ pub fn create_conversation(
 		payload.model,
 		payload.effort,
 		payload.artifact_id,
+		container,
 	)?;
 
 	db.execute(
@@ -99,6 +103,8 @@ pub fn create_conversation(
 			DbValue::Text(conversation.model.to_string()),
 			DbValue::from_option_text(conversation.effort.map(|e| e.as_str().to_string())),
 			DbValue::from_option_text(conversation.artifact_id.map(|id| id.to_string())),
+			DbValue::from_option_text(conversation.container.group().map(|id| id.to_string())),
+			DbValue::from_option_text(conversation.container.project().map(|id| id.to_string())),
 			DbValue::Text(conversation.created_at.to_rfc3339()),
 			DbValue::Text(conversation.updated_at.to_rfc3339()),
 		],
@@ -178,6 +184,12 @@ pub fn update_conversation(
 		validate_optional_artifact(db, user_id, artifact_id)?;
 		conversation.artifact_id = artifact_id;
 	}
+	// The container slot is a single tagged value: absent = unchanged, any
+	// present value replaces the whole filing (group, project or unfiled).
+	if let Some(container) = payload.container {
+		validate_container(db, user_id, container)?;
+		conversation.container = container;
+	}
 	conversation.updated_at = Utc::now();
 
 	db.execute(
@@ -189,10 +201,27 @@ pub fn update_conversation(
 			DbValue::Text(conversation.model.to_string()),
 			DbValue::from_option_text(conversation.effort.map(|e| e.as_str().to_string())),
 			DbValue::from_option_text(conversation.artifact_id.map(|id| id.to_string())),
+			DbValue::from_option_text(conversation.container.group().map(|id| id.to_string())),
+			DbValue::from_option_text(conversation.container.project().map(|id| id.to_string())),
 			DbValue::Text(conversation.updated_at.to_rfc3339()),
 		],
 	)?;
 	Ok(conversation)
+}
+
+/// A group or project container may only point at the caller's own group or
+/// project; `Unfiled` is always valid. Another user's or unknown container
+/// reads as not found.
+fn validate_container(db: &Database, user_id: UserId, container: Container) -> Result<()> {
+	match container {
+		Container::Group(group_id) => {
+			group_handlers::load_owned_group(db, user_id, group_id).map(|_| ())
+		},
+		Container::Project(project_id) => {
+			project_handlers::load_owned_project(db, user_id, project_id).map(|_| ())
+		},
+		Container::Unfiled => Ok(()),
+	}
 }
 
 /// An artifact link may only point at the caller's live artifact; `None`
@@ -448,6 +477,97 @@ struct ReplyContext {
 	local_models_url: Option<LocalModelsUrl>,
 }
 
+/// Builds the per-send system prompt, ordered from general to specific: the
+/// workspace/artifact base prompt, cross-chat tool guidance, the account
+/// instruction and memories, then the project's context, instruction and
+/// files. Injected at send time, never stored as a message.
+fn build_system_prompt(
+	db: &Database,
+	data_dir: &DataDir,
+	user_id: UserId,
+	conversation: &Conversation,
+) -> Result<String> {
+	let instruction = user_settings_core::get_user_settings(db, user_id)?.system_instruction;
+	let project = match conversation.container.project() {
+		Some(project_id) => Some(project_handlers::load_owned_project(db, user_id, project_id)?),
+		None => None,
+	};
+
+	let mut system_prompt = match conversation.artifact_id {
+		Some(artifact_id) => {
+			let artifact = artifact_handlers::load_owned_artifact(db, user_id, artifact_id)?;
+			prompts::artifact_section(artifact.kind).to_string()
+		},
+		None => prompts::SYSTEM.to_string(),
+	};
+
+	system_prompt.push_str("\n\n");
+	system_prompt.push_str(prompts::CROSS_CHAT_TOOLS);
+
+	// Account-level: the account instruction always applies, followed by the
+	// durable memory files. The profile is the only full memory content always
+	// in context; the rest is an index the agent pulls through `read_memory`.
+	let account_instruction =
+		instruction.as_deref().map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+	if let Some(instruction) = account_instruction {
+		system_prompt.push_str("\n\n## User instruction\n\n");
+		system_prompt.push_str(&instruction);
+	}
+
+	let memories_root = memories::memories_dir(data_dir, user_id)?;
+	let profile = memories::profile_block(&memories_root, memories::PROFILE_MAX_CHARS)?;
+	let index = memories::index_block(&memories_root)?;
+
+	if !profile.trim().is_empty() || !index.trim().is_empty() {
+		system_prompt.push_str("\n\n## User memories\n\n");
+		system_prompt.push_str(prompts::MEMORIES_PREAMBLE);
+
+		if !profile.trim().is_empty() {
+			system_prompt.push_str("\n\n### profile.md\n\n");
+			system_prompt.push_str(profile.trim());
+		}
+
+		if !index.trim().is_empty() {
+			system_prompt.push_str("\n\n### Memory files\n\n");
+			system_prompt.push_str(prompts::MEMORY_INDEX_PREAMBLE);
+			system_prompt.push_str("\n\n");
+			system_prompt.push_str(index.trim());
+		}
+	}
+
+	// Project-level: context, instruction, then the shared files index.
+	if let Some(project) = &project {
+		system_prompt.push_str("\n\n## Project\n\nProject: ");
+		system_prompt.push_str(&project.title.to_string());
+		system_prompt.push_str("\n\n");
+
+		if conversation.artifact_id.is_some() {
+			system_prompt.push_str(prompts::PROJECT_READONLY_FILES);
+		} else {
+			system_prompt.push_str(prompts::PROJECT_SHARED_WORKSPACE);
+		}
+
+		let project_instruction =
+			project.instruction.as_ref().map(|i| i.to_string()).filter(|s| !s.trim().is_empty());
+
+		if let Some(instruction) = project_instruction {
+			system_prompt.push_str("\n\n## Project instruction\n\n");
+			system_prompt.push_str(instruction.trim());
+		}
+
+		let files = project_handlers::file_index(data_dir, user_id, project.id)?;
+
+		if !files.is_empty() {
+			system_prompt.push_str("\n\n## Project files\n\n");
+			system_prompt.push_str(prompts::PROJECT_FILES_PREAMBLE);
+			system_prompt.push_str("\n\n");
+			system_prompt.push_str(&files.join("\n"));
+		}
+	}
+
+	Ok(system_prompt)
+}
+
 /// Sends a user message and returns the conversation's stream hub: the run
 /// the reply is emitted into.
 ///
@@ -521,44 +641,8 @@ pub async fn send_message(
 	})
 	.await
 	.map_err(|e| Error::Chat(format!("prepare chat history: {e}")))??;
-	// The workspace base prompt for a plain chat, or the artifact section for
-	// a linked one, plus the user's own system instruction and their memory
-	// files, if any; injected at send time, never stored as a message. The
-	// memory block lets the agent keep the memories current through the
-	// `save_memory` tool.
-	let instruction = user_settings_core::get_user_settings(&db, user_id)?.system_instruction;
-	let mut system_prompt = match conversation.artifact_id {
-		Some(artifact_id) => {
-			let artifact = artifact_handlers::load_owned_artifact(&db, user_id, artifact_id)?;
-			prompts::artifact_section(artifact.kind).to_string()
-		},
-		None => prompts::SYSTEM.to_string(),
-	};
-	system_prompt.push_str("\n\n");
-	system_prompt.push_str(prompts::CROSS_CHAT_TOOLS);
-	if let Some(instruction) = instruction.as_deref().map(|s| s.trim()).filter(|s| !s.is_empty()) {
-		system_prompt.push_str("\n\n## User instruction\n\n");
-		system_prompt.push_str(instruction);
-	}
-	// The profile is the only full memory content always in context; the
-	// rest is an index the agent pulls through the `read_memory` tool.
-	let memories_root = memories::memories_dir(&data_dir, user_id)?;
-	let profile = memories::profile_block(&memories_root, memories::PROFILE_MAX_CHARS)?;
-	let index = memories::index_block(&memories_root)?;
-	if !profile.trim().is_empty() || !index.trim().is_empty() {
-		system_prompt.push_str("\n\n## User memories\n\n");
-		system_prompt.push_str(prompts::MEMORIES_PREAMBLE);
-		if !profile.trim().is_empty() {
-			system_prompt.push_str("\n\n### profile.md\n\n");
-			system_prompt.push_str(profile.trim());
-		}
-		if !index.trim().is_empty() {
-			system_prompt.push_str("\n\n### Memory index\n\n");
-			system_prompt.push_str(prompts::MEMORY_INDEX_PREAMBLE);
-			system_prompt.push_str("\n\n");
-			system_prompt.push_str(index.trim());
-		}
-	}
+
+	let system_prompt = build_system_prompt(&db, &data_dir, user_id, &conversation)?;
 	messages.insert(0, ChatMessage::system(system_prompt));
 
 	let untitled = conversation.title.as_deref().is_none_or(|t| t.trim().is_empty());
@@ -636,12 +720,14 @@ fn spawn_reply_loop(
 				return;
 			},
 		};
+
 		if let Err(e) = ensure_workspace(workspace.as_ref()) {
 			tracing::error!("workspace setup for conversation {conversation_id}: {e}");
 			hub.emit(reply_error("workspace could not be prepared"));
 			hub.finish_one();
 			return;
 		}
+
 		let memories_root = match memories::memories_dir(&data_dir, user_id) {
 			Ok(root) => root,
 			Err(e) => {
@@ -651,6 +737,27 @@ fn spawn_reply_loop(
 				return;
 			},
 		};
+
+		let project_id = conversation.container.project();
+		let group_id = conversation.container.group();
+		// Artifact-linked chats in a project keep the artifact folder as their
+		// workspace; the project's shared folder stays readable through
+		// `read_project_file`, offered only when it is not already the workspace.
+		let project_files = match (project_id, conversation.artifact_id) {
+			(Some(project_id), Some(_)) => {
+				match project_handlers::project_dir(&data_dir, user_id, project_id) {
+					Ok(folder) => Some(folder.as_ref().clone()),
+					Err(e) => {
+						tracing::error!("project path for conversation {conversation_id}: {e}");
+						hub.emit(reply_error("workspace could not be prepared"));
+						hub.finish_one();
+						return;
+					},
+				}
+			},
+			_ => None,
+		};
+
 		let tool_ctx = chat_tools::ToolContext {
 			workspace,
 			attachments,
@@ -659,6 +766,9 @@ fn spawn_reply_loop(
 			user_id,
 			db: Some(Arc::clone(&db)),
 			artifact_id: conversation.artifact_id,
+			project_id,
+			group_id,
+			project_files,
 		};
 		let tools = chat_tools::registered_tools(&tool_ctx);
 		let mut accumulated = String::new();
@@ -719,6 +829,7 @@ fn spawn_reply_loop(
 			let mut round_tool_calls: Vec<ToolCall> = Vec::new();
 			let mut round_usage: Option<Usage> = None;
 			let mut cancelled = false;
+
 			while let Some(event) = stream.next().await {
 				if hub.is_cancelled() {
 					cancelled = true;
@@ -816,6 +927,7 @@ fn spawn_reply_loop(
 			// then each result stored and appended before the next round.
 			let calls_json =
 				serde_json::to_string(&round_tool_calls).unwrap_or_else(|_| "[]".to_string());
+
 			persist_assistant_reply(
 				&db,
 				&conversation,
@@ -825,6 +937,7 @@ fn spawn_reply_loop(
 				Some(&calls_json),
 				round_usage.as_ref(),
 			);
+
 			messages.push(ChatMessage {
 				role: providers::ChatRole::Assistant,
 				content: ChatContent::Text(std::mem::take(&mut accumulated)),
@@ -1077,9 +1190,10 @@ pub(crate) fn workspace_dir(
 }
 
 /// The file-tool workspace and attachments root for a conversation: a chat
-/// linked to an artifact works in the artifact folder, a plain chat in its own
-/// workspace. Attachments always stay in the conversation workspace, returned
-/// alongside so `view_image` can still find them from an artifact chat.
+/// linked to an artifact works in the artifact folder, a chat in a project in
+/// the project's shared folder, a plain chat in its own workspace. Attachments
+/// always stay in the conversation workspace, returned alongside so
+/// `view_image` can still find them from an artifact chat.
 pub(crate) fn tool_roots(
 	db: &Database,
 	data_dir: &DataDir,
@@ -1092,16 +1206,14 @@ pub(crate) fn tool_roots(
 			let artifact = artifact_handlers::load_owned_artifact(db, user_id, artifact_id)?;
 			artifact_handlers::artifact_dir(data_dir, user_id, artifact.id)?.into()
 		},
-		None => attachments.clone().into(),
+		None => match conversation.container.project() {
+			Some(project_id) => {
+				project_handlers::project_dir(data_dir, user_id, project_id)?.into()
+			},
+			None => attachments.clone().into(),
+		},
 	};
 	Ok((workspace, attachments))
-}
-
-/// A workspace file ready to serve to its owner.
-pub struct WorkspaceFile {
-	pub bytes: Vec<u8>,
-	pub media_type: ServeMediaType,
-	pub filename: String,
 }
 
 /// Loads one workspace file for serving to its owner. Ownership first
@@ -1118,26 +1230,15 @@ pub fn load_workspace_file(
 	user_id: UserId,
 	conversation_id: ConversationId,
 	raw_path: &str,
-) -> Result<WorkspaceFile> {
+) -> Result<filesystem::ServedFile> {
 	let not_found = || Error::NotFound("file not found".to_string());
 
 	let conversation = load_owned_conversation(db, user_id, conversation_id)?;
 	let (workspace, _) =
 		tool_roots(db, data_dir, user_id, &conversation).map_err(|_| not_found())?;
 
-	let relative = filesystem::validate_relative(raw_path).map_err(|_| not_found())?;
-	let path = filesystem::safe_path(workspace.as_ref().as_str(), relative.as_str())
-		.map_err(|_| not_found())?;
-
-	let bytes =
-		filesystem::read_regular_file(&path, SHARE_MAX_BYTES as u64).map_err(|_| not_found())?;
-
-	let name = relative.as_str();
-	Ok(WorkspaceFile {
-		media_type: filesystem::sniff_media_type(&bytes, name),
-		filename: sanitize_filename(name.rsplit('/').next().unwrap_or(name)),
-		bytes,
-	})
+	filesystem::serve_file_under(workspace.as_ref(), raw_path, SHARE_MAX_BYTES as u64)
+		.map_err(|_| not_found())
 }
 
 fn ensure_workspace(path: &SafePath) -> Result<()> {

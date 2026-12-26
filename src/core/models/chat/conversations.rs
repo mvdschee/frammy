@@ -6,6 +6,8 @@ use crate::{
 		TITLE_MAX_CHARS,
 		artifact::artifacts::ArtifactId,
 		auth::UserId,
+		chat::groups::GroupId,
+		project::projects::ProjectId,
 		providers::keys::{Effort, ProviderId},
 		settings::AllowedModel,
 		usage::{CachedTokens, CompletionTokens, CostUsd, PromptTokens},
@@ -277,9 +279,51 @@ impl std::str::FromStr for ChatRole {
 
 // --- Domain structs ---
 
+/// Where a conversation sits in the sidebar organization: unfiled, in a group
+/// folder, or in a project. Groups and projects are mutually exclusive by
+/// construction; the artifact link is independent and may coexist with either.
+/// The wire shape is a tagged object: `{"kind":"unfiled"}`,
+/// `{"kind":"group","id":"…"}` or `{"kind":"project","id":"…"}`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", content = "id", rename_all = "snake_case")]
+pub enum Container {
+	Unfiled,
+	Group(GroupId),
+	Project(ProjectId),
+}
+
+impl Container {
+	/// Construction is the validation: a chat cannot be in a group and a
+	/// project at the same time.
+	pub fn try_new(group_id: Option<GroupId>, project_id: Option<ProjectId>) -> Result<Self> {
+		match (group_id, project_id) {
+			(Some(_), Some(_)) => {
+				Err(Error::Chat("a chat can be in a group or a project, not both".to_string()))
+			},
+			(Some(group_id), None) => Ok(Self::Group(group_id)),
+			(None, Some(project_id)) => Ok(Self::Project(project_id)),
+			(None, None) => Ok(Self::Unfiled),
+		}
+	}
+
+	pub fn group(self) -> Option<GroupId> {
+		match self {
+			Self::Group(id) => Some(id),
+			_ => None,
+		}
+	}
+
+	pub fn project(self) -> Option<ProjectId> {
+		match self {
+			Self::Project(id) => Some(id),
+			_ => None,
+		}
+	}
+}
+
 /// One conversation. `provider` + `model` are the per-conversation selection,
 /// persisted so a reopen continues with the same model.
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone)]
 pub struct Conversation {
 	pub id: ConversationId,
 	pub user_id: UserId,
@@ -288,10 +332,37 @@ pub struct Conversation {
 	pub model: AllowedModel,
 	/// Reasoning effort; `None` = the provider's default.
 	pub effort: Option<Effort>,
-	/// The artifact this chat works in; `None` = a plain chat.
+	/// The artifact this chat works in; `None` = no artifact. Independent of
+	/// the group/project container.
 	pub artifact_id: Option<ArtifactId>,
+	/// The group or project this chat is filed under; `Unfiled` = neither.
+	pub container: Container,
 	pub created_at: DateTime<Utc>,
 	pub updated_at: DateTime<Utc>,
+}
+
+/// The wire shape stays flat and backwards compatible: `artifact_id`,
+/// `group_id` and `project_id`, derived from the container.
+impl Serialize for Conversation {
+	fn serialize<S: serde::Serializer>(
+		&self,
+		serializer: S,
+	) -> std::result::Result<S::Ok, S::Error> {
+		use serde::ser::SerializeStruct;
+		let mut state = serializer.serialize_struct("Conversation", 11)?;
+		state.serialize_field("id", &self.id)?;
+		state.serialize_field("user_id", &self.user_id)?;
+		state.serialize_field("title", &self.title)?;
+		state.serialize_field("provider", &self.provider)?;
+		state.serialize_field("model", &self.model)?;
+		state.serialize_field("effort", &self.effort)?;
+		state.serialize_field("artifact_id", &self.artifact_id)?;
+		state.serialize_field("group_id", &self.container.group())?;
+		state.serialize_field("project_id", &self.container.project())?;
+		state.serialize_field("created_at", &self.created_at)?;
+		state.serialize_field("updated_at", &self.updated_at)?;
+		state.end()
+	}
 }
 
 /// One conversation in the trash, as the settings' "recently deleted"
@@ -384,6 +455,7 @@ impl Conversation {
 		model: AllowedModel,
 		effort: Option<Effort>,
 		artifact_id: Option<ArtifactId>,
+		container: Container,
 	) -> Result<Self> {
 		let now = Utc::now();
 
@@ -395,6 +467,7 @@ impl Conversation {
 			model,
 			effort,
 			artifact_id,
+			container,
 			created_at: now,
 			updated_at: now,
 		})
@@ -511,6 +584,10 @@ pub struct CreateConversationPayload {
 	/// The artifact this chat works in; absent or null = a plain chat. The
 	/// handler validates that it exists, is live and belongs to the caller.
 	pub artifact_id: Option<ArtifactId>,
+	/// The group or project this chat is filed under; absent = unfiled. The
+	/// handler validates ownership of the group or project.
+	#[serde(default)]
+	pub container: Option<Container>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -531,6 +608,11 @@ pub struct UpdateConversationPayload {
 	/// that artifact (validated owned and live by the handler).
 	#[serde(default, with = "artifact_opt")]
 	pub artifact_id: Option<Option<ArtifactId>>,
+	/// The group or project slot. Absent = leave unchanged;
+	/// `{"kind":"unfiled"}` = file it nowhere; a group/project value sets it
+	/// (validated owned by the handler).
+	#[serde(default)]
+	pub container: Option<Container>,
 }
 
 /// `Option<Option<Title>>` from the PATCH body: serde alone conflates a JSON
@@ -655,6 +737,10 @@ impl TryFrom<&rusqlite::Row<'_>> for Conversation {
 			model: AllowedModel::try_new(&row.get::<_, String>("model")?)?,
 			effort: row.get::<_, Option<String>>("effort")?.map(|s| s.parse()).transpose()?,
 			artifact_id: row_uuid_opt(row, "artifact_id")?.map(ArtifactId::from),
+			container: Container::try_new(
+				row_uuid_opt(row, "group_id")?.map(GroupId::from),
+				row_uuid_opt(row, "project_id")?.map(ProjectId::from),
+			)?,
 			created_at: row_datetime(row, "created_at")?,
 			updated_at: row_datetime(row, "updated_at")?,
 		})

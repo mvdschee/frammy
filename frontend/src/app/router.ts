@@ -15,6 +15,8 @@ import WelcomePage from "@/features/admin/pages/WelcomePage.vue";
 import AppLayout from "@/shared/layouts/AppLayout.vue";
 import ChatPage from "@/features/chat/pages/ChatPage.vue";
 import ArtifactsPage from "@/features/artifacts/pages/ArtifactsPage.vue";
+import ProjectsPage from "@/features/projects/pages/ProjectsPage.vue";
+import ProjectPage from "@/features/projects/pages/ProjectPage.vue";
 
 // App-level composition: the guard wires auth (who) + admin (keys) into the
 // URL structure. Features stay isolated; the wiring lives here.
@@ -58,6 +60,8 @@ export const router = createRouter({
                 { path: "", component: ChatPage },
                 { path: "chat/:id", component: ChatPage },
                 { path: "artifacts", component: ArtifactsPage },
+                { path: "projects", component: ProjectsPage },
+                { path: "projects/:id", component: ProjectPage },
             ],
         },
     ],

@@ -27,14 +27,29 @@ pub const DESIGN_STUDIO: &str = "## Design studio\n\nThe files of this design ar
 /// Cross-chat tools (`chat_search`, `chat_read`): strict rules on when not to
 /// use them. Placed in the system prompt whenever those tools are offered, so
 /// an unnecessary search is the exception, not the default.
-pub const CROSS_CHAT_TOOLS: &str = "## Earlier chats\n\nYou can search the user's other \
-	conversations with `chat_search` and read one with `chat_read`, for example to find what \
-	was tried before on the same design. Use them only when the user asks about earlier chats \
-	or when the answer is genuinely not in the current conversation, its summary or your \
-	memories. Never search just to get oriented: every call adds tokens and a round trip, so \
-	an unnecessary search is worse than no search. At most one search per turn unless the user \
-	pushes back on the results, and read only the chats the results clearly make relevant. \
-	Prefer chats linked to the current artifact when there are any.";
+pub const CROSS_CHAT_TOOLS: &str = "## Earlier chats\n\n`chat_search` and `chat_read` reach the \
+	user's other chats. Use them only when the user asks about earlier chats or the answer is \
+	absent from this conversation, its summary and memories; never to get oriented. One search \
+	per turn unless the user pushes back, and read only clearly relevant chats. Prefer chats on \
+	this artifact, then the same project or group.";
+
+/// Project chat prompt: the file-tool workspace is the project's shared folder.
+pub const PROJECT_SHARED_WORKSPACE: &str = "The workspace is this project's shared folder: \
+	every chat in the project reads and writes the same files, so read a file again before \
+	relying on it when another chat may have changed it.";
+
+/// Artifact-linked chat inside a project: the file tools work in the artifact
+/// folder, so the project's shared files stay read-only from this chat.
+pub const PROJECT_READONLY_FILES: &str = "The workspace is the artifact's folder. The \
+	project's shared files are read-only from this chat: use `read_project_file` to read one.";
+
+/// Introduces the project files index in the system prompt.
+pub const PROJECT_FILES_PREAMBLE: &str =
+	"Files in the project's shared folder; read one when the conversation touches it.";
+
+/// Description of the `read_project_file` tool.
+pub const READ_PROJECT_FILE_TOOL: &str =
+	"Reads a UTF-8 text file from the project's shared folder (max 64 KiB).";
 
 /// Asks the compacting model for a short conversation title from the user's
 /// first message.
@@ -101,13 +116,13 @@ pub const INSTRUCTION_GATHER: &str = "You revise the user's personal system inst
 	Reply with only the revised instruction text: no quotes, no code fences, no commentary.";
 
 /// Introduces the memory block in the chat system prompt: the profile
-/// always in context, the index of everything saved.
-pub const MEMORIES_PREAMBLE: &str = "The user's durable memory files: their profile first, then an index \
-	of everything saved.";
+/// always in context, then the paths of every other memory file.
+pub const MEMORIES_PREAMBLE: &str = "The user's durable memory files: their profile first, then the \
+	paths of any other memories.";
 
-/// Precedes the memory index: one summary line per file, full text on demand.
-pub const MEMORY_INDEX_PREAMBLE: &str = "One line per file; read the full file with `read_memory` \
-	when the conversation touches it.";
+/// Precedes the memory path list: full text on demand.
+pub const MEMORY_INDEX_PREAMBLE: &str =
+	"Read one with `read_memory` when the conversation touches it.";
 
 /// Description of the `read_memory` tool.
 pub const READ_MEMORY_TOOL: &str = "Reads one of the user's memory files in full, e.g. to get a \
@@ -145,7 +160,7 @@ pub const DELETE_MEMORY_TOOL: &str = "Deletes one of the user's memory files, e.
 pub const MEMORY_EXTRACT: &str = "You keep the user's durable memory files up to date from the new \
 	messages of one of their conversations below. The files are short markdown notes the assistant \
 	reads in every chat. Use only the three memory tools, and read a file in full before you \
-	change it; the current profile and the index of all files are given below. \
+	change it; the current profile and the list of all memory files are given below. \
 	Only lasting facts are worth writing: who the user works with, their projects, topics, \
 	preferences and standing context. Skip everything else — transient chatter, one-off questions, \
 	current events of the day. Skip anything sensitive or very private: credentials, keys, \

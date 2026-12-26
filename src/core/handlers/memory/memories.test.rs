@@ -172,7 +172,7 @@ fn the_profile_block_carries_profile_md_only() -> Result<(), Error> {
 }
 
 #[test]
-fn the_index_block_lists_paths_with_frontmatter_descriptions() -> Result<(), Error> {
+fn the_index_block_lists_memory_paths() -> Result<(), Error> {
 	let (_dir, root) = temp_root("index")?;
 
 	write(
@@ -180,12 +180,10 @@ fn the_index_block_lists_paths_with_frontmatter_descriptions() -> Result<(), Err
 		"people/jane.md",
 		"---\nname: \"jane\"\ndescription: \"A colleague\"\n---\n\n- notes",
 	)?;
-	// no frontmatter: path only
 	write(&root, "topics/cooking.md", "- likes spicy food")?;
 
 	let index = memories::index_block(&root)?;
-	assert!(index.contains("- people/jane.md — A colleague"));
-	assert!(index.ends_with("- topics/cooking.md"));
+	assert_eq!(index, "- people/jane.md\n- topics/cooking.md");
 	Ok(())
 }
 

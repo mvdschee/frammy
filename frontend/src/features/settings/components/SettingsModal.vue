@@ -89,14 +89,16 @@ import AdminSection from "@/features/admin/components/AdminSection.vue";
 import PersonalisationSection from "@/features/personality/components/PersonalisationSection.vue";
 import TrashedSection from "@/features/settings/components/sections/TrashedSection.vue";
 import UsageSection from "@/features/usage/components/UsageSection.vue";
+import { useSettingsModal, type SettingsSection } from "@/shared/composables/useSettingsModal";
 
 // Large settings surface with a left nav of sections. Sections
 // mount on selection (fresh data each time); the admin tab is role-gated.
 // The dialog traps keyboard focus and restores it to the trigger on close.
 const open = defineModel<boolean>("open", { default: false });
 
-type Section = "general" | "account" | "tasks" | "instruction" | "trash" | "keys" | "usage" | "admin";
+type Section = SettingsSection;
 const active = ref<Section>("general");
+const { section: requestedSection } = useSettingsModal();
 const { isAdmin } = useAuth();
 
 const panel = ref<HTMLElement | null>(null);
@@ -104,6 +106,7 @@ let lastActive: HTMLElement | null = null;
 
 watch(open, (isOpen) => {
     if (isOpen) {
+        active.value = requestedSection.value;
         lastActive = document.activeElement as HTMLElement | null;
         document.body.style.overflow = "hidden";
         nextTick(() => panel.value?.focus());

@@ -25,7 +25,7 @@
         <Sidebar
             :open="sidebarOpen"
             :hidden="sidebarHidden"
-            @open-settings="settingsOpen = true"
+            @open-settings="openSettings()"
             @close="closeDrawer"
             @navigate="sidebarOpen = false"
             @toggle-hidden="toggleHidden"
@@ -41,6 +41,7 @@ import { computed, nextTick, onMounted, onUnmounted, ref } from "vue";
 import { t } from "@/i18n";
 import SettingsModal from "@/features/settings/components/SettingsModal.vue";
 import ToastHost from "@/shared/components/ToastHost.vue";
+import { useSettingsModal } from "@/shared/composables/useSettingsModal";
 import Sidebar from "./Sidebar.vue";
 
 // Shell shared by all internal pages: sidebar + settings modal around the
@@ -49,7 +50,7 @@ import Sidebar from "./Sidebar.vue";
 // sidebar can also be collapsed away on desktop: a hover-revealed button in
 // its place opens it as an overlay, mirroring the mobile drawer.
 const sidebarOpen = ref(false);
-const settingsOpen = ref(false);
+const { open: settingsOpen, openSettings } = useSettingsModal();
 const menuToggle = ref<HTMLButtonElement | null>(null);
 const revealToggle = ref<HTMLButtonElement | null>(null);
 

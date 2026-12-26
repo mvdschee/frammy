@@ -1,3 +1,4 @@
+use super::build_system_prompt;
 use crate::{
 	Error, Result,
 	config::{STORE_DB_FILE, STORE_KEY_FILE},
@@ -7,12 +8,18 @@ use crate::{
 				adopt_chat_title, artifact_dir, create_artifact, delete_artifact, get_artifact,
 				update_artifact,
 			},
-			chat::conversations::{
-				create_conversation, delete_conversation, delete_conversations_bulk,
-				list_conversations, list_trashed, load_workspace_file, purge_expired,
-				restore_conversations_bulk, tool_roots, update_conversation, workspace_dir,
+			chat::{
+				conversations::{
+					create_conversation, delete_conversation, delete_conversations_bulk,
+					list_conversations, list_trashed, load_workspace_file, purge_expired,
+					restore_conversations_bulk, tool_roots, update_conversation, workspace_dir,
+				},
+				groups as group_handlers,
 			},
 			filesystem as fs_handlers,
+			memory::memories,
+			project::projects as project_handlers,
+			settings::user_settings as user_settings_core,
 		},
 		models::{
 			artifact::artifacts::{
@@ -20,14 +27,19 @@ use crate::{
 				UpdateArtifactPayload,
 			},
 			auth::UserId,
-			chat::conversations::{
-				ConversationId, CreateConversationPayload, ServeMediaType, Title,
-				UpdateConversationPayload,
+			chat::{
+				conversations::{
+					Container, ConversationId, CreateConversationPayload, ServeMediaType, Title,
+					UpdateConversationPayload,
+				},
+				groups::{CreateGroupPayload, Group, GroupName},
 			},
 			config::DataDir,
 			filesystem::SafePath,
+			project::projects::{CreateProjectPayload, Project, ProjectInstruction, ProjectTitle},
 			providers::keys::ProviderId,
 			settings::AllowedModel,
+			user_settings::{SystemInstruction, UserSettings},
 		},
 	},
 	repository::{
@@ -76,6 +88,29 @@ fn create_design(db: &Database, data_dir: &DataDir, user: UserId, title: &str) -
 	)
 }
 
+fn create_group(db: &Database, user: UserId, name: &str) -> Result<Group> {
+	group_handlers::create_group(
+		db,
+		user,
+		CreateGroupPayload {
+			name: GroupName::try_new(name)?,
+		},
+	)
+}
+
+fn create_project(db: &Database, data_dir: &DataDir, user: UserId, title: &str) -> Result<Project> {
+	project_handlers::create_project(
+		db,
+		data_dir,
+		user,
+		CreateProjectPayload {
+			title: ProjectTitle::try_new(title)?,
+			description: None,
+			instruction: None,
+		},
+	)
+}
+
 fn create_conversation_payload(
 	artifact_id: Option<ArtifactId>,
 ) -> Result<CreateConversationPayload> {
@@ -85,6 +120,7 @@ fn create_conversation_payload(
 		model: AllowedModel::try_new("openai/gpt-4o-mini")?,
 		effort: None,
 		artifact_id,
+		container: None,
 	})
 }
 
@@ -95,6 +131,7 @@ fn update_payload(artifact_id: Option<Option<ArtifactId>>) -> UpdateConversation
 		model: None,
 		effort: None,
 		artifact_id,
+		container: None,
 	}
 }
 
@@ -109,6 +146,8 @@ fn seed_conversation(db: &Database, user: &UserId) -> Result<ConversationId> {
 			DbValue::Text(String::new()),
 			DbValue::Text("openrouter".to_string()),
 			DbValue::Text("openai/gpt-4o-mini".to_string()),
+			DbValue::Null,
+			DbValue::Null,
 			DbValue::Null,
 			DbValue::Null,
 			DbValue::Text("2026-05-30T00:00:00+00:00".to_string()),
@@ -519,5 +558,204 @@ fn workspace_file_route_rejects_traversal_symlinks_and_foreign_chats() -> Result
 	)?;
 	let err = load_workspace_file(&db, &data_dir, user, other_chat.id, "index.html");
 	assert!(matches!(err, Err(Error::NotFound(_))));
+	Ok(())
+}
+
+fn conversation_payload_filed(
+	artifact_id: Option<ArtifactId>,
+	container: Option<Container>,
+) -> Result<CreateConversationPayload> {
+	Ok(CreateConversationPayload {
+		title: None,
+		provider: ProviderId::try_new("openrouter")?,
+		model: AllowedModel::try_new("openai/gpt-4o-mini")?,
+		effort: None,
+		artifact_id,
+		container,
+	})
+}
+
+#[test]
+fn a_conversation_moves_between_group_project_and_unfiled() -> Result<()> {
+	let (db, dir) = open_db("frammy-conversations-test-filing")?;
+	let data_dir = data_dir_for(&dir)?;
+	let user = UserId::new();
+	let group = create_group(&db, user, "SON")?;
+	let project = create_project(&db, &data_dir, user, "Voorra")?;
+	let other_group = create_group(&db, UserId::new(), "Theirs")?;
+	let other_project = create_project(&db, &data_dir, UserId::new(), "Theirs")?;
+
+	let created = create_conversation(
+		&db,
+		user,
+		conversation_payload_filed(None, Some(Container::Group(group.id)))?,
+	)?;
+	assert_eq!(created.container, Container::Group(group.id));
+	let json = serde_json::to_value(&created).map_err(|e| Error::Chat(e.to_string()))?;
+	assert_eq!(json["group_id"], group.id.to_string());
+	assert!(json["project_id"].is_null());
+
+	// moving into a project replaces the group; the wire shape follows
+	let moved = update_conversation(
+		&db,
+		user,
+		created.id,
+		parse_update(&format!(r#"{{"container":{{"kind":"project","id":"{}"}}}}"#, project.id))?,
+	)?;
+	assert_eq!(moved.container, Container::Project(project.id));
+	assert_eq!(moved.container.group(), None);
+
+	// an absent container leaves the filing in place
+	let kept = update_conversation(&db, user, created.id, parse_update(r#"{"title":"kept"}"#)?)?;
+	assert_eq!(kept.container, Container::Project(project.id));
+
+	// unfiled clears it; a group value files it in the group
+	let unfiled = update_conversation(
+		&db,
+		user,
+		created.id,
+		parse_update(r#"{"container":{"kind":"unfiled"}}"#)?,
+	)?;
+	assert_eq!(unfiled.container, Container::Unfiled);
+	let refiled = update_conversation(
+		&db,
+		user,
+		created.id,
+		parse_update(&format!(r#"{{"container":{{"kind":"group","id":"{}"}}}}"#, group.id))?,
+	)?;
+	assert_eq!(refiled.container, Container::Group(group.id));
+
+	// another user's group or project is rejected and leaves the filing as is
+	let err = update_conversation(
+		&db,
+		user,
+		created.id,
+		parse_update(&format!(r#"{{"container":{{"kind":"group","id":"{}"}}}}"#, other_group.id))?,
+	);
+	assert!(matches!(err, Err(Error::NotFound(_))));
+	let err = update_conversation(
+		&db,
+		user,
+		created.id,
+		parse_update(&format!(
+			r#"{{"container":{{"kind":"project","id":"{}"}}}}"#,
+			other_project.id
+		))?,
+	);
+	assert!(matches!(err, Err(Error::NotFound(_))));
+	assert_eq!(list_conversations(&db, user)?[0].container, Container::Group(group.id));
+
+	// create with another user's container is rejected and persists nothing
+	let err = create_conversation(
+		&db,
+		user,
+		conversation_payload_filed(None, Some(Container::Project(other_project.id)))?,
+	);
+	assert!(matches!(err, Err(Error::NotFound(_))));
+	assert_eq!(list_conversations(&db, user)?.len(), 1);
+	Ok(())
+}
+
+#[test]
+fn the_system_prompt_orders_sections_from_general_to_specific() -> Result<()> {
+	let (db, dir) = open_db("frammy-conversations-test-prompt-order")?;
+	let data_dir = data_dir_for(&dir)?;
+	let user = UserId::new();
+	let project = project_handlers::create_project(
+		&db,
+		&data_dir,
+		user,
+		CreateProjectPayload {
+			title: ProjectTitle::try_new("Voorra")?,
+			description: None,
+			instruction: Some(ProjectInstruction::try_new("use Dutch")?),
+		},
+	)?;
+	let project_folder = project_handlers::project_dir(&data_dir, user, project.id)?;
+	fs_handlers::write_file_under(project_folder.as_ref().as_str(), "notes.txt", b"shared")?;
+
+	let settings = UserSettings {
+		system_instruction: Some(SystemInstruction::try_new("be brief")?),
+		..Default::default()
+	};
+	user_settings_core::update_user_settings(&db, user, &settings)?;
+
+	let memories_root = memories::memories_dir(&data_dir, user)?;
+	fs_handlers::write_file_under(memories_root.as_str(), "profile.md", b"Name: Sam")?;
+
+	let conversation = create_conversation(
+		&db,
+		user,
+		conversation_payload_filed(None, Some(Container::Project(project.id)))?,
+	)?;
+	let prompt = build_system_prompt(&db, &data_dir, user, &conversation)?;
+
+	let order = [
+		"## Earlier chats",
+		"## User instruction",
+		"be brief",
+		"## User memories",
+		"Name: Sam",
+		"## Project\n",
+		"## Project instruction",
+		"use Dutch",
+		"## Project files",
+		"notes.txt",
+	];
+	let mut last = 0;
+	for needle in order {
+		let at = prompt.find(needle).expect(needle);
+		assert!(at >= last, "{needle} should come after the earlier section");
+		last = at;
+	}
+	Ok(())
+}
+
+#[test]
+fn tool_roots_prefer_artifact_then_project_then_chat_workspace() -> Result<()> {
+	let (db, dir) = open_db("frammy-conversations-test-project-roots")?;
+	let data_dir = data_dir_for(&dir)?;
+	let user = UserId::new();
+	let project = create_project(&db, &data_dir, user, "Voorra")?;
+	let artifact = create_design(&db, &data_dir, user, "Design")?;
+
+	let in_project = create_conversation(
+		&db,
+		user,
+		conversation_payload_filed(None, Some(Container::Project(project.id)))?,
+	)?;
+	let in_both = create_conversation(
+		&db,
+		user,
+		conversation_payload_filed(Some(artifact.id), Some(Container::Project(project.id)))?,
+	)?;
+
+	let project_folder = project_handlers::project_dir(&data_dir, user, project.id)?;
+	let artifact_folder = artifact_dir(&data_dir, user, artifact.id)?;
+
+	// project chat: the shared project folder is the workspace
+	let (workspace, _) = tool_roots(&db, &data_dir, user, &in_project)?;
+	assert_eq!(workspace.as_ref().as_str(), project_folder.as_ref().as_str());
+
+	// artifact + project: the artifact folder wins; the project folder stays
+	// reachable through the read-only project files root
+	let (workspace, _) = tool_roots(&db, &data_dir, user, &in_both)?;
+	assert_eq!(workspace.as_ref().as_str(), artifact_folder.as_ref().as_str());
+
+	// workspace file route follows the project workspace
+	fs_handlers::write_file_under(project_folder.as_ref().as_str(), "notes.txt", b"shared")?;
+	let file = load_workspace_file(&db, &data_dir, user, in_project.id, "notes.txt")?;
+	assert_eq!(file.bytes, b"shared");
+
+	// deleting the project falls back to the conversation workspace
+	project_handlers::delete_project(&db, user, project.id)?;
+	let after = list_conversations(&db, user)?
+		.into_iter()
+		.find(|c| c.id == in_project.id)
+		.expect("project chat");
+	assert_eq!(after.container, Container::Unfiled);
+	let (workspace, _) = tool_roots(&db, &data_dir, user, &after)?;
+	let chat_workspace = workspace_dir(&data_dir, user, in_project.id)?;
+	assert_eq!(workspace.as_ref().as_str(), chat_workspace.as_str());
 	Ok(())
 }

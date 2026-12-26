@@ -1,9 +1,18 @@
 import { computed, ref } from "vue";
 import { t } from "@/i18n";
 import { ApiError } from "@/shared/utils";
-import type { Conversation, Message, MessageAttachment, StreamEvent, ToolCall } from "@/features/chat/api/chat";
-import type { CompactionStatus } from "@/features/chat/api/chat";
+import type {
+    ChatContainer,
+    CompactionStatus,
+    Conversation,
+    Message,
+    MessageAttachment,
+    StreamEvent,
+    ToolCall,
+} from "@/features/chat/api/chat";
 import type { ArtifactListItem } from "@/features/artifacts/api/artifacts";
+import type { Group } from "@/features/groups/api/groups";
+import type { Project } from "@/features/projects/api/projects";
 import {
     compactConversation,
     createConversation,
@@ -98,6 +107,10 @@ const pendingAttachments = ref<PendingAttachment[]>([]);
 const attachmentError = ref<string | null>(null);
 // Artifact chosen for the next new chat; cleared once the conversation exists.
 const pendingArtifact = ref<ArtifactListItem | null>(null);
+// Sidebar group or project chosen for the next new chat; cleared once the
+// conversation exists. Group and project are exclusive.
+const pendingGroup = ref<Group | null>(null);
+const pendingProject = ref<Project | null>(null);
 // Compaction status of the active conversation: drives the "compact now"
 // button in the topbar. Refreshed on open and after every send; null when
 // the conversation is closed, not owned, or the fetch failed.
@@ -322,6 +335,8 @@ export function resetChatState(): void {
     errorDetail.value = null;
     compactionStatus.value = null;
     pendingArtifact.value = null;
+    pendingGroup.value = null;
+    pendingProject.value = null;
     clearPending();
 
     // The typewriter's queue and scheduled frame belong to the discarded
@@ -494,32 +509,55 @@ export function useChat() {
     }
 
     // Creates a conversation on the shared model settings and opens it. An
-    // optional artifact links the new chat to that artifact. Returns null on
-    // failure so a caller (the sidebar's "New design") can offer a retry.
+    // optional artifact links the new chat to that artifact; an optional group
+    // or project files it (exclusive). Returns null on failure so a caller
+    // (the sidebar's "New design") can offer a retry.
     async function create(
         provider: string,
         model: string,
         effort: string,
         artifactId?: string,
+        groupId?: string,
+        projectId?: string,
     ): Promise<Conversation | null> {
         error.value = null;
         errorDetail.value = null;
         try {
+            const container: ChatContainer | undefined = groupId
+                ? { kind: "group", id: groupId }
+                : projectId
+                  ? { kind: "project", id: projectId }
+                  : undefined;
             const conversation = await createConversation({
                 provider,
                 model,
                 effort: effort || null,
                 artifact_id: artifactId ?? null,
+                container,
             });
             conversations.value = [conversation, ...conversations.value];
             activeId.value = conversation.id;
             messages.value = [];
             pendingArtifact.value = null;
+            pendingGroup.value = null;
+            pendingProject.value = null;
             return conversation;
         } catch {
             error.value = "chat.createFailed";
             return null;
         }
+    }
+
+    // Moves a chat into a group or project, or out of its container, with the
+    // single tagged container value.
+    async function move(id: string, target: { groupId?: string | null; projectId?: string | null }): Promise<void> {
+        const container: ChatContainer = target.groupId
+            ? { kind: "group", id: target.groupId }
+            : target.projectId
+              ? { kind: "project", id: target.projectId }
+              : { kind: "unfiled" };
+        const updated = await updateConversation(id, { container });
+        conversations.value = conversations.value.map((c) => (c.id === id ? updated : c));
     }
 
     async function remove(id: string): Promise<void> {
@@ -709,10 +747,13 @@ export function useChat() {
         pendingAttachments,
         attachmentError,
         pendingArtifact,
+        pendingGroup,
+        pendingProject,
         compactionStatus,
         loadConversations,
         select,
         create,
+        move,
         remove,
         removeBulk,
         rename,

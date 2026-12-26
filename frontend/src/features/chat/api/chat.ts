@@ -8,11 +8,21 @@ export interface Conversation {
     provider: string;
     model: string;
     effort: string | null;
-    // The artifact this chat works in; null = a plain chat.
+    // The artifact this chat works in; null = no artifact.
     artifact_id: string | null;
+    // The sidebar group this chat is filed in; null = none. Groups and
+    // projects are exclusive.
+    group_id: string | null;
+    // The project this chat belongs to; null = none. Groups and projects are
+    // exclusive; an artifact link may coexist with either.
+    project_id: string | null;
     created_at: string;
     updated_at: string;
 }
+
+// The sidebar filing of a conversation: unfiled, a group, or a project.
+// Groups and projects are mutually exclusive; the artifact link is independent.
+export type ChatContainer = { kind: "unfiled" } | { kind: "group"; id: string } | { kind: "project"; id: string };
 
 export interface Message {
     id: string;
@@ -153,6 +163,7 @@ export function createConversation(payload: {
     effort?: string | null;
     title?: string;
     artifact_id?: string | null;
+    container?: ChatContainer;
 }): Promise<Conversation> {
     return request("/conversations", { method: "POST", body: JSON.stringify(payload) });
 }
@@ -186,10 +197,18 @@ export function restoreConversations(ids: string[]): Promise<void> {
     return requestVoid("/conversations/restore", { method: "POST", body: JSON.stringify({ ids }) });
 }
 
-// `effort` is a double option: absent = leave unchanged, null = clear to the provider default.
+// `title` and `effort` are double options: absent = leave unchanged, null =
+// clear, a value = set. `container` is a single tagged value: absent = leave
+// unchanged, any present value replaces the group/project filing.
 export function updateConversation(
     id: string,
-    payload: { title?: string | null; provider?: string; model?: string; effort?: string | null },
+    payload: {
+        title?: string | null;
+        provider?: string;
+        model?: string;
+        effort?: string | null;
+        container?: ChatContainer;
+    },
 ): Promise<Conversation> {
     return request(`/conversations/${id}`, { method: "PATCH", body: JSON.stringify(payload) });
 }

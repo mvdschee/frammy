@@ -75,8 +75,10 @@ that removed every line clears the field.
   [memories.md](memories.md)), so a client cannot push unbounded payloads
   through the flow.
 
-## Open
+## Per-project instructions
 
-- Per-project instructions: the plan is a precedence chain (project >
-  account) once projects land; the settings-document field needs no change
-  for that.
+The account instruction always applies. Chats filed in a project with a
+non-empty project instruction additionally get that instruction under
+`## Project instruction`, in the project block after the account-level
+`## User instruction` and `## User memories`. Project chats and their shared
+folder are described in [projects.md](projects.md).

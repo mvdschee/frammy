@@ -7,6 +7,7 @@ use crate::{
 			auth::UserId,
 			chat::{
 				conversations::{ConversationId, MediaType},
+				groups::GroupId,
 				search::{
 					ArtifactOnly, ChatReadLimit, ChatSearchQuery, ChatSearchResult,
 					READ_DEFAULT_LIMIT,
@@ -14,6 +15,7 @@ use crate::{
 			},
 			filesystem::{ConversationPath, RelativePath, ReplaceAll, SafePath, ToolWorkspace},
 			memory::memories::{MemoryContent, MemoryPath},
+			project::projects::ProjectId,
 		},
 		prompts,
 	},
@@ -72,15 +74,18 @@ pub enum ToolOutput {
 }
 
 /// The confined directories tools work in: the workspace the file tools work
-/// in (the linked artifact's folder, or the conversation's own workspace), the
-/// conversation workspace where user attachments stay (`view_image` falls back
-/// to it), and the account's memory tree (the `save_memory` tool's base).
+/// in (the linked artifact's folder, the project's shared folder, or the
+/// conversation's own workspace), the conversation workspace where user
+/// attachments stay (`view_image` falls back to it), and the account's memory
+/// tree (the `save_memory` tool's base).
 /// `search` is the registered search provider; `None` means web search is off
 /// or the user has no key, and the web tools are not offered at all.
 /// `db` is the account's store for the cross-chat tools; `user_id` scopes
-/// every query to the caller (another user's chats never leak), and
-/// `artifact_id` is the artifact this chat is linked to, when any, so
-/// `chat_search` can prefer (or narrow to) its chats.
+/// every query to the caller (another user's chats never leak).
+/// `artifact_id`, `project_id` and `group_id` identify this chat's links so
+/// `chat_search` can prefer (or narrow to) related chats. `project_files` is
+/// the project's shared folder when the chat works in another workspace
+/// (artifact inside a project), so `read_project_file` can read it read-only.
 #[derive(Clone)]
 pub struct ToolContext {
 	pub workspace: ToolWorkspace,
@@ -90,21 +95,33 @@ pub struct ToolContext {
 	pub user_id: UserId,
 	pub db: Option<Arc<Database>>,
 	pub artifact_id: Option<ArtifactId>,
+	pub project_id: Option<ProjectId>,
+	pub group_id: Option<GroupId>,
+	pub project_files: Option<SafePath>,
 }
 
 /// Tools offered to the model, in a stable order. Path tools are scoped to
 /// the session workspace; `save_memory` to the account's memory tree; the
-/// web tools appear only when a search provider is configured; the
-/// cross-chat tools when the account store is reachable.
+/// read-only project file tool appears when the project folder is not already
+/// the workspace; the web tools appear only when a search provider is
+/// configured; the cross-chat tools when the account store is reachable.
 pub fn registered_tools(ctx: &ToolContext) -> Vec<ToolDef> {
 	let mut tools = workspace_tools();
+
 	tools.extend(memory_tools());
+
+	if ctx.project_files.is_some() {
+		tools.extend(read_project_file_tool());
+	}
+
 	if ctx.search.is_some() {
 		tools.extend(web_tools());
 	}
+
 	if ctx.db.is_some() {
 		tools.extend(cross_chat_tools());
 	}
+
 	tools
 }
 
@@ -116,7 +133,8 @@ fn cross_chat_tools() -> Vec<ToolDef> {
 		ToolDef {
 			name: "chat_search".to_string(),
 			description: "Searches the user's other chats by title and last assistant response; \
-				chats linked to the current artifact come first. Follow the Earlier chats rules."
+				chats linked to the current artifact, then chats in the same project or group, come \
+				first. Follow the Earlier chats rules."
 				.to_string(),
 			parameters: serde_json::json!({
 				"type": "object",
@@ -349,6 +367,26 @@ fn workspace_tools() -> Vec<ToolDef> {
 	]
 }
 
+/// The read-only project file tool, offered to artifact-linked project chats
+/// whose workspace is the artifact folder rather than the project folder.
+fn read_project_file_tool() -> Vec<ToolDef> {
+	vec![ToolDef {
+		name: "read_project_file".to_string(),
+		description: prompts::READ_PROJECT_FILE_TOOL.to_string(),
+		parameters: serde_json::json!({
+			"type": "object",
+			"properties": {
+				"path": {
+					"type": "string",
+					"description": "File path relative to the project's shared folder root."
+				}
+			},
+			"required": ["path"],
+			"additionalProperties": false
+		}),
+	}]
+}
+
 /// The memory tools alone (`read_memory`, `save_memory`, `delete_memory`),
 /// for callers that have an account's memory tree but no conversation
 /// workspace — the background memory extraction job.
@@ -437,6 +475,9 @@ pub fn execute_tool(call: &ToolCall, ctx: &ToolContext) -> Result<ToolOutput> {
 			arg_dimension(&args, "height", screenshot::DEFAULT_HEIGHT, ScreenshotHeight::try_new)?,
 		),
 		"share_file" => share_file(ctx, require_relative(&args, "path")?),
+		"read_project_file" => {
+			read_project_file(ctx, require_relative(&args, "path")?).map(ToolOutput::Text)
+		},
 		"chat_search" => {
 			chat_search(ctx, &require_string_arg(&args, "query")?, arg_artifact_only(&args)?)
 		},
@@ -718,7 +759,14 @@ fn list_files(ctx: &ToolContext, relative: Option<RelativePath>) -> Result<Strin
 }
 
 fn read_file(ctx: &ToolContext, relative: RelativePath) -> Result<String> {
-	let path = resolve_in_workspace(ctx, &relative)?;
+	read_text_file(ctx.workspace.as_ref(), &relative)
+}
+
+/// Reads one UTF-8 text file from a confined root, capped at
+/// [`READ_MAX_BYTES`]; shared by the workspace `read_file` and the read-only
+/// project `read_project_file`.
+fn read_text_file(base: &SafePath, relative: &RelativePath) -> Result<String> {
+	let path = filesystem::safe_path(base.as_str(), relative.as_str())?;
 
 	if !filesystem::check_path_exists(&path) {
 		return Err(Error::Chat(format!("{relative} does not exist")));
@@ -735,6 +783,16 @@ fn read_file(ctx: &ToolContext, relative: RelativePath) -> Result<String> {
 	}
 
 	String::from_utf8(bytes).map_err(|_| Error::Chat(format!("{relative} is not valid UTF-8")))
+}
+
+/// Reads a file from the project's shared folder, read-only, for chats whose
+/// workspace is elsewhere (artifact-linked project chats).
+fn read_project_file(ctx: &ToolContext, relative: RelativePath) -> Result<String> {
+	let base = ctx
+		.project_files
+		.as_ref()
+		.ok_or_else(|| Error::Chat("project files are not available in this chat".to_string()))?;
+	read_text_file(base, &relative)
 }
 
 fn write_file(ctx: &ToolContext, relative: RelativePath, content: &str) -> Result<String> {
@@ -941,16 +999,33 @@ fn chat_search(
 		ctx.db.as_deref().ok_or_else(|| Error::Chat("chat history is unavailable".to_string()))?;
 	let query = ChatSearchQuery::try_new(raw_query)
 		.map_err(|e| Error::Chat(format!("tool argument query: {e}")))?;
-	let results =
-		cross_chat::search_conversations(db, ctx.user_id, ctx.artifact_id, &query, artifact_only)?;
-	Ok(ToolOutput::Text(format_chat_search(&results, ctx.artifact_id)))
+
+	let results = cross_chat::search_conversations(
+		db,
+		ctx.user_id,
+		ctx.artifact_id,
+		ctx.project_id,
+		ctx.group_id,
+		&query,
+		artifact_only,
+	)?;
+
+	Ok(ToolOutput::Text(format_chat_search(
+		&results,
+		ctx.artifact_id,
+		ctx.project_id,
+		ctx.group_id,
+	)))
 }
 
 /// Formats one `chat_search` result per chat: id, title, date, optional
-/// "linked to this artifact" mark, and the last-response snippet.
+/// "linked to this artifact" / "in this project" / "in this group" marks, and
+/// the last-response snippet.
 fn format_chat_search(
 	results: &[ChatSearchResult],
 	current_artifact: Option<ArtifactId>,
+	current_project: Option<ProjectId>,
+	current_group: Option<GroupId>,
 ) -> String {
 	if results.is_empty() {
 		return "No matching chats found.".to_string();
@@ -967,12 +1042,23 @@ fn format_chat_search(
 				.unwrap_or_else(|| "(untitled)".to_string())
 		));
 		out.push_str(&format!("  date: {}\n", result.updated_at.format("%Y-%m-%d")));
+
 		if result.artifact_id.is_some() && result.artifact_id == current_artifact {
 			out.push_str("  artifact: linked to this artifact\n");
 		}
+
+		if result.project_id.is_some() && result.project_id == current_project {
+			out.push_str("  project: in this project\n");
+		}
+
+		if result.group_id.is_some() && result.group_id == current_group {
+			out.push_str("  group: in this group\n");
+		}
+
 		if !result.snippet.is_empty() {
 			out.push_str(&format!("  snippet: {}\n", result.snippet));
 		}
+
 		out.push('\n');
 	}
 	out

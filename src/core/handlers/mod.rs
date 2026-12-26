@@ -7,6 +7,7 @@ pub mod auth;
 pub mod chat;
 pub mod filesystem;
 pub mod memory;
+pub mod project;
 pub mod providers;
 pub mod purge;
 pub mod settings;

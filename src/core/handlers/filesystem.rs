@@ -126,6 +126,84 @@ pub fn read_utf8_file(file_path: &SafePath, max_bytes: u64) -> Result<String> {
 	String::from_utf8(bytes).map_err(|_| Error::FileSystem(format!("{file_path} is not UTF-8")))
 }
 
+/// Serves a regular file confined under `base`: validates `raw_path` as a
+/// relative path, joins it under `base` via `safe_path`, reads the file
+/// (symlinks and non-regular files rejected, size checked before reading), and
+/// sniffs its media type. The filename is the last path segment made
+/// header-safe.
+pub struct ServedFile {
+	pub bytes: Vec<u8>,
+	pub media_type: ServeMediaType,
+	pub filename: String,
+}
+
+pub fn serve_file_under(base: &SafePath, raw_path: &str, max_bytes: u64) -> Result<ServedFile> {
+	let relative = validate_relative(raw_path)?;
+	let path = safe_path(base.as_str(), relative.as_str())?;
+	let bytes = read_regular_file(&path, max_bytes)?;
+	let name = relative.as_str();
+	Ok(ServedFile {
+		media_type: sniff_media_type(&bytes, name),
+		filename: sanitize_filename(name.rsplit('/').next().unwrap_or(name)),
+		bytes,
+	})
+}
+
+/// Recursively lists regular files under `base`, each as a validated path
+/// relative to `base` plus its byte size. Dot entries and symlinks are
+/// skipped; the walk stops once `max_entries` files are collected. A missing
+/// base directory lists as empty.
+pub fn list_regular_files(base: &SafePath, max_entries: usize) -> Result<Vec<(RelativePath, u64)>> {
+	if !check_path_exists(base) {
+		return Ok(Vec::new());
+	}
+	let mut files = Vec::new();
+	// (absolute directory, its path relative to base)
+	let mut stack = vec![(base.clone(), String::new())];
+	while let Some((dir, prefix)) = stack.pop() {
+		if files.len() >= max_entries {
+			break;
+		}
+		// foxguard: ignore[rs/no-path-traversal]
+		// validated with SafePath: `dir` is `base` or a child joined below
+		let read = fs::read_dir(dir.as_str())
+			.map_err(|e| Error::FileSystem(format!("Failed to list {}: {e}", dir.as_str())))?;
+		for entry in read {
+			if files.len() >= max_entries {
+				break;
+			}
+			let entry =
+				entry.map_err(|e| Error::FileSystem(format!("Failed to list directory: {e}")))?;
+			let file_type = entry
+				.file_type()
+				.map_err(|e| Error::FileSystem(format!("Failed to inspect entry: {e}")))?;
+			// symlinks are an escape hatch out of a confined directory
+			if file_type.is_symlink() {
+				continue;
+			}
+			let name = entry.file_name().to_string_lossy().into_owned();
+			if name.starts_with('.') || name.contains('/') {
+				continue;
+			}
+			let relative = if prefix.is_empty() {
+				name.clone()
+			} else {
+				format!("{prefix}/{name}")
+			};
+			if file_type.is_dir() {
+				let child = safe_path(dir.as_str(), &name)?;
+				stack.push((child, relative));
+			} else if file_type.is_file() {
+				let path = safe_path(base.as_str(), &relative)?;
+				let size = file_size(&path)?;
+				files.push((validate_relative(&relative)?, size));
+			}
+		}
+	}
+	files.sort_by(|a, b| a.0.as_str().cmp(b.0.as_str()));
+	Ok(files)
+}
+
 pub fn check_path_exists(path: &SafePath) -> bool {
 	// foxguard: ignore[rs/no-path-traversal]
 	// validated with SafePath

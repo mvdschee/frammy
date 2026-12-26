@@ -540,41 +540,12 @@ pub fn profile_block(root: &SafePath, max_chars: usize) -> Result<String> {
 	}
 }
 
-/// One line per memory: `path — description`, taken from the file's YAML
-/// frontmatter (`description: …`). This is what the agent sees to decide
-/// which memory is worth reading in full.
+/// One plain path per memory. This is what the agent sees to decide which
+/// memory is worth reading in full; descriptions from frontmatter stay out
+/// so the prompt block grows only with the paths.
 pub fn index_block(root: &SafePath) -> Result<String> {
 	let all = list_memory_files(root)?;
-	Ok(all
-		.iter()
-		.map(|file| match frontmatter_description(&file.content) {
-			Some(description) => format!("- {} — {description}", file.path),
-			None => format!("- {}", file.path),
-		})
-		.collect::<Vec<_>>()
-		.join("\n"))
-}
-
-/// The `description:` value between `---` frontmatter markers. Lenient:
-/// quotes are stripped, a missing or odd frontmatter simply yields none.
-fn frontmatter_description(content: &str) -> Option<String> {
-	let mut lines = content.lines();
-	if lines.next()?.trim() != "---" {
-		return None;
-	}
-	for line in lines {
-		let line = line.trim();
-		if line == "---" {
-			break;
-		}
-		if let Some(rest) = line.strip_prefix("description:") {
-			let value = rest.trim().trim_matches('"').trim_matches('\'').trim();
-			if !value.is_empty() {
-				return Some(value.to_string());
-			}
-		}
-	}
-	None
+	Ok(all.iter().map(|file| format!("- {}", file.path)).collect::<Vec<_>>().join("\n"))
 }
 
 /// Confined absolute path of one memory file. Fails closed: any join error

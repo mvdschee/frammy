@@ -67,14 +67,14 @@ the gather flow and the chat prompt.
 
 ## Where they surface
 
-- **Every chat**: only `profile.md` in full (capped at 4 KiB), plus a one
-  line index of every memory (`path: description` from the frontmatter)
-  under `## User memories`. The agent pulls anything else in full through
-  the `read_memory` tool when the conversation touches it, and keeps
+- **Every chat**: only `profile.md` in full (capped at 4 KiB), plus a plain
+  list of paths of the other memories (no frontmatter descriptions) under
+  `## User memories`. The agent pulls anything else in full through the
+  `read_memory` tool when the conversation touches it, and keeps
   memories correct through `save_memory`. Files on disk under the data
   dir, 0600 permissions, only the owning account's tree is ever touched
   (`safe_path` confinement, symlinks skipped). A missing `profile.md` is
-  fine: index-only prompt.
+  fine: paths-only prompt.
 - **Gather preferences**: the gather call sends the whole tree to the
   compacting model (`### path` sections, frontmatter stripped, no cap) so
   the proposed instruction reflects everything the memories say. Gather
@@ -121,7 +121,7 @@ compaction — it sends conversation content to a model).
 - **Tools**: the run offers the model the three memory tools and nothing
   else (`chat_tools::memory_tools`: `read_memory`, `save_memory`,
   `delete_memory`) — the same definitions and validated write path as the
-  chat agent. The prompt carries the profile and the index; the model reads
+  chat agent. The prompt carries the profile and the path list; the model reads
   a file in full before changing it and edits through the tools, in rounds,
   until it replies without a tool call. Every other background task
   (compaction, titles, instruction gathering, model verification) sends an

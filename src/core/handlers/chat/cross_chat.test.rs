@@ -6,9 +6,11 @@ use crate::{
 		auth::UserId,
 		chat::{
 			conversations::{ChatMessageId, ChatRole, ConversationId},
+			groups::GroupId,
 			search::{ArtifactOnly, ChatReadLimit, ChatSearchQuery, READ_MAX_LIMIT},
 		},
 		filesystem::SafePath,
+		project::projects::ProjectId,
 	},
 	repository::{
 		db::{Database, DbValue},
@@ -76,6 +78,20 @@ fn seed_conversation(
 	updated_at: &str,
 	last_response: Option<&str>,
 ) -> Result<ConversationId> {
+	seed_filed_conversation(db, user, title, artifact_id, None, None, updated_at, last_response)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn seed_filed_conversation(
+	db: &Database,
+	user: UserId,
+	title: &str,
+	artifact_id: Option<ArtifactId>,
+	project_id: Option<ProjectId>,
+	group_id: Option<GroupId>,
+	updated_at: &str,
+	last_response: Option<&str>,
+) -> Result<ConversationId> {
 	let id = ConversationId::new();
 	db.execute(
 		CONVERSATIONS_INSERT,
@@ -87,6 +103,8 @@ fn seed_conversation(
 			DbValue::Text("openai/gpt-4o-mini".to_string()),
 			DbValue::Null,
 			DbValue::from_option_text(artifact_id.map(|a| a.to_string())),
+			DbValue::from_option_text(group_id.map(|g| g.to_string())),
+			DbValue::from_option_text(project_id.map(|p| p.to_string())),
 			DbValue::Text(updated_at.to_string()),
 			DbValue::Text(updated_at.to_string()),
 		],
@@ -154,12 +172,14 @@ fn search_scopes_to_the_owner_and_excludes_deleted_chats() -> Result<()> {
 	)?;
 
 	let query = ChatSearchQuery::try_new("ocean")?;
-	let results = search_conversations(&db, alice, None, &query, ArtifactOnly::new(false))?;
+	let results =
+		search_conversations(&db, alice, None, None, None, &query, ArtifactOnly::new(false))?;
 	assert_eq!(results.len(), 1);
 	assert_eq!(results[0].id, alice_live);
 	assert_eq!(results[0].snippet.to_string(), "picked deep blue");
 
-	let results = search_conversations(&db, bob, None, &query, ArtifactOnly::new(false))?;
+	let results =
+		search_conversations(&db, bob, None, None, None, &query, ArtifactOnly::new(false))?;
 	assert_eq!(results.len(), 1);
 	assert_eq!(results[0].id, bob_live);
 	Ok(())
@@ -198,19 +218,109 @@ fn search_prefers_the_current_artifact_and_honours_artifact_only() -> Result<()>
 	)?;
 
 	let query = ChatSearchQuery::try_new("garden")?;
-	let results = search_conversations(&db, user, Some(current), &query, ArtifactOnly::new(false))?;
+	let results = search_conversations(
+		&db,
+		user,
+		Some(current),
+		None,
+		None,
+		&query,
+		ArtifactOnly::new(false),
+	)?;
 	assert_eq!(
 		results.iter().map(|r| r.id).collect::<Vec<_>>(),
 		vec![current_linked, plain_newest, other_linked]
 	);
 
-	let only = search_conversations(&db, user, Some(current), &query, ArtifactOnly::new(true))?;
+	let only = search_conversations(
+		&db,
+		user,
+		Some(current),
+		None,
+		None,
+		&query,
+		ArtifactOnly::new(true),
+	)?;
 	assert_eq!(only.len(), 1);
 	assert_eq!(only[0].id, current_linked);
 
 	// artifact_only has nothing to narrow to in a plain chat
-	let err = search_conversations(&db, user, None, &query, ArtifactOnly::new(true));
+	let err = search_conversations(&db, user, None, None, None, &query, ArtifactOnly::new(true));
 	assert!(matches!(err, Err(Error::Chat(_))));
+	Ok(())
+}
+
+#[test]
+fn search_prefers_the_current_project_and_group() -> Result<()> {
+	let (db, _dir) = open_db("frammy-cross-chat-test-filing")?;
+	let user = UserId::new();
+	let project = ProjectId::new();
+	let other_project = ProjectId::new();
+	let group = GroupId::new();
+
+	let plain_newest = seed_filed_conversation(
+		&db,
+		user,
+		"Kitchen shelf",
+		None,
+		None,
+		None,
+		"2026-06-04T00:00:00+00:00",
+		Some("plain"),
+	)?;
+	let group_chat = seed_filed_conversation(
+		&db,
+		user,
+		"Kitchen shelf",
+		None,
+		None,
+		Some(group),
+		"2026-06-03T00:00:00+00:00",
+		Some("group"),
+	)?;
+	let other_project_chat = seed_filed_conversation(
+		&db,
+		user,
+		"Kitchen shelf",
+		None,
+		Some(other_project),
+		None,
+		"2026-06-02T00:00:00+00:00",
+		Some("other project"),
+	)?;
+	let project_chat = seed_filed_conversation(
+		&db,
+		user,
+		"Kitchen shelf",
+		None,
+		Some(project),
+		None,
+		"2026-05-31T00:00:00+00:00",
+		Some("project"),
+	)?;
+
+	let query = ChatSearchQuery::try_new("kitchen")?;
+	// current project: same-project chat first, then recency (no group match)
+	let results = search_conversations(
+		&db,
+		user,
+		None,
+		Some(project),
+		None,
+		&query,
+		ArtifactOnly::new(false),
+	)?;
+	assert_eq!(
+		results.iter().map(|r| r.id).collect::<Vec<_>>(),
+		vec![project_chat, plain_newest, group_chat, other_project_chat]
+	);
+	// current group: same-group chat first, then recency
+	let results =
+		search_conversations(&db, user, None, None, Some(group), &query, ArtifactOnly::new(false))?;
+	assert_eq!(
+		results.iter().map(|r| r.id).collect::<Vec<_>>(),
+		vec![group_chat, plain_newest, other_project_chat, project_chat]
+	);
 	Ok(())
 }
 
@@ -230,7 +340,8 @@ fn search_matches_last_responses_escapes_wildcards_and_caps_results() -> Result<
 	}
 
 	let query = ChatSearchQuery::try_new("celestial")?;
-	let results = search_conversations(&db, user, None, &query, ArtifactOnly::new(false))?;
+	let results =
+		search_conversations(&db, user, None, None, None, &query, ArtifactOnly::new(false))?;
 	assert_eq!(results.len(), CHAT_SEARCH_MAX_RESULTS);
 	assert!(results.iter().all(|r| r.snippet.to_string() == "celestial pattern"));
 
@@ -238,7 +349,8 @@ fn search_matches_last_responses_escapes_wildcards_and_caps_results() -> Result<
 	seed_conversation(&db, user, "100% done", None, "2026-06-01T00:00:00+00:00", None)?;
 	seed_conversation(&db, user, "1000 done", None, "2026-06-01T00:00:00+00:00", None)?;
 	let query = ChatSearchQuery::try_new("100%")?;
-	let results = search_conversations(&db, user, None, &query, ArtifactOnly::new(false))?;
+	let results =
+		search_conversations(&db, user, None, None, None, &query, ArtifactOnly::new(false))?;
 	assert_eq!(results.len(), 1);
 	assert_eq!(results[0].title.as_ref().map(|t| t.to_string()).as_deref(), Some("100% done"));
 

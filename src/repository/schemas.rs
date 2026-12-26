@@ -36,10 +36,10 @@ pub const REFRESH_TOKENS_DELETE: &str = "DELETE FROM refresh_tokens WHERE token_
 pub const REFRESH_TOKENS_DELETE_BY_USER: &str = "DELETE FROM refresh_tokens WHERE user_id = ?1";
 
 // --- CONVERSATIONS ---
-pub const CONVERSATIONS_INSERT: &str = "INSERT INTO conversations (id, user_id, title, provider, model, effort, artifact_id, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)";
-pub const CONVERSATIONS_FIND_BY_ID: &str = "SELECT id, user_id, title, provider, model, effort, artifact_id, created_at, updated_at FROM conversations WHERE id = ?1 AND deleted_at IS NULL";
-pub const CONVERSATIONS_LIST_BY_USER: &str = "SELECT id, user_id, title, provider, model, effort, artifact_id, created_at, updated_at FROM conversations WHERE user_id = ?1 AND deleted_at IS NULL ORDER BY updated_at DESC";
-pub const CONVERSATIONS_UPDATE_SETTINGS: &str = "UPDATE conversations SET title = ?2, provider = ?3, model = ?4, effort = ?5, artifact_id = ?6, updated_at = ?7 WHERE id = ?1";
+pub const CONVERSATIONS_INSERT: &str = "INSERT INTO conversations (id, user_id, title, provider, model, effort, artifact_id, group_id, project_id, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)";
+pub const CONVERSATIONS_FIND_BY_ID: &str = "SELECT id, user_id, title, provider, model, effort, artifact_id, group_id, project_id, created_at, updated_at FROM conversations WHERE id = ?1 AND deleted_at IS NULL";
+pub const CONVERSATIONS_LIST_BY_USER: &str = "SELECT id, user_id, title, provider, model, effort, artifact_id, group_id, project_id, created_at, updated_at FROM conversations WHERE user_id = ?1 AND deleted_at IS NULL ORDER BY updated_at DESC";
+pub const CONVERSATIONS_UPDATE_SETTINGS: &str = "UPDATE conversations SET title = ?2, provider = ?3, model = ?4, effort = ?5, artifact_id = ?6, group_id = ?7, project_id = ?8, updated_at = ?9 WHERE id = ?1";
 pub const CONVERSATIONS_UPDATE_TITLE: &str = "UPDATE conversations SET title = ?2 WHERE id = ?1";
 pub const CONVERSATIONS_TOUCH: &str = "UPDATE conversations SET updated_at = ?2 WHERE id = ?1";
 /// Soft delete: the row and its messages stay for the undo window; the
@@ -86,14 +86,38 @@ pub const CONVERSATIONS_RETURNS_INC: &str =
 /// Background compaction candidates: stale (updated_at before ?1), last
 /// message is an assistant turn (nobody is mid-turn), the user has come
 /// back to it at least ?3 times (returns), oldest first, bounded by ?2.
-pub const CONVERSATIONS_LIST_COMPACTION_CANDIDATES: &str = "SELECT id, user_id, title, provider, model, effort, artifact_id, created_at, updated_at FROM conversations WHERE deleted_at IS NULL AND updated_at < ?1 AND (SELECT role FROM messages WHERE conversation_id = conversations.id ORDER BY rowid DESC LIMIT 1) = 'assistant' AND returns >= ?3 ORDER BY updated_at LIMIT ?2";
+pub const CONVERSATIONS_LIST_COMPACTION_CANDIDATES: &str = "SELECT id, user_id, title, provider, model, effort, artifact_id, group_id, project_id, created_at, updated_at FROM conversations WHERE deleted_at IS NULL AND updated_at < ?1 AND (SELECT role FROM messages WHERE conversation_id = conversations.id ORDER BY rowid DESC LIMIT 1) = 'assistant' AND returns >= ?3 ORDER BY updated_at LIMIT ?2";
 /// Cross-chat search (`chat_search`): the account's live conversations whose
 /// title or last non-empty assistant response contains the query (LIKE
 /// pattern with escaped wildcards at ?2). Chats linked to the current
-/// artifact (?3, empty string when there is none) sort first, then newest
-/// activity; ?4 bounds the results and ?5 (0/1) narrows to chats linked to
-/// ?3.
-pub const CONVERSATIONS_SEARCH_BY_USER: &str = "SELECT s.id, s.title, s.artifact_id, s.updated_at, s.last_response FROM (SELECT c.id, c.title, c.artifact_id, c.updated_at, (SELECT m.content FROM messages m WHERE m.conversation_id = c.id AND m.role = 'assistant' AND TRIM(m.content) != '' ORDER BY m.created_at DESC, m.rowid DESC LIMIT 1) AS last_response FROM conversations c WHERE c.user_id = ?1 AND c.deleted_at IS NULL) s WHERE (COALESCE(s.title, '') LIKE ?2 ESCAPE '\\' OR COALESCE(s.last_response, '') LIKE ?2 ESCAPE '\\') AND (?5 = 0 OR s.artifact_id = ?3) ORDER BY (s.artifact_id IS NOT NULL AND s.artifact_id = ?3) DESC, s.updated_at DESC LIMIT ?4";
+/// artifact (?3, empty string when there is none) sort first, then chats in
+/// the current project (?6) and group (?7), then newest activity; ?4 bounds
+/// the results and ?5 (0/1) narrows to chats linked to ?3.
+pub const CONVERSATIONS_SEARCH_BY_USER: &str = "SELECT s.id, s.title, s.artifact_id, s.project_id, s.group_id, s.updated_at, s.last_response FROM (SELECT c.id, c.title, c.artifact_id, c.project_id, c.group_id, c.updated_at, (SELECT m.content FROM messages m WHERE m.conversation_id = c.id AND m.role = 'assistant' AND TRIM(m.content) != '' ORDER BY m.created_at DESC, m.rowid DESC LIMIT 1) AS last_response FROM conversations c WHERE c.user_id = ?1 AND c.deleted_at IS NULL) s WHERE (COALESCE(s.title, '') LIKE ?2 ESCAPE '\\' OR COALESCE(s.last_response, '') LIKE ?2 ESCAPE '\\') AND (?5 = 0 OR s.artifact_id = ?3) ORDER BY (s.artifact_id IS NOT NULL AND s.artifact_id = ?3) DESC, (s.project_id IS NOT NULL AND s.project_id = ?6) DESC, (s.group_id IS NOT NULL AND s.group_id = ?7) DESC, s.updated_at DESC LIMIT ?4";
+
+// --- CHAT GROUPS ---
+pub const CHAT_GROUPS_INSERT: &str = "INSERT INTO chat_groups (id, user_id, name, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5)";
+pub const CHAT_GROUPS_FIND_BY_ID: &str =
+	"SELECT id, user_id, name, created_at, updated_at FROM chat_groups WHERE id = ?1";
+/// The account's groups in creation order.
+pub const CHAT_GROUPS_LIST_BY_USER: &str = "SELECT id, user_id, name, created_at, updated_at FROM chat_groups WHERE user_id = ?1 ORDER BY created_at, rowid";
+pub const CHAT_GROUPS_UPDATE: &str =
+	"UPDATE chat_groups SET name = ?2, updated_at = ?3 WHERE id = ?1";
+pub const CHAT_GROUPS_DELETE: &str = "DELETE FROM chat_groups WHERE id = ?1";
+/// Unlinks every conversation from a deleted group (they become unfiled).
+pub const CONVERSATIONS_UNLINK_GROUP: &str =
+	"UPDATE conversations SET group_id = NULL WHERE group_id = ?1";
+
+// --- PROJECTS ---
+pub const PROJECTS_INSERT: &str = "INSERT INTO projects (id, user_id, title, description, instruction, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)";
+pub const PROJECTS_FIND_BY_ID: &str = "SELECT id, user_id, title, description, instruction, created_at, updated_at FROM projects WHERE id = ?1";
+/// The account's projects, newest activity first.
+pub const PROJECTS_LIST_BY_USER: &str = "SELECT id, user_id, title, description, instruction, created_at, updated_at FROM projects WHERE user_id = ?1 ORDER BY updated_at DESC, rowid DESC";
+pub const PROJECTS_UPDATE: &str = "UPDATE projects SET title = ?2, description = ?3, instruction = ?4, updated_at = ?5 WHERE id = ?1";
+pub const PROJECTS_DELETE: &str = "DELETE FROM projects WHERE id = ?1";
+/// Unlinks every conversation from a deleted project (they become unfiled).
+pub const CONVERSATIONS_UNLINK_PROJECT: &str =
+	"UPDATE conversations SET project_id = NULL WHERE project_id = ?1";
 
 // --- ARTIFACTS ---
 pub const ARTIFACTS_INSERT: &str = "INSERT INTO artifacts (id, user_id, title, kind, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)";

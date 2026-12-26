@@ -148,7 +148,7 @@ fn fresh_store_lands_on_the_squashed_baseline() -> Result<()> {
 		[],
 		|r| r.get(0),
 	)?;
-	assert_eq!(tables, 18);
+	assert_eq!(tables, 20);
 
 	// already at the baseline: nothing to apply
 	super::migrate(&conn)?;
@@ -184,7 +184,7 @@ fn migration_to_artifacts_preserves_existing_conversations() -> Result<()> {
 	super::migrate(&conn)?;
 
 	// One version bump, the old row survives unchanged and reads as a plain chat.
-	assert_eq!(user_version(&conn)?, 7);
+	assert_eq!(user_version(&conn)?, 8);
 	assert_eq!(
 		conn.query_row("SELECT title FROM conversations WHERE id = ?1", [id], |row| {
 			row.get::<_, String>(0)
@@ -193,6 +193,12 @@ fn migration_to_artifacts_preserves_existing_conversations() -> Result<()> {
 	);
 	assert_eq!(
 		conn.query_row("SELECT artifact_id FROM conversations WHERE id = ?1", [id], |row| {
+			row.get::<_, Option<String>>(0)
+		})?,
+		None
+	);
+	assert_eq!(
+		conn.query_row("SELECT group_id FROM conversations WHERE id = ?1", [id], |row| {
 			row.get::<_, Option<String>>(0)
 		})?,
 		None
@@ -242,6 +248,8 @@ fn conversation_round_trips_its_artifact_id() -> Result<()> {
 			DbValue::Text("openai/gpt-4o-mini".to_string()),
 			DbValue::Null,
 			DbValue::Text(artifact_id.to_string()),
+			DbValue::Null,
+			DbValue::Null,
 			DbValue::Text("2026-05-30T00:00:00+00:00".to_string()),
 			DbValue::Text("2026-05-30T00:00:00+00:00".to_string()),
 		],
@@ -287,6 +295,8 @@ fn seed_conversation(db: &Database, id: &str, created_at: &str, updated_at: &str
 			DbValue::Text(String::new()),
 			DbValue::Text("openrouter".to_string()),
 			DbValue::Text("openai/gpt-4o-mini".to_string()),
+			DbValue::Null,
+			DbValue::Null,
 			DbValue::Null,
 			DbValue::Null,
 			DbValue::Text(created_at.to_string()),

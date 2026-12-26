@@ -4,9 +4,11 @@
 pub mod artifact;
 pub mod auth;
 pub mod chat;
+pub mod group;
 pub mod instance_settings;
 pub mod instruction;
 pub mod memories;
+pub mod project;
 pub mod providers;
 pub mod system;
 pub mod usage;

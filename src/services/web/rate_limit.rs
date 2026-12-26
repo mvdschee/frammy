@@ -105,7 +105,20 @@ fn rule_for(method: &str, path: &str) -> Limit {
 		// writes, same tier as the single-item CRUD above.
 		| ("POST", "/conversations/bulk-delete")
 		| ("POST", "/conversations/restore")
+		// Sidebar group and project writes: interactive container CRUD, same
+		// tier as conversation CRUD.
+		| ("POST", "/groups")
+		| ("PATCH" | "DELETE", "/groups/{id}")
+		| ("POST", "/projects")
+		| ("PATCH" | "DELETE", "/projects/{id}")
 		| ("GET", "/providers/{provider}/models") => Limit::Low,
+		// Group and project list/detail reads: one local query per sidebar or
+		// project page open.
+		("GET", "/groups")
+		| ("GET", "/projects")
+		| ("GET", "/projects/{id}")
+		| ("GET", "/projects/{id}/files")
+		| ("GET", "/projects/{id}/files/{*path}") => Limit::Minimal,
 		// Provider account totals: one external call per admin click; same
 		// occasional pattern as the live model catalog.
 		("GET", "/providers/{provider}/account-usage") => Limit::Low,

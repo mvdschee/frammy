@@ -6,8 +6,8 @@ use crate::{
 	services::web::{
 		HttpServerState,
 		handlers::{
-			artifact, auth, chat, instance_settings, instruction, memories, providers, system,
-			usage, user_settings,
+			artifact, auth, chat, group, instance_settings, instruction, memories, project,
+			providers, system, usage, user_settings,
 		},
 		middleware::{admin_only, preview_protected, protected},
 		rate_limit,
@@ -65,6 +65,11 @@ pub fn chat_routes() -> Router<HttpServerState> {
 		.route("/conversations/restore", post(chat::restore_conversations_handler))
 		.route("/conversations/{id}", patch(chat::update_conversation_handler))
 		.route("/conversations/{id}", delete(chat::delete_conversation_handler))
+		// Sidebar chat groups: plain named folders, no shared state.
+		.route("/groups", post(group::create_group_handler))
+		.route("/groups", get(group::list_groups_handler))
+		.route("/groups/{id}", patch(group::update_group_handler))
+		.route("/groups/{id}", delete(group::delete_group_handler))
 		.route("/conversations/{id}/messages", get(chat::get_messages_handler))
 		.route("/conversations/{id}/messages", post(chat::send_message_handler))
 		// Compaction: the chat-UI status (button visibility) and the manual
@@ -101,6 +106,20 @@ pub fn artifact_routes() -> Router<HttpServerState> {
 			"/artifacts/{id}/preview-token",
 			delete(artifact::delete_artifact_preview_token_handler),
 		)
+}
+
+/// Protected project routes: project CRUD and the files of its shared folder.
+/// Creating a project provisions its folder; deleting is hard and unlinks its
+/// chats.
+pub fn project_routes() -> Router<HttpServerState> {
+	Router::new()
+		.route("/projects", post(project::create_project_handler))
+		.route("/projects", get(project::list_projects_handler))
+		.route("/projects/{id}", get(project::get_project_handler))
+		.route("/projects/{id}", patch(project::update_project_handler))
+		.route("/projects/{id}", delete(project::delete_project_handler))
+		.route("/projects/{id}/files", get(project::list_project_files_handler))
+		.route("/projects/{id}/files/{*path}", get(project::get_project_file_handler))
 }
 
 /// Preview routes: authenticated by the short-lived preview token in the URL
@@ -177,6 +196,7 @@ pub fn router(state: &HttpServerState) -> Router<HttpServerState> {
 		.nest("/api/v1", protected(user_routes(), state))
 		.nest("/api/v1", protected(chat_routes(), state))
 		.nest("/api/v1", protected(artifact_routes(), state))
+		.nest("/api/v1", protected(project_routes(), state))
 		.nest("/api/v1", preview_protected(preview_routes(), state))
 		.nest("/api/v1", admin_only(admin_routes(), state))
 		// last, so it only catches paths no route above matched

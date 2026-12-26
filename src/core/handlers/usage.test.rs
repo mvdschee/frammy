@@ -78,6 +78,8 @@ fn insert_conversation(
 			DbValue::Text(model_id.to_string()),
 			DbValue::Null,
 			DbValue::Null,
+			DbValue::Null,
+			DbValue::Null,
 			DbValue::Text(now.clone()),
 			DbValue::Text(now),
 		],

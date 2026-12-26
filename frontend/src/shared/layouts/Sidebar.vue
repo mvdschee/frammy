@@ -28,13 +28,64 @@
                 </svg>
                 <span>{{ t("artifacts.libraryTitle") }}</span>
             </button>
-
-            <button class="header" :aria-expanded="!collapsed" @click="collapsed = !collapsed">
-                <span>{{ t("chat.chatsAndTasks") }}</span>
-                <svg class="icon chevron" :class="{ collapsed }" viewBox="0 0 24 24" aria-hidden="true">
-                    <path d="M6 9l6 6 6-6" />
+            <button class="nav" :class="{ active: onProjectsPage }" @click="onProjects">
+                <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
                 </svg>
+                <span>{{ t("projects.libraryTitle") }}</span>
             </button>
+
+            <div class="chats-header">
+                <button class="header" :aria-expanded="!collapsed" @click="collapsed = !collapsed">
+                    <span>{{ t("chat.chatsAndTasks") }}</span>
+                    <svg class="icon chevron" :class="{ collapsed }" viewBox="0 0 24 24" aria-hidden="true">
+                        <path d="M6 9l6 6 6-6" />
+                    </svg>
+                </button>
+                <div class="menu-wrap new-wrap">
+                    <button
+                        class="menu"
+                        :aria-label="t('chat.newContainer')"
+                        aria-haspopup="menu"
+                        :aria-expanded="newMenuOpen"
+                        @click.stop="toggleNewMenu"
+                    >
+                        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                            <path d="M12 5v14M5 12h14" />
+                        </svg>
+                    </button>
+                    <div
+                        v-if="newMenuOpen"
+                        class="popup"
+                        role="menu"
+                        @click.stop
+                        @keydown.escape.stop="newMenuOpen = false"
+                    >
+                        <button role="menuitem" @click="startCreate('group')">
+                            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                                <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
+                            </svg>
+                            {{ t("groups.new") }}
+                        </button>
+                        <button role="menuitem" @click="startCreate('project')">
+                            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                                <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
+                            </svg>
+                            {{ t("projects.new") }}
+                        </button>
+                    </div>
+                </div>
+            </div>
+
+            <form v-if="creating" class="create-form" @submit.prevent="submitCreate">
+                <input
+                    ref="createInput"
+                    v-model="newName"
+                    :placeholder="creating === 'group' ? t('groups.namePlaceholder') : t('projects.namePlaceholder')"
+                    :aria-label="creating === 'group' ? t('groups.new') : t('projects.new')"
+                    @keyup.escape="creating = null"
+                />
+            </form>
 
             <!-- Bulk select bar: shown while picking chats to delete -->
             <div v-if="selecting" class="bulk-bar">
@@ -46,102 +97,211 @@
             </div>
 
             <!-- Empty state: nothing to list yet -->
-            <p v-if="conversations.length === 0" class="empty">{{ t("chat.noConversations") }}</p>
-            <ul v-show="!collapsed">
-                <li v-for="c in conversations" :key="c.id" :class="{ active: c.id === activeId && !onArtifactsPage }">
-                    <!-- Rename mode: inline input replacing the title -->
-                    <form v-if="editing === c.id" class="edit" @submit.prevent="submitRename(c.id)">
-                        <input
-                            ref="renameInput"
-                            v-model="editValue"
-                            :placeholder="c.title || c.model"
-                            :aria-label="t('chat.rename')"
-                            @keyup.escape="editing = null"
-                            @blur="submitRename(c.id)"
-                        />
-                    </form>
-                    <template v-else>
-                        <button
-                            class="pick"
-                            :aria-pressed="selecting ? selected.includes(c.id) : undefined"
-                            @click="selecting ? toggleSelected(c.id) : onSelect(c.id)"
-                        >
-                            <!-- The dot morphs into the checkbox when select mode opens;
-                                 chats linked to an artifact show the artifact mark instead. -->
-                            <span
-                                v-if="c.artifact_id && !selecting"
-                                class="artifact-mark"
-                                :title="t('artifacts.linkedChat')"
-                            >
-                                <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
-                                    <rect x="3" y="3" width="18" height="18" rx="3" />
-                                    <path d="M3 9h18M9 21V9" />
-                                </svg>
-                            </span>
-                            <span
-                                v-else
-                                class="dot"
-                                :class="{ selecting, on: selecting && selected.includes(c.id) }"
-                                aria-hidden="true"
-                            ></span>
-                            <span class="title">{{ c.title || c.model }}</span>
-                        </button>
-                        <div v-if="!selecting" class="menu-wrap">
+            <p v-if="isEmpty" class="empty">{{ t("chat.noConversations") }}</p>
+            <div v-show="!collapsed" class="sections">
+                <section
+                    v-for="section in sections"
+                    :key="section.key"
+                    class="chat-section"
+                    :class="{ 'nested-section': section.kind !== 'unfiled' }"
+                >
+                    <template v-if="section.kind !== 'unfiled'">
+                        <div class="section-head">
                             <button
-                                class="menu"
-                                :aria-label="t('chat.menu')"
-                                :aria-expanded="menuOpen === c.id"
-                                @click.stop="toggleMenu(c.id)"
+                                class="section-toggle"
+                                :aria-expanded="!isCollapsed(section.key)"
+                                @click="toggleSection(section.key)"
                             >
-                                <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
-                                    <circle cx="5" cy="12" r="1.6" style="fill: currentColor; stroke: none" />
-                                    <circle cx="12" cy="12" r="1.6" style="fill: currentColor; stroke: none" />
-                                    <circle cx="19" cy="12" r="1.6" style="fill: currentColor; stroke: none" />
+                                <svg
+                                    class="icon chevron"
+                                    :class="{ collapsed: isCollapsed(section.key) }"
+                                    viewBox="0 0 24 24"
+                                    aria-hidden="true"
+                                >
+                                    <path d="M6 9l6 6 6-6" />
                                 </svg>
+                                <span class="section-name">{{ section.title }}</span>
                             </button>
-                            <div v-if="menuOpen === c.id" class="popup" @click.stop @keydown.escape.stop="onMenuEscape">
+                            <div class="menu-wrap">
                                 <button
-                                    @click="
-                                        startRename(c.id);
-                                        menuOpen = null;
+                                    class="menu"
+                                    :aria-label="
+                                        section.kind === 'project' ? t('projects.sectionMenu') : t('groups.sectionMenu')
                                     "
+                                    :aria-expanded="sectionMenu === section.key"
+                                    @click.stop="toggleSectionMenu(section.key)"
                                 >
                                     <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
-                                        <path d="M17 3a2.83 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z" />
+                                        <circle cx="5" cy="12" r="1.6" style="fill: currentColor; stroke: none" />
+                                        <circle cx="12" cy="12" r="1.6" style="fill: currentColor; stroke: none" />
+                                        <circle cx="19" cy="12" r="1.6" style="fill: currentColor; stroke: none" />
                                     </svg>
-                                    {{ t("chat.rename") }}
                                 </button>
-                                <button
-                                    @click="
-                                        enterSelect();
-                                        menuOpen = null;
-                                    "
+                                <div
+                                    v-if="sectionMenu === section.key"
+                                    class="popup"
+                                    @click.stop
+                                    @keydown.escape.stop="onSectionMenuEscape"
                                 >
-                                    <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
-                                        <rect x="3" y="3" width="18" height="18" rx="3" />
-                                        <path d="M8.5 12.5l3 3 5.5-6.5" />
-                                    </svg>
-                                    {{ t("chat.select") }}
-                                </button>
-                                <button
-                                    class="danger"
-                                    @click="
-                                        removeConversation(c.id);
-                                        menuOpen = null;
-                                    "
-                                >
-                                    <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
-                                        <path
-                                            d="M3 6h18M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2m3 0v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6h14zM10 11v6M14 11v6"
-                                        />
-                                    </svg>
-                                    {{ t("chat.remove") }}
-                                </button>
+                                    <button v-if="section.kind === 'project'" @click="openProject(section)">
+                                        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                                            <path
+                                                d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"
+                                            />
+                                        </svg>
+                                        {{ t("projects.open") }}
+                                    </button>
+                                    <button @click="newChatIn(section)">
+                                        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                                            <path d="M12 5v14M5 12h14" />
+                                        </svg>
+                                        {{ t("chat.new") }}
+                                    </button>
+                                    <button @click="startSectionRename(section)">
+                                        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                                            <path d="M17 3a2.83 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z" />
+                                        </svg>
+                                        {{ t("chat.rename") }}
+                                    </button>
+                                    <button class="danger" @click="askDeleteContainer(section)">
+                                        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                                            <path
+                                                d="M3 6h18M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2m3 0v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6h14zM10 11v6M14 11v6"
+                                            />
+                                        </svg>
+                                        {{ t("chat.remove") }}
+                                    </button>
+                                </div>
                             </div>
                         </div>
+                        <form
+                            v-if="sectionEditing === section.key"
+                            class="edit section-edit"
+                            @submit.prevent="submitSectionRename(section)"
+                        >
+                            <input
+                                v-model="sectionEditValue"
+                                :placeholder="section.title"
+                                :aria-label="t('chat.rename')"
+                                @keyup.escape="sectionEditing = null"
+                                @blur="submitSectionRename(section)"
+                            />
+                        </form>
                     </template>
-                </li>
-            </ul>
+                    <ul v-show="section.kind === 'unfiled' || !isCollapsed(section.key)">
+                        <li
+                            v-for="c in section.chats"
+                            :key="c.id"
+                            :class="{ active: c.id === activeId && !onArtifactsPage && !onProjectsPage }"
+                        >
+                            <!-- Rename mode: inline input replacing the title -->
+                            <form v-if="editing === c.id" class="edit" @submit.prevent="submitRename(c.id)">
+                                <input
+                                    ref="renameInput"
+                                    v-model="editValue"
+                                    :placeholder="c.title || c.model"
+                                    :aria-label="t('chat.rename')"
+                                    @keyup.escape="editing = null"
+                                    @blur="submitRename(c.id)"
+                                />
+                            </form>
+                            <template v-else>
+                                <button
+                                    class="pick"
+                                    :aria-pressed="selecting ? selected.includes(c.id) : undefined"
+                                    @click="selecting ? toggleSelected(c.id) : onSelect(c.id)"
+                                >
+                                    <!-- The dot morphs into the checkbox when select mode opens;
+                                         chats linked to an artifact show the artifact mark instead. -->
+                                    <span
+                                        v-if="c.artifact_id && !selecting"
+                                        class="artifact-mark"
+                                        :title="t('artifacts.linkedChat')"
+                                    >
+                                        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                                            <rect x="3" y="3" width="18" height="18" rx="3" />
+                                            <path d="M3 9h18M9 21V9" />
+                                        </svg>
+                                    </span>
+                                    <span
+                                        v-else
+                                        class="dot"
+                                        :class="{ selecting, on: selecting && selected.includes(c.id) }"
+                                        aria-hidden="true"
+                                    ></span>
+                                    <span class="title">{{ c.title || c.model }}</span>
+                                </button>
+                                <div v-if="!selecting" class="menu-wrap">
+                                    <button
+                                        class="menu"
+                                        :aria-label="t('chat.menu')"
+                                        :aria-expanded="menuOpen === c.id"
+                                        @click.stop="toggleMenu(c.id)"
+                                    >
+                                        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                                            <circle cx="5" cy="12" r="1.6" style="fill: currentColor; stroke: none" />
+                                            <circle cx="12" cy="12" r="1.6" style="fill: currentColor; stroke: none" />
+                                            <circle cx="19" cy="12" r="1.6" style="fill: currentColor; stroke: none" />
+                                        </svg>
+                                    </button>
+                                    <div
+                                        v-if="menuOpen === c.id"
+                                        class="popup"
+                                        @click.stop
+                                        @keydown.escape.stop="onMenuEscape"
+                                    >
+                                        <button
+                                            @click="
+                                                startRename(c.id);
+                                                menuOpen = null;
+                                            "
+                                        >
+                                            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                                                <path d="M17 3a2.83 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z" />
+                                            </svg>
+                                            {{ t("chat.rename") }}
+                                        </button>
+                                        <button @click="openMove(c.id)">
+                                            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                                                <path
+                                                    d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"
+                                                />
+                                            </svg>
+                                            {{ t("chat.moveTo") }}
+                                        </button>
+                                        <button
+                                            @click="
+                                                enterSelect();
+                                                menuOpen = null;
+                                            "
+                                        >
+                                            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                                                <rect x="3" y="3" width="18" height="18" rx="3" />
+                                                <path d="M8.5 12.5l3 3 5.5-6.5" />
+                                            </svg>
+                                            {{ t("chat.select") }}
+                                        </button>
+                                        <button
+                                            class="danger"
+                                            @click="
+                                                removeConversation(c.id);
+                                                menuOpen = null;
+                                            "
+                                        >
+                                            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                                                <path
+                                                    d="M3 6h18M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2m3 0v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6h14zM10 11v6M14 11v6"
+                                                />
+                                            </svg>
+                                            {{ t("chat.remove") }}
+                                        </button>
+                                    </div>
+                                </div>
+                            </template>
+                        </li>
+                    </ul>
+                </section>
+            </div>
         </div>
         <footer class="sidebar-footer">
             <div class="row">
@@ -202,6 +362,17 @@
             :cancel-label="t('page.cancel')"
             @confirm="onConfirmBulk"
         />
+        <!-- Group/project delete confirm: chats stay, unfiled. -->
+        <ConfirmDialog
+            v-model:open="containerConfirmOpen"
+            :title="t('chat.deleteContainerTitle').replace('{title}', containerToDelete?.title ?? '')"
+            :body="t('chat.deleteContainerBody')"
+            :confirm-label="t('chat.remove')"
+            :cancel-label="t('page.cancel')"
+            @confirm="onConfirmContainerDelete"
+        />
+        <!-- Move one chat into a group or project, or out of its container. -->
+        <MoveDialog v-model:open="moveOpen" :conversation-id="moveConversationId" />
     </aside>
 </template>
 
@@ -209,7 +380,11 @@
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { useChat } from "@/features/chat/composables/useChat";
+import { useGroups } from "@/features/groups/composables/useGroups";
+import { useProjects } from "@/features/projects/composables/useProjects";
 import { useAuth } from "@/features/auth/composables/useAuth";
+import type { Conversation } from "@/features/chat/api/chat";
+import MoveDialog from "@/features/chat/components/MoveDialog.vue";
 import { t } from "@/i18n";
 import { toastError } from "@/shared/composables/useToast";
 import ConfirmDialog from "@/shared/components/ConfirmDialog.vue";
@@ -225,7 +400,20 @@ const emit = defineEmits<{
 // Reads the shared chat state directly: sidebar and chat page work on the
 // same conversations. `navigate` fires on every action that moves the user
 // somewhere, so the shell can close the mobile drawer.
-const { conversations, activeId, loadConversations, select, remove, removeBulk, rename, newChat } = useChat();
+const {
+    conversations,
+    activeId,
+    loadConversations,
+    select,
+    remove,
+    removeBulk,
+    rename,
+    newChat,
+    pendingGroup,
+    pendingProject,
+} = useChat();
+const { groups, loadGroups, add: addGroup, rename: renameGroup, remove: removeGroup } = useGroups();
+const { projects, loadProjects, add: addProject, save: saveProject, remove: removeProject } = useProjects();
 const { me, logout } = useAuth();
 const route = useRoute();
 const router = useRouter();
@@ -233,12 +421,82 @@ const router = useRouter();
 // Chat list collapse (header chevron), per-item "…" menu and inline rename state
 const collapsed = ref(false);
 const menuOpen = ref<string | null>(null);
+const sectionMenu = ref<string | null>(null);
+const newMenuOpen = ref(false);
 const userOpen = ref(false);
 const editing = ref<string | null>(null);
 const editValue = ref("");
 const renameInput = ref<HTMLInputElement | null>(null);
 
+// Group/project section collapse and inline rename state
+const collapsedSections = ref<Record<string, boolean>>({});
+const sectionEditing = ref<string | null>(null);
+const sectionEditValue = ref("");
+
+// New group/project inline form
+const creating = ref<"group" | "project" | null>(null);
+const newName = ref("");
+const createInput = ref<HTMLInputElement | null>(null);
+
+// Group/project delete confirm state
+const containerConfirmOpen = ref(false);
+const containerToDelete = ref<{ kind: "group" | "project"; id: string; title: string } | null>(null);
+
+// Move-chat dialog state
+const moveOpen = ref(false);
+const moveConversationId = ref<string | null>(null);
+
 const onArtifactsPage = computed(() => route.path.startsWith("/artifacts"));
+const onProjectsPage = computed(() => route.path.startsWith("/projects"));
+
+interface Section {
+    key: string;
+    kind: "project" | "group" | "unfiled";
+    id: string | null;
+    title: string;
+    chats: Conversation[];
+}
+
+// Sidebar sections: one per project, one per group, then unassigned chats
+// (including chats whose container has not loaded yet). Filtering keeps the
+// server's updated_at DESC order.
+const sections = computed<Section[]>(() => {
+    const projectIds = new Set(projects.value.map((p) => p.id));
+    const groupIds = new Set(groups.value.map((g) => g.id));
+    const byProject = new Map<string, Conversation[]>();
+    const byGroup = new Map<string, Conversation[]>();
+    const unfiled: Conversation[] = [];
+    for (const c of conversations.value) {
+        if (c.project_id && projectIds.has(c.project_id)) {
+            const list = byProject.get(c.project_id) ?? [];
+            list.push(c);
+            byProject.set(c.project_id, list);
+        } else if (c.group_id && groupIds.has(c.group_id)) {
+            const list = byGroup.get(c.group_id) ?? [];
+            list.push(c);
+            byGroup.set(c.group_id, list);
+        } else {
+            unfiled.push(c);
+        }
+    }
+    const out: Section[] = [];
+    for (const p of projects.value) {
+        out.push({
+            key: `project:${p.id}`,
+            kind: "project",
+            id: p.id,
+            title: p.title,
+            chats: byProject.get(p.id) ?? [],
+        });
+    }
+    for (const g of groups.value) {
+        out.push({ key: `group:${g.id}`, kind: "group", id: g.id, title: g.name, chats: byGroup.get(g.id) ?? [] });
+    }
+    out.push({ key: "unfiled", kind: "unfiled", id: null, title: "", chats: unfiled });
+    return out;
+});
+
+const isEmpty = computed(() => sections.value.every((s) => s.chats.length === 0));
 
 // Bulk select mode: pick chats in the list, confirm in a dialog, one undo
 // toast for the whole batch (the undo window replaces "are you sure" for
@@ -334,6 +592,10 @@ function onGripKey(event: KeyboardEvent): void {
 // Rename mode renders the input in place; it must hold focus immediately,
 // or keyboard users lose their place.
 watch(editing, () => nextTick(() => renameInput.value?.focus()));
+// The section rename form sits inside a v-for, where a string ref resolves to
+// an array: focus the single rendered input directly instead.
+watch(sectionEditing, () => nextTick(() => document.querySelector<HTMLInputElement>(".section-edit input")?.focus()));
+watch(creating, () => nextTick(() => createInput.value?.focus()));
 
 function onSelect(id: string): void {
     select(id);
@@ -352,6 +614,11 @@ function onArtifacts(): void {
     emit("navigate");
 }
 
+function onProjects(): void {
+    void router.push("/projects");
+    emit("navigate");
+}
+
 function onSettings(): void {
     emit("open-settings");
     emit("navigate");
@@ -359,6 +626,14 @@ function onSettings(): void {
 
 function toggleMenu(id: string): void {
     menuOpen.value = menuOpen.value === id ? null : id;
+    sectionMenu.value = null;
+    newMenuOpen.value = false;
+}
+
+function toggleNewMenu(): void {
+    newMenuOpen.value = !newMenuOpen.value;
+    menuOpen.value = null;
+    sectionMenu.value = null;
 }
 
 function startRename(id: string): void {
@@ -384,6 +659,130 @@ async function removeConversation(id: string): Promise<void> {
     }
 }
 
+function openMove(id: string): void {
+    moveConversationId.value = id;
+    moveOpen.value = true;
+    menuOpen.value = null;
+}
+
+// --- Group/project sections ---
+
+function isCollapsed(key: string): boolean {
+    return Boolean(collapsedSections.value[key]);
+}
+
+function toggleSection(key: string): void {
+    collapsedSections.value = { ...collapsedSections.value, [key]: !collapsedSections.value[key] };
+}
+
+function toggleSectionMenu(key: string): void {
+    sectionMenu.value = sectionMenu.value === key ? null : key;
+    menuOpen.value = null;
+    newMenuOpen.value = false;
+}
+
+function onSectionMenuEscape(event: KeyboardEvent): void {
+    const wrap = (event.currentTarget as HTMLElement).closest(".menu-wrap");
+    wrap?.querySelector<HTMLElement>(".menu")?.focus();
+    sectionMenu.value = null;
+}
+
+function openProject(section: Section): void {
+    sectionMenu.value = null;
+    if (section.kind === "project" && section.id) {
+        void router.push(`/projects/${section.id}`);
+        emit("navigate");
+    }
+}
+
+function newChatIn(section: Section): void {
+    sectionMenu.value = null;
+    if (section.kind === "project" && section.id) {
+        pendingProject.value = projects.value.find((p) => p.id === section.id) ?? null;
+        pendingGroup.value = null;
+    } else if (section.kind === "group" && section.id) {
+        pendingGroup.value = groups.value.find((g) => g.id === section.id) ?? null;
+        pendingProject.value = null;
+    }
+    newChat();
+    void router.push("/");
+    emit("navigate");
+}
+
+function startSectionRename(section: Section): void {
+    sectionMenu.value = null;
+    sectionEditValue.value = section.title;
+    sectionEditing.value = section.key;
+}
+
+async function submitSectionRename(section: Section): Promise<void> {
+    if (sectionEditing.value !== section.key) return;
+    sectionEditing.value = null;
+    if (!section.id) return;
+    const value = sectionEditValue.value.trim();
+    if (!value || value === section.title) return;
+    try {
+        if (section.kind === "group") await renameGroup(section.id, value);
+        else await saveProject(section.id, { title: value });
+    } catch {
+        toastError(section.kind === "group" ? "groups.renameFailed" : "projects.renameFailed");
+    }
+}
+
+function askDeleteContainer(section: Section): void {
+    sectionMenu.value = null;
+    if (!section.id) return;
+    containerToDelete.value = {
+        kind: section.kind === "group" ? "group" : "project",
+        id: section.id,
+        title: section.title,
+    };
+    containerConfirmOpen.value = true;
+}
+
+async function onConfirmContainerDelete(): Promise<void> {
+    const target = containerToDelete.value;
+    containerToDelete.value = null;
+    if (!target) return;
+    try {
+        if (target.kind === "group") await removeGroup(target.id);
+        else await removeProject(target.id);
+        // The server unlinks the container's chats; refresh so they land in
+        // the unfiled list.
+        await loadConversations();
+    } catch {
+        toastError(target.kind === "group" ? "groups.deleteFailed" : "projects.deleteFailed");
+    }
+}
+
+function startCreate(kind: "group" | "project"): void {
+    newMenuOpen.value = false;
+    creating.value = kind;
+    newName.value = "";
+}
+
+async function submitCreate(): Promise<void> {
+    const kind = creating.value;
+    if (!kind) return;
+    const name = newName.value.trim();
+    if (!name) {
+        creating.value = null;
+        return;
+    }
+    creating.value = null;
+    try {
+        if (kind === "group") {
+            await addGroup(name);
+        } else {
+            const project = await addProject(name);
+            void router.push(`/projects/${project.id}`);
+            emit("navigate");
+        }
+    } catch {
+        toastError(kind === "group" ? "groups.createFailed" : "projects.createFailed");
+    }
+}
+
 function onMenuEscape(event: KeyboardEvent): void {
     const wrap = (event.currentTarget as HTMLElement).closest(".menu-wrap");
     wrap?.querySelector<HTMLElement>(".menu")?.focus();
@@ -393,6 +792,8 @@ function onMenuEscape(event: KeyboardEvent): void {
 function closeMenus(event: MouseEvent): void {
     if (!(event.target as HTMLElement).closest(".menu-wrap, .user-wrap")) {
         menuOpen.value = null;
+        sectionMenu.value = null;
+        newMenuOpen.value = false;
         userOpen.value = false;
     }
 }
@@ -440,6 +841,8 @@ onMounted(() => {
     // The sidebar owns the chat list on every internal page, including the
     // artifacts library, so the initial load lives here rather than ChatPage.
     void loadConversations();
+    loadGroups().catch(() => toastError("groups.loadFailed"));
+    loadProjects().catch(() => toastError("projects.loadFailed"));
 });
 onUnmounted(() => {
     document.removeEventListener("click", closeMenus);
@@ -602,7 +1005,7 @@ onUnmounted(() => {
     }
 }
 
-// Desktop-style nav row under New (the artifacts library entry).
+// Desktop-style nav rows under New (the artifacts and projects libraries).
 .nav {
     display: flex;
     align-items: center;
@@ -617,7 +1020,7 @@ onUnmounted(() => {
     font: inherit;
     font-weight: 600;
     cursor: pointer;
-    margin-bottom: 1rem;
+    margin-bottom: 0.35rem;
 
     &:hover {
         background: var(--hover);
@@ -625,6 +1028,114 @@ onUnmounted(() => {
 
     &.active {
         background: var(--raised);
+    }
+
+    &:last-of-type {
+        margin-bottom: 0.8rem;
+    }
+}
+
+.chats-header {
+    display: flex;
+    align-items: center;
+    gap: 0.2rem;
+
+    .header {
+        flex: 1;
+        min-width: 0;
+    }
+}
+
+.create-form {
+    margin: 0.25rem 0 0.35rem;
+
+    input {
+        width: 100%;
+        box-sizing: border-box;
+        padding: 0.45rem 0.6rem;
+        border: 1px solid var(--accent);
+        border-radius: 0.5rem;
+        background: var(--raised);
+        color: var(--text);
+        font: inherit;
+        outline: none;
+    }
+}
+
+.sections {
+    flex: 1;
+    min-height: 0;
+    margin: 0.4rem 0 0;
+    overflow-y: auto;
+}
+
+.chat-section {
+    margin-bottom: 0.15rem;
+
+    // Chats inside a group or project sit indented under the section header.
+    &.nested-section > ul {
+        padding-left: 0.9rem;
+    }
+}
+
+.section-head {
+    display: flex;
+    align-items: center;
+    gap: 0.1rem;
+}
+
+.section-toggle {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    align-items: center;
+    gap: 0.35rem;
+    text-align: left;
+    padding: 0.4rem 0.5rem;
+    border: none;
+    border-radius: 0.5rem;
+    background: none;
+    color: var(--muted);
+    font: inherit;
+    font-size: 0.85rem;
+    font-weight: 600;
+    cursor: pointer;
+
+    &:hover {
+        background: var(--hover);
+        color: var(--text);
+    }
+
+    .chevron {
+        color: var(--muted);
+        transition: transform 0.15s;
+
+        &.collapsed {
+            transform: rotate(-90deg);
+        }
+    }
+
+    .section-name {
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+}
+
+.section-edit {
+    padding: 0 0.2rem 0.3rem;
+
+    input {
+        width: 100%;
+        box-sizing: border-box;
+        padding: 0.4rem 0.55rem;
+        border: 1px solid var(--accent);
+        border-radius: 0.5rem;
+        background: var(--raised);
+        color: var(--text);
+        font: inherit;
+        outline: none;
     }
 }
 
@@ -726,13 +1237,76 @@ ul li.active .artifact-mark {
     }
 }
 
+// Shared "…" menu and its popup: chat rows, section headers and the "+" new
+// container menu all use the same look.
+.menu-wrap {
+    position: relative;
+    display: flex;
+    align-items: center;
+
+    .menu {
+        display: grid;
+        place-items: center;
+        width: 2rem;
+        height: 2.25rem;
+        border: none;
+        border-radius: 0.4rem;
+        background: none;
+        color: var(--muted);
+        cursor: pointer;
+
+        &:hover {
+            background: var(--hover);
+            color: var(--text);
+        }
+
+        // Comfortable target under fingers
+        @media (pointer: coarse) {
+            width: 2.75rem;
+            height: 2.75rem;
+        }
+    }
+
+    .popup {
+        position: absolute;
+        top: 100%;
+        right: 0;
+        z-index: 10;
+        min-width: 9rem;
+        background: var(--raised);
+        border: 1px solid var(--border);
+        border-radius: 0.5rem;
+        box-shadow: 0 4px 12px rgb(0 0 0 / 0.25);
+        overflow: hidden;
+
+        button {
+            display: flex;
+            align-items: center;
+            gap: 0.5rem;
+            width: 100%;
+            text-align: left;
+            padding: 0.5rem 0.7rem;
+            border: none;
+            background: none;
+            color: var(--text);
+            cursor: pointer;
+            font: inherit;
+
+            &:hover {
+                background: var(--hover);
+            }
+
+            &.danger:hover {
+                color: var(--danger);
+            }
+        }
+    }
+}
+
 ul {
     list-style: none;
-    flex: 1;
-    min-height: 0;
-    margin: 0.4rem 0 0;
+    margin: 0;
     padding: 0;
-    overflow-y: auto;
 
     li {
         display: flex;
@@ -796,70 +1370,6 @@ ul {
                 overflow: hidden;
                 text-overflow: ellipsis;
                 white-space: nowrap;
-            }
-        }
-
-        .menu-wrap {
-            position: relative;
-            display: flex;
-            align-items: center;
-
-            .menu {
-                display: grid;
-                place-items: center;
-                width: 2rem;
-                height: 2.25rem;
-                border: none;
-                border-radius: 0.4rem;
-                background: none;
-                color: var(--muted);
-                cursor: pointer;
-
-                &:hover {
-                    background: var(--hover);
-                    color: var(--text);
-                }
-
-                // Comfortable target under fingers
-                @media (pointer: coarse) {
-                    width: 2.75rem;
-                    height: 2.75rem;
-                }
-            }
-
-            .popup {
-                position: absolute;
-                top: 100%;
-                right: 0;
-                z-index: 10;
-                min-width: 9rem;
-                background: var(--raised);
-                border: 1px solid var(--border);
-                border-radius: 0.5rem;
-                box-shadow: 0 4px 12px rgb(0 0 0 / 0.25);
-                overflow: hidden;
-
-                button {
-                    display: flex;
-                    align-items: center;
-                    gap: 0.5rem;
-                    width: 100%;
-                    text-align: left;
-                    padding: 0.5rem 0.7rem;
-                    border: none;
-                    background: none;
-                    color: var(--text);
-                    cursor: pointer;
-                    font: inherit;
-
-                    &:hover {
-                        background: var(--hover);
-                    }
-
-                    &.danger:hover {
-                        color: var(--danger);
-                    }
-                }
             }
         }
 

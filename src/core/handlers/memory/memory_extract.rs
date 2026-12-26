@@ -250,7 +250,7 @@ fn memories_state_block(ctx: &MemoryContext, user_id: UserId) -> Result<String> 
 			block.push_str("\n\n");
 		}
 		if !index.is_empty() {
-			block.push_str("### Index\n\n");
+			block.push_str("### Memory files\n\n");
 			block.push_str(&index);
 			block.push_str("\n\n");
 		}

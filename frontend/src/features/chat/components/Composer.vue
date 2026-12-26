@@ -8,14 +8,37 @@
                 </button>
             </li>
         </ul>
-        <ul v-if="pendingArtifact" class="artifact-draft">
-            <li>
+        <ul v-if="pendingArtifact || pendingGroup || pendingProject" class="artifact-draft">
+            <li v-if="pendingArtifact">
                 <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
                     <rect x="3" y="3" width="18" height="18" rx="3" />
                     <path d="M3 9h18M9 21V9" />
                 </svg>
                 <span class="name">{{ pendingArtifact.title }}</span>
                 <button type="button" class="remove" :aria-label="t('chat.attachRemove')" @click="clearArtifact">
+                    ✕
+                </button>
+            </li>
+            <li v-if="pendingGroup">
+                <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
+                </svg>
+                <span class="name">{{ pendingGroup.name }}</span>
+                <button type="button" class="remove" :aria-label="t('chat.attachRemove')" @click="pendingGroup = null">
+                    ✕
+                </button>
+            </li>
+            <li v-if="pendingProject">
+                <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
+                </svg>
+                <span class="name">{{ pendingProject.title }}</span>
+                <button
+                    type="button"
+                    class="remove"
+                    :aria-label="t('chat.attachRemove')"
+                    @click="pendingProject = null"
+                >
                     ✕
                 </button>
             </li>
@@ -158,7 +181,16 @@ import { listArtifacts, type ArtifactListItem } from "@/features/artifacts/api/a
 const props = defineProps<{ busy: boolean; locked?: boolean; allowArtifact?: boolean }>();
 const emit = defineEmits<{ send: [content: string] }>();
 
-const { pendingAttachments, pendingArtifact, attachmentError, attach, removePending, stop } = useChat();
+const {
+    pendingAttachments,
+    pendingArtifact,
+    pendingGroup,
+    pendingProject,
+    attachmentError,
+    attach,
+    removePending,
+    stop,
+} = useChat();
 
 const menuOpen = ref(false);
 const showArtifacts = ref(false);

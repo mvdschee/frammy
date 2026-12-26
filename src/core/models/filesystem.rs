@@ -133,12 +133,40 @@ impl From<ArtifactPath> for SafePath {
 	}
 }
 
+// --- PROJECT PATH ---
+newtype!(
+	/// Absolute path of one project's shared folder
+	/// (`{data_dir}/{user_id}/projects/{id}`). Constructed through `safe_path`
+	/// (validated), so it is safe to hand to filesystem helpers without further
+	/// checks.
+	ProjectPath(SafePath)
+);
+
+impl From<SafePath> for ProjectPath {
+	fn from(path: SafePath) -> Self {
+		ProjectPath(path)
+	}
+}
+
+/// Unwraps back to the `SafePath` for filesystem handlers.
+impl AsRef<SafePath> for ProjectPath {
+	fn as_ref(&self) -> &SafePath {
+		&self.0
+	}
+}
+
+impl From<ProjectPath> for SafePath {
+	fn from(path: ProjectPath) -> Self {
+		path.0
+	}
+}
+
 // --- TOOL WORKSPACE ---
 newtype!(
 	/// Absolute path of the directory a chat's file tools work in: the
-	/// conversation's workspace, or the linked artifact's folder. Constructed
-	/// only from those two trusted path types, so it is safe to hand to tools
-	/// without further checks.
+	/// conversation's workspace, the linked artifact's folder, or the
+	/// project's shared folder. Constructed only from those trusted path
+	/// types, so it is safe to hand to tools without further checks.
 	ToolWorkspace(SafePath)
 );
 
@@ -150,6 +178,12 @@ impl From<ConversationPath> for ToolWorkspace {
 
 impl From<ArtifactPath> for ToolWorkspace {
 	fn from(path: ArtifactPath) -> Self {
+		ToolWorkspace(path.0)
+	}
+}
+
+impl From<ProjectPath> for ToolWorkspace {
+	fn from(path: ProjectPath) -> Self {
 		ToolWorkspace(path.0)
 	}
 }

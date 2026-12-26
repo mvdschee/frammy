@@ -2,6 +2,8 @@ import { computed, ref } from "vue";
 import * as authApi from "@/features/auth/api/auth";
 import type { Me } from "@/features/auth/api/auth";
 import { resetChatState } from "@/features/chat/composables/useChat";
+import { resetGroupsState } from "@/features/groups/composables/useGroups";
+import { resetProjectsState } from "@/features/projects/composables/useProjects";
 import { resetSessionState } from "@/features/settings/api/userSettings";
 
 // Module-level refs: one shared auth state for the whole app (the useSettings
@@ -141,6 +143,8 @@ export function useAuth() {
         // state.
         resetSessionState();
         resetChatState();
+        resetGroupsState();
+        resetProjectsState();
     }
 
     return { state, me, isAdmin, init, ensureSession, startSessionWatch, recover, login, register, updateName, logout };

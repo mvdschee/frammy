@@ -17,7 +17,9 @@ use crate::{
 			auth::UserId,
 			chat::{
 				compaction::EstimatedTokens,
-				conversations::{ChatRole, Conversation, ConversationId, Message, ToolCallId},
+				conversations::{
+					ChatRole, Container, Conversation, ConversationId, Message, ToolCallId,
+				},
 			},
 			config::DataDir,
 			filesystem::SafePath,
@@ -139,6 +141,8 @@ fn seed_conversation(db: &Database, id: &str, user: &UserId) -> Result<()> {
 			DbValue::Text("openai/gpt-4o-mini".to_string()),
 			DbValue::Null,
 			DbValue::Null,
+			DbValue::Null,
+			DbValue::Null,
 			DbValue::Text("2026-05-30T00:00:00+00:00".to_string()),
 			DbValue::Text("2026-05-30T00:00:00+00:00".to_string()),
 		],
@@ -203,7 +207,15 @@ fn context_window_is_read_from_the_saved_settings() -> Result<()> {
 	assert_eq!(
 		context_window(
 			&db,
-			&Conversation::try_new(UserId::new(), None, provider, other, None, None)?
+			&Conversation::try_new(
+				UserId::new(),
+				None,
+				provider,
+				other,
+				None,
+				None,
+				Container::Unfiled,
+			)?
 		)?,
 		None
 	);

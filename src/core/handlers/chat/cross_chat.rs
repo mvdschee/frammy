@@ -10,8 +10,10 @@ use crate::{
 		chat::{
 			compaction::Compaction,
 			conversations::{ChatRole, ConversationId, Message},
+			groups::GroupId,
 			search::{ArtifactOnly, ChatReadLimit, ChatSearchQuery, ChatSearchResult},
 		},
+		project::projects::ProjectId,
 	},
 	repository::{
 		db::{Database, DbValue},
@@ -30,13 +32,15 @@ pub const CHAT_SEARCH_MAX_RESULTS: usize = 8;
 const CHAT_READ_BODY_MAX_CHARS: usize = 1500;
 
 /// Searches the account's live conversations: matches the query in the title
-/// or the last non-empty assistant response, chats linked to the current
-/// artifact first, then newest activity. Another user's or soft-deleted chats
-/// never appear.
+/// or the last non-empty assistant response; chats linked to the current
+/// artifact first, then chats in the current project and group, then newest
+/// activity. Another user's or soft-deleted chats never appear.
 pub fn search_conversations(
 	db: &Database,
 	user_id: UserId,
 	current_artifact: Option<ArtifactId>,
+	current_project: Option<ProjectId>,
+	current_group: Option<GroupId>,
 	query: &ChatSearchQuery,
 	artifact_only: ArtifactOnly,
 ) -> Result<Vec<ChatSearchResult>> {
@@ -46,15 +50,19 @@ pub fn search_conversations(
 		));
 	}
 
-	let current = current_artifact.map(|id| id.to_string()).unwrap_or_default();
+	let current_artifact = current_artifact.map(|id| id.to_string()).unwrap_or_default();
+	let current_project = current_project.map(|id| id.to_string()).unwrap_or_default();
+	let current_group = current_group.map(|id| id.to_string()).unwrap_or_default();
 	db.get_records(
 		CONVERSATIONS_SEARCH_BY_USER,
 		vec![
 			DbValue::Text(user_id.to_string()),
 			DbValue::Text(like_pattern(query.as_str())),
-			DbValue::Text(current),
+			DbValue::Text(current_artifact),
 			DbValue::Integer(CHAT_SEARCH_MAX_RESULTS as i64),
 			DbValue::Integer(i64::from(artifact_only.value())),
+			DbValue::Text(current_project),
+			DbValue::Text(current_group),
 		],
 	)
 }
