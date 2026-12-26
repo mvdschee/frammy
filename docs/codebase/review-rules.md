@@ -27,6 +27,8 @@ if reviewing here are some rules that are commonly mistaken by agents and they s
 
 ## rules frotend (/frontend)
 
+- helper and settings copy should read plain and direct, like 2002-era software: avoid stacked short sentences, rhetorical ellipses ("X does"), cute verbs ("flips to"), and starting with a negative then an exception ("No key is needed unless…") — state the requirement directly and explain the behavior in complete sentences.
+
 ## rules migrations (/migrations)
 
 - group schema changes by domain into create-table migrations; don't add a one-line migration per column

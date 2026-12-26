@@ -71,7 +71,9 @@ impl MemoryPath {
 			return Err(Error::Chat("memory paths must not contain dot files".to_string()));
 		}
 		if path.split('/').count() > MAX_DEPTH {
-			return Err(Error::Chat(format!("memory paths go at most {MAX_DEPTH} levels deep")));
+			return Err(Error::Chat(format!(
+				"memory paths may be at most {MAX_DEPTH} levels deep"
+			)));
 		}
 
 		let parts: Vec<&str> = path.split('/').collect();
@@ -82,7 +84,7 @@ impl MemoryPath {
 		};
 		if !allowed {
 			return Err(Error::Chat(format!(
-				"memory files live in people/, projects/, topics/ or areas/, or are profile.md — got {path}"
+				"memory files live in people/, projects/, topics/ or areas/, or are profile.md; got {path}"
 			)));
 		}
 

@@ -381,7 +381,7 @@ async fn extract(
 	// as failed so the skipped ones are retried on the next due day.
 	if failed > 0 {
 		return Err(Error::Chat(format!(
-			"{failed} of {total} conversations failed, they wait for the next run",
+			"{failed} of {total} conversations failed; they wait for the next run",
 		)));
 	}
 
