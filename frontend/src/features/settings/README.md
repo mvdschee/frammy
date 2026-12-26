@@ -45,8 +45,9 @@ memory browser does this.
 - `TaskSection.vue` — the local-tasks and background-memory toggles; the
   same tab renders `CompactionSection.vue` under it (the background-compaction
   toggle and the recent compaction runs).
-- `ApiKeysSection.vue` — personal provider keys via `features/admin/api`
-  (keys are per account; see the admin README).
+- `ApiKeysSection.vue` — personal provider keys via `features/admin/api`,
+  grouped by provider kind (chat, search, image) from
+  `shared/config/providers.ts` (see the admin README).
 - `UsageSection.vue` (from `features/usage/`) — the caller's per-month token
   and spend charts plus a provider summary, from `GET /usage?months=N`.
 

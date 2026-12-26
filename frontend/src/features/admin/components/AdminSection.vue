@@ -1,10 +1,18 @@
 <template>
     <div class="admin">
         <h3 class="block-title">{{ t("settings.providers") }}</h3>
+        <p class="intro">{{ t("settings.adminIntro") }}</p>
         <ProviderConfigForm ref="form" />
         <StatusNote :message="saveError || null" />
-        <div class="actions">
-            <button class="btn btn-primary" :class="{ pulse: dirty }" :disabled="saving || !dirty" @click="save">
+        <div class="commit">
+            <p class="note">{{ t("settings.adminNote") }}</p>
+            <button
+                class="btn btn-primary"
+                :class="{ pulse: dirty }"
+                type="button"
+                :disabled="saving || !dirty"
+                @click="save"
+            >
                 {{ saving ? t("settings.saving") : t("settings.save") }}
             </button>
         </div>
@@ -152,16 +160,37 @@ async function removeEntry(entry: string): Promise<void> {
     margin: 0 0 0.4rem;
 }
 
+.intro {
+    color: var(--muted);
+    margin: 0 0 0.6rem;
+    font-size: 0.85rem;
+    line-height: 1.5;
+    max-width: 62ch;
+}
+
 .whitelist-title {
     margin-top: 1.2rem;
 }
 
-.actions {
+.commit {
     display: flex;
-    justify-content: flex-end;
+    justify-content: space-between;
     align-items: center;
-    gap: 0.7rem;
-    margin-top: 0.4rem;
+    flex-wrap: wrap;
+    gap: 1rem;
+    margin-top: 0.6rem;
+
+    .note {
+        color: var(--muted);
+        font-size: 0.8rem;
+        line-height: 1.45;
+        margin: 0;
+    }
+
+    .btn {
+        margin-left: auto;
+        padding-inline: 1.2rem;
+    }
 
     // Draws the eye to the pending save without any color outside the ramp.
     .pulse {

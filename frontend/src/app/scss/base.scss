@@ -23,6 +23,13 @@
     // so "green = up, red = down" never shifts with the brand palette.
     --ok: #5fb87a;
     --hover: rgba(255, 255, 255, 0.06);
+
+    // Provider-kind identity: chat stays the violet accent; search and image
+    // get their own hues so purpose groups read at a glance. Identity accents,
+    // not state colors: --ok / --danger keep their status meaning.
+    --kind-chat: var(--hz-2);
+    --kind-search: #7ad8a4;
+    --kind-image: #f4aa8c;
     --display: Charter, Georgia, "Times New Roman", serif;
     --font-mono: "JetBrains Mono", "Cascadia Code", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
 

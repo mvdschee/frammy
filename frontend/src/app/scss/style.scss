@@ -24,3 +24,26 @@ button {
     outline: 2px solid var(--hz-3);
     outline-offset: 1px;
 }
+
+// Provider-kind accent classes; --kind-* tokens live in base.scss. Set
+// --kind-color for dots and tags so both surfaces share one mapping.
+.kind-chat {
+    --kind-color: var(--kind-chat);
+}
+
+.kind-search {
+    --kind-color: var(--kind-search);
+}
+
+.kind-image {
+    --kind-color: var(--kind-image);
+}
+
+.kind-dot {
+    display: inline-block;
+    width: 0.45rem;
+    height: 0.45rem;
+    flex-shrink: 0;
+    border-radius: 50%;
+    background: var(--kind-color);
+}

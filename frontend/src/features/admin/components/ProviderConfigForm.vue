@@ -1,127 +1,169 @@
 <template>
     <div class="provider-form">
-        <p class="summary" :class="{ empty: enabledCount === 0 }">{{ summary }}</p>
+        <div class="summary">
+            <span v-for="group in summaryGroups" :key="group.kind" class="summary-chip">
+                <span class="kind-dot" :class="`kind-${group.kind}`" aria-hidden="true" />
+                <span>{{ t(`providers.kind.${group.kind}`) }}</span>
+                <b>{{ providerCountText(group.on, group.total) }}</b>
+            </span>
+            <span class="summary-chip">
+                <span>{{ t("settings.modelsAllowed") }}</span>
+                <b>{{ allowedModelsCount }}</b>
+            </span>
+        </div>
 
-        <ul class="rows">
-            <li v-for="card in state.providers" :key="card.provider" class="row" :class="{ enabled: card.enabled }">
-                <div class="row-head">
-                    <button
-                        v-if="card.enabled"
-                        class="row-open"
-                        :aria-expanded="openId === card.provider"
-                        @click="openId = openId === card.provider ? null : card.provider"
-                    >
-                        <span class="name">{{ providerLabel(card.provider) }}</span>
-                        <span
-                            v-if="card.provider === 'local' && localOnline !== null"
-                            class="availability"
-                            :class="{ off: !localOnline }"
+        <section class="provider-group" aria-labelledby="provider-group-chat">
+            <header class="provider-group-head">
+                <div class="group-title">
+                    <span class="kind-dot kind-chat" aria-hidden="true" />
+                    <h4 id="provider-group-chat" class="group-name">{{ t("providers.kind.chat") }}</h4>
+                </div>
+                <span class="group-count">{{ chatCountText }}</span>
+            </header>
+
+            <ul class="rows">
+                <li v-for="card in state.providers" :key="card.provider" class="row" :class="{ enabled: card.enabled }">
+                    <div class="row-head">
+                        <button
+                            class="row-open"
+                            type="button"
+                            :disabled="!card.enabled"
+                            :aria-expanded="card.enabled && openId === card.provider"
+                            @click="openId = openId === card.provider ? null : card.provider"
                         >
-                            {{ localOnline ? t("settings.online") : t("settings.offline") }}
-                        </span>
-                        <span v-if="openId !== card.provider" class="meta">{{ rowMeta(card) }}</span>
-                        <svg class="chevron" viewBox="0 0 24 24" aria-hidden="true">
-                            <path d="M9 6l6 6-6 6" />
-                        </svg>
-                    </button>
-                    <span v-else class="name">{{ providerLabel(card.provider) }}</span>
+                            <svg class="chevron" viewBox="0 0 24 24" aria-hidden="true">
+                                <path d="M9 6l6 6-6 6" />
+                            </svg>
+                            <span class="ident">
+                                <span class="name-line">
+                                    <span class="name">{{ providerLabel(card.provider) }}</span>
+                                    <span
+                                        v-if="card.provider === 'local' && localOnline !== null"
+                                        class="availability"
+                                        :class="{ off: !localOnline }"
+                                    >
+                                        {{ localOnline ? t("settings.online") : t("settings.offline") }}
+                                    </span>
+                                </span>
+                                <span
+                                    v-if="providerMeta(card.provider, card.enabled, card.zero_retention)"
+                                    class="meta"
+                                >
+                                    {{ providerMeta(card.provider, card.enabled, card.zero_retention) }}
+                                </span>
+                            </span>
+                        </button>
+                        <span v-if="card.enabled" class="models">{{ modelCountText(card.models.length) }}</span>
 
+                        <button
+                            class="toggle"
+                            role="switch"
+                            :aria-checked="card.enabled"
+                            :aria-label="t('settings.enabled')"
+                            @click="toggle(card)"
+                        >
+                            <span class="state">{{ card.enabled ? t("settings.on") : t("settings.off") }}</span>
+                            <span class="track" aria-hidden="true"><span class="thumb" /></span>
+                        </button>
+                    </div>
+
+                    <div v-if="card.enabled && openId === card.provider" class="row-body">
+                        <p v-if="card.provider === 'local'" class="hint">{{ t("settings.localHelper") }}</p>
+
+                        <section class="group">
+                            <div class="group-head">
+                                <div class="group-title">
+                                    <h3 class="group-label">{{ t("settings.allowedModels") }}</h3>
+                                    <span class="group-count">{{ card.models.length }}</span>
+                                </div>
+                                <button
+                                    class="btn btn-secondary btn-sm choose"
+                                    type="button"
+                                    @click="openPicker(card.provider)"
+                                >
+                                    {{ t("settings.chooseModels") }}
+                                </button>
+                            </div>
+                            <p v-if="card.models.length === 0" class="hint">{{ t("settings.noModelsChosen") }}</p>
+                            <p v-else class="chosen" :title="modelSummary(card)">{{ modelSummary(card) }}</p>
+
+                            <div v-if="card.models.length > 0" class="choices">
+                                <label class="field">
+                                    <span class="field-label">{{ t("settings.defaultModel") }}</span>
+                                    <select :value="defaultFor(card)" @change="setDefaultFor(card, $event)">
+                                        <option value="" disabled>{{ t("settings.selectModel") }}</option>
+                                        <option v-for="id in card.models" :key="id" :value="id">
+                                            {{ modelLabel(card.provider, id) }}
+                                        </option>
+                                    </select>
+                                    <span class="hint">{{ t("settings.defaultModelHint") }}</span>
+                                </label>
+
+                                <label class="field">
+                                    <span class="field-label">{{ t("settings.taskModel") }}</span>
+                                    <select :value="taskFor(card)" @change="setTaskFor(card, $event)">
+                                        <option value="">{{ t("settings.noneOption") }}</option>
+                                        <option v-for="id in card.models" :key="id" :value="id">
+                                            {{ taskOption(card, id) }}
+                                        </option>
+                                    </select>
+                                    <span class="hint">{{ t("settings.taskHint") }}</span>
+                                </label>
+                            </div>
+                        </section>
+
+                        <section class="group">
+                            <div class="retention">
+                                <button
+                                    class="toggle"
+                                    role="switch"
+                                    :aria-checked="card.zero_retention"
+                                    :aria-label="t('settings.noRetention')"
+                                    @click="card.zero_retention = !card.zero_retention"
+                                >
+                                    <span class="track" aria-hidden="true"><span class="thumb" /></span>
+                                </button>
+                                <div class="retention-copy">
+                                    <span class="retention-label">{{ t("settings.noRetention") }}</span>
+                                    <span class="hint">{{ t("settings.noRetentionHint") }}</span>
+                                </div>
+                            </div>
+                        </section>
+                    </div>
+                </li>
+            </ul>
+        </section>
+
+        <!-- Search is its own kind, so it gets its own group: the admin enables
+             the provider and each user supplies the key in their API keys. -->
+        <section v-if="searchProvider" class="provider-group" aria-labelledby="provider-group-search">
+            <header class="provider-group-head">
+                <div class="group-title">
+                    <span class="kind-dot kind-search" aria-hidden="true" />
+                    <h4 id="provider-group-search" class="group-name">{{ t("providers.kind.search") }}</h4>
+                </div>
+                <span class="group-count">{{ searchCountText }}</span>
+            </header>
+            <div class="row search-row">
+                <div class="row-head">
+                    <span class="ident">
+                        <span class="name">{{ searchProvider.label }}</span>
+                        <span v-if="providerMeta(searchProvider.id, webSearch.enabled, false)" class="meta">
+                            {{ providerMeta(searchProvider.id, webSearch.enabled, false) }}
+                        </span>
+                    </span>
                     <button
                         class="toggle"
                         role="switch"
-                        :aria-checked="card.enabled"
-                        :aria-label="t('settings.enabled')"
-                        @click="toggle(card)"
+                        :aria-checked="webSearch.enabled"
+                        :aria-label="t('settings.webSearch')"
+                        @click="webSearch.enabled = !webSearch.enabled"
                     >
-                        <span class="state">{{ card.enabled ? t("settings.on") : t("settings.off") }}</span>
+                        <span class="state">{{ webSearch.enabled ? t("settings.on") : t("settings.off") }}</span>
                         <span class="track" aria-hidden="true"><span class="thumb" /></span>
                     </button>
                 </div>
-
-                <div v-if="card.enabled && openId === card.provider" class="row-body">
-                    <p v-if="card.provider === 'local'" class="hint">{{ t("settings.localHelper") }}</p>
-
-                    <section class="group">
-                        <div class="group-head">
-                            <div class="group-title">
-                                <h3 class="group-label">{{ t("settings.allowedModels") }}</h3>
-                                <span class="group-count">{{ card.models.length }}</span>
-                            </div>
-                            <button
-                                class="btn btn-secondary btn-sm choose"
-                                type="button"
-                                @click="openPicker(card.provider)"
-                            >
-                                {{ t("settings.chooseModels") }}
-                            </button>
-                        </div>
-                        <p v-if="card.models.length === 0" class="hint">{{ t("settings.noModelsChosen") }}</p>
-                        <p v-else class="chosen" :title="modelSummary(card)">{{ modelSummary(card) }}</p>
-
-                        <div v-if="card.models.length > 0" class="choices">
-                            <label class="field">
-                                <span class="field-label">{{ t("settings.defaultModel") }}</span>
-                                <select :value="defaultFor(card)" @change="setDefaultFor(card, $event)">
-                                    <option value="" disabled>{{ t("settings.selectModel") }}</option>
-                                    <option v-for="id in card.models" :key="id" :value="id">
-                                        {{ modelLabel(card.provider, id) }}
-                                    </option>
-                                </select>
-                                <span class="hint">{{ t("settings.defaultModelHint") }}</span>
-                            </label>
-
-                            <label class="field">
-                                <span class="field-label">{{ t("settings.taskModel") }}</span>
-                                <select :value="taskFor(card)" @change="setTaskFor(card, $event)">
-                                    <option value="">{{ t("settings.noneOption") }}</option>
-                                    <option v-for="id in card.models" :key="id" :value="id">
-                                        {{ taskOption(card, id) }}
-                                    </option>
-                                </select>
-                                <span class="hint">{{ t("settings.taskHint") }}</span>
-                            </label>
-                        </div>
-                    </section>
-
-                    <section class="group">
-                        <div class="retention">
-                            <button
-                                class="toggle"
-                                role="switch"
-                                :aria-checked="card.zero_retention"
-                                :aria-label="t('settings.noRetention')"
-                                @click="card.zero_retention = !card.zero_retention"
-                            >
-                                <span class="track" aria-hidden="true"><span class="thumb" /></span>
-                            </button>
-                            <div class="retention-copy">
-                                <span class="retention-label">{{ t("settings.noRetention") }}</span>
-                                <span class="hint">{{ t("settings.noRetentionHint") }}</span>
-                            </div>
-                        </div>
-                    </section>
-                </div>
-            </li>
-        </ul>
-
-        <!-- Web search sits underneath the provider list: same on/off switch,
-             no models or keys of its own — each user supplies the search
-             provider's key in their API keys section. -->
-        <section class="websearch" aria-label="Web search">
-            <div class="row-head">
-                <span class="name websearch-name">{{ t("settings.webSearch") }}</span>
-                <button
-                    class="toggle"
-                    role="switch"
-                    :aria-checked="webSearch.enabled"
-                    :aria-label="t('settings.webSearch')"
-                    @click="webSearch.enabled = !webSearch.enabled"
-                >
-                    <span class="state">{{ webSearch.enabled ? t("settings.on") : t("settings.off") }}</span>
-                    <span class="track" aria-hidden="true"><span class="thumb" /></span>
-                </button>
             </div>
-            <p class="hint">{{ t("settings.webSearchHint") }}</p>
         </section>
 
         <ModelPickerDialog
@@ -150,7 +192,14 @@ import { t } from "@/i18n";
 import StatusNote from "@/shared/components/StatusNote.vue";
 import { PROVIDER_OPTIONS } from "@/features/admin/constants";
 import { useLocalAvailability } from "@/shared/composables/useLocalAvailability";
-import { SEARCH_PROVIDER_OPTIONS } from "@/shared/config/providers";
+import {
+    providerById,
+    providerDescription,
+    providerLabel,
+    SEARCH_PROVIDER_OPTIONS,
+    type ProviderKind,
+} from "@/shared/config/providers";
+import * as adminApi from "@/features/admin/api/admin";
 import ModelPickerDialog from "./ModelPickerDialog.vue";
 import {
     getSettings,
@@ -196,8 +245,10 @@ const state = reactive<{ providers: ProviderSettingsDto[] }>({
     providers: PROVIDER_OPTIONS.map((p) => blankCard(p.id)),
 });
 // Web search: one registered search provider today; the toggle rides the
-// same save as the provider rows.
+// same save as the provider rows. Its label and purpose come from the shared
+// provider list so a new search provider shows up here too.
 const webSearch = reactive<WebSearchSettingsDto>({ provider: SEARCH_PROVIDER_OPTIONS[0].id, enabled: false });
+const searchProvider = SEARCH_PROVIDER_OPTIONS[0];
 const modelState = reactive<Record<string, ModelState>>({});
 // Which provider's model list is expanded for editing. Null = all collapsed.
 const openId = ref<string | null>(null);
@@ -207,6 +258,10 @@ const pickerCard = computed(() => state.providers.find((p) => p.provider === pic
 // The per-provider default model for new conversations (client-side state).
 const defaults = reactive<Record<string, string>>({});
 const error = ref("");
+// The admin's own key presence per provider (`GET /providers/keys`), shown
+// in each row subtitle as a glance; omitted when the fetch fails.
+const keyStatus = reactive<Record<string, boolean>>({});
+const keyStatusLoaded = ref(false);
 
 // Stored per-model verification results, keyed provider → model, plus the
 // per-provider "a test run is in progress" flag.
@@ -222,6 +277,7 @@ watch(localEnabled, (enabled) => (enabled ? startPolling() : stopPolling()), { i
 onUnmounted(stopPolling);
 
 onMounted(async () => {
+    void loadKeyStatus();
     try {
         const saved = await getSettings();
         webSearch.provider = saved.web_search?.provider ?? SEARCH_PROVIDER_OPTIONS[0].id;
@@ -261,17 +317,57 @@ onMounted(async () => {
 
 const enabledProviders = computed(() => state.providers.filter((p) => p.enabled));
 const enabledCount = computed(() => enabledProviders.value.length);
+const allowedModelsCount = computed(() => enabledProviders.value.reduce((n, p) => n + p.models.length, 0));
 
-const summary = computed(() => {
-    if (enabledCount.value === 0) return t("settings.noneEnabled");
-    const models = enabledProviders.value.reduce((n, p) => n + p.models.length, 0);
-    return `${enabledCount.value} / ${state.providers.length} ${t("settings.providersEnabled")} · ${models} ${t("settings.modelsAllowed")}`;
-});
+const summaryGroups = computed<{ kind: ProviderKind; on: number; total: number }[]>(() => [
+    { kind: "chat", on: enabledCount.value, total: state.providers.length },
+    { kind: "search", on: webSearch.enabled ? 1 : 0, total: SEARCH_PROVIDER_OPTIONS.length },
+]);
 
-function rowMeta(card: ProviderSettingsDto): string {
-    const parts = [`${card.models.length} ${t("settings.modelsAllowed")}`];
-    if (card.zero_retention) parts.push(t("settings.noRetention"));
+const chatCountText = computed(() =>
+    groupCountText(enabledCount.value, state.providers.length, allowedModelsCount.value),
+);
+
+const searchCountText = computed(() => groupCountText(webSearch.enabled ? 1 : 0, SEARCH_PROVIDER_OPTIONS.length, null));
+
+function providerCountText(on: number, total: number): string {
+    return t("settings.providerCount").replace("{on}", String(on)).replace("{total}", String(total));
+}
+
+function modelCountText(count: number): string {
+    return (count === 1 ? t("settings.modelCountOne") : t("settings.modelCount")).replace("{n}", String(count));
+}
+
+function groupCountText(on: number, total: number, models: number | null): string {
+    const base = t("settings.groupOnCount").replace("{on}", String(on)).replace("{total}", String(total));
+    return models === null ? base : `${base} · ${modelCountText(models)}`;
+}
+
+// Subtitle: purpose, retention when enabled, and the admin's own key presence.
+function providerMeta(id: string, enabled: boolean, zeroRetention: boolean): string {
+    const parts: string[] = [];
+    const purpose = description(id);
+    if (purpose) parts.push(purpose);
+    if (enabled && zeroRetention) parts.push(t("settings.metaRetention"));
+    if (keyStatusLoaded.value) {
+        const set = keyStatus[id] === true;
+        if (providerById(id)?.keyOptional) {
+            parts.push(set ? t("settings.metaKeySet") : t("settings.metaNoKeyNeeded"));
+        } else {
+            parts.push(set ? t("settings.metaKeySet") : t("settings.metaNoKey"));
+        }
+    }
     return parts.join(" · ");
+}
+
+async function loadKeyStatus(): Promise<void> {
+    try {
+        const status = await adminApi.listKeys();
+        for (const item of status) keyStatus[item.provider] = item.set;
+        keyStatusLoaded.value = true;
+    } catch {
+        // Presence is a row glance; omit it when the status cannot be loaded.
+    }
 }
 
 // Fetches the provider's catalog once; repeated calls (re-enabling, remounts
@@ -363,8 +459,9 @@ function taskOption(card: ProviderSettingsDto, id: string): string {
     return verifications[card.provider]?.[id]?.status === "zdr" ? `${label} — ${t("settings.noZdr")}` : label;
 }
 
-function providerLabel(id: string): string {
-    return PROVIDER_OPTIONS.find((p) => p.id === id)?.label ?? id;
+function description(id: string): string {
+    const key = providerDescription(id);
+    return key ? t(key) : "";
 }
 
 async function toggle(card: ProviderSettingsDto): Promise<void> {
@@ -472,12 +569,28 @@ defineExpose({ submit, dirty, markSaved });
 }
 
 .summary {
-    font-size: 0.8rem;
-    color: var(--muted);
-    margin: 0;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    margin: 0.2rem 0 0;
 
-    &.empty {
-        color: var(--text);
+    .summary-chip {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.4rem;
+        padding: 0.3rem 0.65rem;
+        border: 1px solid var(--border);
+        border-radius: 0.5rem;
+        background: var(--bg);
+        color: var(--muted);
+        font-size: 0.78rem;
+        white-space: nowrap;
+
+        b {
+            color: var(--text);
+            font-weight: 600;
+            font-variant-numeric: tabular-nums;
+        }
     }
 }
 
@@ -499,20 +612,35 @@ defineExpose({ submit, dirty, markSaved });
     }
 }
 
-// Web search sits under the provider list, hairline-separated: one switch,
-// one helper line, no expansion body.
-.websearch {
-    border-top: 1px solid var(--border);
-    padding-top: 0.65rem;
+.provider-group {
+    display: flex;
+    flex-direction: column;
+    // 0.4rem plus the form's 0.8rem gap = 1.2rem between blocks.
+    margin-top: 0.4rem;
+}
 
-    .websearch-name {
-        color: var(--text);
-        flex: 1;
+.provider-group-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+    padding-bottom: 0.45rem;
+    border-bottom: 1px solid var(--border);
+
+    .group-title {
+        display: flex;
+        align-items: center;
+        gap: 0.5rem;
         min-width: 0;
     }
 
-    .hint {
-        margin: 0 0.2rem 0.2rem;
+    .group-name {
+        margin: 0;
+        font-size: 0.7rem;
+        font-weight: 600;
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+        color: var(--text);
     }
 }
 
@@ -522,12 +650,40 @@ defineExpose({ submit, dirty, markSaved });
     gap: 0.75rem;
     padding: 0.65rem 0.2rem;
 
-    > .name {
-        color: var(--muted);
+    .ident {
         flex: 1;
         min-width: 0;
-        overflow: hidden;
-        text-overflow: ellipsis;
+        display: flex;
+        flex-direction: column;
+        gap: 0.15rem;
+    }
+
+    .name-line {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 0.35rem 0.55rem;
+        min-width: 0;
+    }
+
+    .name {
+        color: var(--muted);
+        font-size: 0.95rem;
+        font-weight: 600;
+        overflow-wrap: anywhere;
+    }
+
+    .meta {
+        color: var(--muted);
+        font-size: 0.8rem;
+        line-height: 1.45;
+        overflow-wrap: anywhere;
+    }
+
+    .models {
+        color: var(--muted);
+        font-size: 0.8rem;
+        font-variant-numeric: tabular-nums;
         white-space: nowrap;
     }
 
@@ -548,6 +704,10 @@ defineExpose({ submit, dirty, markSaved });
             border-color: var(--danger);
         }
     }
+}
+
+.search-row .name {
+    color: var(--text);
 }
 
 // On/off switch: the state is text next to the track, never color alone.
@@ -626,43 +786,29 @@ defineExpose({ submit, dirty, markSaved });
     flex: 1;
     min-width: 0;
     display: flex;
-    align-items: center;
+    align-items: flex-start;
     gap: 0.55rem;
     border: none;
     background: none;
-    padding: 0.25rem 0.4rem;
+    padding: 0.3rem 0.4rem;
     margin-left: -0.4rem;
     border-radius: 0.4rem;
     font: inherit;
     text-align: left;
     cursor: pointer;
 
-    &:hover {
+    &:hover:not(:disabled) {
         background: var(--hover);
     }
 
-    .name {
-        color: var(--text);
-        min-width: 0;
-        overflow: hidden;
-        text-overflow: ellipsis;
-        white-space: nowrap;
-    }
-
-    .meta {
-        flex: 1;
-        min-width: 0;
-        color: var(--muted);
-        font-size: 0.8rem;
-        overflow: hidden;
-        text-overflow: ellipsis;
-        white-space: nowrap;
+    &:disabled {
+        cursor: default;
     }
 
     .chevron {
-        align-self: center;
         width: 0.9rem;
         height: 0.9rem;
+        margin-top: 0.35rem;
         flex-shrink: 0;
         fill: none;
         stroke: var(--muted);
@@ -670,6 +816,10 @@ defineExpose({ submit, dirty, markSaved });
         stroke-linecap: round;
         stroke-linejoin: round;
         transition: transform 0.15s ease-out;
+    }
+
+    &:disabled .chevron {
+        opacity: 0.45;
     }
 
     &[aria-expanded="true"] .chevron {

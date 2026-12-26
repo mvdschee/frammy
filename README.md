@@ -41,7 +41,7 @@ Artifacts, design work and the writing editor with style skills are not built ye
 | OpenRouter                 | Yes  | Yes            | Tokens and exact USD reported in the stream.                       |
 | Command Code               | Yes  | No             | OpenAI-compatible; costs computed from the admin pricing table.    |
 | Runware                    | Yes  | Yes            | OpenAI-compatible; balance and rolling usage.                      |
-| Local (Ollama / LM Studio) | Yes  | No             | Set `LOCAL_MODELS_URL`; no API key unless the server requires one. |
+| Local endpoint             | Yes  | No             | Set `LOCAL_MODELS_URL`; no API key unless the server requires one. |
 
 Provider settings are admin-only: enabled, allowed models, context windows, task model, default model, and zero data retention. Zero data retention is on by default and asks the provider not to keep or train on prompts and outputs. OpenRouter and Command Code route only through zero-retention endpoints while it is enabled, and the request fails if none is available; Runware has no documented zero-retention switch, so the setting cannot be enforced there.
 

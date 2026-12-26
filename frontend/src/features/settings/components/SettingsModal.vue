@@ -169,7 +169,7 @@ function close(): void {
 
 .panel {
     position: relative;
-    width: 56rem;
+    width: 64rem;
     max-width: 100%;
     height: 85vh;
     max-height: 100%;

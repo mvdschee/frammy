@@ -28,8 +28,21 @@ Key entry lives in the settings modal's API-keys tab
 `components/ProviderConfigForm.vue` is the instance provider configuration
 form, used by both the welcome flow (`pages/WelcomePage.vue`) and the Admin
 tab (`components/AdminSection.vue`). The form exposes `submit()`, callers
-persist the snapshot. `constants.ts` lists the providers the admin can enable;
-allowed provider = provider with a stored key.
+persist the snapshot. It lists providers in purpose groups (`Chat`, `Search`)
+from `shared/config/providers.ts`, where each option carries its `kind`
+(`chat`, `search`, `image`), label and one-line purpose. Each kind has an
+identity color (`--kind-*` tokens, shown as group dots); summary chips count
+providers per kind plus models allowed. A
+row's subtitle joins the purpose, retention and the admin's own key presence
+from `GET /providers/keys` (omitted if that fetch fails). `constants.ts`
+re-exports the chat providers the admin can enable; allowed provider =
+provider with a stored key. Web search is the `Search` group's row.
+
+The kind is UI metadata only: `provider_keys` is keyed by `(user_id, provider)`
+with no type column, so a provider's purpose comes from the registry its id
+belongs to (`RegisteredProvider` for chat, `RegisteredSearchProvider` for
+search). Adding an image provider list to the shared config makes the
+`Image` group appear in both API-keys and admin surfaces.
 
 ## Welcome trigger
 
