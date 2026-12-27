@@ -131,9 +131,11 @@
     "setup": {
         "headline": "Siapkan Frammy",
         "tagline": "Buat akun admin untuk instance ini.",
+        "token": "Token penyiapan",
         "confirm": "Konfirmasi kata sandi",
         "create": "Buat akun",
-        "errorMismatch": "Kata sandi tidak cocok."
+        "errorMismatch": "Kata sandi tidak cocok.",
+        "errorToken": "Token penyiapan tidak valid atau kedaluwarsa. Periksa log server dan coba lagi."
     },
     "signup": {
         "headline": "Buat akun Anda",

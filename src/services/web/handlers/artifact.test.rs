@@ -9,7 +9,10 @@ use crate::{
 			auth::UserId,
 		},
 	},
-	services::web::{HttpServerState, middleware::security_headers, routes, tests::test_state},
+	services::web::{
+		HttpServerState, middleware::security_headers, routes, tests::TEST_SETUP_TOKEN,
+		tests::test_state,
+	},
 	utils::TestDir,
 };
 use axum::{
@@ -62,7 +65,9 @@ async fn login(app: &Router) -> crate::Result<String> {
 		.uri("/api/v1/auth/login")
 		.header("content-type", "application/json")
 		.extension(ConnectInfo(addr))
-		.body(Body::from(r#"{"email":"owner@example.com","password":"hunter2hunter2"}"#))
+		.body(Body::from(format!(
+			r#"{{"email":"owner@example.com","password":"hunter2hunter2","setup_token":"{TEST_SETUP_TOKEN}"}}"#
+		)))
 		.map_err(|e| crate::Error::Config(e.to_string()))?;
 	let (status, headers, _) = call(app, req).await?;
 	assert_eq!(status, StatusCode::OK);

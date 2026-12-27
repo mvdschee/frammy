@@ -5,7 +5,7 @@ use crate::{
 	core::{
 		handlers::chat::stream_hub::StreamRegistry,
 		models::{
-			auth::JwtSecret,
+			auth::{JwtSecret, TokenHash},
 			config::{AssetsDir, DataDir, Host, LocalModelsUrl, Port, TrustProxy},
 		},
 	},
@@ -35,6 +35,10 @@ pub struct HttpServerState {
 	/// Root data directory (config); per-user workspaces live under it.
 	pub data_dir: Arc<DataDir>,
 	pub jwt_secret: JwtSecret,
+	/// SHA-256 hash of the startup setup token; `Some` only while no account
+	/// exists. The plaintext is printed once to the server log and never
+	/// exposed through an endpoint.
+	pub setup_token_hash: Option<TokenHash>,
 	/// CORS origins allowed to call the API, from `Config::allowed_origins`.
 	pub cors_origins: Arc<Vec<String>>,
 	/// Auth cookies get `Secure` when every allowed origin is https (setup.rs

@@ -113,8 +113,8 @@ pub async fn login_handler(
 		&state.db,
 		&state.jwt_secret,
 		&state.client_ip(&headers, &addr),
-		&payload.email,
-		&payload.password,
+		payload,
+		state.setup_token_hash.as_ref(),
 	)
 	.await
 	{

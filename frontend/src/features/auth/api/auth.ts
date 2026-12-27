@@ -25,10 +25,23 @@ export async function me(): Promise<Me | null> {
     return (await res.json()) as Me;
 }
 
-export async function login(email: string, password: string): Promise<void> {
+export interface LoginOptions {
+    /** First-run only: the setup token printed in the server log. */
+    setupToken?: string;
+    /** First-run only: stored on the admin account with the same insert. */
+    name?: string;
+}
+
+export async function login(email: string, password: string, options: LoginOptions = {}): Promise<void> {
+    const { setupToken, name } = options;
     await requestVoid("/auth/login", {
         method: "POST",
-        body: JSON.stringify({ email, password }),
+        body: JSON.stringify({
+            email,
+            password,
+            ...(setupToken ? { setup_token: setupToken } : {}),
+            ...(name ? { name } : {}),
+        }),
     });
 }
 

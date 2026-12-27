@@ -1,9 +1,10 @@
 use crate::{
 	Error, Result,
 	core::models::auth::{
-		AccessToken, Claims, ClientIp, Email, JwtId, JwtSecret, Name, Password, PasswordHash,
-		RefreshToken, RefreshTokenId, RefreshTokenRecord, ResetToken, Role, SuccessAuthResponse,
-		TokenHash, UnixSeconds, User, UserId, UserPayload, Whitelist,
+		AccessToken, Claims, ClientIp, Email, JwtId, JwtSecret, LoginPayload, Name, Password,
+		PasswordHash, RefreshToken, RefreshTokenId, RefreshTokenRecord, ResetToken, Role,
+		SetupToken, SuccessAuthResponse, TokenHash, UnixSeconds, User, UserId, UserPayload,
+		Whitelist,
 	},
 	repository::{
 		cache::CacheRepository,
@@ -88,6 +89,34 @@ fn verify_password(password: &Password, hash: &PasswordHash) -> bool {
 
 fn token_hash(token: &str) -> TokenHash {
 	TokenHash::new(hex::encode(Sha256::digest(token.as_bytes())))
+}
+
+fn hashes_equal(a: &TokenHash, b: &TokenHash) -> bool {
+	let a = a.expose().as_bytes();
+	let b = b.expose().as_bytes();
+	if a.len() != b.len() {
+		return false;
+	}
+	let mut diff = 0u8;
+	for (left, right) in a.iter().zip(b.iter()) {
+		diff |= left ^ right;
+	}
+	diff == 0
+}
+
+/// Generates a fresh 256-bit setup token for first-admin creation. The caller
+/// keeps only the returned SHA-256 hash in process state and prints the
+/// plaintext once at info level.
+pub fn generate_setup_token() -> Result<(SetupToken, TokenHash)> {
+	let mut bytes = [0u8; 32];
+
+	getrandom::fill(&mut bytes)
+		.map_err(|_| Error::Auth("setup token generation failed".to_string()))?;
+
+	let token = hex::encode(bytes);
+	let hash = token_hash(&token);
+
+	Ok((SetupToken::new(token), hash))
 }
 
 // Cache key: the hash of the token, so the raw token never appears in a key.
@@ -231,8 +260,69 @@ fn register_account(
 // --- Handlers ---
 
 /// Login: verify credentials, create a session, return the user + tokens.
-/// Audit-logged with the client IP.
+/// Audit-logged with the client IP. While no account exists, creating the
+/// first admin additionally requires the startup setup token.
 pub async fn login(
+	db: &Database,
+	jwt_secret: &JwtSecret,
+	client_ip: &ClientIp,
+	payload: LoginPayload,
+	expected_setup_hash: Option<&TokenHash>,
+) -> Result<SuccessAuthResponse> {
+	let LoginPayload {
+		email,
+		password,
+		setup_token,
+		name,
+	} = payload;
+
+	if db.count(schemas::USERS_COUNT, &[])? == 0 {
+		// First-run login: the setup token gates admin creation. The
+		// conditional insert is the second invariant: two concurrent first
+		// logins cannot both become admin, and the loser reloads the winner.
+		let token_matches = match (setup_token.as_ref(), expected_setup_hash) {
+			(Some(token), Some(expected)) => hashes_equal(&token_hash(token.expose()), expected),
+			_ => false,
+		};
+		if !token_matches {
+			// Keep the response-latency shape of a normal login attempt.
+			let _ = verify_password(&password, &get_dummy_hash()?);
+			return Err(Error::InvalidToken);
+		}
+
+		let user = User {
+			id: UserId::new(),
+			email: email.clone(),
+			name,
+			password_hash: hash_password(&password)?,
+			role: Role::Admin,
+			created_at: Utc::now(),
+		};
+		let inserted = db.execute(
+			schemas::USERS_INSERT_FIRST_ADMIN,
+			vec![
+				DbValue::Text(user.id.to_string()),
+				email_param(&user.email),
+				name_param(user.name.as_ref()),
+				DbValue::Text(user.password_hash.expose().to_string()),
+				DbValue::Text(user.role.to_string()),
+				DbValue::Text(user.created_at.to_rfc3339()),
+			],
+		)?;
+		if inserted == 1 {
+			tracing::info!(user_id = %user.id, client_ip = %client_ip, "first admin created");
+			return issue_tokens(db, &user, jwt_secret);
+		}
+
+		// Lost the race: another first login became admin between the count
+		// and the conditional insert. Reload and log in as that account.
+		return login_existing(db, jwt_secret, client_ip, &email, &password);
+	}
+
+	login_existing(db, jwt_secret, client_ip, &email, &password)
+}
+
+fn login_existing(
 	db: &Database,
 	jwt_secret: &JwtSecret,
 	client_ip: &ClientIp,
@@ -247,37 +337,6 @@ pub async fn login(
 		Some(user) => verify_password(password, &user.password_hash),
 		None => verify_password(password, &get_dummy_hash()?),
 	};
-
-	// First run: no account exists — the first login creates the admin
-	// account. The insert is conditional on the table still being empty, so
-	// two concurrent first logins cannot both become admin.
-	if db.count(schemas::USERS_COUNT, &[])? == 0 {
-		tracing::info!(client_ip = %client_ip, "first login: creating admin account");
-		let user = User {
-			id: UserId::new(),
-			email: email.clone(),
-			name: None,
-			password_hash: hash_password(password)?,
-			role: Role::Admin,
-			created_at: Utc::now(),
-		};
-		let inserted = db.execute(
-			schemas::USERS_INSERT_FIRST_ADMIN,
-			vec![
-				DbValue::Text(user.id.to_string()),
-				email_param(&user.email),
-				DbValue::Null,
-				DbValue::Text(user.password_hash.expose().to_string()),
-				DbValue::Text(user.role.to_string()),
-				DbValue::Text(user.created_at.to_rfc3339()),
-			],
-		)?;
-		if inserted == 1 {
-			return issue_tokens(db, &user, jwt_secret);
-		}
-		// Lost the race: fall through and log in as the account that won.
-	}
-
 	let user = stored_user.filter(|_| password_matches).ok_or(Error::InvalidCredentials)?;
 
 	tracing::info!(user_id = %user.id, client_ip = %client_ip, "login");

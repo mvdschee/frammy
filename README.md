@@ -59,7 +59,7 @@ Frammy is available as a multi-arch image on GHCR. The image serves both the API
 docker run --rm -p 8080:8080 -v frammy-data:/app/data ghcr.io/mvdschee/frammy:latest
 ```
 
-Open http://localhost:8080 and follow the first-run setup to create the admin account.
+While no account exists, the server prints a one-time setup token in its log (`docker logs <container>` for Docker). Open http://localhost:8080, paste that token into the first-run setup form, and create the admin account. Restarting before setup completes prints a new token.
 
 Or with compose (`docker compose up -d`, or `podman-compose up -d`), using the [`compose.yaml`](compose.yaml) in this repo:
 

@@ -1,6 +1,6 @@
 import { computed, ref } from "vue";
 import * as authApi from "@/features/auth/api/auth";
-import type { Me } from "@/features/auth/api/auth";
+import type { LoginOptions, Me } from "@/features/auth/api/auth";
 import { resetChatState } from "@/features/chat/composables/useChat";
 import { resetGroupsState } from "@/features/groups/composables/useGroups";
 import { resetProjectsState } from "@/features/projects/composables/useProjects";
@@ -43,8 +43,8 @@ export function useAuth() {
         return ready;
     }
 
-    async function login(email: string, password: string): Promise<void> {
-        await authApi.login(email, password);
+    async function login(email: string, password: string, options?: LoginOptions): Promise<void> {
+        await authApi.login(email, password, options);
         me.value = await authApi.me();
         state.value = "authed";
         lastVerified = Date.now();

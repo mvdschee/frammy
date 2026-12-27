@@ -6,12 +6,16 @@ use crate::{
 	core::{
 		handlers::chat::stream_hub::StreamRegistry,
 		models::{
-			auth::JwtSecret,
+			auth::{JwtSecret, TokenHash, User},
 			config::{AssetsDir, DataDir, TrustProxy},
 			filesystem::SafePath,
 		},
 	},
-	repository::{cache::CacheRepository, db::Database},
+	repository::{
+		cache::CacheRepository,
+		db::{Database, DbValue},
+		schemas,
+	},
 	services::web::{HttpServerState, routes},
 	utils::TestDir,
 };
@@ -20,12 +24,19 @@ use axum::{
 	body::{Body, to_bytes},
 	http::{HeaderMap, Request, StatusCode},
 };
+use sha2::{Digest, Sha256};
 use std::sync::Arc;
 use tower::ServiceExt;
 use uuid::Uuid;
 
 const GENERIC_BODY: &str = r#"{"error":"invalid request body"}"#;
 const RATE_LIMITED_BODY: &str = r#"{"error":"too many requests, try again later"}"#;
+pub const TEST_SETUP_TOKEN: &str =
+	"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
+fn test_setup_hash() -> TokenHash {
+	TokenHash::new(hex::encode(Sha256::digest(TEST_SETUP_TOKEN.as_bytes())))
+}
 
 /// A state over a fresh encrypted temp store; all fields are pub, so tests
 /// assemble it directly instead of going through `Config`/env. The returned
@@ -46,6 +57,7 @@ pub fn test_state(trust_proxy: bool) -> (HttpServerState, TestDir) {
 		cache: Arc::new(CacheRepository::new()),
 		data_dir: Arc::new(DataDir::from(SafePath::new(&dir_str).unwrap())),
 		jwt_secret: JwtSecret::try_new("t".repeat(64)).unwrap(),
+		setup_token_hash: Some(test_setup_hash()),
 		cors_origins: Arc::new(vec!["http://localhost:3000".to_owned()]),
 		cookie_secure: false,
 		trust_proxy: TrustProxy::try_new(if trust_proxy {
@@ -129,7 +141,9 @@ async fn login_burst_hits_the_limit_with_retry_after() {
 	let app = app(&state);
 	let make = || {
 		login(
-			r#"{"email": "user@example.com", "password": "hunter2hunter2"}"#,
+			&format!(
+				r#"{{"email":"user@example.com","password":"hunter2hunter2","setup_token":"{TEST_SETUP_TOKEN}"}}"#
+			),
 			Some("application/json"),
 		)
 	};
@@ -186,7 +200,9 @@ async fn logout_revokes_the_access_token() {
 	let app = app(&state);
 	let make = || {
 		login(
-			r#"{"email": "user@example.com", "password": "hunter2hunter2"}"#,
+			&format!(
+				r#"{{"email":"user@example.com","password":"hunter2hunter2","setup_token":"{TEST_SETUP_TOKEN}"}}"#
+			),
 			Some("application/json"),
 		)
 	};
@@ -214,4 +230,88 @@ async fn logout_revokes_the_access_token() {
 	// per-identity — logout terminates exactly the logged-out session.
 	let (status, _, _) = call(&app, get_me(&jwt2)).await;
 	assert_eq!(status, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn first_admin_requires_the_setup_token() {
+	let (state, _dir) = test_state(false);
+	let app = app(&state);
+
+	let missing = login(
+		r#"{"email":"admin@example.com","password":"hunter2hunter2","name":"Ada"}"#,
+		Some("application/json"),
+	);
+	let (status, _, _) = call(&app, missing).await;
+	assert_eq!(status, StatusCode::UNAUTHORIZED);
+	assert_eq!(state.db.count(schemas::USERS_COUNT, &[]).unwrap(), 0);
+
+	let wrong = login(
+		r#"{"email":"admin@example.com","password":"hunter2hunter2","setup_token":"ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"}"#,
+		Some("application/json"),
+	);
+	let (status, _, _) = call(&app, wrong).await;
+	assert_eq!(status, StatusCode::UNAUTHORIZED);
+	assert_eq!(state.db.count(schemas::USERS_COUNT, &[]).unwrap(), 0);
+
+	let state_probe =
+		Request::builder().method("GET").uri("/api/v1/auth/state").body(Body::empty()).unwrap();
+	let (status, _, body) = call(&app, state_probe).await;
+	assert_eq!(status, StatusCode::OK);
+	assert_eq!(body, r#"{"first_run":true}"#);
+	assert!(!body.contains(TEST_SETUP_TOKEN));
+
+	let setup = login(
+		&format!(
+			r#"{{"email":"admin@example.com","password":"hunter2hunter2","name":"Ada","setup_token":"{TEST_SETUP_TOKEN}"}}"#
+		),
+		Some("application/json"),
+	);
+	let (status, _, _) = call(&app, setup).await;
+	assert_eq!(status, StatusCode::OK);
+	assert_eq!(state.db.count(schemas::USERS_COUNT, &[]).unwrap(), 1);
+
+	let user = state
+		.db
+		.get_record::<User>(
+			schemas::USERS_FIND_BY_EMAIL,
+			vec![DbValue::Text("admin@example.com".to_string())],
+		)
+		.unwrap()
+		.unwrap();
+	assert_eq!(user.role.to_string(), "admin");
+	assert_eq!(user.name.as_ref().map(|n| n.to_string()), Some("Ada".to_string()));
+
+	// Once the admin exists, ordinary login needs no setup token.
+	let normal = login(
+		r#"{"email":"admin@example.com","password":"hunter2hunter2"}"#,
+		Some("application/json"),
+	);
+	let (status, _, _) = call(&app, normal).await;
+	assert_eq!(status, StatusCode::OK);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn concurrent_first_setups_cannot_create_two_admins() {
+	let (state, _dir) = test_state(false);
+	let app = app(&state);
+	let first = login(
+		&format!(
+			r#"{{"email":"a@example.com","password":"hunter2hunter2","setup_token":"{TEST_SETUP_TOKEN}"}}"#
+		),
+		Some("application/json"),
+	);
+	let second = login(
+		&format!(
+			r#"{{"email":"b@example.com","password":"hunter2hunter2","setup_token":"{TEST_SETUP_TOKEN}"}}"#
+		),
+		Some("application/json"),
+	);
+	let ((first_status, _, _), (second_status, _, _)) =
+		tokio::join!(call(&app, first), call(&app, second));
+
+	assert_eq!(state.db.count(schemas::USERS_COUNT, &[]).unwrap(), 1);
+	assert!(
+		(first_status == StatusCode::OK) ^ (second_status == StatusCode::OK),
+		"exactly one concurrent setup may win, got {first_status} and {second_status}"
+	);
 }

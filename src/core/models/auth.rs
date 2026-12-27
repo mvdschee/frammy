@@ -64,6 +64,13 @@ safe_newtype! {
 	ResetToken
 }
 
+safe_newtype! {
+	/// One-time operator handoff token required to create the first admin
+	/// while the users table is empty. Generated per startup, printed once by
+	/// the server and never stored in plaintext.
+	SetupToken
+}
+
 /// HS256 signing secret for JWTs. Construction enforces the 32-byte minimum,
 /// so a value of this type always satisfies the length rule.
 #[derive(Clone)]
@@ -387,11 +394,14 @@ pub struct UserPayload {
 }
 
 /// Raw request shape for login. No Debug: the payload contains the plaintext
-/// password.
+/// password. `setup_token` is required only while the users table is empty;
+/// `name` is stored on the first admin in the same insert.
 #[derive(Clone, Deserialize)]
 pub struct LoginPayload {
 	pub email: Email,
 	pub password: Password,
+	pub setup_token: Option<SetupToken>,
+	pub name: Option<Name>,
 }
 
 #[derive(Debug, Clone, Deserialize)]

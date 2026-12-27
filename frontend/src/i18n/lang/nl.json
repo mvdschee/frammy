@@ -131,9 +131,11 @@
     "setup": {
         "headline": "Frammy instellen",
         "tagline": "Maak het beheerdersaccount voor deze instantie aan.",
+        "token": "Setup-token",
         "confirm": "Bevestig wachtwoord",
         "create": "Account aanmaken",
-        "errorMismatch": "Wachtwoorden komen niet overeen."
+        "errorMismatch": "Wachtwoorden komen niet overeen.",
+        "errorToken": "Ongeldig of verlopen setup-token. Controleer het serverlog en probeer het opnieuw."
     },
     "signup": {
         "headline": "Maak je account aan",

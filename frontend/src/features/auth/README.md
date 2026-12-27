@@ -32,18 +32,24 @@ redirects to `/login`; on the guard path the guest redirect handles it.
 ## First-run flow
 
 `GET /auth/state` is a public probe returning `{first_run: bool}` (true while
-the users table is empty). The router guard sends guests to `/setup` then,
-where `SetupPage` collects email + password; submitting calls `login()`,
-which creates the admin account on an empty DB (`src/core/handlers/auth.rs`
-"first login" path). From there the guard continues into `/welcome`. The
-probe result is cached per guest session and dropped once first-run is seen,
-so the next navigation re-checks.
+the users table is empty). The router guard sends guests to `/setup` then.
+While the table is empty, the server generates a fresh 256-bit setup token at
+startup, keeps only its SHA-256 hash in process state, and prints the plaintext
+once at info level; restarting before setup rotates it and `/auth/state` never
+exposes it. `SetupPage` collects the token with email, name and password;
+submitting calls `login()` with `setup_token`, and `POST /auth/login` accepts
+the first-admin insert only when the token matches. The name goes into the
+same insert, the conditional insert keeps concurrent first logins from
+creating two admins, and a losing racer reloads and logs in as the winner.
+Once an admin exists, ordinary login needs no setup token. From there the
+guard continues into `/welcome`. The probe result is cached per guest session
+and dropped once first-run is seen, so the next navigation re-checks.
 
 ## Admin
 
-The first account ever created (via login or /setup on an empty DB) is the
-admin; everyone else registers through the whitelist. Role is only in the DB,
-and `/auth/me` reads it there — never trust a role from a JWT claim.
+The first account ever created (via `/setup` on an empty DB) is the admin;
+everyone else registers through the whitelist. Role is only in the DB, and
+`/auth/me` reads it there — never trust a role from a JWT claim.
 
 ## Signup
 
@@ -53,10 +59,9 @@ and a successful signup consumes the invite entry). There is no email
 delivery in v1, so the admin shares the URL out-of-band. The name is
 optional and sent only when non-empty.
 
-`/setup` collects a name too: `login()` creates the admin account nameless,
-so `SetupPage` patches the name via `PATCH /auth/me` right after login.
-`PATCH /auth/me` (`updateName` here) is also the editor behind the name row
-in the settings' Account tab.
+`PATCH /auth/me` (`updateName` here) is the editor behind the name row in the
+settings' Account tab. The setup form sends the admin's name in the login
+payload, so it is stored atomically with the account.
 
 ## Login layout
 

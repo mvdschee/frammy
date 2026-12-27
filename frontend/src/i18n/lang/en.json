@@ -131,9 +131,11 @@
     "setup": {
         "headline": "Set up Frammy",
         "tagline": "Create the admin account for this instance.",
+        "token": "Setup token",
         "confirm": "Confirm password",
         "create": "Create account",
-        "errorMismatch": "Passwords do not match."
+        "errorMismatch": "Passwords do not match.",
+        "errorToken": "Invalid or expired setup token. Check the server log and try again."
     },
     "signup": {
         "headline": "Create your account",

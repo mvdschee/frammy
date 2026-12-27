@@ -18,6 +18,18 @@
                 <input v-model="confirm" type="password" required autocomplete="new-password" />
             </label>
 
+            <label class="field">
+                <span>{{ t("setup.token") }}</span>
+                <input
+                    v-model="setupToken"
+                    type="text"
+                    required
+                    autocomplete="off"
+                    autocapitalize="none"
+                    spellcheck="false"
+                />
+            </label>
+
             <StatusNote :message="error ? t(error) : null" />
 
             <button class="btn btn-primary" type="submit" :disabled="busy">{{ t("setup.create") }}</button>
@@ -34,13 +46,14 @@ import StatusNote from "@/shared/components/StatusNote.vue";
 import AuthLayout from "@/features/auth/components/AuthLayout.vue";
 import { useAuth } from "@/features/auth/composables/useAuth";
 
-const { login, updateName } = useAuth();
+const { login } = useAuth();
 const router = useRouter();
 
 const name = ref("");
 const email = ref("");
 const password = ref("");
 const confirm = ref("");
+const setupToken = ref("");
 const busy = ref(false);
 // Errors are i18n keys, rendered through t() — the ChatPage error pattern.
 const error = ref<string | null>(null);
@@ -55,14 +68,18 @@ async function submit(): Promise<void> {
     error.value = null;
 
     try {
-        // login() creates the admin account on an empty users table; the
-        // account itself is created nameless, so the name is patched on
-        // right after. From here the router guard continues into /welcome.
-        await login(email.value, password.value);
-        if (name.value.trim()) await updateName(name.value.trim());
+        // login() creates the admin account on an empty users table, gated by
+        // the setup token from the server log; the name goes in the same
+        // insert. From here the router guard continues into /welcome.
+        await login(email.value, password.value, {
+            setupToken: setupToken.value.trim(),
+            name: name.value.trim() || undefined,
+        });
         await router.push("/");
     } catch (e) {
-        error.value = e instanceof ApiError && e.status === 429 ? "auth.rateLimited" : "auth.errorInvalid";
+        if (e instanceof ApiError && e.status === 429) error.value = "auth.rateLimited";
+        else if (e instanceof ApiError && e.status === 401) error.value = "setup.errorToken";
+        else error.value = "auth.errorInvalid";
     } finally {
         busy.value = false;
     }

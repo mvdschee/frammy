@@ -5,6 +5,7 @@ use crate::{
 	config::DIR_PERMISSION,
 	core::{
 		handlers::{
+			auth::{first_run, generate_setup_token},
 			chat::stream_hub::StreamRegistry,
 			filesystem::{check_path_exists, create_dir},
 			tasks::{JobContext, spawn as spawn_tasks},
@@ -156,11 +157,25 @@ impl HandleServer {
 		// The database handle is shared with the background task workers, so
 		// the Arc is built here, before it moves into the server state.
 		let db = Arc::new(self.db);
+
+		let setup_token_hash = if first_run(&db).await? {
+			let (token, hash) = generate_setup_token()?;
+
+			tracing::info!(
+				setup_token = token.expose(),
+				"first-run setup token; required to create the admin account"
+			);
+			Some(hash)
+		} else {
+			None
+		};
+
 		let server_state = HttpServerState {
 			db: Arc::clone(&db),
 			cache: Arc::new(self.cache),
 			data_dir: Arc::new(self.config.data_dir.clone()),
 			jwt_secret: self.jwt_secret.clone(),
+			setup_token_hash,
 			cors_origins: Arc::new(origins.clone()),
 			cookie_secure: all_https,
 			trust_proxy: self.config.trust_proxy.clone(),
