@@ -8,7 +8,7 @@ use crate::{
 	Error, Result,
 	core::{handlers::filesystem::check_path_exists, models::filesystem::SafePath},
 };
-use rusqlite::{Connection, Row, ToSql, params_from_iter, types::Assign};
+use rusqlite::{Connection, Row, ToSql, TransactionBehavior, params_from_iter, types::Assign};
 use std::sync::Mutex;
 
 /// applied in order; the count applied is stored in `PRAGMA user_version`
@@ -133,6 +133,24 @@ impl Database {
 			records.push(T::try_from(row)?);
 		}
 		Ok(records)
+	}
+
+	/// Runs `f` inside one immediate transaction while holding the connection
+	/// mutex for the whole transaction: `Ok` commits, `Err` (early `?`
+	/// included) rolls back. Only the `conn` argument may touch the store
+	/// inside `f`; calling back into `Database` would re-lock the mutex and
+	/// deadlock. Callers check affected-row counts from `conn.execute` and
+	/// return an error to roll back. Never hold the transaction across a
+	/// provider call or filesystem work.
+	pub fn with_immediate_transaction<T>(
+		&self,
+		f: impl FnOnce(&Connection) -> Result<T>,
+	) -> Result<T> {
+		let mut conn = self.conn.lock().map_err(|_| Error::LockPoisoned)?;
+		let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+		let value = f(&tx)?;
+		tx.commit()?;
+		Ok(value)
 	}
 }
 

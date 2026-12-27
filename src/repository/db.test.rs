@@ -20,7 +20,7 @@ use crate::{
 	},
 	utils::TestDir,
 };
-use rusqlite::Row;
+use rusqlite::{Row, params_from_iter};
 use std::path::Path;
 
 use super::{Database, DbValue};
@@ -129,6 +129,45 @@ fn first_admin_insert_only_succeeds_on_an_empty_table() -> Result<()> {
 	assert_eq!(db.execute(USERS_INSERT_FIRST_ADMIN, admin("2", "c@d.co"))?, 0);
 	assert_eq!(db.count(USERS_COUNT, &[])?, 1);
 
+	Ok(())
+}
+
+#[test]
+fn immediate_transaction_commits_and_reports_affected_rows() -> Result<()> {
+	let dir = TestDir::named("frammy-db-test-tx-commit").unwrap();
+	let (db_path, key_path) = temp_paths(dir.path())?;
+	let db = Database::open(&db_path, &key_path).unwrap();
+
+	let affected = db.with_immediate_transaction(|conn| {
+		let first = conn
+			.execute(WHITELIST_ADD, params_from_iter(vec![DbValue::Text("a@b.co".to_string())]))?;
+		let second = conn
+			.execute(WHITELIST_ADD, params_from_iter(vec![DbValue::Text("a@b.co".to_string())]))?;
+		Ok((first, second))
+	})?;
+
+	assert_eq!(affected, (1, 0));
+	assert_eq!(db.count(WHITELIST_CONTAINS, &[DbValue::Text("a@b.co".to_string())])?, 1);
+	Ok(())
+}
+
+#[test]
+fn immediate_transaction_rolls_back_on_error() -> Result<()> {
+	let dir = TestDir::named("frammy-db-test-tx-rollback").unwrap();
+	let (db_path, key_path) = temp_paths(dir.path())?;
+	let db = Database::open(&db_path, &key_path).unwrap();
+
+	db.execute(WHITELIST_ADD, vec![DbValue::Text("keep@b.co".to_string())])?;
+
+	let result: Result<()> = db.with_immediate_transaction(|conn| {
+		conn.execute(WHITELIST_ADD, params_from_iter(vec![DbValue::Text("a@b.co".to_string())]))?;
+		Err(Error::InvalidCredentials)
+	});
+	assert!(matches!(result, Err(Error::InvalidCredentials)));
+
+	// the failed transaction's row is gone; the committed row stays
+	assert_eq!(db.count(WHITELIST_CONTAINS, &[DbValue::Text("a@b.co".to_string())])?, 0);
+	assert_eq!(db.count(WHITELIST_CONTAINS, &[DbValue::Text("keep@b.co".to_string())])?, 1);
 	Ok(())
 }
 
