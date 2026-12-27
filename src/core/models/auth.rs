@@ -44,7 +44,8 @@ safe_newtype! {
 }
 
 safe_newtype! {
-	/// SHA-256 hash of a refresh token or password reset token. Never logged or displayed.
+	/// SHA-256 hash of a bearer token (refresh, reset, setup, or invite). Never
+	/// logged or displayed.
 	TokenHash
 }
 
@@ -69,6 +70,12 @@ safe_newtype! {
 	/// while the users table is empty. Generated per startup, printed once by
 	/// the server and never stored in plaintext.
 	SetupToken
+}
+
+safe_newtype! {
+	/// Email-bound, single-use invite token shown once to the admin at
+	/// invite/reinvite time. Only its hash is stored in the whitelist row.
+	InviteToken
 }
 
 /// HS256 signing secret for JWTs. Construction enforces the 32-byte minimum,
@@ -385,12 +392,14 @@ impl TryFrom<&rusqlite::Row<'_>> for Email {
 // --- Request/response shapes ---
 
 /// Raw request shape for register. No Debug: the payload contains the
-/// plaintext password.
+/// plaintext password. `invite_token` is required at runtime; a missing one
+/// refuses with the same generic error as a wrong token.
 #[derive(Clone, Deserialize)]
 pub struct UserPayload {
 	pub email: Email,
 	pub password: Password,
 	pub name: Option<Name>,
+	pub invite_token: Option<InviteToken>,
 }
 
 /// Raw request shape for login. No Debug: the payload contains the plaintext

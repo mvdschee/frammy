@@ -28,12 +28,32 @@
                 {{ t("settings.invite") }}
             </button>
         </form>
+        <div v-if="inviteUrl" class="invite-result">
+            <p class="hint">{{ t("settings.inviteUrlNote").replace("{email}", inviteEmail) }}</p>
+            <div class="invite-url">
+                <input
+                    :value="inviteUrl"
+                    type="text"
+                    readonly
+                    :aria-label="t('settings.inviteLink')"
+                    @focus="selectInviteUrl"
+                />
+                <button type="button" class="btn btn-secondary" @click="copyInviteUrl">
+                    {{ t("settings.copyInviteUrl") }}
+                </button>
+            </div>
+        </div>
         <ul class="whitelist">
             <li v-for="entry in whitelist" :key="entry">
                 <span class="email">{{ entry }}</span>
-                <button class="btn btn-tertiary" :disabled="busy" @click="removeEntry(entry)">
-                    {{ t("page.removeKey") }}
-                </button>
+                <span class="row-actions">
+                    <button class="btn btn-tertiary" :disabled="busy" @click="reinvite(entry)">
+                        {{ t("settings.reinvite") }}
+                    </button>
+                    <button class="btn btn-tertiary" :disabled="busy" @click="removeEntry(entry)">
+                        {{ t("page.removeKey") }}
+                    </button>
+                </span>
             </li>
             <li v-if="whitelist.length === 0" class="hint">{{ t("settings.whitelistEmpty") }}</li>
         </ul>
@@ -82,6 +102,9 @@ const whitelist = ref<string[]>([]);
 const email = ref("");
 const busy = ref(false);
 const listError = ref(false);
+// Show-once: kept in component memory only, so a reload cannot reconstruct it.
+const inviteUrl = ref("");
+const inviteEmail = ref("");
 
 onMounted(async () => {
     try {
@@ -125,17 +148,47 @@ async function save(): Promise<void> {
 }
 
 async function invite(): Promise<void> {
-    const value = email.value.trim();
+    const value = email.value.trim().toLowerCase();
     if (!value) return;
+    if (!(await issueInvite(value))) return;
+    email.value = "";
+}
+
+async function reinvite(entry: string): Promise<void> {
+    await issueInvite(entry);
+}
+
+async function issueInvite(address: string): Promise<boolean> {
     busy.value = true;
     try {
-        await adminApi.invite(value);
-        whitelist.value = [...whitelist.value, value];
-        email.value = "";
+        const { invite_token } = await adminApi.invite(address);
+        const url = new URL("/signup", window.location.origin);
+        url.searchParams.set("token", invite_token);
+        inviteUrl.value = url.toString();
+        inviteEmail.value = address;
+        if (!whitelist.value.includes(address)) {
+            whitelist.value = [...whitelist.value, address];
+        }
+        return true;
     } catch {
         toastError("settings.inviteFailed");
+        return false;
     } finally {
         busy.value = false;
+    }
+}
+
+function selectInviteUrl(event: FocusEvent): void {
+    (event.target as HTMLInputElement).select();
+}
+
+async function copyInviteUrl(): Promise<void> {
+    if (!inviteUrl.value) return;
+    try {
+        await navigator.clipboard.writeText(inviteUrl.value);
+        toastSuccess("settings.inviteUrlCopied");
+    } catch {
+        toastError("settings.inviteUrlCopyFailed");
     }
 }
 
@@ -144,6 +197,10 @@ async function removeEntry(entry: string): Promise<void> {
     try {
         await adminApi.removeWhitelisted(entry);
         whitelist.value = whitelist.value.filter((e) => e !== entry);
+        if (inviteEmail.value === entry) {
+            inviteUrl.value = "";
+            inviteEmail.value = "";
+        }
     } catch {
         toastError("settings.whitelistRemoveFailed");
     } finally {
@@ -242,6 +299,37 @@ async function removeEntry(entry: string): Promise<void> {
     }
 }
 
+.invite-result {
+    margin: 0 0 0.8rem;
+
+    .invite-url {
+        display: flex;
+        gap: 0.5rem;
+        margin-top: 0.35rem;
+
+        input {
+            flex: 1;
+            min-width: 0;
+            background: var(--bg);
+            border: 1px solid var(--border);
+            color: var(--text);
+            padding: 0.55rem 0.7rem;
+            font: inherit;
+            font-size: 0.85rem;
+            outline: none;
+        }
+
+        @media all and (max-width: variables.$s) {
+            flex-wrap: wrap;
+
+            input {
+                flex: 1 0 100%;
+                font-size: 1rem;
+            }
+        }
+    }
+}
+
 .whitelist {
     list-style: none;
     margin: 0;
@@ -258,6 +346,15 @@ async function removeEntry(entry: string): Promise<void> {
 
         .email {
             overflow-wrap: anywhere;
+        }
+
+        .row-actions {
+            display: flex;
+            align-items: center;
+            justify-content: flex-end;
+            flex-wrap: wrap;
+            gap: 0.25rem;
+            flex-shrink: 0;
         }
     }
 }

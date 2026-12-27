@@ -21,11 +21,15 @@ pub const USERS_DELETE: &str = "DELETE FROM users WHERE id = ?1";
 pub const USERS_LIST_IDS: &str = "SELECT id FROM users";
 
 // --- WHITELIST ---
-pub const WHITELIST_ADD: &str =
-	"INSERT INTO whitelist (email) VALUES (?1) ON CONFLICT (email) DO NOTHING";
+/// Invite or reinvite: inserts the row or rotates its email-bound token hash,
+/// invalidating any previous invite URL.
+pub const WHITELIST_INVITE_UPSERT: &str = "INSERT INTO whitelist (email, token_hash) VALUES (?1, ?2) ON CONFLICT (email) DO UPDATE SET token_hash = excluded.token_hash";
+/// Stored invite hash (`NULL` for legacy rows that must be reinvited).
+pub const WHITELIST_FIND_TOKEN_BY_EMAIL: &str = "SELECT token_hash FROM whitelist WHERE email = ?1";
+/// Consumes an invite only when both email and token hash match.
+pub const WHITELIST_CONSUME: &str = "DELETE FROM whitelist WHERE email = ?1 AND token_hash = ?2";
 pub const WHITELIST_REMOVE: &str = "DELETE FROM whitelist WHERE email = ?1";
 pub const WHITELIST_LIST: &str = "SELECT email FROM whitelist";
-pub const WHITELIST_CONTAINS: &str = "SELECT count(*) FROM whitelist WHERE email = ?1";
 
 // --- REFRESH TOKENS ---
 pub const REFRESH_TOKENS_INSERT: &str = "INSERT INTO refresh_tokens (id, user_id, token_hash, expires_at, created_at) VALUES (?1, ?2, ?3, ?4, ?5)";

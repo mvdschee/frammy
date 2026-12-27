@@ -45,11 +45,16 @@ export async function login(email: string, password: string, options: LoginOptio
     });
 }
 
-/** Create the account for a whitelisted email (the invite is consumed) and log in. */
-export async function register(email: string, password: string, name?: string): Promise<void> {
+/** Create the account for an invited email (the invite is consumed) and log in. */
+export async function register(email: string, password: string, inviteToken: string, name?: string): Promise<void> {
     await requestVoid("/auth/register", {
         method: "POST",
-        body: JSON.stringify({ email, password, ...(name ? { name } : {}) }),
+        body: JSON.stringify({
+            email,
+            password,
+            invite_token: inviteToken,
+            ...(name ? { name } : {}),
+        }),
     });
 }
 

@@ -69,7 +69,12 @@ admin sees the form again.
 - Model verification (`POST/GET /admin/providers/{provider}/verify`, in
   `api/settings.ts`) tests each model with the admin's key; `zdr` means no
   zero-retention endpoints for the model.
-- Whitelist invites are one-time: `register` consumes the entry.
+- Whitelist invites are email-bound and one-time: `POST /admin/whitelist`
+  upserts the email's invite and returns `{invite_token}` once with
+  `Cache-Control: no-store`; `GET /admin/whitelist` lists emails only, and
+  `DELETE /admin/whitelist` revokes the invite. `AdminSection` builds the
+  `/signup?token=...` URL from `window.location.origin` and keeps it in
+  component memory for copying; reinviting rotates it and reloading loses it.
 - Model pricing (`GET/PUT /admin/pricing`, `DELETE /admin/pricing/{provider}/{*model}`,
   in `api/settings.ts`, rendered by `components/PricingSection.vue`): USD per
   1M tokens, all rates nullable. Rows saved by an admin are `manual` and model

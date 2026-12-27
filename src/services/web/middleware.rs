@@ -96,7 +96,7 @@ pub fn map_error(error: Error) -> Response {
 			tracing::warn!("provider request failed");
 			(StatusCode::BAD_GATEWAY, "provider request failed", None)
 		},
-		Error::EmailExists | Error::Conflict(_) => (StatusCode::CONFLICT, "conflict", None),
+		Error::Conflict(_) => (StatusCode::CONFLICT, "conflict", None),
 		Error::RateLimited => {
 			(StatusCode::TOO_MANY_REQUESTS, "too many requests, try again later", None)
 		},

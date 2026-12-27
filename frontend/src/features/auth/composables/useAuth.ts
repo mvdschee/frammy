@@ -50,9 +50,9 @@ export function useAuth() {
         lastVerified = Date.now();
     }
 
-    /** Whitelist-gated signup: creates the account and logs in. */
-    async function register(email: string, password: string, name?: string): Promise<void> {
-        await authApi.register(email, password, name);
+    /** Invite-gated signup: creates the account and logs in. */
+    async function register(email: string, password: string, inviteToken: string, name?: string): Promise<void> {
+        await authApi.register(email, password, inviteToken, name);
         me.value = await authApi.me();
         state.value = "authed";
         lastVerified = Date.now();

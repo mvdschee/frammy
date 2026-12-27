@@ -53,11 +53,13 @@ everyone else registers through the whitelist. Role is only in the DB, and
 
 ## Signup
 
-`SignupPage` at `/signup` calls `POST /auth/register`: invite-gated
-server-side by the whitelist (non-invited emails are refused generically,
-and a successful signup consumes the invite entry). There is no email
-delivery in v1, so the admin shares the URL out-of-band. The name is
-optional and sent only when non-empty.
+`SignupPage` at `/signup` reads the `token` query parameter from the invite URL,
+requires it, and sends it with the entered email to `POST /auth/register`. The
+token is bound to the invited email server-side, is single-use, and is consumed
+on success; missing, wrong, legacy, revoked, replayed, or email-mismatched
+tokens get the same generic `invalid credentials` error. The query token is
+never persisted to localStorage. There is no email delivery in v1, so the admin
+shares the URL out-of-band. The name is optional and sent only when non-empty.
 
 `PATCH /auth/me` (`updateName` here) is the editor behind the name row in the
 settings' Account tab. The setup form sends the admin's name in the login

@@ -18,7 +18,7 @@ use crate::{
 use axum::{
 	Json,
 	extract::{ConnectInfo, Extension, State},
-	http::{HeaderMap, StatusCode},
+	http::{HeaderMap, StatusCode, header},
 	response::{IntoResponse, Response},
 };
 use axum_extra::extract::cookie::{Cookie, CookieJar, SameSite};
@@ -39,6 +39,13 @@ pub struct MeResponse {
 	pub email: Email,
 	pub name: Option<String>,
 	pub role: String,
+}
+
+// No Debug: the payload carries a live secret. The core handler's `expose()`
+// is the only plaintext escape.
+#[derive(Serialize)]
+pub struct InviteResponse {
+	pub invite_token: String,
 }
 
 /// Sets both auth cookies. `http_only` (no JS access) + `SameSite=Strict`.
@@ -253,7 +260,13 @@ pub async fn whitelist_invite_handler(
 	tracing::debug!("POST /api/v1/admin/whitelist");
 
 	match core_auth::whitelist_invite(&state.db, &payload.email).await {
-		Ok(()) => StatusCode::OK.into_response(),
+		Ok(token) => (
+			[(header::CACHE_CONTROL, "no-store".to_string())],
+			Json(InviteResponse {
+				invite_token: token.expose().to_owned(),
+			}),
+		)
+			.into_response(),
 		Err(e) => map_error(e),
 	}
 }

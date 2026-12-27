@@ -47,9 +47,6 @@ pub enum Error {
 	#[error("invalid or expired token")]
 	InvalidToken,
 
-	#[error("email already exists")]
-	EmailExists,
-
 	#[error("too many requests, try again later")]
 	RateLimited,
 
@@ -146,7 +143,6 @@ impl Error {
 			Self::Unknown => "unknown",
 			Self::InvalidCredentials => "invalid credentials",
 			Self::InvalidToken => "invalid token",
-			Self::EmailExists => "email exists",
 			Self::RateLimited => "rate limited",
 			Self::Auth(_) => "auth",
 			Self::Jwt(_) => "jwt",

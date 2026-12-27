@@ -183,7 +183,7 @@ fn rule_for(method: &str, path: &str) -> Limit {
 		// other memory writes.
 		| ("POST", "/user/memories/restore")
 		| ("POST", "/user/instruction/apply")
-		| ("POST" | "DELETE", "/admin/whitelist")
+		| ("GET" | "POST" | "DELETE", "/admin/whitelist")
 		| ("POST", "/admin/providers/{provider}/verify")
 		| ("POST", "/admin/memories/run")
 		| ("GET" | "PUT", "/admin/pricing") => Limit::Medium,

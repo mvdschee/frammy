@@ -5,6 +5,7 @@ use crate::{
 		handlers::chat::compaction::MIN_RETURNS,
 		models::{
 			artifact::artifacts::{Artifact, ArtifactId, ArtifactKind},
+			auth::Email,
 			chat::{
 				compaction::{Compaction, MomentKind},
 				conversations::Conversation,
@@ -16,7 +17,7 @@ use crate::{
 		ARTIFACTS_FIND_BY_ID, ARTIFACTS_INSERT, COMPACTIONS_INSERT,
 		COMPACTIONS_LATEST_BY_CONVERSATION, CONVERSATIONS_FIND_BY_ID, CONVERSATIONS_INSERT,
 		CONVERSATIONS_LIST_COMPACTION_CANDIDATES, MESSAGES_INSERT, USERS_COUNT,
-		USERS_INSERT_FIRST_ADMIN, WHITELIST_ADD, WHITELIST_CONTAINS,
+		USERS_INSERT_FIRST_ADMIN, WHITELIST_INVITE_UPSERT, WHITELIST_LIST,
 	},
 	utils::TestDir,
 };
@@ -76,7 +77,11 @@ fn reopen_with_keyfile_decrypts() -> Result<()> {
 
 	{
 		let db = Database::open(&db_path, &key_path).unwrap();
-		db.execute(WHITELIST_ADD, vec![DbValue::Text("a@b.co".to_string())]).unwrap();
+		db.execute(
+			WHITELIST_INVITE_UPSERT,
+			vec![DbValue::Text("a@b.co".to_string()), DbValue::Text("hash".to_string())],
+		)
+		.unwrap();
 	}
 
 	// the file on disk must not be plaintext SQLite
@@ -85,9 +90,9 @@ fn reopen_with_keyfile_decrypts() -> Result<()> {
 
 	// reopening with the same keyfile reads the data back
 	let db = Database::open(&db_path, &key_path).unwrap();
-	let count: Option<Count> =
-		db.get_record(WHITELIST_CONTAINS, vec![DbValue::Text("a@b.co".to_string())]).unwrap();
-	assert_eq!(count.unwrap().0, 1);
+	let whitelist: Vec<Email> = db.get_records(WHITELIST_LIST, vec![]).unwrap();
+	assert_eq!(whitelist.len(), 1);
+	assert_eq!(whitelist[0].to_string(), "a@b.co");
 
 	Ok(())
 }
@@ -139,15 +144,27 @@ fn immediate_transaction_commits_and_reports_affected_rows() -> Result<()> {
 	let db = Database::open(&db_path, &key_path).unwrap();
 
 	let affected = db.with_immediate_transaction(|conn| {
-		let first = conn
-			.execute(WHITELIST_ADD, params_from_iter(vec![DbValue::Text("a@b.co".to_string())]))?;
-		let second = conn
-			.execute(WHITELIST_ADD, params_from_iter(vec![DbValue::Text("a@b.co".to_string())]))?;
+		let first = conn.execute(
+			WHITELIST_INVITE_UPSERT,
+			params_from_iter(vec![
+				DbValue::Text("a@b.co".to_string()),
+				DbValue::Text("hash-one".to_string()),
+			]),
+		)?;
+		let second = conn.execute(
+			WHITELIST_INVITE_UPSERT,
+			params_from_iter(vec![
+				DbValue::Text("a@b.co".to_string()),
+				DbValue::Text("hash-two".to_string()),
+			]),
+		)?;
 		Ok((first, second))
 	})?;
 
-	assert_eq!(affected, (1, 0));
-	assert_eq!(db.count(WHITELIST_CONTAINS, &[DbValue::Text("a@b.co".to_string())])?, 1);
+	// An invite upsert reports one affected row on both insert and rotation.
+	assert_eq!(affected, (1, 1));
+	let whitelist: Vec<Email> = db.get_records(WHITELIST_LIST, vec![])?;
+	assert_eq!(whitelist.len(), 1);
 	Ok(())
 }
 
@@ -157,17 +174,27 @@ fn immediate_transaction_rolls_back_on_error() -> Result<()> {
 	let (db_path, key_path) = temp_paths(dir.path())?;
 	let db = Database::open(&db_path, &key_path).unwrap();
 
-	db.execute(WHITELIST_ADD, vec![DbValue::Text("keep@b.co".to_string())])?;
+	db.execute(
+		WHITELIST_INVITE_UPSERT,
+		vec![DbValue::Text("keep@b.co".to_string()), DbValue::Text("hash".to_string())],
+	)?;
 
 	let result: Result<()> = db.with_immediate_transaction(|conn| {
-		conn.execute(WHITELIST_ADD, params_from_iter(vec![DbValue::Text("a@b.co".to_string())]))?;
+		conn.execute(
+			WHITELIST_INVITE_UPSERT,
+			params_from_iter(vec![
+				DbValue::Text("a@b.co".to_string()),
+				DbValue::Text("hash".to_string()),
+			]),
+		)?;
 		Err(Error::InvalidCredentials)
 	});
 	assert!(matches!(result, Err(Error::InvalidCredentials)));
 
 	// the failed transaction's row is gone; the committed row stays
-	assert_eq!(db.count(WHITELIST_CONTAINS, &[DbValue::Text("a@b.co".to_string())])?, 0);
-	assert_eq!(db.count(WHITELIST_CONTAINS, &[DbValue::Text("keep@b.co".to_string())])?, 1);
+	let whitelist: Vec<Email> = db.get_records(WHITELIST_LIST, vec![])?;
+	assert_eq!(whitelist.len(), 1);
+	assert_eq!(whitelist[0].to_string(), "keep@b.co");
 	Ok(())
 }
 
@@ -248,6 +275,29 @@ fn migration_to_artifacts_preserves_existing_conversations() -> Result<()> {
 		|r| r.get(0),
 	)?;
 	assert_eq!(artifact_tables, 2);
+	Ok(())
+}
+
+#[test]
+fn invite_token_migration_keeps_legacy_whitelist_rows_unusable() -> Result<()> {
+	let conn = rusqlite::Connection::open_in_memory()?;
+
+	// A store at the pre-invite-token version (9), with one legacy email row.
+	for (index, sql) in super::MIGRATIONS.iter().take(9).enumerate() {
+		conn.execute_batch(&format!("BEGIN; {sql} PRAGMA user_version = {}; COMMIT;", index + 1))?;
+	}
+	conn.execute("INSERT INTO whitelist (email) VALUES (?1)", ["legacy@example.com"])?;
+
+	super::migrate(&conn)?;
+
+	// The new column is nullable and leaves the legacy row in place.
+	let token_hash: Option<String> = conn.query_row(
+		"SELECT token_hash FROM whitelist WHERE email = ?1",
+		["legacy@example.com"],
+		|row| row.get(0),
+	)?;
+	assert_eq!(token_hash, None);
+	assert_eq!(user_version(&conn)?, super::MIGRATIONS.len() as u32);
 	Ok(())
 }
 

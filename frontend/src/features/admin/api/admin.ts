@@ -26,12 +26,17 @@ export async function deleteKey(provider: string): Promise<void> {
 
 // --- Whitelist (registration gate; one-time invite) ---
 
+export interface InviteResponse {
+    invite_token: string;
+}
+
 export function listWhitelist(): Promise<string[]> {
     return request("/admin/whitelist");
 }
 
-export async function invite(email: string): Promise<void> {
-    await requestVoid("/admin/whitelist", { method: "POST", body: JSON.stringify({ email }) });
+/** Creates or rotates an email-bound invite; the token is returned once. */
+export function invite(email: string): Promise<InviteResponse> {
+    return request<InviteResponse>("/admin/whitelist", { method: "POST", body: JSON.stringify({ email }) });
 }
 
 export async function removeWhitelisted(email: string): Promise<void> {

@@ -1,8 +1,8 @@
 use crate::{
 	Error, Result,
 	core::models::auth::{
-		AccessToken, Claims, ClientIp, Email, JwtId, JwtSecret, LoginPayload, Name, Password,
-		PasswordHash, RefreshToken, RefreshTokenId, RefreshTokenRecord, ResetToken, Role,
+		AccessToken, Claims, ClientIp, Email, InviteToken, JwtId, JwtSecret, LoginPayload, Name,
+		Password, PasswordHash, RefreshToken, RefreshTokenId, RefreshTokenRecord, ResetToken, Role,
 		SetupToken, SuccessAuthResponse, TokenHash, UnixSeconds, User, UserId, UserPayload,
 		Whitelist,
 	},
@@ -15,6 +15,7 @@ use crate::{
 use argon2::{Argon2, PasswordHasher, PasswordVerifier};
 use chrono::{Duration as ChronoDuration, Utc};
 use jsonwebtoken::{Algorithm, DecodingKey, EncodingKey, Header, Validation, decode, encode};
+use rusqlite::{Connection, OptionalExtension, params_from_iter};
 use sha2::{Digest, Sha256};
 use std::sync::OnceLock;
 use uuid::Uuid;
@@ -104,19 +105,30 @@ fn hashes_equal(a: &TokenHash, b: &TokenHash) -> bool {
 	diff == 0
 }
 
-/// Generates a fresh 256-bit setup token for first-admin creation. The caller
-/// keeps only the returned SHA-256 hash in process state and prints the
-/// plaintext once at info level.
-pub fn generate_setup_token() -> Result<(SetupToken, TokenHash)> {
+fn generate_hashed_token() -> Result<(String, TokenHash)> {
 	let mut bytes = [0u8; 32];
 
-	getrandom::fill(&mut bytes)
-		.map_err(|_| Error::Auth("setup token generation failed".to_string()))?;
+	getrandom::fill(&mut bytes).map_err(|_| Error::Auth("token generation failed".to_string()))?;
 
 	let token = hex::encode(bytes);
 	let hash = token_hash(&token);
 
+	Ok((token, hash))
+}
+
+/// Generates a fresh 256-bit setup token for first-admin creation. The caller
+/// keeps only the returned SHA-256 hash in process state and prints the
+/// plaintext once at info level.
+pub fn generate_setup_token() -> Result<(SetupToken, TokenHash)> {
+	let (token, hash) = generate_hashed_token()?;
 	Ok((SetupToken::new(token), hash))
+}
+
+/// Generates a fresh 256-bit invite token. The whitelist row keeps only the
+/// returned hash; the plaintext is shown once to the admin.
+fn generate_invite_token() -> Result<(InviteToken, TokenHash)> {
+	let (token, hash) = generate_hashed_token()?;
+	Ok((InviteToken::new(token), hash))
 }
 
 // Cache key: the hash of the token, so the raw token never appears in a key.
@@ -137,6 +149,21 @@ fn name_param(name: Option<&Name>) -> DbValue {
 
 fn email_param(email: &Email) -> DbValue {
 	DbValue::Text(email.to_string())
+}
+
+/// Reads a whitelist row's stored invite hash inside an open transaction.
+/// `None` means no row or a legacy `NULL` invite; both cannot register.
+fn find_invite_hash(tx: &Connection, email: &Email) -> Result<Option<TokenHash>> {
+	let stored = tx
+		.query_row(
+			schemas::WHITELIST_FIND_TOKEN_BY_EMAIL,
+			params_from_iter(vec![email_param(email)]),
+			|row| row.get::<_, Option<String>>(0),
+		)
+		.optional()?
+		.flatten();
+
+	Ok(stored.map(TokenHash::new))
 }
 
 // --- Access tokens (JWT, HS256, 15 min) ---
@@ -220,41 +247,6 @@ fn issue_tokens(db: &Database, user: &User, jwt_secret: &JwtSecret) -> Result<Su
 		access_token,
 		refresh_token,
 	})
-}
-
-fn register_account(
-	db: &Database,
-	email: &Email,
-	password: &Password,
-	name: Option<Name>,
-	role: Role,
-) -> Result<User> {
-	if db.get_record::<User>(schemas::USERS_FIND_BY_EMAIL, vec![email_param(email)])?.is_some() {
-		return Err(Error::EmailExists);
-	}
-
-	let user = User {
-		id: UserId::new(),
-		email: email.clone(),
-		name,
-		password_hash: hash_password(password)?,
-		role,
-		created_at: Utc::now(),
-	};
-
-	db.execute(
-		schemas::USERS_INSERT,
-		vec![
-			DbValue::Text(user.id.to_string()),
-			email_param(&user.email),
-			name_param(user.name.as_ref()),
-			DbValue::Text(user.password_hash.expose().to_string()),
-			DbValue::Text(user.role.to_string()),
-			DbValue::Text(user.created_at.to_rfc3339()),
-		],
-	)?;
-
-	Ok(user)
 }
 
 // --- Handlers ---
@@ -343,23 +335,81 @@ fn login_existing(
 	issue_tokens(db, &user, jwt_secret)
 }
 
-/// Register: create an account for a whitelisted email, consume the
-/// whitelist entry and log the user in.
+/// Register: create an account for an invited email, consume the invite and
+/// log the user in. Wrong, missing, legacy, revoked, replayed, or
+/// email-mismatched invite tokens all fail with the same generic error.
 pub async fn register(
 	db: &Database,
 	jwt_secret: &JwtSecret,
 	client_ip: &ClientIp,
 	payload: UserPayload,
 ) -> Result<SuccessAuthResponse> {
-	// Generic refusal for non-whitelisted emails.
-	if db.count(schemas::WHITELIST_CONTAINS, &[email_param(&payload.email)])? == 0 {
-		return Err(Error::InvalidCredentials);
-	}
+	let UserPayload {
+		email,
+		password,
+		name,
+		invite_token,
+	} = payload;
+	let invite_token = invite_token.ok_or(Error::InvalidCredentials)?;
+	let provided_hash = token_hash(invite_token.expose());
 
-	let user = register_account(db, &payload.email, &payload.password, payload.name, Role::User)?;
+	// Hash outside the transaction: Argon2 is CPU work and the transaction
+	// holds the single connection mutex. Doing it before the invite check also
+	// keeps refusal latency uniform.
+	let user = User {
+		id: UserId::new(),
+		email,
+		name,
+		password_hash: hash_password(&password)?,
+		role: Role::User,
+		created_at: Utc::now(),
+	};
 
-	// Consume the whitelist entry: the invite is used, the account exists.
-	db.execute(schemas::WHITELIST_REMOVE, vec![email_param(&payload.email)])?;
+	db.with_immediate_transaction(|tx| {
+		let stored = find_invite_hash(tx, &user.email)?.ok_or(Error::InvalidCredentials)?;
+		if !hashes_equal(&provided_hash, &stored) {
+			return Err(Error::InvalidCredentials);
+		}
+
+		let existing = tx
+			.query_row(
+				schemas::USERS_FIND_BY_EMAIL,
+				params_from_iter(vec![email_param(&user.email)]),
+				|_| Ok(()),
+			)
+			.optional()?;
+		if existing.is_some() {
+			return Err(Error::InvalidCredentials);
+		}
+
+		let inserted = tx.execute(
+			schemas::USERS_INSERT,
+			params_from_iter(vec![
+				DbValue::Text(user.id.to_string()),
+				email_param(&user.email),
+				name_param(user.name.as_ref()),
+				DbValue::Text(user.password_hash.expose().to_string()),
+				DbValue::Text(user.role.to_string()),
+				DbValue::Text(user.created_at.to_rfc3339()),
+			]),
+		)?;
+		if inserted != 1 {
+			return Err(Error::Database("user insert affected no rows".to_string()));
+		}
+
+		let consumed = tx.execute(
+			schemas::WHITELIST_CONSUME,
+			params_from_iter(vec![
+				email_param(&user.email),
+				DbValue::Text(provided_hash.expose().to_string()),
+			]),
+		)?;
+		if consumed != 1 {
+			return Err(Error::InvalidCredentials);
+		}
+
+		Ok(())
+	})?;
 
 	tracing::info!(user_id = %user.id, client_ip = %client_ip, "registered");
 	issue_tokens(db, &user, jwt_secret)
@@ -474,15 +524,17 @@ pub async fn reset_password(
 
 // --- Admin: whitelist management ---
 
-/// Admin: invite a user to the whitelist.
-pub async fn whitelist_invite(db: &Database, email: &Email) -> Result<()> {
-	if db.count(schemas::WHITELIST_CONTAINS, &[email_param(email)])? > 0 {
-		return Err(Error::Auth("email already whitelisted".to_string()));
-	}
+/// Admin: invite or reinvite a user. Upserts the email-bound token hash,
+/// rotating any previous invite, and returns the plaintext token once.
+pub async fn whitelist_invite(db: &Database, email: &Email) -> Result<InviteToken> {
+	let (token, hash) = generate_invite_token()?;
 
-	db.execute(schemas::WHITELIST_ADD, vec![email_param(email)])?;
+	db.execute(
+		schemas::WHITELIST_INVITE_UPSERT,
+		vec![email_param(email), DbValue::Text(hash.expose().to_string())],
+	)?;
 
-	Ok(())
+	Ok(token)
 }
 
 /// Admin: list whitelisted emails.
