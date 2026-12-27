@@ -116,6 +116,25 @@ pub fn json_error_location(error: &::serde_json::Error) -> String {
 /// environment's `TMPDIR`.
 pub struct TestDir(::std::path::PathBuf);
 
+#[cfg(test)]
+pub fn seed_user(
+	db: &crate::repository::db::Database,
+	user_id: crate::core::models::auth::UserId,
+) -> crate::core::models::auth::UserId {
+	use crate::repository::db::DbValue;
+	db.execute(
+		"INSERT OR IGNORE INTO users (id, email, name, password_hash, role, session_version, created_at) VALUES (?1, ?2, NULL, ?3, 'user', 0, ?4)",
+		vec![
+			DbValue::Text(user_id.to_string()),
+			DbValue::Text(format!("user-{user_id}@example.com")),
+			DbValue::Text("test-password-hash".to_string()),
+			DbValue::Text("2026-01-01T00:00:00+00:00".to_string()),
+		],
+	)
+	.expect("seed test user");
+	user_id
+}
+
 impl TestDir {
 	/// Creates a uniquely-named scratch directory under `test-tmp/`.
 	pub fn named(name: &str) -> ::std::io::Result<Self> {

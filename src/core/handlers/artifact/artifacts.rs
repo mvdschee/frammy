@@ -8,7 +8,7 @@ use crate::{
 				MintedPreviewToken, PreviewClaims, PreviewMediaType, PreviewToken,
 				UpdateArtifactPayload, VerifiedPreviewToken,
 			},
-			auth::{JwtId, JwtSecret, UnixSeconds, UserId},
+			auth::{JwtId, JwtSecret, UnixSeconds, User, UserId},
 			chat::conversations::{ConversationId, Title},
 			config::DataDir,
 			filesystem::ArtifactPath,
@@ -21,6 +21,7 @@ use crate::{
 };
 use chrono::Utc;
 use jsonwebtoken::{Algorithm, DecodingKey, EncodingKey, Header, Validation, decode, encode};
+use rusqlite::params_from_iter;
 
 /// Creates an artifact and provisions its folder
 /// `{data_dir}/{user_id}/artifacts/{id}`. The folder is created before the row
@@ -103,14 +104,18 @@ pub fn adopt_chat_title(
 	}
 	artifact.title = ArtifactTitle::try_new(title)?;
 	artifact.updated_at = Utc::now();
-	db.execute(
+	let updated = db.execute(
 		schemas::ARTIFACTS_UPDATE_TITLE,
 		vec![
 			DbValue::Text(artifact.id.to_string()),
 			DbValue::Text(artifact.title.to_string()),
 			DbValue::Text(artifact.updated_at.to_rfc3339()),
+			DbValue::Text(user_id.to_string()),
 		],
 	)?;
+	if updated != 1 {
+		return Err(Error::NotFound("artifact not found".to_string()));
+	}
 	Ok(())
 }
 
@@ -124,31 +129,47 @@ pub fn update_artifact(
 	artifact.title = payload.title;
 	artifact.updated_at = Utc::now();
 
-	db.execute(
+	let updated = db.execute(
 		schemas::ARTIFACTS_UPDATE_TITLE,
 		vec![
 			DbValue::Text(artifact.id.to_string()),
 			DbValue::Text(artifact.title.to_string()),
 			DbValue::Text(artifact.updated_at.to_rfc3339()),
+			DbValue::Text(user_id.to_string()),
 		],
 	)?;
+	if updated != 1 {
+		return Err(Error::NotFound("artifact not found".to_string()));
+	}
 	Ok(artifact)
 }
 
-/// Soft deletes an artifact and unlinks every conversation pointing at it.
-/// Not owned, unknown or already deleted reads as not found.
+/// Soft deletes an artifact and unlinks every conversation pointing at it in
+/// one transaction. Not owned, unknown or already deleted reads as not found.
 pub fn delete_artifact(db: &Database, user_id: UserId, artifact_id: ArtifactId) -> Result<()> {
 	load_owned_artifact(db, user_id, artifact_id)?;
 
-	db.execute(
-		schemas::CONVERSATIONS_UNLINK_ARTIFACT,
-		vec![DbValue::Text(artifact_id.to_string())],
-	)?;
-	db.execute(
-		schemas::ARTIFACTS_SOFT_DELETE,
-		vec![DbValue::Text(artifact_id.to_string()), DbValue::Text(Utc::now().to_rfc3339())],
-	)?;
-	Ok(())
+	db.with_immediate_transaction(|tx| {
+		tx.execute(
+			schemas::CONVERSATIONS_UNLINK_ARTIFACT,
+			params_from_iter(vec![
+				DbValue::Text(artifact_id.to_string()),
+				DbValue::Text(user_id.to_string()),
+			]),
+		)?;
+		let updated = tx.execute(
+			schemas::ARTIFACTS_SOFT_DELETE,
+			params_from_iter(vec![
+				DbValue::Text(artifact_id.to_string()),
+				DbValue::Text(Utc::now().to_rfc3339()),
+				DbValue::Text(user_id.to_string()),
+			]),
+		)?;
+		if updated != 1 {
+			return Err(Error::NotFound("artifact not found".to_string()));
+		}
+		Ok(())
+	})
 }
 
 /// An artifact's folder: `{data_dir}/{user_id}/artifacts/{id}`, derived from
@@ -181,6 +202,9 @@ pub fn mint_preview_token(
 	jwt_secret: &JwtSecret,
 ) -> Result<MintedPreviewToken> {
 	load_owned_artifact(db, user_id, artifact_id)?;
+	let user = db
+		.get_record::<User>(schemas::USERS_FIND_BY_ID, vec![DbValue::Text(user_id.to_string())])?
+		.ok_or(Error::InvalidToken)?;
 
 	let now = Utc::now().timestamp() as usize;
 	let jti = JwtId::new();
@@ -191,6 +215,7 @@ pub fn mint_preview_token(
 		exp: UnixSeconds::new(now + PREVIEW_TOKEN_TTL_SECS),
 		iat: UnixSeconds::new(now),
 		jti,
+		sv: user.session_version,
 	};
 	let key =
 		EncodingKey::from_secret(jwt_secret.as_bytes()).map_err(|e| Error::Auth(e.to_string()))?;
@@ -224,7 +249,30 @@ pub fn verify_preview_token(
 	Ok(VerifiedPreviewToken {
 		user_id: claims.sub,
 		jti: claims.jti,
+		session_version: claims.sv,
 	})
+}
+
+/// Verifies a preview token against the live session: signature and claims,
+/// then the owner's existence and current session version. A password reset
+/// invalidates every live preview token.
+pub fn verify_preview_session(
+	db: &Database,
+	token: &PreviewToken,
+	jwt_secret: &JwtSecret,
+	artifact_id: ArtifactId,
+) -> Result<VerifiedPreviewToken> {
+	let verified = verify_preview_token(token, jwt_secret, artifact_id)?;
+	let user = db
+		.get_record::<User>(
+			schemas::USERS_FIND_BY_ID,
+			vec![DbValue::Text(verified.user_id.to_string())],
+		)?
+		.ok_or(Error::InvalidToken)?;
+	if user.session_version != verified.session_version {
+		return Err(Error::InvalidToken);
+	}
+	Ok(verified)
 }
 
 /// One artifact file ready to serve to its owner in the preview iframe.

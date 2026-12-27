@@ -1,9 +1,15 @@
-use super::{decode_text_prefix, file_prompt, finalize_pending, sweep_pending, upload_attachment};
+use super::{
+	decode_text_prefix, file_prompt, finalize_pending, load_attachment, sweep_pending,
+	upload_attachment,
+};
 use crate::{
 	Error, Result,
 	config::{STORE_DB_FILE, STORE_KEY_FILE},
 	core::{
-		handlers::{chat::conversations::create_conversation, filesystem},
+		handlers::{
+			chat::conversations::{create_conversation, delete_conversation},
+			filesystem,
+		},
 		models::{
 			auth::UserId,
 			chat::conversations::{
@@ -16,8 +22,11 @@ use crate::{
 			settings::AllowedModel,
 		},
 	},
-	repository::db::Database,
-	utils::TestDir,
+	repository::{
+		db::{Database, DbValue},
+		schemas,
+	},
+	utils::{TestDir, seed_user},
 };
 
 fn open_store(name: &str) -> Result<(Database, DataDir, TestDir)> {
@@ -52,7 +61,7 @@ fn create_chat(
 #[tokio::test]
 async fn text_file_attachments_are_stored_named_and_inlined() -> Result<()> {
 	let (db, data_dir, _dir) = open_store("frammy-attachments-test-text")?;
-	let user = UserId::new();
+	let user = seed_user(&db, UserId::new());
 	let conversation = create_chat(&db, user)?;
 	let name = UploadFileName::try_new("notes.md")?;
 	let text = b"# Title\n\nhello";
@@ -85,7 +94,7 @@ async fn text_file_attachments_are_stored_named_and_inlined() -> Result<()> {
 #[tokio::test]
 async fn binary_file_attachments_are_metadata_only() -> Result<()> {
 	let (db, data_dir, _dir) = open_store("frammy-attachments-test-binary")?;
-	let user = UserId::new();
+	let user = seed_user(&db, UserId::new());
 	let conversation = create_chat(&db, user)?;
 	let name = UploadFileName::try_new("report.pdf")?;
 	let saved = upload_attachment(
@@ -124,7 +133,7 @@ async fn image_attachments_still_use_the_image_pipeline() -> Result<()> {
 		.decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==")
 		.map_err(|e| Error::Config(e.to_string()))?;
 	let (db, data_dir, _dir) = open_store("frammy-attachments-test-image")?;
-	let user = UserId::new();
+	let user = seed_user(&db, UserId::new());
 	let conversation = create_chat(&db, user)?;
 	let name = UploadFileName::try_new("pixel.png")?;
 	let saved = upload_attachment(&db, &data_dir, user, conversation.id, Some(name), png).await?;
@@ -139,7 +148,7 @@ async fn image_attachments_still_use_the_image_pipeline() -> Result<()> {
 #[tokio::test]
 async fn file_uploads_need_a_name_and_heic_is_rejected() -> Result<()> {
 	let (db, data_dir, _dir) = open_store("frammy-attachments-test-invalid")?;
-	let user = UserId::new();
+	let user = seed_user(&db, UserId::new());
 	let conversation = create_chat(&db, user)?;
 
 	let no_name =
@@ -163,7 +172,7 @@ async fn file_uploads_need_a_name_and_heic_is_rejected() -> Result<()> {
 #[tokio::test]
 async fn pending_uploads_are_swept_only_when_old_and_unsent() -> Result<()> {
 	let (db, data_dir, _dir) = open_store("frammy-attachments-test-sweep")?;
-	let user = UserId::new();
+	let user = seed_user(&db, UserId::new());
 	let conversation = create_chat(&db, user)?;
 	let name = UploadFileName::try_new("notes.md")?;
 
@@ -233,4 +242,68 @@ fn decode_text_prefix_rejects_binary_and_trims_split_characters() {
 	let mut split = b"ok".to_vec();
 	split.push(0xc3);
 	assert_eq!(decode_text_prefix(&split), Some("ok"));
+}
+
+#[tokio::test]
+async fn attachment_reads_go_through_the_owned_live_conversation() -> Result<()> {
+	let (db, data_dir, _dir) = open_store("frammy-attachments-test-owner")?;
+	let owner = seed_user(&db, UserId::new());
+	let other = seed_user(&db, UserId::new());
+	let conversation = create_chat(&db, owner)?;
+	let name = UploadFileName::try_new("notes.md")?;
+	let saved = upload_attachment(
+		&db,
+		&data_dir,
+		owner,
+		conversation.id,
+		Some(name.clone()),
+		b"hello".to_vec(),
+	)
+	.await?;
+	let (size, media_type) =
+		finalize_pending(&data_dir, owner, conversation.id, saved.id, Some(&name))?;
+
+	let message_id = ChatMessageId::new();
+	let now = chrono::Utc::now().to_rfc3339();
+	db.execute(
+		schemas::MESSAGES_INSERT,
+		vec![
+			DbValue::Text(message_id.to_string()),
+			DbValue::Text(conversation.id.to_string()),
+			DbValue::Text("user".to_string()),
+			DbValue::Text("hello".to_string()),
+			DbValue::Text(String::new()),
+			DbValue::Null,
+			DbValue::Null,
+			DbValue::Text(now.clone()),
+			DbValue::Null,
+			DbValue::Null,
+			DbValue::Null,
+			DbValue::Null,
+			DbValue::Text(owner.to_string()),
+		],
+	)?;
+	db.execute(
+		schemas::ATTACHMENTS_INSERT,
+		vec![
+			DbValue::Text(message_id.to_string()),
+			DbValue::Text(saved.id.to_string()),
+			DbValue::Text(owner.to_string()),
+			DbValue::Text(conversation.id.to_string()),
+			DbValue::Integer(size.value() as i64),
+			DbValue::Text(now),
+			DbValue::Text(media_type.as_str().to_string()),
+			DbValue::Text("notes.md".to_string()),
+		],
+	)?;
+
+	let content = load_attachment(&db, &data_dir, owner, saved.id)?;
+	assert_eq!(content.bytes, b"hello");
+
+	// Another account never reads the row, and a soft-deleted conversation
+	// hides its attachments from the owner too.
+	assert!(matches!(load_attachment(&db, &data_dir, other, saved.id), Err(Error::NotFound(_))));
+	delete_conversation(&db, owner, conversation.id)?;
+	assert!(matches!(load_attachment(&db, &data_dir, owner, saved.id), Err(Error::NotFound(_))));
+	Ok(())
 }

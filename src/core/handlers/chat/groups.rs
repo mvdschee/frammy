@@ -13,6 +13,7 @@ use crate::{
 	},
 };
 use chrono::Utc;
+use rusqlite::params_from_iter;
 
 /// Creates a group for the account.
 pub fn create_group(db: &Database, user_id: UserId, payload: CreateGroupPayload) -> Result<Group> {
@@ -58,23 +59,46 @@ pub fn update_group(
 	let mut group = load_owned_group(db, user_id, group_id)?;
 	group.name = payload.name;
 	group.updated_at = Utc::now();
-	db.execute(
+	let updated = db.execute(
 		schemas::CHAT_GROUPS_UPDATE,
 		vec![
 			DbValue::Text(group.id.to_string()),
 			DbValue::Text(group.name.to_string()),
 			DbValue::Text(group.updated_at.to_rfc3339()),
+			DbValue::Text(user_id.to_string()),
 		],
 	)?;
+	if updated != 1 {
+		return Err(Error::NotFound("group not found".to_string()));
+	}
 	Ok(group)
 }
 
-/// Deletes one owned group and unlinks its chats (they stay, unfiled).
+/// Deletes one owned group and unlinks its chats (they stay, unfiled) in one
+/// transaction.
 pub fn delete_group(db: &Database, user_id: UserId, group_id: GroupId) -> Result<()> {
 	load_owned_group(db, user_id, group_id)?;
-	db.execute(schemas::CONVERSATIONS_UNLINK_GROUP, vec![DbValue::Text(group_id.to_string())])?;
-	db.execute(schemas::CHAT_GROUPS_DELETE, vec![DbValue::Text(group_id.to_string())])?;
-	Ok(())
+
+	db.with_immediate_transaction(|tx| {
+		tx.execute(
+			schemas::CONVERSATIONS_UNLINK_GROUP,
+			params_from_iter(vec![
+				DbValue::Text(group_id.to_string()),
+				DbValue::Text(user_id.to_string()),
+			]),
+		)?;
+		let deleted = tx.execute(
+			schemas::CHAT_GROUPS_DELETE,
+			params_from_iter(vec![
+				DbValue::Text(group_id.to_string()),
+				DbValue::Text(user_id.to_string()),
+			]),
+		)?;
+		if deleted != 1 {
+			return Err(Error::NotFound("group not found".to_string()));
+		}
+		Ok(())
+	})
 }
 
 #[cfg(test)]

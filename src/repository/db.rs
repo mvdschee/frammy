@@ -23,6 +23,110 @@ const MIGRATIONS: &[&str] = &[
 	include_str!("../../migrations/0008_create_groups_projects.sql"),
 	include_str!("../../migrations/0009_add_attachment_files.sql"),
 	include_str!("../../migrations/0010_add_whitelist_token_hash.sql"),
+	include_str!("../../migrations/0011_add_sessions.sql"),
+	include_str!("../../migrations/0012_enforce_foreign_keys.sql"),
+];
+
+/// 1-based version of the migration that introduces the foreign keys. The
+/// orphan preflight runs immediately before it is applied.
+const FOREIGN_KEY_MIGRATION_VERSION: u32 = 12;
+
+/// Parent rows every foreign-keyed child must resolve to. Checked on legacy
+/// data before the foreign-key migration rebuilds the tables: unexplained
+/// orphans abort the migration instead of being silently deleted.
+const FOREIGN_KEY_PREFLIGHT_CHECKS: &[(&str, &str)] = &[
+	(
+		"conversations.user_id",
+		"SELECT count(*) FROM conversations t WHERE NOT EXISTS (SELECT 1 FROM users p WHERE p.id = t.user_id)",
+	),
+	(
+		"conversations.artifact_id",
+		"SELECT count(*) FROM conversations t WHERE t.artifact_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM artifacts p WHERE p.id = t.artifact_id)",
+	),
+	(
+		"conversations.group_id",
+		"SELECT count(*) FROM conversations t WHERE t.group_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM chat_groups p WHERE p.id = t.group_id)",
+	),
+	(
+		"conversations.project_id",
+		"SELECT count(*) FROM conversations t WHERE t.project_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM projects p WHERE p.id = t.project_id)",
+	),
+	(
+		"conversation_compactions.conversation_id",
+		"SELECT count(*) FROM conversation_compactions t WHERE NOT EXISTS (SELECT 1 FROM conversations p WHERE p.id = t.conversation_id)",
+	),
+	(
+		"chat_groups.user_id",
+		"SELECT count(*) FROM chat_groups t WHERE NOT EXISTS (SELECT 1 FROM users p WHERE p.id = t.user_id)",
+	),
+	(
+		"projects.user_id",
+		"SELECT count(*) FROM projects t WHERE NOT EXISTS (SELECT 1 FROM users p WHERE p.id = t.user_id)",
+	),
+	(
+		"artifacts.user_id",
+		"SELECT count(*) FROM artifacts t WHERE NOT EXISTS (SELECT 1 FROM users p WHERE p.id = t.user_id)",
+	),
+	(
+		"artifact_links.from_id",
+		"SELECT count(*) FROM artifact_links t WHERE NOT EXISTS (SELECT 1 FROM artifacts p WHERE p.id = t.from_id)",
+	),
+	(
+		"artifact_links.to_id",
+		"SELECT count(*) FROM artifact_links t WHERE NOT EXISTS (SELECT 1 FROM artifacts p WHERE p.id = t.to_id)",
+	),
+	(
+		"message_attachments.user_id",
+		"SELECT count(*) FROM message_attachments t WHERE NOT EXISTS (SELECT 1 FROM users p WHERE p.id = t.user_id)",
+	),
+	(
+		"message_attachments.message_id",
+		"SELECT count(*) FROM message_attachments t WHERE NOT EXISTS (SELECT 1 FROM messages p WHERE p.id = t.message_id)",
+	),
+	(
+		"message_attachments.conversation_id",
+		"SELECT count(*) FROM message_attachments t WHERE NOT EXISTS (SELECT 1 FROM conversations p WHERE p.id = t.conversation_id)",
+	),
+	(
+		"messages.conversation_id",
+		"SELECT count(*) FROM messages t WHERE NOT EXISTS (SELECT 1 FROM conversations p WHERE p.id = t.conversation_id)",
+	),
+	(
+		"provider_keys.user_id",
+		"SELECT count(*) FROM provider_keys t WHERE NOT EXISTS (SELECT 1 FROM users p WHERE p.id = t.user_id)",
+	),
+	(
+		"model_verifications.user_id",
+		"SELECT count(*) FROM model_verifications t WHERE NOT EXISTS (SELECT 1 FROM users p WHERE p.id = t.user_id)",
+	),
+	(
+		"user_kv.user_id",
+		"SELECT count(*) FROM user_kv t WHERE NOT EXISTS (SELECT 1 FROM users p WHERE p.id = t.user_id)",
+	),
+	(
+		"usage_events.user_id",
+		"SELECT count(*) FROM usage_events t WHERE NOT EXISTS (SELECT 1 FROM users p WHERE p.id = t.user_id)",
+	),
+	(
+		"memory_progress.conversation_id",
+		"SELECT count(*) FROM memory_progress t WHERE NOT EXISTS (SELECT 1 FROM conversations p WHERE p.id = t.conversation_id)",
+	),
+	(
+		"memory_progress.user_id",
+		"SELECT count(*) FROM memory_progress t WHERE NOT EXISTS (SELECT 1 FROM users p WHERE p.id = t.user_id)",
+	),
+	(
+		"memory_runs.user_id",
+		"SELECT count(*) FROM memory_runs t WHERE NOT EXISTS (SELECT 1 FROM users p WHERE p.id = t.user_id)",
+	),
+	(
+		"memory_compactions.user_id",
+		"SELECT count(*) FROM memory_compactions t WHERE NOT EXISTS (SELECT 1 FROM users p WHERE p.id = t.user_id)",
+	),
+	(
+		"refresh_tokens.user_id",
+		"SELECT count(*) FROM refresh_tokens t WHERE NOT EXISTS (SELECT 1 FROM users p WHERE p.id = t.user_id)",
+	),
 ];
 
 pub enum DbValue {
@@ -160,13 +264,53 @@ impl Database {
 mod tests;
 
 fn migrate(conn: &Connection) -> Result<()> {
+	// Rebuild migrations drop and recreate tables; enforcement must be off
+	// while that happens so no FK cascade deletes copied rows.
+	conn.pragma_update(None, "foreign_keys", false)?;
 	let version: u32 = conn.pragma_query_value(None, "user_version", |row| row.get(0))?;
 
 	for (index, sql) in MIGRATIONS.iter().enumerate().skip(version as usize) {
+		let target = (index + 1) as u32;
+		if target == FOREIGN_KEY_MIGRATION_VERSION {
+			preflight_foreign_keys(conn)?;
+		}
 		// migration and version bump in one transaction, so a failure leaves nothing half-applied
-		conn.execute_batch(&format!("BEGIN; {} PRAGMA user_version = {}; COMMIT;", sql, index + 1))
-			.map_err(|e| Error::Database(format!("Migration {} failed: {}", index + 1, e)))?;
+		conn.execute_batch(&format!("BEGIN; {} PRAGMA user_version = {}; COMMIT;", sql, target))
+			.map_err(|e| Error::Database(format!("Migration {} failed: {}", target, e)))?;
 	}
 
+	check_foreign_keys(conn)?;
+	conn.pragma_update(None, "foreign_keys", true)?;
+
+	Ok(())
+}
+
+/// Aborts before the foreign-key migration if legacy data holds orphan rows,
+/// naming the violated relationship and count without touching the data.
+fn preflight_foreign_keys(conn: &Connection) -> Result<()> {
+	for (label, sql) in FOREIGN_KEY_PREFLIGHT_CHECKS {
+		let orphans: i64 = conn.query_row(sql, [], |row| row.get(0))?;
+		if orphans > 0 {
+			return Err(Error::Database(format!(
+				"foreign key preflight failed: {label} has {orphans} orphan row(s)"
+			)));
+		}
+	}
+	Ok(())
+}
+
+/// Verifies the whole store against its foreign keys; any violation aborts
+/// startup rather than leaving the app running on inconsistent rows.
+fn check_foreign_keys(conn: &Connection) -> Result<()> {
+	let mut stmt = conn.prepare("PRAGMA foreign_key_check")?;
+	let mut rows = stmt.query([])?;
+	if let Some(row) = rows.next()? {
+		let table: String = row.get(0)?;
+		let rowid: i64 = row.get::<_, Option<i64>>(1)?.unwrap_or(-1);
+		let parent: String = row.get(2)?;
+		return Err(Error::Database(format!(
+			"foreign key check failed: {table} row {rowid} references missing {parent}"
+		)));
+	}
 	Ok(())
 }

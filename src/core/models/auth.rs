@@ -4,7 +4,7 @@ use crate::{
 	Error, Result,
 	config::{JWT_SECRET_MIN_LEN, PASSWORD_MIN_LEN},
 	id_newtype, newtype,
-	repository::row::{row_datetime, row_uuid},
+	repository::row::{row_datetime, row_uuid, row_uuid_opt},
 	safe_newtype,
 };
 use chrono::{DateTime, Utc};
@@ -27,9 +27,14 @@ id_newtype!(
 );
 
 id_newtype!(
-	/// One access token's id, the JWT `jti` claim: denylisted on logout so the
-	/// revoked token gets 401 instead of living out its TTL (see
-	/// `core::handlers::auth::logout`).
+	/// One login session's row id, the JWT `sid` claim. Access tokens die once
+	/// their session row is gone or its generation changes.
+	SessionId
+);
+
+id_newtype!(
+	/// One preview token's id, the JWT `jti` claim: the web layer stores the
+	/// artifact's single live preview id and compares it on each request.
 	JwtId
 );
 
@@ -180,6 +185,30 @@ impl UnixSeconds {
 }
 
 newtype!(
+	/// Monotonic per-user session generation, embedded in access, refresh, and
+	/// preview tokens and compared against `users.session_version`. A password
+	/// reset bumps it, invalidating every token minted before.
+	SessionVersion(u32),
+	derive(Serialize, Deserialize, Copy, Eq, PartialOrd, Ord, Hash)
+);
+
+impl SessionVersion {
+	/// Validated at the row/claim boundary: a stored negative or oversized
+	/// value cannot become a `SessionVersion`.
+	pub fn try_new(raw: i64) -> Result<Self> {
+		u32::try_from(raw).map(Self).map_err(|_| Error::Auth("invalid session version".to_string()))
+	}
+
+	pub const fn initial() -> Self {
+		Self(0)
+	}
+
+	pub const fn value(self) -> u32 {
+		self.0
+	}
+}
+
+newtype!(
 	/// The client IP the web layer resolved for one request: the socket
 	/// address, or the value a trusted reverse proxy reported (see
 	/// `middleware.rs::trusted_client_ip`). Construction goes through
@@ -298,6 +327,7 @@ pub struct User {
 	pub name: Option<Name>,
 	pub password_hash: PasswordHash,
 	pub role: Role,
+	pub session_version: SessionVersion,
 	pub created_at: DateTime<Utc>,
 }
 
@@ -326,10 +356,44 @@ pub struct Claims {
 	pub name: Option<Name>,
 	pub exp: UnixSeconds,
 	pub iat: UnixSeconds,
-	/// Per-token id (the JWT `jti` claim), denylisted on logout so a replayed
-	/// access token gets 401 instead of living out its TTL (see
-	/// `core::handlers::auth::logout`).
-	pub jti: JwtId,
+	/// The allowlisted login session this token belongs to. Required, so tokens
+	/// minted before sessions existed fail closed.
+	pub sid: SessionId,
+	/// The user's session generation at mint time. Required, so tokens minted
+	/// before session versions existed fail closed.
+	pub sv: SessionVersion,
+}
+
+/// One live login session: the allowlist row an access token's `sid` must
+/// resolve to. Refresh tokens belong to it; deleting it revokes the whole
+/// session at once.
+#[derive(Debug, Clone)]
+pub struct UserSession {
+	pub id: SessionId,
+	pub user_id: UserId,
+	pub session_version: SessionVersion,
+	pub expires_at: DateTime<Utc>,
+	pub created_at: DateTime<Utc>,
+}
+
+impl UserSession {
+	pub fn new(
+		user_id: UserId,
+		session_version: SessionVersion,
+		expires_at: DateTime<Utc>,
+	) -> Self {
+		Self {
+			id: SessionId::new(),
+			user_id,
+			session_version,
+			expires_at,
+			created_at: Utc::now(),
+		}
+	}
+
+	pub fn is_live(&self, now: DateTime<Utc>) -> bool {
+		self.expires_at > now
+	}
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -339,6 +403,8 @@ pub struct RefreshTokenRecord {
 	pub token_hash: TokenHash,
 	pub expires_at: DateTime<Utc>,
 	pub created_at: DateTime<Utc>,
+	pub session_version: SessionVersion,
+	pub session_id: SessionId,
 }
 
 // --- Row decoding ---
@@ -362,6 +428,7 @@ impl TryFrom<&rusqlite::Row<'_>> for User {
 			},
 			password_hash: PasswordHash::new(row.get("password_hash")?),
 			role: row.get::<_, String>("role")?.parse().map_err(Error::Auth)?,
+			session_version: SessionVersion::try_new(row.get::<_, i64>("session_version")?)?,
 			created_at: row_datetime(row, "created_at")?,
 		})
 	}
@@ -371,10 +438,30 @@ impl TryFrom<&rusqlite::Row<'_>> for RefreshTokenRecord {
 	type Error = Error;
 
 	fn try_from(row: &rusqlite::Row<'_>) -> Result<Self> {
+		let session_version: Option<i64> = row.get("session_version")?;
+		let session_id: Option<SessionId> = row_uuid_opt(row, "session_id")?.map(SessionId::from);
 		Ok(RefreshTokenRecord {
 			id: row_uuid(row, "id")?.into(),
 			user_id: row_uuid(row, "user_id")?.into(),
 			token_hash: TokenHash::new(row.get("token_hash")?),
+			expires_at: row_datetime(row, "expires_at")?,
+			created_at: row_datetime(row, "created_at")?,
+			session_version: session_version
+				.ok_or(Error::InvalidToken)
+				.and_then(|raw| SessionVersion::try_new(raw).map_err(|_| Error::InvalidToken))?,
+			session_id: session_id.ok_or(Error::InvalidToken)?,
+		})
+	}
+}
+
+impl TryFrom<&rusqlite::Row<'_>> for UserSession {
+	type Error = Error;
+
+	fn try_from(row: &rusqlite::Row<'_>) -> Result<Self> {
+		Ok(UserSession {
+			id: row_uuid(row, "id")?.into(),
+			user_id: row_uuid(row, "user_id")?.into(),
+			session_version: SessionVersion::try_new(row.get::<_, i64>("session_version")?)?,
 			expires_at: row_datetime(row, "expires_at")?,
 			created_at: row_datetime(row, "created_at")?,
 		})

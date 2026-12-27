@@ -22,6 +22,7 @@ use crate::{
 	},
 };
 use chrono::Utc;
+use rusqlite::params_from_iter;
 
 /// Most files the project page lists from the shared folder.
 pub const PROJECT_FILES_LIST_MAX: usize = 200;
@@ -106,7 +107,7 @@ pub fn update_project(
 	}
 	project.updated_at = Utc::now();
 
-	db.execute(
+	let updated = db.execute(
 		schemas::PROJECTS_UPDATE,
 		vec![
 			DbValue::Text(project.id.to_string()),
@@ -114,20 +115,40 @@ pub fn update_project(
 			DbValue::Text(project.description.clone().map(|d| d.to_string()).unwrap_or_default()),
 			DbValue::Text(project.instruction.clone().map(|i| i.to_string()).unwrap_or_default()),
 			DbValue::Text(project.updated_at.to_rfc3339()),
+			DbValue::Text(user_id.to_string()),
 		],
 	)?;
+	if updated != 1 {
+		return Err(Error::NotFound("project not found".to_string()));
+	}
 	Ok(project)
 }
 
-/// Deletes one owned project and unlinks its chats (they stay, unfiled). The
-/// shared folder stays on disk like an artifact folder.
+/// Deletes one owned project and unlinks its chats (they stay, unfiled) in
+/// one transaction. The shared folder stays on disk like an artifact folder.
 pub fn delete_project(db: &Database, user_id: UserId, project_id: ProjectId) -> Result<()> {
 	load_owned_project(db, user_id, project_id)?;
 
-	db.execute(schemas::CONVERSATIONS_UNLINK_PROJECT, vec![DbValue::Text(project_id.to_string())])?;
-	db.execute(schemas::PROJECTS_DELETE, vec![DbValue::Text(project_id.to_string())])?;
-
-	Ok(())
+	db.with_immediate_transaction(|tx| {
+		tx.execute(
+			schemas::CONVERSATIONS_UNLINK_PROJECT,
+			params_from_iter(vec![
+				DbValue::Text(project_id.to_string()),
+				DbValue::Text(user_id.to_string()),
+			]),
+		)?;
+		let deleted = tx.execute(
+			schemas::PROJECTS_DELETE,
+			params_from_iter(vec![
+				DbValue::Text(project_id.to_string()),
+				DbValue::Text(user_id.to_string()),
+			]),
+		)?;
+		if deleted != 1 {
+			return Err(Error::NotFound("project not found".to_string()));
+		}
+		Ok(())
+	})
 }
 
 /// A project's shared folder: `{data_dir}/{user_id}/projects/{id}`, derived

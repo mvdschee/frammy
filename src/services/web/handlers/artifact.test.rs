@@ -13,7 +13,7 @@ use crate::{
 		HttpServerState, middleware::security_headers, routes, tests::TEST_SETUP_TOKEN,
 		tests::test_state,
 	},
-	utils::TestDir,
+	utils::{TestDir, seed_user},
 };
 use axum::{
 	Router,
@@ -290,7 +290,7 @@ async fn preview_is_scoped_to_the_owner() -> crate::Result<()> {
 	let fx = fixture().await?;
 	fx.write("index.html", b"<h1>mine</h1>")?;
 
-	let other = UserId::new();
+	let other = seed_user(&fx.state.db, UserId::new());
 	let foreign =
 		create_artifact(&fx.state.db, &fx.state.data_dir, other, design_payload("Theirs")?)?;
 	let foreign_folder = artifact_dir(&fx.state.data_dir, other, foreign.id)?;

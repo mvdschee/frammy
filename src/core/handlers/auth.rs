@@ -1,10 +1,10 @@
 use crate::{
 	Error, Result,
 	core::models::auth::{
-		AccessToken, Claims, ClientIp, Email, InviteToken, JwtId, JwtSecret, LoginPayload, Name,
-		Password, PasswordHash, RefreshToken, RefreshTokenId, RefreshTokenRecord, ResetToken, Role,
-		SetupToken, SuccessAuthResponse, TokenHash, UnixSeconds, User, UserId, UserPayload,
-		Whitelist,
+		AccessToken, Claims, ClientIp, Email, InviteToken, JwtSecret, LoginPayload, Name, Password,
+		PasswordHash, RefreshToken, RefreshTokenId, RefreshTokenRecord, ResetToken, Role,
+		SessionId, SessionVersion, SetupToken, SuccessAuthResponse, TokenHash, UnixSeconds, User,
+		UserId, UserPayload, UserSession, Whitelist,
 	},
 	repository::{
 		cache::CacheRepository,
@@ -13,7 +13,7 @@ use crate::{
 	},
 };
 use argon2::{Argon2, PasswordHasher, PasswordVerifier};
-use chrono::{Duration as ChronoDuration, Utc};
+use chrono::{DateTime, Duration as ChronoDuration, Utc};
 use jsonwebtoken::{Algorithm, DecodingKey, EncodingKey, Header, Validation, decode, encode};
 use rusqlite::{Connection, OptionalExtension, params_from_iter};
 use sha2::{Digest, Sha256};
@@ -167,7 +167,11 @@ fn find_invite_hash(tx: &Connection, email: &Email) -> Result<Option<TokenHash>>
 }
 
 // --- Access tokens (JWT, HS256, 15 min) ---
-fn create_access_token(user: &User, jwt_secret: &JwtSecret) -> Result<AccessToken> {
+fn create_access_token(
+	user: &User,
+	session_id: SessionId,
+	jwt_secret: &JwtSecret,
+) -> Result<AccessToken> {
 	let now = Utc::now().timestamp() as usize;
 	let claims = Claims {
 		sub: user.id,
@@ -175,7 +179,8 @@ fn create_access_token(user: &User, jwt_secret: &JwtSecret) -> Result<AccessToke
 		name: user.name.clone(),
 		exp: UnixSeconds::new(now + ACCESS_TOKEN_TTL_SECS),
 		iat: UnixSeconds::new(now),
-		jti: JwtId::new(),
+		sid: session_id,
+		sv: user.session_version,
 	};
 	let key =
 		EncodingKey::from_secret(jwt_secret.as_bytes()).map_err(|e| Error::Auth(e.to_string()))?;
@@ -194,6 +199,39 @@ pub fn verify_access_token(token: &AccessToken, jwt_secret: &JwtSecret) -> Resul
 	Ok(decode::<Claims>(&**token, &key, &Validation::new(Algorithm::HS256))?.claims)
 }
 
+/// Authenticates an access token against the live session allowlist:
+/// signature and claim validation, the session row's existence, ownership and
+/// expiry, and the user's current session version. Every failure reads as
+/// [`Error::InvalidToken`] so callers cannot distinguish unknown, deleted,
+/// expired, or stale sessions.
+pub fn verify_session(
+	db: &Database,
+	token: &AccessToken,
+	jwt_secret: &JwtSecret,
+) -> Result<(Claims, User)> {
+	let claims = verify_access_token(token, jwt_secret)?;
+	let session = db
+		.get_record::<UserSession>(
+			schemas::SESSIONS_FIND_BY_ID,
+			vec![DbValue::Text(claims.sid.to_string())],
+		)?
+		.ok_or(Error::InvalidToken)?;
+	if session.user_id != claims.sub
+		|| session.session_version != claims.sv
+		|| !session.is_live(Utc::now())
+	{
+		return Err(Error::InvalidToken);
+	}
+
+	let user = db
+		.get_record::<User>(schemas::USERS_FIND_BY_ID, vec![DbValue::Text(claims.sub.to_string())])?
+		.ok_or(Error::InvalidToken)?;
+	if user.session_version != claims.sv {
+		return Err(Error::InvalidToken);
+	}
+	Ok((claims, user))
+}
+
 // --- Authenticated user identity / first-run state ---
 
 /// `GET /auth/me` core: fetch the user for a verified token subject. Errors
@@ -208,40 +246,129 @@ pub async fn first_run(db: &Database) -> Result<bool> {
 	Ok(db.count(schemas::USERS_COUNT, &[])? == 0)
 }
 
-// --- Refresh tokens (opaque UUID, SHA-256 hashed in the store, one-time-use) ---
+// --- Sessions (allowlist) and refresh tokens (opaque UUID, hashed, one-time-use) ---
 
-fn create_refresh_token(db: &Database, user_id: UserId) -> Result<RefreshToken> {
+fn create_session(user: &User) -> UserSession {
+	let expires_at = Utc::now() + ChronoDuration::days(REFRESH_TOKEN_TTL_DAYS);
+	UserSession::new(user.id, user.session_version, expires_at)
+}
+
+fn insert_session(conn: &Connection, session: &UserSession) -> Result<()> {
+	let inserted = conn.execute(
+		schemas::SESSIONS_INSERT,
+		params_from_iter(vec![
+			DbValue::Text(session.id.to_string()),
+			DbValue::Text(session.user_id.to_string()),
+			DbValue::Integer(session.session_version.value() as i64),
+			DbValue::Text(session.expires_at.to_rfc3339()),
+			DbValue::Text(session.created_at.to_rfc3339()),
+		]),
+	)?;
+	if inserted != 1 {
+		return Err(Error::Database("session insert affected no rows".to_string()));
+	}
+	Ok(())
+}
+
+fn find_session_in_tx(conn: &Connection, id: SessionId) -> Result<Option<UserSession>> {
+	let mut stmt = conn.prepare(schemas::SESSIONS_FIND_BY_ID)?;
+	let mut rows = stmt.query(params_from_iter(vec![DbValue::Text(id.to_string())]))?;
+	match rows.next()? {
+		Some(row) => Ok(Some(UserSession::try_from(row)?)),
+		None => Ok(None),
+	}
+}
+
+fn extend_session_in_tx(
+	conn: &Connection,
+	session: &UserSession,
+	expires_at: DateTime<Utc>,
+) -> Result<()> {
+	let updated = conn.execute(
+		schemas::SESSIONS_EXTEND,
+		params_from_iter(vec![
+			DbValue::Text(session.id.to_string()),
+			DbValue::Text(expires_at.to_rfc3339()),
+			DbValue::Text(session.user_id.to_string()),
+		]),
+	)?;
+	if updated != 1 {
+		return Err(Error::InvalidToken);
+	}
+	Ok(())
+}
+
+fn build_refresh_token(
+	user: &User,
+	session_id: SessionId,
+	expires_at: DateTime<Utc>,
+) -> (RefreshToken, RefreshTokenRecord) {
 	let token = Uuid::new_v4().to_string();
+	let now = Utc::now();
 	let record = RefreshTokenRecord {
 		id: RefreshTokenId::new(),
-		user_id,
+		user_id: user.id,
 		token_hash: token_hash(&token),
-		expires_at: Utc::now() + ChronoDuration::days(REFRESH_TOKEN_TTL_DAYS),
-		created_at: Utc::now(),
+		expires_at,
+		created_at: now,
+		session_version: user.session_version,
+		session_id,
 	};
+	(RefreshToken::new(token), record)
+}
 
-	db.execute(
+fn insert_refresh_token(conn: &Connection, record: &RefreshTokenRecord) -> Result<()> {
+	let inserted = conn.execute(
 		schemas::REFRESH_TOKENS_INSERT,
-		vec![
+		params_from_iter(vec![
 			DbValue::Text(record.id.to_string()),
 			DbValue::Text(record.user_id.to_string()),
 			DbValue::Text(record.token_hash.expose().to_string()),
 			DbValue::Text(record.expires_at.to_rfc3339()),
 			DbValue::Text(record.created_at.to_rfc3339()),
-		],
+			DbValue::Integer(record.session_version.value() as i64),
+			DbValue::Text(record.session_id.to_string()),
+		]),
 	)?;
-
-	Ok(RefreshToken::new(token))
-}
-
-fn revoke_user_sessions(db: &Database, user_id: UserId) -> Result<()> {
-	db.execute(schemas::REFRESH_TOKENS_DELETE_BY_USER, vec![DbValue::Text(user_id.to_string())])?;
+	if inserted != 1 {
+		return Err(Error::Database("refresh token insert affected no rows".to_string()));
+	}
 	Ok(())
 }
 
+fn take_refresh_token(conn: &Connection, hash: &TokenHash) -> Result<Option<RefreshTokenRecord>> {
+	let mut stmt = conn.prepare(schemas::REFRESH_TOKENS_TAKE_BY_HASH)?;
+	let mut rows = stmt.query(params_from_iter(vec![DbValue::Text(hash.expose().to_string())]))?;
+	match rows.next()? {
+		Some(row) => match RefreshTokenRecord::try_from(row) {
+			Ok(record) => Ok(Some(record)),
+			// A legacy row without a session version or session id is consumed
+			// like any other use and reported as an invalid token.
+			Err(Error::InvalidToken) => Ok(None),
+			Err(e) => Err(e),
+		},
+		None => Ok(None),
+	}
+}
+
+fn find_user_in_tx(conn: &Connection, user_id: UserId) -> Result<Option<User>> {
+	let mut stmt = conn.prepare(schemas::USERS_FIND_BY_ID)?;
+	let mut rows = stmt.query(params_from_iter(vec![DbValue::Text(user_id.to_string())]))?;
+	match rows.next()? {
+		Some(row) => Ok(Some(User::try_from(row)?)),
+		None => Ok(None),
+	}
+}
+
 fn issue_tokens(db: &Database, user: &User, jwt_secret: &JwtSecret) -> Result<SuccessAuthResponse> {
-	let access_token = create_access_token(user, jwt_secret)?;
-	let refresh_token = create_refresh_token(db, user.id)?;
+	let session = create_session(user);
+	let access_token = create_access_token(user, session.id, jwt_secret)?;
+	let (refresh_token, record) = build_refresh_token(user, session.id, session.expires_at);
+	db.with_immediate_transaction(|conn| {
+		insert_session(conn, &session)?;
+		insert_refresh_token(conn, &record)?;
+		Ok(())
+	})?;
 
 	Ok(SuccessAuthResponse {
 		access_token,
@@ -288,6 +415,7 @@ pub async fn login(
 			name,
 			password_hash: hash_password(&password)?,
 			role: Role::Admin,
+			session_version: SessionVersion::initial(),
 			created_at: Utc::now(),
 		};
 		let inserted = db.execute(
@@ -298,6 +426,7 @@ pub async fn login(
 				name_param(user.name.as_ref()),
 				DbValue::Text(user.password_hash.expose().to_string()),
 				DbValue::Text(user.role.to_string()),
+				DbValue::Integer(user.session_version.value() as i64),
 				DbValue::Text(user.created_at.to_rfc3339()),
 			],
 		)?;
@@ -362,6 +491,7 @@ pub async fn register(
 		name,
 		password_hash: hash_password(&password)?,
 		role: Role::User,
+		session_version: SessionVersion::initial(),
 		created_at: Utc::now(),
 	};
 
@@ -390,6 +520,7 @@ pub async fn register(
 				name_param(user.name.as_ref()),
 				DbValue::Text(user.password_hash.expose().to_string()),
 				DbValue::Text(user.role.to_string()),
+				DbValue::Integer(user.session_version.value() as i64),
 				DbValue::Text(user.created_at.to_rfc3339()),
 			]),
 		)?;
@@ -415,64 +546,91 @@ pub async fn register(
 	issue_tokens(db, &user, jwt_secret)
 }
 
-/// Logout: revoke the session server-side — the refresh token is deleted and
-/// the access token's `jti` goes on a denylist for its remaining lifetime, so
-/// a replayed `jwt_token` gets 401 instead of living out its 15-minute TTL.
-/// Idempotent: unknown/absent tokens still return Ok.
-///
-/// The denylist lives in the process-local cache (like reset tokens), so a
-/// restart drops it — the residual window it closes is 15 minutes anyway.
+/// Logout: revoke the session server-side. The allowlist row is deleted in
+/// one transaction, cascading its refresh tokens, so every access token in
+/// that session (including earlier rotations) gets 401 immediately and the
+/// revocation survives restarts. Idempotent: unknown/absent tokens still
+/// return Ok.
 pub async fn logout(
 	db: &Database,
-	cache: &CacheRepository,
 	jwt_secret: &JwtSecret,
 	access_token: Option<&AccessToken>,
 	refresh_token: Option<&RefreshToken>,
 ) -> Result<()> {
-	if let Some(refresh_token) = refresh_token {
-		db.execute(
-			schemas::REFRESH_TOKENS_DELETE,
-			vec![DbValue::Text(token_hash(refresh_token.expose()).expose().to_string())],
-		)?;
-	}
+	let refresh_hash = refresh_token.map(|token| token_hash(token.expose()));
+	let claims = access_token.and_then(|token| verify_access_token(token, jwt_secret).ok());
 
-	// Expired/invalid tokens need no denylist entry; a valid one is denied for
-	// only its remaining lifetime, so the map stays small.
-	if let Some(access_token) = access_token
-		&& let Ok(claims) = verify_access_token(access_token, jwt_secret)
-	{
-		let remaining = claims.exp.value().saturating_sub(Utc::now().timestamp() as usize) as u64;
-		if remaining > 0 {
-			cache.set(&format!("deny:{}", claims.jti), "1", remaining)?;
+	db.with_immediate_transaction(|tx| {
+		if let Some(claims) = &claims {
+			tx.execute(
+				schemas::SESSIONS_DELETE,
+				params_from_iter(vec![
+					DbValue::Text(claims.sid.to_string()),
+					DbValue::Text(claims.sub.to_string()),
+				]),
+			)?;
 		}
-	}
-
-	Ok(())
+		if let Some(hash) = &refresh_hash {
+			tx.execute(
+				schemas::SESSIONS_DELETE_BY_REFRESH_HASH,
+				params_from_iter(vec![DbValue::Text(hash.expose().to_string())]),
+			)?;
+			// Covers legacy refresh rows with no session id.
+			tx.execute(
+				schemas::REFRESH_TOKENS_DELETE,
+				params_from_iter(vec![DbValue::Text(hash.expose().to_string())]),
+			)?;
+		}
+		Ok(())
+	})
 }
 
-/// Refresh: rotate the refresh token on every use (one-time-use). The token
-/// is consumed on use, whether or not it is still valid.
+/// Refresh: rotate the refresh token inside its allowlisted session. The
+/// token is consumed on use, whether or not it is still valid; a consumed
+/// token whose session is gone/expired, whose user is missing, or whose session
+/// version is stale yields the generic invalid-token error.
 pub async fn refresh(
 	db: &Database,
 	jwt_secret: &JwtSecret,
 	refresh_token: &RefreshToken,
 ) -> Result<SuccessAuthResponse> {
-	let old = db
-		.get_record::<RefreshTokenRecord>(
-			schemas::REFRESH_TOKENS_TAKE_BY_HASH,
-			vec![DbValue::Text(token_hash(refresh_token.expose()).expose().to_string())],
-		)?
-		.filter(|t| t.expires_at > Utc::now())
-		.ok_or(Error::InvalidToken)?;
+	let provided_hash = token_hash(refresh_token.expose());
+	let issued = db.with_immediate_transaction(|tx| {
+		let Some(old) = take_refresh_token(tx, &provided_hash)? else {
+			return Ok(None);
+		};
+		let now = Utc::now();
+		if old.expires_at <= now {
+			return Ok(None);
+		}
+		let Some(session) = find_session_in_tx(tx, old.session_id)? else {
+			return Ok(None);
+		};
+		if session.user_id != old.user_id
+			|| session.session_version != old.session_version
+			|| !session.is_live(now)
+		{
+			return Ok(None);
+		}
+		let Some(user) = find_user_in_tx(tx, old.user_id)? else {
+			return Ok(None);
+		};
+		if user.session_version != session.session_version {
+			return Ok(None);
+		}
 
-	let user = db
-		.get_record::<User>(
-			schemas::USERS_FIND_BY_ID,
-			vec![DbValue::Text(old.user_id.to_string())],
-		)?
-		.ok_or(Error::InvalidToken)?;
+		let expires_at = now + ChronoDuration::days(REFRESH_TOKEN_TTL_DAYS);
+		extend_session_in_tx(tx, &session, expires_at)?;
+		let access_token = create_access_token(&user, session.id, jwt_secret)?;
+		let (refresh_token, record) = build_refresh_token(&user, session.id, expires_at);
+		insert_refresh_token(tx, &record)?;
+		Ok(Some(SuccessAuthResponse {
+			access_token,
+			refresh_token,
+		}))
+	})?;
 
-	issue_tokens(db, &user, jwt_secret)
+	issued.ok_or(Error::InvalidToken)
 }
 
 /// Forgot password: always returns Ok, never reveals whether the email exists.
@@ -495,7 +653,10 @@ pub async fn forgot_password(db: &Database, cache: &CacheRepository, email: &Ema
 	Ok(())
 }
 
-/// Reset password: validate token, apply mutation, revoke all sessions.
+/// Reset password: validate token, apply the password change, bump the
+/// session version and delete refresh tokens in one transaction. The reset
+/// token cache flow is unchanged: the token is consumed whether or not the
+/// update succeeds.
 pub async fn reset_password(
 	db: &Database,
 	cache: &CacheRepository,
@@ -505,20 +666,32 @@ pub async fn reset_password(
 	// One-time use: consumed whether or not the reset succeeds.
 	let user_id = take_reset_token(cache, token)?.ok_or(Error::InvalidToken)?;
 
-	let user = db
-		.get_record::<User>(schemas::USERS_FIND_BY_ID, vec![DbValue::Text(user_id.to_string())])?
-		.ok_or(Error::InvalidToken)?;
+	// Argon2 is CPU work: hash before taking the connection mutex.
+	let password_hash = hash_password(new_password)?;
 
-	db.execute(
-		schemas::USERS_UPDATE_PASSWORD,
-		vec![
-			DbValue::Text(hash_password(new_password)?.expose().to_string()),
-			DbValue::Text(user.id.to_string()),
-		],
-	)?;
-	revoke_user_sessions(db, user.id)?;
+	db.with_immediate_transaction(|tx| {
+		let updated = tx.execute(
+			schemas::USERS_UPDATE_PASSWORD,
+			params_from_iter(vec![
+				DbValue::Text(password_hash.expose().to_string()),
+				DbValue::Text(user_id.to_string()),
+			]),
+		)?;
+		if updated != 1 {
+			return Err(Error::InvalidToken);
+		}
+		tx.execute(
+			schemas::SESSIONS_DELETE_BY_USER,
+			params_from_iter(vec![DbValue::Text(user_id.to_string())]),
+		)?;
+		tx.execute(
+			schemas::REFRESH_TOKENS_DELETE_BY_USER,
+			params_from_iter(vec![DbValue::Text(user_id.to_string())]),
+		)?;
+		Ok(())
+	})?;
 
-	tracing::info!(user_id = %user.id, "password reset");
+	tracing::info!(user_id = %user_id, "password reset");
 	Ok(())
 }
 
@@ -556,3 +729,7 @@ pub async fn update_name(db: &Database, user_id: UserId, name: &Name) -> Result<
 	)?;
 	Ok(())
 }
+
+#[cfg(test)]
+#[path = "auth.test.rs"]
+mod tests;

@@ -15,7 +15,7 @@ use crate::{
 		},
 	},
 	repository::db::Database,
-	utils::TestDir,
+	utils::{TestDir, seed_user},
 };
 use std::path::Path;
 
@@ -53,7 +53,7 @@ fn round_trips_pick_and_dismissal_per_account() -> Result<(), Error> {
 	let dir = TestDir::named("frammy-user-settings-test-roundtrip").unwrap();
 	let (db_path, key_path) = temp_paths(dir.path())?;
 	let db = Database::open(&db_path, &key_path).unwrap();
-	let user = UserId::new();
+	let user = seed_user(&db, UserId::new());
 
 	// A pick survives; another account still has the default document.
 	let doc = UserSettings {
@@ -83,7 +83,7 @@ fn all_default_documents_are_removed_not_stored() -> Result<(), Error> {
 	let dir = TestDir::named("frammy-user-settings-test-empty-delete").unwrap();
 	let (db_path, key_path) = temp_paths(dir.path())?;
 	let db = Database::open(&db_path, &key_path).unwrap();
-	let user = UserId::new();
+	let user = seed_user(&db, UserId::new());
 
 	user_settings::update_user_settings(
 		&db,
@@ -125,7 +125,7 @@ fn round_trips_the_language_pick() -> Result<(), Error> {
 	let dir = TestDir::named("frammy-user-settings-test-language").unwrap();
 	let (db_path, key_path) = temp_paths(dir.path())?;
 	let db = Database::open(&db_path, &key_path).unwrap();
-	let user = UserId::new();
+	let user = seed_user(&db, UserId::new());
 
 	let doc = UserSettings {
 		language: Some(Language::try_new("nl")?),
@@ -141,7 +141,7 @@ fn rejects_an_unsupported_language() -> Result<(), Error> {
 	let dir = TestDir::named("frammy-user-settings-test-language-unsupported").unwrap();
 	let (db_path, key_path) = temp_paths(dir.path())?;
 	let db = Database::open(&db_path, &key_path).unwrap();
-	let user = UserId::new();
+	let user = seed_user(&db, UserId::new());
 
 	// construction is the check: an unsupported code cannot exist
 	assert!(Language::try_new("klingon").is_err());
@@ -153,7 +153,7 @@ fn rejects_an_oversized_system_instruction() -> Result<(), Error> {
 	let dir = TestDir::named("frammy-user-settings-test-instruction-cap").unwrap();
 	let (db_path, key_path) = temp_paths(dir.path())?;
 	let db = Database::open(&db_path, &key_path).unwrap();
-	let user = UserId::new();
+	let user = seed_user(&db, UserId::new());
 
 	// construction is the check: the type cannot hold an over-cap instruction
 	let too_big = "x".repeat(INSTRUCTION_MAX_CHARS + 1);
@@ -174,7 +174,7 @@ fn background_compaction_is_opt_in() -> Result<(), Error> {
 	let dir = TestDir::named("frammy-user-settings-test-background-compaction").unwrap();
 	let (db_path, key_path) = temp_paths(dir.path())?;
 	let db = Database::open(&db_path, &key_path).unwrap();
-	let user = UserId::new();
+	let user = seed_user(&db, UserId::new());
 
 	// Nothing stored: the loader reads the default (off).
 	assert!(!user_settings::background_compaction(&db, user)?.on());

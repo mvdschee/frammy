@@ -104,17 +104,20 @@ pub async fn upload_attachment(
 	})
 }
 
-/// Loads a stored attachment for its owner; another user's id reads as not
-/// found (no existence leak). Only sent messages have rows, so pending
-/// uploads never serve.
+/// Loads a stored attachment for its owner through the owned, live
+/// conversation; another user's id, a soft-deleted conversation, or an
+/// unknown id reads as not found (no existence leak). Only sent messages have
+/// rows, so pending uploads never serve.
 pub fn load_attachment(
 	db: &Database,
 	data_dir: &DataDir,
 	user_id: UserId,
 	id: AttachmentId,
 ) -> Result<AttachmentContent> {
-	let row: Option<MessageAttachment> =
-		db.get_record(schemas::ATTACHMENTS_FIND_BY_ID, vec![DbValue::Text(id.to_string())])?;
+	let row: Option<MessageAttachment> = db.get_record(
+		schemas::ATTACHMENTS_FIND_BY_ID,
+		vec![DbValue::Text(id.to_string()), DbValue::Text(user_id.to_string())],
+	)?;
 
 	match row {
 		Some(row) if row.user_id == user_id => read_stored(data_dir, &row),

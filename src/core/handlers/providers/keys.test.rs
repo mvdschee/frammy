@@ -13,7 +13,7 @@ use crate::{
 		},
 	},
 	repository::db::Database,
-	utils::TestDir,
+	utils::{TestDir, seed_user},
 };
 use uuid::Uuid;
 
@@ -38,7 +38,7 @@ fn provider(id: &str) -> ProviderId {
 #[test]
 fn keys_are_isolated_per_user() -> crate::Result<()> {
 	let (db, _dir) = test_db();
-	let (user_a, user_b) = (user(), user());
+	let (user_a, user_b) = (seed_user(&db, user()), seed_user(&db, user()));
 	let openai = provider("openai");
 
 	providers::set_key(&db, user_a, &openai, &ProviderApiKey::new("sk-a".into()))?;
@@ -59,7 +59,7 @@ fn keys_are_isolated_per_user() -> crate::Result<()> {
 #[test]
 fn same_provider_key_is_independent_between_users() -> crate::Result<()> {
 	let (db, _dir) = test_db();
-	let (user_a, user_b) = (user(), user());
+	let (user_a, user_b) = (seed_user(&db, user()), seed_user(&db, user()));
 	let openai = provider("openai");
 
 	providers::set_key(&db, user_a, &openai, &ProviderApiKey::new("sk-a".into()))?;

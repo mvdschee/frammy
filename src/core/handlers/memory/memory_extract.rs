@@ -366,7 +366,7 @@ async fn extract(
 		}
 
 		let last = &window[window.len() - 1];
-		ctx.db.execute(
+		let updated = ctx.db.execute(
 			schemas::MEMORY_PROGRESS_UPSERT,
 			vec![
 				DbValue::Text(conversation.id.to_string()),
@@ -376,6 +376,14 @@ async fn extract(
 				DbValue::Text(Utc::now().to_rfc3339()),
 			],
 		)?;
+
+		if updated != 1 {
+			tracing::debug!(
+				"memory progress skipped (user {}, conversation {}): conversation is no longer live",
+				user_id,
+				conversation.id
+			);
+		}
 	}
 
 	// The conversations that succeeded keep their progress; the run counts

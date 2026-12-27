@@ -15,10 +15,11 @@ use crate::{
 	repository::{
 		db::{Database, DbValue},
 		schemas::{
-			COMPACTIONS_INSERT, CONVERSATIONS_INSERT, CONVERSATIONS_SOFT_DELETE, MESSAGES_INSERT,
+			ARTIFACTS_INSERT, CHAT_GROUPS_INSERT, COMPACTIONS_INSERT, CONVERSATIONS_INSERT,
+			CONVERSATIONS_SOFT_DELETE, MESSAGES_INSERT, PROJECTS_INSERT,
 		},
 	},
-	utils::TestDir,
+	utils::{TestDir, seed_user},
 };
 use uuid::Uuid;
 
@@ -38,6 +39,7 @@ fn open_db(name: &str) -> Result<(Database, TestDir)> {
 
 fn insert_message(
 	db: &Database,
+	user: UserId,
 	conversation_id: ConversationId,
 	role: ChatRole,
 	content: &str,
@@ -65,6 +67,7 @@ fn insert_message(
 			DbValue::Null,
 			DbValue::Null,
 			DbValue::Null,
+			DbValue::Text(user.to_string()),
 		],
 	)?;
 	Ok(id)
@@ -110,12 +113,17 @@ fn seed_filed_conversation(
 		],
 	)?;
 	if let Some(response) = last_response {
-		insert_message(db, id, ChatRole::Assistant, response, None, updated_at)?;
+		insert_message(db, user, id, ChatRole::Assistant, response, None, updated_at)?;
 	}
 	Ok(id)
 }
 
-fn seed_compaction(db: &Database, conversation_id: ConversationId, summary: &str) -> Result<()> {
+fn seed_compaction(
+	db: &Database,
+	user: UserId,
+	conversation_id: ConversationId,
+	summary: &str,
+) -> Result<()> {
 	db.execute(
 		COMPACTIONS_INSERT,
 		vec![
@@ -128,6 +136,52 @@ fn seed_compaction(db: &Database, conversation_id: ConversationId, summary: &str
 			DbValue::Text("openai/gpt-4o-mini".to_string()),
 			DbValue::Null,
 			DbValue::Text("2026-05-30T00:00:00+00:00".to_string()),
+			DbValue::Text(user.to_string()),
+		],
+	)?;
+	Ok(())
+}
+
+fn seed_artifact(db: &Database, user: UserId, id: ArtifactId) -> Result<()> {
+	db.execute(
+		ARTIFACTS_INSERT,
+		vec![
+			DbValue::Text(id.to_string()),
+			DbValue::Text(user.to_string()),
+			DbValue::Text("Design".to_string()),
+			DbValue::Text("design".to_string()),
+			DbValue::Text("2026-05-30T00:00:00+00:00".to_string()),
+			DbValue::Text("2026-05-30T00:00:00+00:00".to_string()),
+		],
+	)?;
+	Ok(())
+}
+
+fn seed_group(db: &Database, user: UserId, id: GroupId) -> Result<()> {
+	db.execute(
+		CHAT_GROUPS_INSERT,
+		vec![
+			DbValue::Text(id.to_string()),
+			DbValue::Text(user.to_string()),
+			DbValue::Text("Group".to_string()),
+			DbValue::Text("2026-05-30T00:00:00+00:00".to_string()),
+			DbValue::Text("2026-05-30T00:00:00+00:00".to_string()),
+		],
+	)?;
+	Ok(())
+}
+
+fn seed_project(db: &Database, user: UserId, id: ProjectId) -> Result<()> {
+	db.execute(
+		PROJECTS_INSERT,
+		vec![
+			DbValue::Text(id.to_string()),
+			DbValue::Text(user.to_string()),
+			DbValue::Text("Project".to_string()),
+			DbValue::Text(String::new()),
+			DbValue::Text(String::new()),
+			DbValue::Text("2026-05-30T00:00:00+00:00".to_string()),
+			DbValue::Text("2026-05-30T00:00:00+00:00".to_string()),
 		],
 	)?;
 	Ok(())
@@ -136,8 +190,8 @@ fn seed_compaction(db: &Database, conversation_id: ConversationId, summary: &str
 #[test]
 fn search_scopes_to_the_owner_and_excludes_deleted_chats() -> Result<()> {
 	let (db, _dir) = open_db("frammy-cross-chat-test-scope")?;
-	let alice = UserId::new();
-	let bob = UserId::new();
+	let alice = seed_user(&db, UserId::new());
+	let bob = seed_user(&db, UserId::new());
 
 	let alice_live = seed_conversation(
 		&db,
@@ -168,6 +222,7 @@ fn search_scopes_to_the_owner_and_excludes_deleted_chats() -> Result<()> {
 		vec![
 			DbValue::Text(alice_deleted.to_string()),
 			DbValue::Text("2026-05-31T00:00:00+00:00".to_string()),
+			DbValue::Text(alice.to_string()),
 		],
 	)?;
 
@@ -188,9 +243,11 @@ fn search_scopes_to_the_owner_and_excludes_deleted_chats() -> Result<()> {
 #[test]
 fn search_prefers_the_current_artifact_and_honours_artifact_only() -> Result<()> {
 	let (db, _dir) = open_db("frammy-cross-chat-test-artifact")?;
-	let user = UserId::new();
+	let user = seed_user(&db, UserId::new());
 	let current = ArtifactId::new();
 	let other = ArtifactId::new();
+	seed_artifact(&db, user, current)?;
+	seed_artifact(&db, user, other)?;
 
 	let plain_newest = seed_conversation(
 		&db,
@@ -253,10 +310,13 @@ fn search_prefers_the_current_artifact_and_honours_artifact_only() -> Result<()>
 #[test]
 fn search_prefers_the_current_project_and_group() -> Result<()> {
 	let (db, _dir) = open_db("frammy-cross-chat-test-filing")?;
-	let user = UserId::new();
+	let user = seed_user(&db, UserId::new());
 	let project = ProjectId::new();
 	let other_project = ProjectId::new();
 	let group = GroupId::new();
+	seed_project(&db, user, project)?;
+	seed_project(&db, user, other_project)?;
+	seed_group(&db, user, group)?;
 
 	let plain_newest = seed_filed_conversation(
 		&db,
@@ -327,7 +387,7 @@ fn search_prefers_the_current_project_and_group() -> Result<()> {
 #[test]
 fn search_matches_last_responses_escapes_wildcards_and_caps_results() -> Result<()> {
 	let (db, _dir) = open_db("frammy-cross-chat-test-caps")?;
-	let user = UserId::new();
+	let user = seed_user(&db, UserId::new());
 	for i in 0..CHAT_SEARCH_MAX_RESULTS + 2 {
 		seed_conversation(
 			&db,
@@ -365,13 +425,14 @@ fn search_matches_last_responses_escapes_wildcards_and_caps_results() -> Result<
 #[test]
 fn read_returns_summary_recent_messages_and_keeps_tool_names_only() -> Result<()> {
 	let (db, _dir) = open_db("frammy-cross-chat-test-read")?;
-	let user = UserId::new();
+	let user = seed_user(&db, UserId::new());
 	let conversation =
 		seed_conversation(&db, user, "Hero section", None, "2026-06-01T00:00:00+00:00", None)?;
-	seed_compaction(&db, conversation, "GOAL: make the hero clean")?;
+	seed_compaction(&db, user, conversation, "GOAL: make the hero clean")?;
 
 	insert_message(
 		&db,
+		user,
 		conversation,
 		ChatRole::User,
 		"oldest message",
@@ -380,6 +441,7 @@ fn read_returns_summary_recent_messages_and_keeps_tool_names_only() -> Result<()
 	)?;
 	insert_message(
 		&db,
+		user,
 		conversation,
 		ChatRole::Assistant,
 		"second message",
@@ -389,6 +451,7 @@ fn read_returns_summary_recent_messages_and_keeps_tool_names_only() -> Result<()
 	let long_message = "u".repeat(CHAT_READ_BODY_MAX_CHARS + 100);
 	insert_message(
 		&db,
+		user,
 		conversation,
 		ChatRole::User,
 		&long_message,
@@ -397,6 +460,7 @@ fn read_returns_summary_recent_messages_and_keeps_tool_names_only() -> Result<()
 	)?;
 	insert_message(
 		&db,
+		user,
 		conversation,
 		ChatRole::Assistant,
 		"",
@@ -407,6 +471,7 @@ fn read_returns_summary_recent_messages_and_keeps_tool_names_only() -> Result<()
 	)?;
 	insert_message(
 		&db,
+		user,
 		conversation,
 		ChatRole::Tool,
 		"wrote file",
@@ -436,8 +501,8 @@ fn read_returns_summary_recent_messages_and_keeps_tool_names_only() -> Result<()
 #[test]
 fn read_enforces_ownership_and_excludes_deleted_chats() -> Result<()> {
 	let (db, _dir) = open_db("frammy-cross-chat-test-read-scope")?;
-	let alice = UserId::new();
-	let bob = UserId::new();
+	let alice = seed_user(&db, UserId::new());
+	let bob = seed_user(&db, UserId::new());
 	let conversation =
 		seed_conversation(&db, alice, "Private", None, "2026-06-01T00:00:00+00:00", None)?;
 	let limit = ChatReadLimit::try_new(5)?;
@@ -450,6 +515,7 @@ fn read_enforces_ownership_and_excludes_deleted_chats() -> Result<()> {
 		vec![
 			DbValue::Text(conversation.to_string()),
 			DbValue::Text("2026-06-02T00:00:00+00:00".to_string()),
+			DbValue::Text(alice.to_string()),
 		],
 	)?;
 	let err = read_conversation(&db, alice, conversation, limit);

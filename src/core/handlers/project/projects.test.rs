@@ -21,7 +21,7 @@ use crate::{
 		},
 	},
 	repository::db::Database,
-	utils::TestDir,
+	utils::{TestDir, seed_user},
 };
 
 fn open_store(name: &str) -> Result<(Database, DataDir, TestDir)> {
@@ -46,7 +46,7 @@ fn create_payload(title: &str) -> Result<CreateProjectPayload> {
 #[test]
 fn projects_round_trip_update_and_provision_the_folder() -> Result<()> {
 	let (db, data_dir, _dir) = open_store("frammy-projects-test-crud")?;
-	let user = UserId::new();
+	let user = seed_user(&db, UserId::new());
 
 	let created = create_project(
 		&db,
@@ -82,8 +82,21 @@ fn projects_round_trip_update_and_provision_the_folder() -> Result<()> {
 	assert_eq!(updated.instruction, None);
 
 	// another user's project reads as not found
-	let other = UserId::new();
+	let other = seed_user(&db, UserId::new());
 	assert!(matches!(get_project(&db, other, created.id), Err(Error::NotFound(_))));
+	assert!(matches!(
+		update_project(
+			&db,
+			other,
+			created.id,
+			UpdateProjectPayload {
+				title: Some(ProjectTitle::try_new("Stolen")?),
+				description: None,
+				instruction: None,
+			},
+		),
+		Err(Error::NotFound(_))
+	));
 	assert!(delete_project(&db, other, created.id).is_err());
 	Ok(())
 }
@@ -91,7 +104,7 @@ fn projects_round_trip_update_and_provision_the_folder() -> Result<()> {
 #[test]
 fn deleting_a_project_unlinks_its_chats() -> Result<()> {
 	let (db, data_dir, _dir) = open_store("frammy-projects-test-delete")?;
-	let user = UserId::new();
+	let user = seed_user(&db, UserId::new());
 	let project = create_project(&db, &data_dir, user, create_payload("Voorra")?)?;
 
 	let conversation = crate::core::handlers::chat::conversations::create_conversation(
@@ -119,7 +132,7 @@ fn deleting_a_project_unlinks_its_chats() -> Result<()> {
 #[test]
 fn project_files_list_serve_and_stay_confined() -> Result<()> {
 	let (db, data_dir, _dir) = open_store("frammy-projects-test-files")?;
-	let user = UserId::new();
+	let user = seed_user(&db, UserId::new());
 	let project = create_project(&db, &data_dir, user, create_payload("Voorra")?)?;
 	let folder = project_dir(&data_dir, user, project.id)?;
 	filesystem::write_file_under(folder.as_ref().as_str(), "notes.txt", b"hello")?;
@@ -146,7 +159,7 @@ fn project_files_list_serve_and_stay_confined() -> Result<()> {
 	}
 
 	// another user's project reads as not found
-	let other = UserId::new();
+	let other = seed_user(&db, UserId::new());
 	assert!(matches!(
 		load_project_file(&db, &data_dir, other, project.id, "notes.txt"),
 		Err(Error::NotFound(_))
@@ -157,7 +170,7 @@ fn project_files_list_serve_and_stay_confined() -> Result<()> {
 #[test]
 fn project_files_upload_and_replace() -> Result<()> {
 	let (db, data_dir, _dir) = open_store("frammy-projects-test-upload")?;
-	let user = UserId::new();
+	let user = seed_user(&db, UserId::new());
 	let project = create_project(&db, &data_dir, user, create_payload("Voorra")?)?;
 
 	let entry = upload_project_file(
@@ -189,7 +202,7 @@ fn project_files_upload_and_replace() -> Result<()> {
 	}
 
 	// another user's project reads as not found
-	let other = UserId::new();
+	let other = seed_user(&db, UserId::new());
 	assert!(matches!(
 		upload_project_file(
 			&db,

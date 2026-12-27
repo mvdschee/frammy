@@ -4,17 +4,13 @@
 use crate::{
 	Error,
 	core::{
-		handlers::{artifact::artifacts as core_artifacts, auth::verify_access_token},
+		handlers::{artifact::artifacts as core_artifacts, auth as core_auth},
 		models::{
 			artifact::artifacts::{ArtifactId, PreviewToken},
 			auth::{AccessToken, Claims, ClientIp, Role, User, UserId},
 		},
 	},
-	repository::{
-		cache::CacheRepository,
-		db::{Database, DbValue},
-		schemas,
-	},
+	repository::db::Database,
 	services::web::{HttpServerState, handlers::auth::JWT_COOKIE, rate_limit},
 };
 use axum::{
@@ -248,19 +244,16 @@ fn trusted_client_ip(headers: &HeaderMap) -> Option<IpAddr> {
 
 // --- Auth middleware ---
 
-/// Verifies the `jwt_token` cookie and returns its claims. Tokens denylisted
-/// by logout (their `jti`, see `core::handlers::auth::logout`) are rejected.
-fn verify_cookie(state: &HttpServerState, jar: &CookieJar) -> Result<Claims, Response> {
+/// Verifies the `jwt_token` cookie against the live session allowlist:
+/// signature and claims, the session row's existence/ownership/expiry, the
+/// user's existence, and the current session version.
+fn verify_cookie(state: &HttpServerState, jar: &CookieJar) -> Result<(Claims, User), Response> {
 	let Some(token) = jar.get(JWT_COOKIE).map(|c| AccessToken::new(c.value().to_string())) else {
 		return Err(auth_failure(StatusCode::UNAUTHORIZED));
 	};
 
-	match verify_access_token(&token, &state.jwt_secret) {
-		Ok(claims) => match state.cache.get(&format!("deny:{}", claims.jti)) {
-			Ok(Some(_)) => Err(auth_failure(StatusCode::UNAUTHORIZED)),
-			Ok(None) => Ok(claims),
-			Err(other) => Err(internal_error("token denylist lookup", &other)),
-		},
+	match core_auth::verify_session(&state.db, &token, &state.jwt_secret) {
+		Ok(session) => Ok(session),
 		Err(Error::InvalidToken | Error::Jwt(_)) => Err(auth_failure(StatusCode::UNAUTHORIZED)),
 		Err(other) => Err(internal_error("token verification", &other)),
 	}
@@ -279,7 +272,7 @@ pub async fn current_user(
 	req: Request,
 	next: Next,
 ) -> Result<Response, Response> {
-	let claims = verify_cookie(&state, &jar)?;
+	let (claims, _) = verify_cookie(&state, &jar)?;
 
 	let mut req = req;
 	req.extensions_mut().insert(claims);
@@ -297,20 +290,13 @@ pub async fn current_admin(
 	req: Request,
 	next: Next,
 ) -> Result<Response, Response> {
-	let claims = verify_cookie(&state, &jar)?;
+	let (claims, user) = verify_cookie(&state, &jar)?;
 
-	let role = state
-		.db
-		.get_record::<User>(schemas::USERS_FIND_BY_ID, vec![DbValue::Text(claims.sub.to_string())])
-		.map_err(|e| internal_error("role lookup", &e))?
-		.map(|u| u.role);
-
-	match role {
-		Some(Role::Admin) => {},
-		Some(Role::User) => {
+	match user.role {
+		Role::Admin => {},
+		Role::User => {
 			return Err((StatusCode::FORBIDDEN, error_json("forbidden")).into_response());
 		},
-		None => return Err(auth_failure(StatusCode::UNAUTHORIZED)),
 	}
 
 	let mut req = req;
@@ -379,8 +365,9 @@ pub async fn preview_auth(
 		params.get("token").cloned().ok_or_else(|| preview_auth_failure(Error::InvalidToken))?;
 
 	let token = PreviewToken::new(token);
-	let verified = core_artifacts::verify_preview_token(&token, &state.jwt_secret, artifact_id)
-		.map_err(preview_auth_failure)?;
+	let verified =
+		core_artifacts::verify_preview_session(&state.db, &token, &state.jwt_secret, artifact_id)
+			.map_err(preview_auth_failure)?;
 	// Deleted/unknown artifacts stay 404 before the live-token check (missing
 	// cache entry would otherwise turn them into a 401).
 	core_artifacts::get_artifact(&state.db, verified.user_id, artifact_id)

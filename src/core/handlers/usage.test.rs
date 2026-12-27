@@ -18,7 +18,7 @@ use crate::{
 		schemas,
 	},
 	services::providers::{self, Usage},
-	utils::TestDir,
+	utils::{TestDir, seed_user},
 };
 use chrono::{Duration, Utc};
 use uuid::Uuid;
@@ -87,8 +87,10 @@ fn insert_conversation(
 	Ok(id)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn insert_assistant_message(
 	db: &Database,
+	user_id: UserId,
 	conversation_id: Uuid,
 	created_at: &str,
 	prompt: Option<u64>,
@@ -111,6 +113,7 @@ fn insert_assistant_message(
 			DbValue::from_option_integer(completion.map(|v| v as i64)),
 			DbValue::from_option_integer(cached.map(|v| v as i64)),
 			DbValue::from_option_real(cost),
+			DbValue::Text(user_id.to_string()),
 		],
 	)?;
 	Ok(())
@@ -138,8 +141,8 @@ fn seed_models(
 #[test]
 fn report_groups_by_month_and_provider_and_scopes_to_the_caller() -> crate::Result<()> {
 	let (db, _dir) = test_db()?;
-	let owner: UserId = Uuid::new_v4().into();
-	let other: UserId = Uuid::new_v4().into();
+	let owner = seed_user(&db, Uuid::new_v4().into());
+	let other = seed_user(&db, Uuid::new_v4().into());
 	let now = Utc::now();
 	let this_month = now.to_rfc3339();
 	let previous = (usage::month_window_start(now, 2) + Duration::days(3)).to_rfc3339();
@@ -151,6 +154,7 @@ fn report_groups_by_month_and_provider_and_scopes_to_the_caller() -> crate::Resu
 
 	insert_assistant_message(
 		&db,
+		owner,
 		openrouter,
 		&this_month,
 		Some(100),
@@ -158,11 +162,38 @@ fn report_groups_by_month_and_provider_and_scopes_to_the_caller() -> crate::Resu
 		Some(10),
 		Some(0.5),
 	)?;
-	insert_assistant_message(&db, openrouter, &previous, Some(50), Some(10), None, Some(0.25))?;
-	insert_assistant_message(&db, commandcode, &this_month, Some(200), Some(40), None, Some(0.1))?;
+	insert_assistant_message(
+		&db,
+		owner,
+		openrouter,
+		&previous,
+		Some(50),
+		Some(10),
+		None,
+		Some(0.25),
+	)?;
+	insert_assistant_message(
+		&db,
+		owner,
+		commandcode,
+		&this_month,
+		Some(200),
+		Some(40),
+		None,
+		Some(0.1),
+	)?;
 	// Runware image generation: cost only, tokens NULL; not estimated.
-	insert_assistant_message(&db, runware, &this_month, None, None, None, Some(0.05))?;
-	insert_assistant_message(&db, foreign, &this_month, Some(999), Some(999), None, Some(9.9))?;
+	insert_assistant_message(&db, owner, runware, &this_month, None, None, None, Some(0.05))?;
+	insert_assistant_message(
+		&db,
+		other,
+		foreign,
+		&this_month,
+		Some(999),
+		Some(999),
+		None,
+		Some(9.9),
+	)?;
 
 	let report = usage::get_usage_report(&db, owner, Some(Months::new(2)))?;
 	assert_eq!(report.months.len(), 2);
@@ -319,13 +350,14 @@ fn task_type_is_a_closed_set() -> crate::Result<()> {
 #[test]
 fn report_splits_chat_from_background_tasks() -> crate::Result<()> {
 	let (db, _dir) = test_db()?;
-	let owner: UserId = Uuid::new_v4().into();
+	let owner = seed_user(&db, Uuid::new_v4().into());
 	let now = Utc::now();
 
 	// One chat round on the messages table.
 	let conversation = insert_conversation(&db, owner, "openrouter", "openai/gpt-4o-mini")?;
 	insert_assistant_message(
 		&db,
+		owner,
 		conversation,
 		&now.to_rfc3339(),
 		Some(100),

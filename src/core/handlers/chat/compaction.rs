@@ -151,7 +151,16 @@ pub fn note_return(db: &Database, conversation: &Conversation) -> Result<()> {
 	if idle < COMPACTION_IDLE_THRESHOLD_SECS as i64 {
 		return Ok(());
 	}
-	db.execute(CONVERSATIONS_RETURNS_INC, vec![DbValue::Text(conversation.id.to_string())])?;
+	let updated = db.execute(
+		CONVERSATIONS_RETURNS_INC,
+		vec![
+			DbValue::Text(conversation.id.to_string()),
+			DbValue::Text(conversation.user_id.to_string()),
+		],
+	)?;
+	if updated != 1 {
+		return Err(Error::NotFound("conversation not found".to_string()));
+	}
 	Ok(())
 }
 
@@ -231,7 +240,7 @@ async fn compact_if_eligible(ctx: &CompactionContext, conversation: &Conversatio
 		},
 	};
 
-	let history = load_history(&ctx.db, conversation.id)?;
+	let history = load_history(&ctx.db, conversation.user_id, conversation.id)?;
 	let estimated = estimate_tokens(&history);
 	let soft_cap = (window.value() as f64 * SOFT_CAP_RATIO) as u64;
 	if estimated.value() < soft_cap {
@@ -300,7 +309,7 @@ pub fn compaction_status(db: &Database, conversation: &Conversation) -> Result<C
 		COMPACTIONS_LATEST_BY_CONVERSATION,
 		vec![DbValue::Text(conversation.id.to_string())],
 	)?;
-	let history = load_history(db, conversation.id)?;
+	let history = load_history(db, conversation.user_id, conversation.id)?;
 	let estimated = would_send_estimate(&history, latest.as_ref());
 	let window = context_window(db, conversation)?;
 	// The button reads against the model's full window, the way other tools
@@ -349,7 +358,7 @@ pub async fn compact_now(
 		))
 	})?;
 
-	let history = load_history(&ctx.db, conversation.id)?;
+	let history = load_history(&ctx.db, conversation.user_id, conversation.id)?;
 	let estimated = estimate_tokens(&history);
 	let start = recency_split(&history, window.value());
 	if start == 0 {
@@ -388,7 +397,7 @@ pub fn hard_cap_check(
 		COMPACTIONS_LATEST_BY_CONVERSATION,
 		vec![DbValue::Text(conversation.id.to_string())],
 	)?;
-	let history = load_history(db, conversation.id)?;
+	let history = load_history(db, conversation.user_id, conversation.id)?;
 	let estimated = would_send_estimate(&history, latest.as_ref()).value() + incoming.value();
 	let hard_cap = (window.value() as f64 * HARD_CAP_RATIO) as u64;
 	if estimated < hard_cap {
@@ -538,7 +547,7 @@ async fn compact_conversation(
 		older.last().map(|message| message.id),
 	)?;
 
-	ctx.db.execute(
+	let inserted = ctx.db.execute(
 		COMPACTIONS_INSERT,
 		vec![
 			DbValue::Text(compaction.id.to_string()),
@@ -550,8 +559,12 @@ async fn compact_conversation(
 			DbValue::Text(compaction.model.to_string()),
 			compaction.covered_through.map_or(DbValue::Null, |id| DbValue::Text(id.to_string())),
 			DbValue::Text(compaction.created_at.to_rfc3339()),
+			DbValue::Text(conversation.user_id.to_string()),
 		],
 	)?;
+	if inserted != 1 {
+		return Err(Error::NotFound("conversation not found".to_string()));
+	}
 	Ok(compaction)
 }
 
@@ -591,7 +604,7 @@ pub fn get_compacted_history(
 		MESSAGES_LIST_BY_CONVERSATION,
 		vec![DbValue::Text(conversation_id.to_string())],
 	)?;
-	attach_rows(db, conversation_id, &mut history)?;
+	attach_rows(db, user_id, conversation_id, &mut history)?;
 
 	match compaction {
 		None => history.iter().map(|m| to_chat_message(m, data_dir, user_id)).collect(),
@@ -693,12 +706,16 @@ fn context_window(db: &Database, conversation: &Conversation) -> Result<Option<C
 
 /// Loads the full message list with attachment metadata. Files are not read:
 /// attachments are referenced, never inlined.
-fn load_history(db: &Database, conversation_id: ConversationId) -> Result<Vec<Message>> {
+fn load_history(
+	db: &Database,
+	user_id: UserId,
+	conversation_id: ConversationId,
+) -> Result<Vec<Message>> {
 	let mut history: Vec<Message> = db.get_records(
 		MESSAGES_LIST_BY_CONVERSATION,
 		vec![DbValue::Text(conversation_id.to_string())],
 	)?;
-	attach_rows(db, conversation_id, &mut history)?;
+	attach_rows(db, user_id, conversation_id, &mut history)?;
 	Ok(history)
 }
 

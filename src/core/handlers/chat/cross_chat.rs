@@ -86,7 +86,7 @@ pub fn read_conversation(
 		MESSAGES_LIST_BY_CONVERSATION,
 		vec![DbValue::Text(conversation_id.to_string())],
 	)?;
-	attach_rows(db, conversation_id, &mut messages)?;
+	attach_rows(db, user_id, conversation_id, &mut messages)?;
 
 	let total = messages.len();
 	let start = total.saturating_sub(limit.value());

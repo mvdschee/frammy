@@ -5,7 +5,7 @@ use crate::{
 		handlers::chat::compaction::MIN_RETURNS,
 		models::{
 			artifact::artifacts::{Artifact, ArtifactId, ArtifactKind},
-			auth::Email,
+			auth::{Email, UserId},
 			chat::{
 				compaction::{Compaction, MomentKind},
 				conversations::Conversation,
@@ -16,10 +16,10 @@ use crate::{
 	repository::schemas::{
 		ARTIFACTS_FIND_BY_ID, ARTIFACTS_INSERT, COMPACTIONS_INSERT,
 		COMPACTIONS_LATEST_BY_CONVERSATION, CONVERSATIONS_FIND_BY_ID, CONVERSATIONS_INSERT,
-		CONVERSATIONS_LIST_COMPACTION_CANDIDATES, MESSAGES_INSERT, USERS_COUNT,
+		CONVERSATIONS_LIST_COMPACTION_CANDIDATES, MESSAGES_INSERT, USERS_COUNT, USERS_DELETE,
 		USERS_INSERT_FIRST_ADMIN, WHITELIST_INVITE_UPSERT, WHITELIST_LIST,
 	},
-	utils::TestDir,
+	utils::{TestDir, seed_user},
 };
 use rusqlite::{Row, params_from_iter};
 use std::path::Path;
@@ -125,6 +125,7 @@ fn first_admin_insert_only_succeeds_on_an_empty_table() -> Result<()> {
 			DbValue::Null,
 			DbValue::Text("hash".to_string()),
 			DbValue::Text("admin".to_string()),
+			DbValue::Integer(0),
 			DbValue::Text("2026-01-01T00:00:00Z".to_string()),
 		]
 	};
@@ -214,7 +215,7 @@ fn fresh_store_lands_on_the_squashed_baseline() -> Result<()> {
 		[],
 		|r| r.get(0),
 	)?;
-	assert_eq!(tables, 20);
+	assert_eq!(tables, 21);
 
 	// already at the baseline: nothing to apply
 	super::migrate(&conn)?;
@@ -232,6 +233,16 @@ fn migration_to_artifacts_preserves_existing_conversations() -> Result<()> {
 		conn.execute_batch(&format!("BEGIN; {sql} PRAGMA user_version = {}; COMMIT;", index + 1))?;
 	}
 	let id = "aaaaaaaa-0000-0000-0000-000000000001";
+	conn.execute(
+		"INSERT INTO users (id, email, name, password_hash, role, created_at) VALUES (?1, ?2, NULL, ?3, ?4, ?5)",
+		rusqlite::params![
+			"11111111-1111-1111-1111-111111111111",
+			"legacy@example.com",
+			"hash",
+			"user",
+			"2026-05-30T00:00:00+00:00",
+		],
+	)?;
 	conn.execute(
 		"INSERT INTO conversations (id, user_id, title, provider, model, effort, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
 		rusqlite::params![
@@ -303,6 +314,8 @@ fn invite_token_migration_keeps_legacy_whitelist_rows_unusable() -> Result<()> {
 
 /// Seeds one artifact row (id, user_id, title, kind).
 fn seed_artifact(db: &Database, id: &str, user_id: &str, kind: &str) -> Result<()> {
+	let user = UserId::parse(user_id).map_err(|e| Error::Auth(e.to_string()))?;
+	seed_user(db, user);
 	db.execute(
 		ARTIFACTS_INSERT,
 		vec![
@@ -376,6 +389,9 @@ fn artifact_round_trips_and_rejects_unknown_kinds() -> Result<()> {
 /// Seeds one conversation row (id, updated_at; everything else filler) and
 /// returns its id.
 fn seed_conversation(db: &Database, id: &str, created_at: &str, updated_at: &str) -> Result<()> {
+	let user = UserId::parse("11111111-1111-1111-1111-111111111111")
+		.map_err(|e| Error::Auth(e.to_string()))?;
+	seed_user(db, user);
 	db.execute(
 		CONVERSATIONS_INSERT,
 		vec![
@@ -418,6 +434,7 @@ fn seed_message(
 			DbValue::Null,
 			DbValue::Null,
 			DbValue::Null,
+			DbValue::Text("11111111-1111-1111-1111-111111111111".to_string()),
 		],
 	)?;
 	Ok(())
@@ -544,6 +561,12 @@ fn compaction_rows_round_trip_and_latest_wins() -> Result<()> {
 	let (db_path, key_path) = temp_paths(dir.path())?;
 	let db = Database::open(&db_path, &key_path).unwrap();
 	let conversation_id = "aaaaaaaa-0000-0000-0000-000000000001";
+	seed_conversation(
+		&db,
+		conversation_id,
+		"2026-05-30T00:00:00+00:00",
+		"2026-05-30T00:00:00+00:00",
+	)?;
 
 	let insert = |id: &str, created_at: &str, covered_through: Option<&str>| {
 		db.execute(
@@ -560,6 +583,7 @@ fn compaction_rows_round_trip_and_latest_wins() -> Result<()> {
 				DbValue::Text("openai/gpt-4o-mini".to_string()),
 				covered_through.map_or(DbValue::Null, |id| DbValue::Text(id.to_string())),
 				DbValue::Text(created_at.to_string()),
+				DbValue::Text("11111111-1111-1111-1111-111111111111".to_string()),
 			],
 		)
 	};
@@ -592,5 +616,259 @@ fn compaction_rows_round_trip_and_latest_wins() -> Result<()> {
 	let none: Option<Compaction> =
 		db.get_record(COMPACTIONS_LATEST_BY_CONVERSATION, vec![DbValue::Text("b".to_string())])?;
 	assert!(none.is_none());
+	Ok(())
+}
+
+#[test]
+fn foreign_keys_are_enabled_and_cascade_on_user_delete() -> Result<()> {
+	let dir = TestDir::named("frammy-db-test-fk-enabled").unwrap();
+	let (db_path, key_path) = temp_paths(dir.path())?;
+	let db = Database::open(&db_path, &key_path).unwrap();
+
+	let user = UserId::new();
+	let artifact_id = ArtifactId::new();
+	// Missing parent: refused by PRAGMA foreign_keys=ON.
+	assert!(
+		db.execute(
+			ARTIFACTS_INSERT,
+			vec![
+				DbValue::Text(artifact_id.to_string()),
+				DbValue::Text(user.to_string()),
+				DbValue::Text("Title".to_string()),
+				DbValue::Text("design".to_string()),
+				DbValue::Text("2026-05-30T00:00:00+00:00".to_string()),
+				DbValue::Text("2026-05-30T00:00:00+00:00".to_string()),
+			],
+		)
+		.is_err()
+	);
+
+	seed_user(&db, user);
+	seed_artifact(&db, &artifact_id.to_string(), &user.to_string(), "design")?;
+	db.execute(
+		"INSERT INTO user_sessions (id, user_id, session_version, expires_at, created_at) VALUES ('s1', ?1, 0, '2099-01-01T00:00:00+00:00', '2026-05-30T00:00:00+00:00')",
+		vec![DbValue::Text(user.to_string())],
+	)?;
+	db.execute(
+		"INSERT INTO refresh_tokens (id, user_id, token_hash, expires_at, created_at, session_version, session_id) VALUES ('r1', ?1, 'hash', '2099-01-01T00:00:00+00:00', '2026-05-30T00:00:00+00:00', 0, 's1')",
+		vec![DbValue::Text(user.to_string())],
+	)?;
+	db.execute(USERS_DELETE, vec![DbValue::Text(user.to_string())])?;
+	assert_eq!(
+		db.count(
+			"SELECT count(*) FROM artifacts WHERE id = ?1",
+			&[DbValue::Text(artifact_id.to_string())],
+		)?,
+		0
+	);
+	assert_eq!(
+		db.count(
+			"SELECT count(*) FROM user_sessions WHERE user_id = ?1",
+			&[DbValue::Text(user.to_string())]
+		)?,
+		0
+	);
+	assert_eq!(
+		db.count(
+			"SELECT count(*) FROM refresh_tokens WHERE user_id = ?1",
+			&[DbValue::Text(user.to_string())]
+		)?,
+		0
+	);
+	Ok(())
+}
+
+#[test]
+fn legacy_orphan_rows_abort_the_foreign_key_migration() -> Result<()> {
+	let conn = rusqlite::Connection::open_in_memory()?;
+	for (index, sql) in
+		super::MIGRATIONS.iter().take(super::FOREIGN_KEY_MIGRATION_VERSION as usize - 1).enumerate()
+	{
+		conn.execute_batch(&format!("BEGIN; {sql} PRAGMA user_version = {}; COMMIT;", index + 1))?;
+	}
+	conn.execute(
+		"INSERT INTO conversations (id, user_id, title, provider, model, effort, created_at, updated_at) VALUES ('c1', 'missing-user', 'x', 'openrouter', 'm', NULL, '2026-05-30T00:00:00+00:00', '2026-05-30T00:00:00+00:00')",
+		[],
+	)?;
+
+	let result = super::migrate(&conn);
+	assert!(matches!(
+		result,
+		Err(Error::Database(ref message)) if message.contains("conversations.user_id")
+	));
+	// The migration was not applied and the data is untouched.
+	assert_eq!(user_version(&conn)?, super::FOREIGN_KEY_MIGRATION_VERSION - 1,);
+	assert_eq!(
+		conn.query_row("SELECT count(*) FROM conversations WHERE id = 'c1'", [], |row| {
+			row.get::<_, i64>(0)
+		})?,
+		1
+	);
+	Ok(())
+}
+
+#[test]
+fn valid_legacy_data_survives_the_foreign_key_rebuild() -> Result<()> {
+	let conn = rusqlite::Connection::open_in_memory()?;
+	for (index, sql) in
+		super::MIGRATIONS.iter().take(super::FOREIGN_KEY_MIGRATION_VERSION as usize - 1).enumerate()
+	{
+		conn.execute_batch(&format!("BEGIN; {sql} PRAGMA user_version = {}; COMMIT;", index + 1))?;
+	}
+	conn.execute_batch(
+		"INSERT INTO users (id, email, name, password_hash, role, created_at)
+			VALUES ('u1', 'u1@example.com', NULL, 'hash', 'user', '2026-01-01T00:00:00+00:00');
+		 INSERT INTO chat_groups (id, user_id, name, created_at, updated_at)
+			VALUES ('g1', 'u1', 'Group', '2026-01-01T00:00:00+00:00', '2026-01-01T00:00:00+00:00');
+		 INSERT INTO projects (id, user_id, title, description, instruction, created_at, updated_at)
+			VALUES ('p1', 'u1', 'Project', '', '', '2026-01-01T00:00:00+00:00', '2026-01-01T00:00:00+00:00');
+		 INSERT INTO artifacts (id, user_id, title, kind, created_at, updated_at, deleted_at)
+			VALUES ('a1', 'u1', 'Artifact', 'design', '2026-01-01T00:00:00+00:00', '2026-01-01T00:00:00+00:00', NULL);
+		 INSERT INTO conversations (id, user_id, title, provider, model, effort, returns, deleted_at, artifact_id, group_id, project_id, created_at, updated_at)
+			VALUES ('c1', 'u1', 'Chat', 'openrouter', 'm', NULL, 2, NULL, 'a1', 'g1', 'p1', '2026-01-01T00:00:00+00:00', '2026-01-01T00:00:00+00:00');
+		 INSERT INTO messages (id, conversation_id, role, content, reasoning, tool_call_id, tool_calls_json, created_at, prompt_tokens, completion_tokens, cached_tokens, cost_usd)
+			VALUES ('m1', 'c1', 'user', 'hello', '', NULL, NULL, '2026-01-01T00:00:00+00:00', NULL, NULL, NULL, NULL);
+		 INSERT INTO conversation_compactions (id, conversation_id, summary, key_moments, tokens_before, tokens_after, model, covered_through, created_at)
+			VALUES ('k1', 'c1', 'GOAL: x', '[]', 10, 5, 'm', 'm1', '2026-01-01T00:00:00+00:00');
+		 INSERT INTO message_attachments (message_id, id, user_id, conversation_id, size, created_at, media_type, file_name)
+			VALUES ('m1', 'att1', 'u1', 'c1', 5, '2026-01-01T00:00:00+00:00', 'text/plain', 'f.txt');",
+	)?;
+
+	super::migrate(&conn)?;
+
+	assert_eq!(user_version(&conn)?, super::MIGRATIONS.len() as u32);
+	let (returns, artifact_id, group_id, project_id): (
+		i64,
+		Option<String>,
+		Option<String>,
+		Option<String>,
+	) = conn.query_row(
+		"SELECT returns, artifact_id, group_id, project_id FROM conversations WHERE id = 'c1'",
+		[],
+		|row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+	)?;
+	assert_eq!(returns, 2);
+	assert_eq!(artifact_id.as_deref(), Some("a1"));
+	assert_eq!(group_id.as_deref(), Some("g1"));
+	assert_eq!(project_id.as_deref(), Some("p1"));
+	assert_eq!(
+		conn.query_row(
+			"SELECT count(*) FROM conversation_compactions WHERE conversation_id = 'c1'",
+			[],
+			|row| { row.get::<_, i64>(0) }
+		)?,
+		1
+	);
+	assert_eq!(
+		conn.query_row(
+			"SELECT count(*) FROM message_attachments WHERE conversation_id = 'c1'",
+			[],
+			|row| { row.get::<_, i64>(0) }
+		)?,
+		1
+	);
+	let foreign_keys: i64 = conn.pragma_query_value(None, "foreign_keys", |row| row.get(0))?;
+	assert_eq!(foreign_keys, 1);
+	assert!(super::check_foreign_keys(&conn).is_ok());
+
+	// Cascades work on the rebuilt tables: deleting the group clears the
+	// conversation's reference; deleting the conversation removes its
+	// messages, compactions and attachments.
+	conn.execute("DELETE FROM chat_groups WHERE id = 'g1'", [])?;
+	let group_id: Option<String> =
+		conn.query_row("SELECT group_id FROM conversations WHERE id = 'c1'", [], |row| row.get(0))?;
+	assert_eq!(group_id, None);
+	conn.execute("DELETE FROM conversations WHERE id = 'c1'", [])?;
+	assert_eq!(
+		conn.query_row("SELECT count(*) FROM messages WHERE conversation_id = 'c1'", [], |row| {
+			row.get::<_, i64>(0)
+		})?,
+		0
+	);
+	assert_eq!(
+		conn.query_row(
+			"SELECT count(*) FROM conversation_compactions WHERE conversation_id = 'c1'",
+			[],
+			|row| row.get::<_, i64>(0),
+		)?,
+		0
+	);
+	assert_eq!(
+		conn.query_row(
+			"SELECT count(*) FROM message_attachments WHERE conversation_id = 'c1'",
+			[],
+			|row| row.get::<_, i64>(0),
+		)?,
+		0
+	);
+	Ok(())
+}
+
+#[test]
+fn foreign_key_check_reports_inconsistent_rows() -> Result<()> {
+	let conn = rusqlite::Connection::open_in_memory()?;
+	super::migrate(&conn)?;
+	conn.pragma_update(None, "foreign_keys", false)?;
+	conn.execute(
+		"INSERT INTO artifacts (id, user_id, title, kind, created_at, updated_at) VALUES ('a1', 'missing', 'x', 'design', '2026-01-01T00:00:00+00:00', '2026-01-01T00:00:00+00:00')",
+		[],
+	)?;
+	assert!(super::check_foreign_keys(&conn).is_err());
+	Ok(())
+}
+
+#[test]
+fn session_allowlist_migration_preserves_existing_store_data() -> Result<()> {
+	let conn = rusqlite::Connection::open_in_memory()?;
+	// A store at the version before session support (0010).
+	for (index, sql) in super::MIGRATIONS.iter().take(10).enumerate() {
+		conn.execute_batch(&format!("BEGIN; {sql} PRAGMA user_version = {}; COMMIT;", index + 1))?;
+	}
+	assert_eq!(user_version(&conn)?, 10);
+	conn.execute_batch(
+		"INSERT INTO users (id, email, name, password_hash, role, created_at)
+			VALUES ('u1', 'u1@example.com', NULL, 'hash', 'user', '2026-01-01T00:00:00+00:00');
+		 INSERT INTO provider_keys (user_id, provider, api_key, updated_at)
+			VALUES ('u1', 'openrouter', 'existing-provider-key-material', '2026-01-01T00:00:00+00:00');
+		 INSERT INTO refresh_tokens (id, user_id, token_hash, expires_at, created_at)
+			VALUES ('r1', 'u1', 'hash', '2099-01-01T00:00:00+00:00', '2026-01-01T00:00:00+00:00');",
+	)?;
+
+	super::migrate(&conn)?;
+
+	assert_eq!(user_version(&conn)?, super::MIGRATIONS.len() as u32);
+	let provider_key: String = conn.query_row(
+		"SELECT api_key FROM provider_keys WHERE user_id = 'u1' AND provider = 'openrouter'",
+		[],
+		|row| row.get(0),
+	)?;
+	assert_eq!(provider_key, "existing-provider-key-material");
+	let session_version: i64 =
+		conn.query_row("SELECT session_version FROM users WHERE id = 'u1'", [], |row| row.get(0))?;
+	assert_eq!(session_version, 0);
+
+	let sessions: i64 = conn.query_row(
+		"SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'user_sessions'",
+		[],
+		|row| row.get(0),
+	)?;
+	assert_eq!(sessions, 1);
+	let revoked: i64 = conn.query_row(
+		"SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'revoked_access_tokens'",
+		[],
+		|row| row.get(0),
+	)?;
+	assert_eq!(revoked, 0);
+	// The legacy refresh row survives and fails closed with NULL session links.
+	let (legacy_version, legacy_session): (Option<i64>, Option<String>) = conn.query_row(
+		"SELECT session_version, session_id FROM refresh_tokens WHERE id = 'r1'",
+		[],
+		|row| Ok((row.get(0)?, row.get(1)?)),
+	)?;
+	assert_eq!(legacy_version, None);
+	assert_eq!(legacy_session, None);
+	let foreign_keys: i64 = conn.pragma_query_value(None, "foreign_keys", |row| row.get(0))?;
+	assert_eq!(foreign_keys, 1);
+	assert!(super::check_foreign_keys(&conn).is_ok());
 	Ok(())
 }

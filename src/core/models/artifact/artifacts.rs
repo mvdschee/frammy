@@ -2,7 +2,7 @@ use crate::{
 	Error, Result,
 	core::models::{
 		TITLE_MAX_CHARS,
-		auth::{JwtId, UnixSeconds, UserId},
+		auth::{JwtId, SessionVersion, UnixSeconds, UserId},
 		chat::conversations::ConversationId,
 	},
 	id_newtype, newtype,
@@ -107,6 +107,9 @@ pub struct PreviewClaims {
 	pub exp: UnixSeconds,
 	pub iat: UnixSeconds,
 	pub jti: JwtId,
+	/// The user's session generation at mint time; required so old preview
+	/// tokens fail closed and a password reset invalidates live previews.
+	pub sv: SessionVersion,
 }
 
 /// A freshly minted preview token plus its id, which the web layer stores as
@@ -116,10 +119,11 @@ pub struct MintedPreviewToken {
 	pub jti: JwtId,
 }
 
-/// A verified preview token's owner and id.
+/// A verified preview token's owner, id, and session generation.
 pub struct VerifiedPreviewToken {
 	pub user_id: UserId,
 	pub jti: JwtId,
+	pub session_version: SessionVersion,
 }
 
 // --- Preview media types ---

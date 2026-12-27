@@ -1,4 +1,4 @@
-use super::build_system_prompt;
+use super::{build_system_prompt, insert_message};
 use crate::{
 	Error, Result,
 	config::{STORE_DB_FILE, STORE_KEY_FILE},
@@ -11,8 +11,9 @@ use crate::{
 			chat::{
 				conversations::{
 					create_conversation, delete_conversation, delete_conversations_bulk,
-					list_conversations, list_trashed, load_workspace_file, purge_expired,
-					restore_conversations_bulk, tool_roots, update_conversation, workspace_dir,
+					list_conversations, list_trashed, load_owned_conversation, load_workspace_file,
+					purge_expired, restore_conversations_bulk, tool_roots, update_conversation,
+					workspace_dir,
 				},
 				groups as group_handlers,
 			},
@@ -29,7 +30,8 @@ use crate::{
 			auth::UserId,
 			chat::{
 				conversations::{
-					Container, ConversationId, CreateConversationPayload, ServeMediaType, Title,
+					AttachmentId, ChatMessageId, ChatRole, Container, ConversationId,
+					CreateConversationPayload, Message, ServeMediaType, Title,
 					UpdateConversationPayload,
 				},
 				groups::{CreateGroupPayload, Group, GroupName},
@@ -44,9 +46,13 @@ use crate::{
 	},
 	repository::{
 		db::{Database, DbValue},
-		schemas::{CONVERSATIONS_FIND_BY_ID, CONVERSATIONS_INSERT, MESSAGES_INSERT},
+		schemas::{
+			ATTACHMENTS_INSERT, COMPACTIONS_INSERT, CONVERSATIONS_FIND_BY_ID, CONVERSATIONS_INSERT,
+			CONVERSATIONS_SOFT_DELETE, CONVERSATIONS_TOUCH, CONVERSATIONS_UPDATE_SETTINGS,
+			CONVERSATIONS_UPDATE_TITLE, MEMORY_PROGRESS_UPSERT, MESSAGES_INSERT,
+		},
 	},
-	utils::TestDir,
+	utils::{TestDir, seed_user},
 };
 use chrono::Utc;
 use std::path::Path;
@@ -158,7 +164,12 @@ fn seed_conversation(db: &Database, user: &UserId) -> Result<ConversationId> {
 }
 
 /// Seeds one message row on the conversation.
-fn seed_message(db: &Database, conversation_id: &ConversationId, content: &str) -> Result<()> {
+fn seed_message(
+	db: &Database,
+	user_id: &UserId,
+	conversation_id: &ConversationId,
+	content: &str,
+) -> Result<()> {
 	db.execute(
 		MESSAGES_INSERT,
 		vec![
@@ -174,6 +185,7 @@ fn seed_message(db: &Database, conversation_id: &ConversationId, content: &str) 
 			DbValue::Null,
 			DbValue::Null,
 			DbValue::Null,
+			DbValue::Text(user_id.to_string()),
 		],
 	)?;
 	Ok(())
@@ -189,10 +201,10 @@ fn row_exists(db: &Database, id: &ConversationId) -> Result<bool> {
 #[test]
 fn a_deleted_conversation_hides_and_restores_with_its_messages() -> Result<()> {
 	let (db, _dir) = open_db("frammy-conversations-test-soft-delete")?;
-	let user = UserId::new();
+	let user = seed_user(&db, UserId::new());
 	let id = seed_conversation(&db, &user)?;
-	seed_message(&db, &id, "hello")?;
-	let other = UserId::new();
+	seed_message(&db, &user, &id, "hello")?;
+	let other = seed_user(&db, UserId::new());
 	let foreign = seed_conversation(&db, &other)?;
 
 	// Delete hides it from the list and the ownership-checked read.
@@ -213,7 +225,7 @@ fn a_deleted_conversation_hides_and_restores_with_its_messages() -> Result<()> {
 #[test]
 fn a_stale_restore_fails_instead_of_succeeding_silently() -> Result<()> {
 	let (db, _dir) = open_db("frammy-conversations-test-stale-restore")?;
-	let user = UserId::new();
+	let user = seed_user(&db, UserId::new());
 	let id = seed_conversation(&db, &user)?;
 
 	// Never deleted: the restore matches nothing, so the caller sees the
@@ -226,9 +238,9 @@ fn a_stale_restore_fails_instead_of_succeeding_silently() -> Result<()> {
 fn a_purge_removes_only_expired_rows() -> Result<()> {
 	let (db, dir) = open_db("frammy-conversations-test-purge")?;
 	let data_dir = data_dir_for(&dir)?;
-	let user = UserId::new();
+	let user = seed_user(&db, UserId::new());
 	let old = seed_conversation(&db, &user)?;
-	seed_message(&db, &old, "to be purged")?;
+	seed_message(&db, &user, &old, "to be purged")?;
 	let fresh = seed_conversation(&db, &user)?;
 
 	// on-disk workspaces for both: only the expired one's goes away
@@ -269,7 +281,7 @@ fn a_purge_removes_only_expired_rows() -> Result<()> {
 #[test]
 fn configured_providers_and_models_gate_conversation_selection() -> Result<()> {
 	let (db, _dir) = open_db("frammy-conversations-test-provider-gate")?;
-	let user = UserId::new();
+	let user = seed_user(&db, UserId::new());
 	let settings: InstanceSettings = serde_json::from_str(
 		r#"{"providers":[{"provider":"openrouter","enabled":false,"zero_retention":true,"models":["openai/gpt-4o-mini"]}]}"#,
 	)
@@ -311,9 +323,9 @@ fn configured_providers_and_models_gate_conversation_selection() -> Result<()> {
 #[test]
 fn a_bulk_delete_only_touches_the_callers_own_chats() -> Result<()> {
 	let (db, _dir) = open_db("frammy-conversations-test-bulk")?;
-	let user = UserId::new();
+	let user = seed_user(&db, UserId::new());
 	let mine = seed_conversation(&db, &user)?;
-	let foreign = seed_conversation(&db, &UserId::new())?;
+	let foreign = seed_conversation(&db, &seed_user(&db, UserId::new()))?;
 
 	let deleted = delete_conversations_bulk(&db, user, &[mine, foreign])?;
 	assert_eq!(deleted, 1);
@@ -329,7 +341,7 @@ fn a_bulk_delete_only_touches_the_callers_own_chats() -> Result<()> {
 #[test]
 fn the_trash_list_shows_only_the_callers_deleted_chats() -> Result<()> {
 	let (db, _dir) = open_db("frammy-conversations-test-trash-list")?;
-	let user = UserId::new();
+	let user = seed_user(&db, UserId::new());
 	let live = seed_conversation(&db, &user)?;
 	let gone = seed_conversation(&db, &user)?;
 	delete_conversation(&db, user, gone)?;
@@ -344,7 +356,7 @@ fn the_trash_list_shows_only_the_callers_deleted_chats() -> Result<()> {
 	assert!(row_exists(&db, &live)?);
 
 	// another account's trash stays out
-	let other = UserId::new();
+	let other = seed_user(&db, UserId::new());
 	let foreign = seed_conversation(&db, &other)?;
 	delete_conversation(&db, other, foreign)?;
 	assert!(list_trashed(&db, user)?.is_empty());
@@ -359,7 +371,7 @@ fn parse_update(json: &str) -> Result<UpdateConversationPayload> {
 fn a_conversation_links_switches_and_clears_an_artifact() -> Result<()> {
 	let (db, dir) = open_db("frammy-conversations-test-artifact-link")?;
 	let data_dir = data_dir_for(&dir)?;
-	let user = UserId::new();
+	let user = seed_user(&db, UserId::new());
 	let first = create_design(&db, &data_dir, user, "First")?;
 	let second = create_design(&db, &data_dir, user, "Second")?;
 
@@ -398,7 +410,7 @@ fn a_conversation_links_switches_and_clears_an_artifact() -> Result<()> {
 fn the_first_linked_chat_names_the_artifact() -> Result<()> {
 	let (db, dir) = open_db("frammy-conversations-test-artifact-title")?;
 	let data_dir = data_dir_for(&dir)?;
-	let user = UserId::new();
+	let user = seed_user(&db, UserId::new());
 	let artifact = create_design(&db, &data_dir, user, "Untitled design")?;
 	let first = create_conversation(&db, user, create_conversation_payload(Some(artifact.id))?)?;
 	let second = create_conversation(&db, user, create_conversation_payload(Some(artifact.id))?)?;
@@ -430,8 +442,8 @@ fn the_first_linked_chat_names_the_artifact() -> Result<()> {
 fn another_users_artifact_cannot_be_linked() -> Result<()> {
 	let (db, dir) = open_db("frammy-conversations-test-artifact-foreign")?;
 	let data_dir = data_dir_for(&dir)?;
-	let user = UserId::new();
-	let other = UserId::new();
+	let user = seed_user(&db, UserId::new());
+	let other = seed_user(&db, UserId::new());
 	let mine = create_design(&db, &data_dir, user, "Mine")?;
 	let foreign = create_design(&db, &data_dir, other, "Foreign")?;
 
@@ -452,7 +464,7 @@ fn another_users_artifact_cannot_be_linked() -> Result<()> {
 fn a_deleted_artifact_is_rejected_and_unlinked() -> Result<()> {
 	let (db, dir) = open_db("frammy-conversations-test-artifact-deleted")?;
 	let data_dir = data_dir_for(&dir)?;
-	let user = UserId::new();
+	let user = seed_user(&db, UserId::new());
 	let artifact = create_design(&db, &data_dir, user, "Design")?;
 
 	let linked = create_conversation(&db, user, create_conversation_payload(Some(artifact.id))?)?;
@@ -490,7 +502,7 @@ fn png() -> Result<Vec<u8>> {
 fn tool_roots_follow_the_artifact_link() -> Result<()> {
 	let (db, dir) = open_db("frammy-conversations-test-tool-roots")?;
 	let data_dir = data_dir_for(&dir)?;
-	let user = UserId::new();
+	let user = seed_user(&db, UserId::new());
 	let artifact = create_design(&db, &data_dir, user, "Design")?;
 	let linked = create_conversation(&db, user, create_conversation_payload(Some(artifact.id))?)?;
 	let plain = create_conversation(&db, user, create_conversation_payload(None)?)?;
@@ -527,7 +539,7 @@ fn tool_roots_follow_the_artifact_link() -> Result<()> {
 fn workspace_file_route_serves_artifact_files_for_linked_chats() -> Result<()> {
 	let (db, dir) = open_db("frammy-conversations-test-share-artifact")?;
 	let data_dir = data_dir_for(&dir)?;
-	let user = UserId::new();
+	let user = seed_user(&db, UserId::new());
 	let artifact = create_design(&db, &data_dir, user, "Design")?;
 	let linked = create_conversation(&db, user, create_conversation_payload(Some(artifact.id))?)?;
 
@@ -574,7 +586,7 @@ fn workspace_file_route_serves_artifact_files_for_linked_chats() -> Result<()> {
 fn workspace_file_route_rejects_traversal_symlinks_and_foreign_chats() -> Result<()> {
 	let (db, dir) = open_db("frammy-conversations-test-share-guards")?;
 	let data_dir = data_dir_for(&dir)?;
-	let user = UserId::new();
+	let user = seed_user(&db, UserId::new());
 	let artifact = create_design(&db, &data_dir, user, "Design")?;
 	let linked = create_conversation(&db, user, create_conversation_payload(Some(artifact.id))?)?;
 
@@ -597,7 +609,7 @@ fn workspace_file_route_rejects_traversal_symlinks_and_foreign_chats() -> Result
 	}
 
 	// another user's linked chat reads as not found, artifact files included
-	let other = UserId::new();
+	let other = seed_user(&db, UserId::new());
 	let other_artifact = create_design(&db, &data_dir, other, "Theirs")?;
 	let other_chat =
 		create_conversation(&db, other, create_conversation_payload(Some(other_artifact.id))?)?;
@@ -630,11 +642,12 @@ fn conversation_payload_filed(
 fn a_conversation_moves_between_group_project_and_unfiled() -> Result<()> {
 	let (db, dir) = open_db("frammy-conversations-test-filing")?;
 	let data_dir = data_dir_for(&dir)?;
-	let user = UserId::new();
+	let user = seed_user(&db, UserId::new());
 	let group = create_group(&db, user, "SON")?;
 	let project = create_project(&db, &data_dir, user, "Voorra")?;
-	let other_group = create_group(&db, UserId::new(), "Theirs")?;
-	let other_project = create_project(&db, &data_dir, UserId::new(), "Theirs")?;
+	let other_user = seed_user(&db, UserId::new());
+	let other_group = create_group(&db, other_user, "Theirs")?;
+	let other_project = create_project(&db, &data_dir, other_user, "Theirs")?;
 
 	let created = create_conversation(
 		&db,
@@ -711,7 +724,7 @@ fn a_conversation_moves_between_group_project_and_unfiled() -> Result<()> {
 fn the_system_prompt_orders_sections_from_general_to_specific() -> Result<()> {
 	let (db, dir) = open_db("frammy-conversations-test-prompt-order")?;
 	let data_dir = data_dir_for(&dir)?;
-	let user = UserId::new();
+	let user = seed_user(&db, UserId::new());
 	let project = project_handlers::create_project(
 		&db,
 		&data_dir,
@@ -766,7 +779,7 @@ fn the_system_prompt_orders_sections_from_general_to_specific() -> Result<()> {
 fn tool_roots_prefer_artifact_then_project_then_chat_workspace() -> Result<()> {
 	let (db, dir) = open_db("frammy-conversations-test-project-roots")?;
 	let data_dir = data_dir_for(&dir)?;
-	let user = UserId::new();
+	let user = seed_user(&db, UserId::new());
 	let project = create_project(&db, &data_dir, user, "Voorra")?;
 	let artifact = create_design(&db, &data_dir, user, "Design")?;
 
@@ -808,5 +821,250 @@ fn tool_roots_prefer_artifact_then_project_then_chat_workspace() -> Result<()> {
 	let (workspace, _) = tool_roots(&db, &data_dir, user, &after)?;
 	let chat_workspace = workspace_dir(&data_dir, user, in_project.id)?;
 	assert_eq!(workspace.as_ref().as_str(), chat_workspace.as_str());
+	Ok(())
+}
+
+#[test]
+fn late_writes_after_delete_and_purge_create_no_rows() -> Result<()> {
+	let (db, dir) = open_db("frammy-conversations-test-late-writes")?;
+	let data_dir = data_dir_for(&dir)?;
+	let user = seed_user(&db, UserId::new());
+	let conversation = create_conversation(&db, user, create_conversation_payload(None)?)?;
+	let id = conversation.id;
+	let message = Message::try_new_text(id, ChatRole::User, "late".to_string())?;
+	let message_id = ChatMessageId::new();
+	let now = Utc::now().to_rfc3339();
+
+	let late_compaction = || {
+		db.execute(
+			COMPACTIONS_INSERT,
+			vec![
+				DbValue::Text(Uuid::new_v4().to_string()),
+				DbValue::Text(id.to_string()),
+				DbValue::Text("late".to_string()),
+				DbValue::Text("[]".to_string()),
+				DbValue::Integer(1),
+				DbValue::Integer(1),
+				DbValue::Text("openai/gpt-4o-mini".to_string()),
+				DbValue::Null,
+				DbValue::Text(now.clone()),
+				DbValue::Text(user.to_string()),
+			],
+		)
+	};
+	let late_attachment = || {
+		db.execute(
+			ATTACHMENTS_INSERT,
+			vec![
+				DbValue::Text(message_id.to_string()),
+				DbValue::Text(AttachmentId::new().to_string()),
+				DbValue::Text(user.to_string()),
+				DbValue::Text(id.to_string()),
+				DbValue::Integer(1),
+				DbValue::Text(now.clone()),
+				DbValue::Text("text/plain".to_string()),
+				DbValue::Text("late.txt".to_string()),
+			],
+		)
+	};
+	let late_progress = || {
+		db.execute(
+			MEMORY_PROGRESS_UPSERT,
+			vec![
+				DbValue::Text(id.to_string()),
+				DbValue::Text(user.to_string()),
+				DbValue::Text(message_id.to_string()),
+				DbValue::Text(now.clone()),
+				DbValue::Text(now.clone()),
+			],
+		)
+	};
+
+	// The ownership precheck passed; a delete lands before the late writes.
+	let prechecked = load_owned_conversation(&db, user, id)?;
+	assert_eq!(prechecked.id, id);
+	delete_conversation(&db, user, id)?;
+	assert!(matches!(insert_message(&db, user, &message), Err(Error::NotFound(_))));
+	assert_eq!(late_compaction()?, 0);
+	assert_eq!(late_attachment()?, 0);
+	assert_eq!(late_progress()?, 0);
+
+	// The workspace purge drops the conversation row; the late-write guards
+	// and foreign keys still refuse every insert.
+	let old = (Utc::now() - chrono::Duration::hours(48)).to_rfc3339();
+	db.execute(
+		"UPDATE conversations SET deleted_at = ?2 WHERE id = ?1",
+		vec![DbValue::Text(id.to_string()), DbValue::Text(old)],
+	)?;
+	purge_expired(&db, &data_dir, Utc::now())?;
+
+	assert!(matches!(insert_message(&db, user, &message), Err(Error::NotFound(_))));
+	assert_eq!(late_compaction()?, 0);
+	assert_eq!(late_attachment()?, 0);
+	assert_eq!(late_progress()?, 0);
+	assert_eq!(
+		db.count(
+			"SELECT count(*) FROM messages WHERE conversation_id = ?1",
+			&[DbValue::Text(id.to_string())],
+		)?,
+		0
+	);
+	assert_eq!(
+		db.count(
+			"SELECT count(*) FROM conversation_compactions WHERE conversation_id = ?1",
+			&[DbValue::Text(id.to_string())],
+		)?,
+		0
+	);
+	assert_eq!(
+		db.count(
+			"SELECT count(*) FROM memory_progress WHERE conversation_id = ?1",
+			&[DbValue::Text(id.to_string())],
+		)?,
+		0
+	);
+	Ok(())
+}
+
+#[test]
+fn memory_progress_upsert_is_scoped_to_the_owner() -> Result<()> {
+	let (db, _dir) = open_db("frammy-conversations-test-memory-progress-owner")?;
+	let owner = seed_user(&db, UserId::new());
+	let other = seed_user(&db, UserId::new());
+	let id = seed_conversation(&db, &owner)?;
+	let message_id = ChatMessageId::new();
+	let now = Utc::now().to_rfc3339();
+
+	let upsert = |user: UserId| {
+		db.execute(
+			MEMORY_PROGRESS_UPSERT,
+			vec![
+				DbValue::Text(id.to_string()),
+				DbValue::Text(user.to_string()),
+				DbValue::Text(message_id.to_string()),
+				DbValue::Text(now.clone()),
+				DbValue::Text(now.clone()),
+			],
+		)
+	};
+
+	assert_eq!(upsert(other)?, 0);
+	assert_eq!(
+		db.count(
+			"SELECT count(*) FROM memory_progress WHERE conversation_id = ?1",
+			&[DbValue::Text(id.to_string())],
+		)?,
+		0
+	);
+
+	assert_eq!(upsert(owner)?, 1);
+	assert_eq!(upsert(other)?, 0);
+	assert_eq!(
+		db.count(
+			"SELECT count(*) FROM memory_progress WHERE conversation_id = ?1 AND user_id = ?2",
+			&[DbValue::Text(id.to_string()), DbValue::Text(owner.to_string())],
+		)?,
+		1
+	);
+	assert_eq!(
+		db.count(
+			"SELECT count(*) FROM memory_progress WHERE conversation_id = ?1 AND user_id = ?2",
+			&[DbValue::Text(id.to_string()), DbValue::Text(other.to_string())],
+		)?,
+		0
+	);
+	Ok(())
+}
+
+#[test]
+fn foreign_user_sql_mutations_match_no_rows() -> Result<()> {
+	let (db, _dir) = open_db("frammy-conversations-test-foreign-sql")?;
+	let owner = seed_user(&db, UserId::new());
+	let other = seed_user(&db, UserId::new());
+	let id = seed_conversation(&db, &owner)?;
+	let now = Utc::now().to_rfc3339();
+
+	assert!(matches!(
+		update_conversation(&db, other, id, parse_update(r#"{"title":"stolen"}"#)?),
+		Err(Error::NotFound(_))
+	));
+	assert!(matches!(delete_conversation(&db, other, id), Err(Error::NotFound(_))));
+
+	assert_eq!(
+		db.execute(
+			CONVERSATIONS_UPDATE_TITLE,
+			vec![
+				DbValue::Text(id.to_string()),
+				DbValue::Text("stolen".to_string()),
+				DbValue::Text(other.to_string()),
+			],
+		)?,
+		0
+	);
+	assert_eq!(
+		db.execute(
+			CONVERSATIONS_TOUCH,
+			vec![
+				DbValue::Text(id.to_string()),
+				DbValue::Text(now.clone()),
+				DbValue::Text(other.to_string()),
+			],
+		)?,
+		0
+	);
+	assert_eq!(
+		db.execute(
+			CONVERSATIONS_UPDATE_SETTINGS,
+			vec![
+				DbValue::Text(id.to_string()),
+				DbValue::Text("stolen".to_string()),
+				DbValue::Text("openrouter".to_string()),
+				DbValue::Text("openai/gpt-4o-mini".to_string()),
+				DbValue::Null,
+				DbValue::Null,
+				DbValue::Null,
+				DbValue::Null,
+				DbValue::Text(now.clone()),
+				DbValue::Text(other.to_string()),
+			],
+		)?,
+		0
+	);
+	assert_eq!(
+		db.execute(
+			CONVERSATIONS_SOFT_DELETE,
+			vec![
+				DbValue::Text(id.to_string()),
+				DbValue::Text(now.clone()),
+				DbValue::Text(other.to_string()),
+			],
+		)?,
+		0
+	);
+	assert!(row_exists(&db, &id)?);
+
+	// Once the owner soft-deletes it, the deleted_at predicate blocks writes.
+	assert_eq!(
+		db.execute(
+			CONVERSATIONS_SOFT_DELETE,
+			vec![
+				DbValue::Text(id.to_string()),
+				DbValue::Text(now.clone()),
+				DbValue::Text(owner.to_string()),
+			],
+		)?,
+		1
+	);
+	assert_eq!(
+		db.execute(
+			CONVERSATIONS_UPDATE_TITLE,
+			vec![
+				DbValue::Text(id.to_string()),
+				DbValue::Text("after delete".to_string()),
+				DbValue::Text(owner.to_string()),
+			],
+		)?,
+		0
+	);
 	Ok(())
 }

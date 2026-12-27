@@ -16,7 +16,7 @@ use crate::{
 		},
 	},
 	repository::db::Database,
-	utils::TestDir,
+	utils::{TestDir, seed_user},
 };
 
 fn open_db(name: &str) -> Result<(Database, TestDir)> {
@@ -38,7 +38,7 @@ fn create_payload(name: &str) -> Result<CreateGroupPayload> {
 #[test]
 fn groups_round_trip_and_rename() -> Result<()> {
 	let (db, _dir) = open_db("frammy-groups-test-crud")?;
-	let user = UserId::new();
+	let user = seed_user(&db, UserId::new());
 
 	let created = create_group(&db, user, create_payload("  SON  ")?)?;
 	assert_eq!(created.name.to_string(), "SON");
@@ -56,9 +56,20 @@ fn groups_round_trip_and_rename() -> Result<()> {
 	assert_eq!(load_owned_group(&db, user, created.id)?.name.to_string(), "SON work");
 
 	// another user's group reads as not found and is never listed
-	let other = UserId::new();
+	let other = seed_user(&db, UserId::new());
 	assert!(list_groups(&db, other)?.is_empty());
 	assert!(matches!(load_owned_group(&db, other, created.id), Err(Error::NotFound(_))));
+	assert!(matches!(
+		update_group(
+			&db,
+			other,
+			created.id,
+			UpdateGroupPayload {
+				name: GroupName::try_new("Stolen")?,
+			},
+		),
+		Err(Error::NotFound(_))
+	));
 	assert!(delete_group(&db, other, created.id).is_err());
 	assert_eq!(list_groups(&db, user)?.len(), 1);
 	Ok(())
@@ -67,7 +78,7 @@ fn groups_round_trip_and_rename() -> Result<()> {
 #[test]
 fn deleting_a_group_unlinks_its_chats() -> Result<()> {
 	let (db, _dir) = open_db("frammy-groups-test-delete")?;
-	let user = UserId::new();
+	let user = seed_user(&db, UserId::new());
 	let group = create_group(&db, user, create_payload("SON")?)?;
 
 	let conversation = create_conversation(

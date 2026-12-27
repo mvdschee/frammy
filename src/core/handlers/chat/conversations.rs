@@ -94,7 +94,7 @@ pub fn create_conversation(
 		container,
 	)?;
 
-	db.execute(
+	let inserted = db.execute(
 		schemas::CONVERSATIONS_INSERT,
 		vec![
 			DbValue::Text(conversation.id.to_string()),
@@ -110,6 +110,9 @@ pub fn create_conversation(
 			DbValue::Text(conversation.updated_at.to_rfc3339()),
 		],
 	)?;
+	if inserted != 1 {
+		return Err(Error::NotFound("conversation relationship not found".to_string()));
+	}
 	Ok(conversation)
 }
 
@@ -155,7 +158,7 @@ pub fn get_messages(
 		schemas::MESSAGES_LIST_BY_CONVERSATION,
 		vec![DbValue::Text(conversation_id.to_string())],
 	)?;
-	attach_rows(db, conversation_id, &mut messages)?;
+	attach_rows(db, user_id, conversation_id, &mut messages)?;
 	Ok(messages)
 }
 
@@ -201,7 +204,7 @@ pub fn update_conversation(
 	}
 	conversation.updated_at = Utc::now();
 
-	db.execute(
+	let updated = db.execute(
 		schemas::CONVERSATIONS_UPDATE_SETTINGS,
 		vec![
 			DbValue::Text(conversation.id.to_string()),
@@ -213,8 +216,12 @@ pub fn update_conversation(
 			DbValue::from_option_text(conversation.container.group().map(|id| id.to_string())),
 			DbValue::from_option_text(conversation.container.project().map(|id| id.to_string())),
 			DbValue::Text(conversation.updated_at.to_rfc3339()),
+			DbValue::Text(user_id.to_string()),
 		],
 	)?;
+	if updated != 1 {
+		return Err(Error::NotFound("conversation not found".to_string()));
+	}
 	Ok(conversation)
 }
 
@@ -257,10 +264,17 @@ pub fn delete_conversation(
 ) -> Result<()> {
 	load_owned_conversation(db, user_id, conversation_id)?;
 
-	db.execute(
+	let deleted = db.execute(
 		schemas::CONVERSATIONS_SOFT_DELETE,
-		vec![DbValue::Text(conversation_id.to_string()), DbValue::Text(Utc::now().to_rfc3339())],
+		vec![
+			DbValue::Text(conversation_id.to_string()),
+			DbValue::Text(Utc::now().to_rfc3339()),
+			DbValue::Text(user_id.to_string()),
+		],
 	)?;
+	if deleted != 1 {
+		return Err(Error::NotFound("conversation not found".to_string()));
+	}
 	Ok(())
 }
 
@@ -308,15 +322,15 @@ pub fn restore_conversations_bulk(
 	)
 }
 
-/// Removes conversations soft-deleted before `cutoff`, their workspaces on
-/// disk first, then messages and attachment rows (no foreign_keys pragma, so
-/// no cascade fires). Workspace removal runs before the row deletes, but a
-/// removal failure (e.g. permissions) is only logged and the purge still
-/// proceeds — an unremovable directory is left for manual cleanup. The
-/// statements run in that order without a transaction on purpose: a crash
-/// between them only leaves rows of still-soft-deleted conversations, which
-/// the next run re-attempts; the conversation row is deleted last, so
-/// partially-purged data is never visible.
+/// Removes conversations soft-deleted before `cutoff`: their workspaces on
+/// disk first, then messages and attachment rows, then the conversation rows.
+/// Workspace removal runs before the row deletes, but a removal failure
+/// (e.g. permissions) is only logged and the purge still proceeds — an
+/// unremovable directory is left for manual cleanup. The statements run in
+/// that order without a transaction on purpose: a crash between them only
+/// leaves rows of still-soft-deleted conversations, which the next run
+/// re-attempts; the conversation row is deleted last, so partially-purged
+/// data is never visible.
 pub fn purge_expired(db: &Database, data_dir: &DataDir, cutoff: DateTime<Utc>) -> Result<()> {
 	let expired: Vec<ExpiredConversation> =
 		db.get_records(schemas::CONVERSATIONS_EXPIRED, vec![DbValue::Text(cutoff.to_rfc3339())])?;
@@ -352,8 +366,8 @@ fn remove_workspace(
 
 // --- Message storage helpers ---
 
-fn insert_message(db: &Database, message: &Message) -> Result<()> {
-	db.execute(
+fn insert_message(db: &Database, user_id: UserId, message: &Message) -> Result<()> {
+	let inserted = db.execute(
 		schemas::MESSAGES_INSERT,
 		vec![
 			DbValue::Text(message.id.to_string()),
@@ -368,15 +382,23 @@ fn insert_message(db: &Database, message: &Message) -> Result<()> {
 			DbValue::from_option_integer(message.completion_tokens.map(|v| v.value() as i64)),
 			DbValue::from_option_integer(message.cached_tokens.map(|v| v.value() as i64)),
 			DbValue::from_option_real(message.cost_usd.map(|cost| cost.value())),
+			DbValue::Text(user_id.to_string()),
 		],
 	)?;
-	db.execute(
+	if inserted != 1 {
+		return Err(Error::NotFound("conversation not found".to_string()));
+	}
+	let touched = db.execute(
 		schemas::CONVERSATIONS_TOUCH,
 		vec![
 			DbValue::Text(message.conversation_id.to_string()),
 			DbValue::Text(Utc::now().to_rfc3339()),
+			DbValue::Text(user_id.to_string()),
 		],
 	)?;
+	if touched != 1 {
+		return Err(Error::NotFound("conversation not found".to_string()));
+	}
 	Ok(())
 }
 
@@ -433,16 +455,18 @@ fn user_multimodal_parts(m: &Message, data_dir: &DataDir) -> Result<Vec<ChatPart
 	Ok(parts)
 }
 
-/// Fills `Message.attachments` in from the message_attachments table; row
-/// decoding starts every message with an empty list.
+/// Fills `Message.attachments` in from the message_attachments table through
+/// the caller's owned, live conversation; row decoding starts every message
+/// with an empty list.
 pub(crate) fn attach_rows(
 	db: &Database,
+	user_id: UserId,
 	conversation_id: ConversationId,
 	messages: &mut [Message],
 ) -> Result<()> {
 	let rows: Vec<MessageAttachment> = db.get_records(
 		schemas::ATTACHMENTS_LIST_BY_CONVERSATION,
-		vec![DbValue::Text(conversation_id.to_string())],
+		vec![DbValue::Text(conversation_id.to_string()), DbValue::Text(user_id.to_string())],
 	)?;
 	let mut by_message: HashMap<ChatMessageId, Vec<MessageAttachment>> = HashMap::new();
 	for row in rows {
@@ -491,7 +515,7 @@ fn insert_attachment_rows(
 			}
 		})?;
 
-		db.execute(
+		let inserted = db.execute(
 			schemas::ATTACHMENTS_INSERT,
 			vec![
 				DbValue::Text(message.id.to_string()),
@@ -506,6 +530,9 @@ fn insert_attachment_rows(
 				),
 			],
 		)?;
+		if inserted != 1 {
+			return Err(Error::NotFound("attachment could not be linked".to_string()));
+		}
 	}
 	Ok(())
 }
@@ -666,7 +693,7 @@ pub async fn send_message(
 	// store the user message before anything streams
 	let user_message =
 		Message::try_new_text(conversation.id, ChatRole::User, payload.content.clone())?;
-	insert_message(&db, &user_message)?;
+	insert_message(&db, user_id, &user_message)?;
 
 	// Attachment linking and history building read files off disk: keep it
 	// off the async workers.
@@ -1062,7 +1089,7 @@ fn spawn_reply_loop(
 					.and_then(|call_id| {
 						Message::try_new_tool_response(conversation_id, call_id, stored.clone())
 					})
-					.and_then(|message| insert_message(&db, &message))
+					.and_then(|message| insert_message(&db, user_id, &message))
 				{
 					tracing::error!(
 						"persist tool result (conversation {conversation_id}): {}",
@@ -1145,9 +1172,13 @@ fn spawn_title_generation(ctx: ReplyContext, first_message: String, hub: Arc<Hub
 		if let Some(title) = title {
 			match ctx.db.execute(
 				schemas::CONVERSATIONS_UPDATE_TITLE,
-				vec![DbValue::Text(conversation_id.to_string()), DbValue::Text(title.to_string())],
+				vec![
+					DbValue::Text(conversation_id.to_string()),
+					DbValue::Text(title.to_string()),
+					DbValue::Text(ctx.user_id.to_string()),
+				],
 			) {
-				Ok(_) => {
+				Ok(1) => {
 					if let Some(artifact_id) = ctx.conversation.artifact_id
 						&& let Err(e) = artifact_handlers::adopt_chat_title(
 							&ctx.db,
@@ -1160,12 +1191,15 @@ fn spawn_title_generation(ctx: ReplyContext, first_message: String, hub: Arc<Hub
 							"adopt title on artifact (conversation {conversation_id}): {e}"
 						);
 					}
+					hub.emit(ReplyEvent::Title(title.to_string()));
 				},
+				Ok(_) => tracing::debug!(
+					"title generation skipped for deleted conversation {conversation_id}"
+				),
 				Err(e) => {
 					tracing::error!("store title (conversation {conversation_id}): {}", e.label())
 				},
 			}
-			hub.emit(ReplyEvent::Title(title.to_string()));
 		}
 		hub.finish_one();
 	});
@@ -1367,7 +1401,7 @@ fn persist_assistant_reply(
 					},
 				};
 			}
-			if let Err(e) = insert_message(db, &message) {
+			if let Err(e) = insert_message(db, conversation.user_id, &message) {
 				tracing::error!("persist assistant reply (round {round}): {}", e.label());
 			}
 		},

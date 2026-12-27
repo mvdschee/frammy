@@ -157,7 +157,6 @@ pub async fn logout_handler(State(state): State<HttpServerState>, jar: CookieJar
 
 	let logout = core_auth::logout(
 		&state.db,
-		&state.cache,
 		&state.jwt_secret,
 		access_token.as_ref(),
 		refresh_token.as_ref(),

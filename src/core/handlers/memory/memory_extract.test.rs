@@ -6,7 +6,7 @@ use crate::{
 		memory::memories::MemoryPath,
 	},
 	repository::schemas::MEMORY_RUNS_GET,
-	utils::TestDir,
+	utils::{TestDir, seed_user},
 };
 use chrono::Duration;
 
@@ -322,7 +322,7 @@ fn success_and_failure_bookkeeping_round_trip() -> Result<()> {
 	let dir = TestDir::named("frammy-memory-run-bookkeeping")?;
 	let db = test_db(dir.path())?;
 
-	let user_id = UserId::new();
+	let user_id = seed_user(&db, UserId::new());
 
 	// no run yet
 	let status = last_run(&db, user_id)?;
@@ -347,7 +347,7 @@ fn success_and_failure_bookkeeping_round_trip() -> Result<()> {
 fn failure_keeps_the_previous_success() -> Result<()> {
 	let dir = TestDir::named("frammy-memory-run-failure")?;
 	let db = test_db(dir.path())?;
-	let user_id = UserId::new();
+	let user_id = seed_user(&db, UserId::new());
 
 	record_success(&db, user_id)?;
 	let stored: MemoryRun = db
@@ -396,6 +396,7 @@ fn admin_runs_lists_every_account_with_its_bookkeeping() -> Result<()> {
 				DbValue::Null,
 				DbValue::Text("hash".to_string()),
 				DbValue::Text(role.to_string()),
+				DbValue::Integer(0),
 				DbValue::Text("2026-01-01T00:06:00Z".to_string()),
 			],
 		)?;

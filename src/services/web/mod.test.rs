@@ -258,9 +258,9 @@ async fn list_whitelist(app: &Router, admin_cookie: &str) -> (StatusCode, String
 	(status, body)
 }
 
-/// Logout must revoke both token classes server-side (CWE-613): the refresh
-/// token by deletion, the access token via its `jti` denylist — a replayed
-/// `jwt_token` gets 401 immediately instead of living out its TTL.
+/// Logout must revoke the session server-side (CWE-613): deleting its
+/// allowlist row removes the refresh tokens and makes replayed `jwt_token`
+/// cookies 401 immediately instead of living out their TTL.
 #[tokio::test]
 async fn logout_revokes_the_access_token() {
 	let (state, _dir) = test_state(false);
@@ -293,8 +293,8 @@ async fn logout_revokes_the_access_token() {
 	let (status, _, _) = call(&app, get_me(&jwt)).await;
 	assert_eq!(status, StatusCode::UNAUTHORIZED);
 
-	// The other session keeps working: the denylist is per-token (`jti`), not
-	// per-identity — logout terminates exactly the logged-out session.
+	// The other session keeps working: logout deletes one session row, not
+	// the account's other logins.
 	let (status, _, _) = call(&app, get_me(&jwt2)).await;
 	assert_eq!(status, StatusCode::OK);
 }

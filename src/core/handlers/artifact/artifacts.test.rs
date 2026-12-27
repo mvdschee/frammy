@@ -1,6 +1,7 @@
 use super::{
 	PREVIEW_TOKEN_AUDIENCE, artifact_dir, create_artifact, delete_artifact, get_artifact,
-	list_artifacts, load_preview_file, mint_preview_token, update_artifact, verify_preview_token,
+	list_artifacts, load_preview_file, mint_preview_token, update_artifact, verify_preview_session,
+	verify_preview_token,
 };
 use crate::{
 	Error, Result,
@@ -12,7 +13,7 @@ use crate::{
 				ArtifactId, ArtifactKind, ArtifactTitle, CreateArtifactPayload, PreviewClaims,
 				PreviewMediaType, PreviewToken, UpdateArtifactPayload,
 			},
-			auth::{JwtSecret, UnixSeconds, UserId},
+			auth::{JwtSecret, SessionVersion, UnixSeconds, UserId},
 			chat::conversations::{Conversation, ConversationId},
 			config::DataDir,
 			filesystem::SafePath,
@@ -22,7 +23,7 @@ use crate::{
 		db::{Database, DbValue},
 		schemas,
 	},
-	utils::TestDir,
+	utils::{TestDir, seed_user},
 };
 
 fn open_store(name: &str) -> Result<(Database, DataDir, TestDir)> {
@@ -88,7 +89,7 @@ fn load_conversation(db: &Database, id: ConversationId) -> Result<Conversation> 
 #[test]
 fn create_list_get_patch_delete_round_trips() -> Result<()> {
 	let (db, data_dir, _dir) = open_store("frammy-artifacts-test-crud")?;
-	let user = UserId::new();
+	let user = seed_user(&db, UserId::new());
 
 	let created = create_artifact(&db, &data_dir, user, create_payload("  Landing page  ")?)?;
 	assert_eq!(created.title.to_string(), "Landing page");
@@ -125,7 +126,7 @@ fn create_list_get_patch_delete_round_trips() -> Result<()> {
 #[test]
 fn list_includes_the_latest_linked_live_conversation() -> Result<()> {
 	let (db, data_dir, _dir) = open_store("frammy-artifacts-test-latest-chat")?;
-	let user = UserId::new();
+	let user = seed_user(&db, UserId::new());
 	let artifact = create_artifact(&db, &data_dir, user, create_payload("Design")?)?;
 
 	let older = seed_conversation(&db, user, Some(artifact.id), "2026-05-30T00:00:00+00:00")?;
@@ -146,8 +147,8 @@ fn list_includes_the_latest_linked_live_conversation() -> Result<()> {
 #[test]
 fn ownership_hides_other_users_and_deleted_artifacts() -> Result<()> {
 	let (db, data_dir, _dir) = open_store("frammy-artifacts-test-ownership")?;
-	let owner = UserId::new();
-	let other = UserId::new();
+	let owner = seed_user(&db, UserId::new());
+	let other = seed_user(&db, UserId::new());
 	let artifact = create_artifact(&db, &data_dir, owner, create_payload("Mine")?)?;
 
 	assert!(list_artifacts(&db, other)?.is_empty());
@@ -175,8 +176,8 @@ fn ownership_hides_other_users_and_deleted_artifacts() -> Result<()> {
 #[test]
 fn folders_are_provisioned_and_isolated_per_user() -> Result<()> {
 	let (db, data_dir, _dir) = open_store("frammy-artifacts-test-folders")?;
-	let alice = UserId::new();
-	let bob = UserId::new();
+	let alice = seed_user(&db, UserId::new());
+	let bob = seed_user(&db, UserId::new());
 
 	let alice_artifact = create_artifact(&db, &data_dir, alice, create_payload("Alice design")?)?;
 	let bob_artifact = create_artifact(&db, &data_dir, bob, create_payload("Bob design")?)?;
@@ -209,7 +210,7 @@ fn folders_are_provisioned_and_isolated_per_user() -> Result<()> {
 #[test]
 fn delete_unlinks_every_conversation_but_keeps_the_chats() -> Result<()> {
 	let (db, data_dir, _dir) = open_store("frammy-artifacts-test-unlink")?;
-	let user = UserId::new();
+	let user = seed_user(&db, UserId::new());
 	let artifact = create_artifact(&db, &data_dir, user, create_payload("Design")?)?;
 
 	let first = seed_conversation(&db, user, Some(artifact.id), "2026-05-30T00:00:00+00:00")?;
@@ -240,8 +241,8 @@ fn delete_unlinks_every_conversation_but_keeps_the_chats() -> Result<()> {
 
 #[test]
 fn artifact_paths_are_derived_and_confined() -> Result<()> {
-	let (_db, data_dir, _dir) = open_store("frammy-artifacts-test-paths")?;
-	let user = UserId::new();
+	let (db, data_dir, _dir) = open_store("frammy-artifacts-test-paths")?;
+	let user = seed_user(&db, UserId::new());
 	let artifact_id = ArtifactId::new();
 
 	let folder = artifact_dir(&data_dir, user, artifact_id)?;
@@ -266,7 +267,7 @@ fn artifact_paths_are_derived_and_confined() -> Result<()> {
 #[test]
 fn preview_file_serves_index_and_typed_assets() -> Result<()> {
 	let (db, data_dir, _dir) = open_store("frammy-artifacts-test-preview")?;
-	let user = UserId::new();
+	let user = seed_user(&db, UserId::new());
 	let artifact = create_artifact(&db, &data_dir, user, create_payload("Design")?)?;
 	let folder = artifact_dir(&data_dir, user, artifact.id)?;
 	let base = folder.as_ref().as_str().to_string();
@@ -321,8 +322,8 @@ fn preview_file_serves_index_and_typed_assets() -> Result<()> {
 #[test]
 fn preview_file_hides_foreign_and_deleted_artifacts() -> Result<()> {
 	let (db, data_dir, _dir) = open_store("frammy-artifacts-test-preview-owner")?;
-	let owner = UserId::new();
-	let other = UserId::new();
+	let owner = seed_user(&db, UserId::new());
+	let other = seed_user(&db, UserId::new());
 	let artifact = create_artifact(&db, &data_dir, owner, create_payload("Design")?)?;
 	let folder = artifact_dir(&data_dir, owner, artifact.id)?;
 	fs_handlers::write_file_under(folder.as_ref().as_str(), "index.html", b"<h1>mine</h1>")?;
@@ -343,8 +344,8 @@ fn preview_file_hides_foreign_and_deleted_artifacts() -> Result<()> {
 #[test]
 fn preview_tokens_are_scoped_to_owner_artifact_and_lifetime() -> Result<()> {
 	let (db, data_dir, _dir) = open_store("frammy-artifacts-test-preview-token")?;
-	let owner = UserId::new();
-	let other = UserId::new();
+	let owner = seed_user(&db, UserId::new());
+	let other = seed_user(&db, UserId::new());
 	let secret = JwtSecret::try_new("p".repeat(64))?;
 	let artifact = create_artifact(&db, &data_dir, owner, create_payload("Design")?)?;
 	let other_artifact = create_artifact(&db, &data_dir, owner, create_payload("Other")?)?;
@@ -375,6 +376,7 @@ fn preview_tokens_are_scoped_to_owner_artifact_and_lifetime() -> Result<()> {
 
 	// An expired token with the right audience is still rejected.
 	let (db, data_dir, _dir) = open_store("frammy-artifacts-test-preview-expired")?;
+	let owner = seed_user(&db, UserId::new());
 	let artifact = create_artifact(&db, &data_dir, owner, create_payload("Expired")?)?;
 	let claims = PreviewClaims {
 		sub: owner,
@@ -383,6 +385,7 @@ fn preview_tokens_are_scoped_to_owner_artifact_and_lifetime() -> Result<()> {
 		exp: UnixSeconds::new(1),
 		iat: UnixSeconds::new(1),
 		jti: crate::core::models::auth::JwtId::new(),
+		sv: SessionVersion::initial(),
 	};
 	let key = jsonwebtoken::EncodingKey::from_secret(secret.as_bytes())
 		.map_err(|e| Error::Auth(e.to_string()))?;
@@ -391,6 +394,45 @@ fn preview_tokens_are_scoped_to_owner_artifact_and_lifetime() -> Result<()> {
 			.map_err(|e| Error::Auth(e.to_string()))?,
 	);
 	assert!(verify_preview_token(&expired, &secret, artifact.id).is_err());
+	Ok(())
+}
+
+#[test]
+fn preview_tokens_require_the_live_session_version() -> Result<()> {
+	let (db, data_dir, _dir) = open_store("frammy-artifacts-test-preview-session")?;
+	let user = seed_user(&db, UserId::new());
+	let secret = JwtSecret::try_new("p".repeat(64))?;
+	let artifact = create_artifact(&db, &data_dir, user, create_payload("Design")?)?;
+
+	let minted = mint_preview_token(&db, user, artifact.id, &secret)?;
+	assert_eq!(verify_preview_session(&db, &minted.token, &secret, artifact.id)?.user_id, user);
+
+	// A password reset bumps the generation: the live preview token is dead.
+	db.execute(
+		"UPDATE users SET session_version = session_version + 1 WHERE id = ?1",
+		vec![DbValue::Text(user.to_string())],
+	)?;
+	assert!(matches!(
+		verify_preview_session(&db, &minted.token, &secret, artifact.id),
+		Err(Error::InvalidToken)
+	));
+
+	// A token without the `sv` claim fails decoding.
+	let claims = serde_json::json!({
+		"sub": user.to_string(),
+		"art": artifact.id.to_string(),
+		"aud": PREVIEW_TOKEN_AUDIENCE,
+		"exp": 2_000_000_000usize,
+		"iat": 1_700_000_000usize,
+		"jti": crate::core::models::auth::JwtId::new().to_string(),
+	});
+	let key = jsonwebtoken::EncodingKey::from_secret(secret.as_bytes())
+		.map_err(|e| Error::Auth(e.to_string()))?;
+	let legacy = PreviewToken::new(
+		jsonwebtoken::encode(&jsonwebtoken::Header::default(), &claims, &key)
+			.map_err(|e| Error::Auth(e.to_string()))?,
+	);
+	assert!(verify_preview_token(&legacy, &secret, artifact.id).is_err());
 	Ok(())
 }
 

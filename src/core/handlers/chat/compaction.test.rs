@@ -36,7 +36,7 @@ use crate::{
 		},
 	},
 	services::providers::{ChatContent, ChatMessage, ChatRole as ProviderChatRole},
-	utils::TestDir,
+	utils::{TestDir, seed_user},
 };
 use chrono::{Duration, Utc};
 use std::{path::Path, sync::Arc};
@@ -152,6 +152,7 @@ fn seed_conversation(db: &Database, id: &str, user: &UserId) -> Result<()> {
 
 /// Seeds one message row (role, content) and returns its id.
 fn seed_message(db: &Database, conversation_id: &str, role: &str, content: &str) -> Result<String> {
+	let owner = load_conversation(db, conversation_id)?.user_id;
 	let id = Uuid::new_v4().to_string();
 	db.execute(
 		MESSAGES_INSERT,
@@ -168,6 +169,7 @@ fn seed_message(db: &Database, conversation_id: &str, role: &str, content: &str)
 			DbValue::Null,
 			DbValue::Null,
 			DbValue::Null,
+			DbValue::Text(owner.to_string()),
 		],
 	)?;
 	Ok(id)
@@ -208,7 +210,7 @@ fn context_window_is_read_from_the_saved_settings() -> Result<()> {
 		context_window(
 			&db,
 			&Conversation::try_new(
-				UserId::new(),
+				seed_user(&db, UserId::new()),
 				None,
 				provider,
 				other,
@@ -226,7 +228,7 @@ fn context_window_is_read_from_the_saved_settings() -> Result<()> {
 fn history_without_a_compaction_is_the_full_raw_list() -> Result<()> {
 	let (db, dir) = open_db("frammy-compaction-test-history-full")?;
 	let data_dir = DataDir::try_new(dir.path().to_str().unwrap())?;
-	let user = UserId::new();
+	let user = seed_user(&db, UserId::new());
 	let conversation_id = Uuid::new_v4().to_string();
 	seed_conversation(&db, &conversation_id, &user)?;
 	seed_message(&db, &conversation_id, "user", "first")?;
@@ -245,7 +247,7 @@ fn history_without_a_compaction_is_the_full_raw_list() -> Result<()> {
 fn history_with_a_compaction_is_summary_then_recency_window() -> Result<()> {
 	let (db, dir) = open_db("frammy-compaction-test-history-compacted")?;
 	let data_dir = DataDir::try_new(dir.path().to_str().unwrap())?;
-	let user = UserId::new();
+	let user = seed_user(&db, UserId::new());
 	let conversation_id = Uuid::new_v4().to_string();
 	seed_conversation(&db, &conversation_id, &user)?;
 	seed_message(&db, &conversation_id, "user", "first")?;
@@ -266,6 +268,7 @@ fn history_with_a_compaction_is_summary_then_recency_window() -> Result<()> {
 			DbValue::Text("openai/gpt-4o-mini".to_string()),
 			DbValue::Null,
 			DbValue::Text("2026-05-31T00:00:00+00:00".to_string()),
+			DbValue::Text(user.to_string()),
 		],
 	)?;
 
@@ -288,7 +291,7 @@ fn history_with_a_compaction_is_summary_then_recency_window() -> Result<()> {
 fn history_window_never_reaches_back_into_the_summarized_range() -> Result<()> {
 	let (db, dir) = open_db("frammy-compaction-test-history-clamped")?;
 	let data_dir = DataDir::try_new(dir.path().to_str().unwrap())?;
-	let user = UserId::new();
+	let user = seed_user(&db, UserId::new());
 	let conversation_id = Uuid::new_v4().to_string();
 	seed_conversation(&db, &conversation_id, &user)?;
 	let first = seed_message(&db, &conversation_id, "user", "first")?;
@@ -310,6 +313,7 @@ fn history_window_never_reaches_back_into_the_summarized_range() -> Result<()> {
 			DbValue::Text("openai/gpt-4o-mini".to_string()),
 			DbValue::Text(first.clone()),
 			DbValue::Text("2026-05-31T00:00:00+00:00".to_string()),
+			DbValue::Text(user.to_string()),
 		],
 	)?;
 
@@ -354,8 +358,8 @@ fn a_send_after_the_idle_threshold_counts_a_return() -> Result<()> {
 	let (db, _dir) = open_db("frammy-compaction-test-returns")?;
 	let returned = Uuid::new_v4().to_string();
 	let active = Uuid::new_v4().to_string();
-	seed_conversation(&db, &returned, &UserId::new())?;
-	seed_conversation(&db, &active, &UserId::new())?;
+	seed_conversation(&db, &returned, &seed_user(&db, UserId::new()))?;
+	seed_conversation(&db, &active, &seed_user(&db, UserId::new()))?;
 
 	// Idle longer than the threshold: the send is a return.
 	let mut conversation = load_conversation(&db, &returned)?;
@@ -407,6 +411,7 @@ fn seed_compaction(
 	conversation_id: &str,
 	covered_through: Option<&str>,
 ) -> Result<()> {
+	let owner = load_conversation(db, conversation_id)?.user_id;
 	db.execute(
 		COMPACTIONS_INSERT,
 		vec![
@@ -419,6 +424,7 @@ fn seed_compaction(
 			DbValue::Text("openai/gpt-4o-mini".to_string()),
 			covered_through.map_or(DbValue::Null, |id| DbValue::Text(id.to_string())),
 			DbValue::Text("2026-05-31T00:00:00+00:00".to_string()),
+			DbValue::Text(owner.to_string()),
 		],
 	)?;
 	Ok(())
@@ -431,7 +437,7 @@ const TEST_WINDOW: u64 = 32_768;
 async fn status_suggests_only_past_the_button_ratio() -> Result<()> {
 	let (db, _dir) = open_db("frammy-compaction-test-status-ratio")?;
 	seed_window(&db, TEST_WINDOW)?;
-	let user = UserId::new();
+	let user = seed_user(&db, UserId::new());
 	let conversation_id = Uuid::new_v4().to_string();
 	seed_conversation(&db, &conversation_id, &user)?;
 	// 6 × 20,000 chars = 30,000 estimated tokens: past 50% of the 32,768
@@ -458,7 +464,7 @@ async fn status_suggests_only_past_the_button_ratio() -> Result<()> {
 
 	// Another user's conversation reads as not found.
 	assert!(matches!(
-		conversation_compaction_status(&db, UserId::new(), conversation.id),
+		conversation_compaction_status(&db, seed_user(&db, UserId::new()), conversation.id),
 		Err(Error::NotFound(_))
 	));
 	Ok(())
@@ -468,7 +474,7 @@ async fn status_suggests_only_past_the_button_ratio() -> Result<()> {
 async fn status_hides_the_button_once_compacted() -> Result<()> {
 	let (db, _dir) = open_db("frammy-compaction-test-status-compacted")?;
 	seed_window(&db, TEST_WINDOW)?;
-	let user = UserId::new();
+	let user = seed_user(&db, UserId::new());
 	let conversation_id = Uuid::new_v4().to_string();
 	seed_conversation(&db, &conversation_id, &user)?;
 	let first = seed_message(&db, &conversation_id, "user", &"x".repeat(20_000))?;
@@ -490,7 +496,7 @@ async fn status_hides_the_button_once_compacted() -> Result<()> {
 #[tokio::test]
 async fn status_reports_no_window_without_a_saved_window() -> Result<()> {
 	let (db, _dir) = open_db("frammy-compaction-test-status-no-window")?;
-	let user = UserId::new();
+	let user = seed_user(&db, UserId::new());
 	let conversation_id = Uuid::new_v4().to_string();
 	seed_conversation(&db, &conversation_id, &user)?;
 	seed_message(&db, &conversation_id, "user", &"x".repeat(20_000))?;
@@ -505,7 +511,7 @@ async fn status_reports_no_window_without_a_saved_window() -> Result<()> {
 #[tokio::test]
 async fn compact_now_returns_the_stored_row_when_nothing_is_new() -> Result<()> {
 	let (db, _dir) = open_db("frammy-compaction-test-compact-idempotent")?;
-	let user = UserId::new();
+	let user = seed_user(&db, UserId::new());
 	let conversation_id = Uuid::new_v4().to_string();
 	seed_conversation(&db, &conversation_id, &user)?;
 	seed_message(&db, &conversation_id, "user", "first")?;
@@ -522,7 +528,7 @@ async fn compact_now_returns_the_stored_row_when_nothing_is_new() -> Result<()> 
 #[tokio::test]
 async fn compact_now_requires_a_saved_context_window() -> Result<()> {
 	let (db, _dir) = open_db("frammy-compaction-test-compact-no-window")?;
-	let user = UserId::new();
+	let user = seed_user(&db, UserId::new());
 	let conversation_id = Uuid::new_v4().to_string();
 	seed_conversation(&db, &conversation_id, &user)?;
 	seed_message(&db, &conversation_id, "user", "first")?;
@@ -539,7 +545,7 @@ async fn compact_now_requires_a_saved_context_window() -> Result<()> {
 async fn compact_now_refuses_when_the_recency_window_covers_everything() -> Result<()> {
 	let (db, _dir) = open_db("frammy-compaction-test-compact-nothing")?;
 	seed_window(&db, TEST_WINDOW)?;
-	let user = UserId::new();
+	let user = seed_user(&db, UserId::new());
 	let conversation_id = Uuid::new_v4().to_string();
 	seed_conversation(&db, &conversation_id, &user)?;
 	seed_message(&db, &conversation_id, "user", "first")?;
@@ -560,7 +566,7 @@ async fn compact_now_refuses_when_the_recency_window_covers_everything() -> Resu
 async fn compact_now_skips_the_scheduler_gates() -> Result<()> {
 	let (db, _dir) = open_db("frammy-compaction-test-compact-bypass")?;
 	seed_window(&db, TEST_WINDOW)?;
-	let user = UserId::new();
+	let user = seed_user(&db, UserId::new());
 	let conversation_id = Uuid::new_v4().to_string();
 	seed_conversation(&db, &conversation_id, &user)?;
 	// 14 × 2,500 chars = 8,750 tokens: under the soft cap (9,830), zero
@@ -602,7 +608,7 @@ fn tiers_map_to_prompt_and_effort() -> Result<()> {
 async fn hard_cap_passes_under_and_blocks_over_the_window() -> Result<()> {
 	let (db, _dir) = open_db("frammy-compaction-test-hard-cap")?;
 	seed_window(&db, TEST_WINDOW)?;
-	let user = UserId::new();
+	let user = seed_user(&db, UserId::new());
 	let conversation_id = Uuid::new_v4().to_string();
 	seed_conversation(&db, &conversation_id, &user)?;
 	// 3 × 5,000 chars = 3,750 estimated tokens: far under the hard cap.
@@ -630,7 +636,7 @@ async fn hard_cap_passes_under_and_blocks_over_the_window() -> Result<()> {
 #[tokio::test]
 async fn hard_cap_gate_needs_a_saved_window() -> Result<()> {
 	let (db, _dir) = open_db("frammy-compaction-test-hard-cap-no-window")?;
-	let user = UserId::new();
+	let user = seed_user(&db, UserId::new());
 	let conversation_id = Uuid::new_v4().to_string();
 	seed_conversation(&db, &conversation_id, &user)?;
 	// No window saved for this model: compaction is disabled, no gate.
@@ -646,7 +652,7 @@ async fn hard_cap_gate_needs_a_saved_window() -> Result<()> {
 async fn status_flags_the_hard_cap() -> Result<()> {
 	let (db, _dir) = open_db("frammy-compaction-test-status-hard-capped")?;
 	seed_window(&db, TEST_WINDOW)?;
-	let user = UserId::new();
+	let user = seed_user(&db, UserId::new());
 	let conversation_id = Uuid::new_v4().to_string();
 	seed_conversation(&db, &conversation_id, &user)?;
 	// 6 × 20,000 chars = 30,000 tokens: past the 20,893 hard cap.
@@ -682,7 +688,7 @@ fn seed_local_tasks(db: &Database, user: UserId) -> Result<()> {
 async fn local_tasks_setting_picks_the_local_provider() -> Result<()> {
 	let (db, _dir) = open_db("frammy-compaction-test-local-setting")?;
 	seed_local_ready(&db)?;
-	let user = UserId::new();
+	let user = seed_user(&db, UserId::new());
 	let provider = ProviderId::try_new("openrouter")?;
 	let fallback = AllowedModel::try_new("openai/gpt-4o-mini")?;
 
@@ -703,7 +709,7 @@ async fn local_tasks_setting_picks_the_local_provider() -> Result<()> {
 async fn local_tasks_require_a_local_task_model() -> Result<()> {
 	let (db, _dir) = open_db("frammy-compaction-test-local-unconfigured")?;
 	seed_window(&db, TEST_WINDOW)?;
-	let user = UserId::new();
+	let user = seed_user(&db, UserId::new());
 	let conversation_id = Uuid::new_v4().to_string();
 	seed_conversation(&db, &conversation_id, &user)?;
 	// Enough history that the run gets past the "nothing older" check and
@@ -729,8 +735,8 @@ async fn local_tasks_require_a_local_task_model() -> Result<()> {
 #[tokio::test]
 async fn recent_compactions_scope_to_the_user_and_list_newest_first() -> Result<()> {
 	let (db, _dir) = open_db("frammy-compaction-test-recent")?;
-	let user = UserId::new();
-	let other = UserId::new();
+	let user = seed_user(&db, UserId::new());
+	let other = seed_user(&db, UserId::new());
 	let mine = Uuid::new_v4().to_string();
 	let other_chat = Uuid::new_v4().to_string();
 	seed_conversation(&db, &mine, &user)?;
