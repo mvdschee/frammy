@@ -1,5 +1,3 @@
-//! Config: the domain types for the application configuration.
-
 use crate::{
 	core::models::{
 		auth::JwtSecret,
@@ -7,7 +5,8 @@ use crate::{
 	},
 	newtype,
 };
-use std::convert::AsRef;
+use std::{convert::AsRef, net::IpAddr};
+use url::Url;
 
 // no Debug: the struct holds JwtSecret, which must never format into a log line
 #[derive(Clone)]
@@ -22,10 +21,11 @@ pub struct Config {
 	/// HS256 signing secret override from `JWT_SECRET`; `None` falls back to
 	/// the `jwt.key` keyfile in the data dir (loaded during setup).
 	pub jwt_secret_override: Option<JwtSecret>,
-	/// CORS origins allowed to call the API; comma-separated `ALLOWED_ORIGINS`.
+	/// CORS origins allowed to call the API, from `ALLOWED_ORIGINS`; validated
+	/// as scheme/host/effective-port origins with one http or https policy.
 	pub allowed_origins: AllowedOrigins,
-	/// Whether a trusted reverse proxy sits in front of the server
-	/// (`TRUST_PROXY`); only then do its headers name the client.
+	/// Which client-IP header to trust (`TRUST_PROXY`: `off`, `cf`, or
+	/// `x-forwarded-for`); the selected proxy header names the visitor.
 	pub trust_proxy: TrustProxy,
 	/// Directory with the built SPA (`ASSETS_DIR`); when it doesn't exist on
 	/// disk the server stays API-only.
@@ -185,42 +185,202 @@ newtype!(
 	Port(u16)
 );
 
-newtype!(
-	/// Whether the server runs behind a trusted reverse proxy that reports
-	/// the client in `CF-Connecting-IP` / `X-Forwarded-For` (see
-	/// `middleware.rs::trusted_client_ip`; client-supplied leftmost entries
-	/// are ignored, so fake header rotation cannot bypass the rate limiter).
-	/// Off by default: a directly exposed server must use the socket address
-	/// or rate limits and audit logs can be spoofed.
-	TrustProxy(bool)
-);
+/// Normalizes IPv4-mapped IPv6 addresses to their IPv4 form for consistent
+/// client addresses and rate-limit keys.
+pub(crate) fn normalize_ip(ip: IpAddr) -> IpAddr {
+	match ip {
+		IpAddr::V6(v6) => match v6.to_ipv4_mapped() {
+			Some(v4) => IpAddr::V4(v4),
+			None => IpAddr::V6(v6),
+		},
+		IpAddr::V4(v4) => IpAddr::V4(v4),
+	}
+}
+
+/// Which client-IP header to trust (`TRUST_PROXY`). Off by default: a
+/// directly reachable server must use the socket address, or clients could
+/// spoof their address by sending headers themselves. Setting `cf` or
+/// `x-forwarded-for` is the admin explicitly saying a proxy fronts Frammy and
+/// that header names the visitor.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TrustProxy {
+	/// Ignore forwarding headers; always use the socket peer address.
+	Off,
+	/// Trust `CF-Connecting-IP`.
+	Cf,
+	/// Trust the rightmost `X-Forwarded-For` entry.
+	XForwardedFor,
+}
 
 impl TrustProxy {
-	pub fn try_new(s: &str) -> crate::Result<Self> {
-		match s.trim().to_ascii_lowercase().as_str() {
-			"true" => Ok(Self(true)),
-			"false" => Ok(Self(false)),
-			_ => Err(crate::Error::Config("must be `true` or `false`".to_string())),
+	pub fn try_new(mode: &str) -> crate::Result<Self> {
+		match mode.trim().to_ascii_lowercase().as_str() {
+			"off" => Ok(Self::Off),
+			"cf" => Ok(Self::Cf),
+			"x-forwarded-for" => Ok(Self::XForwardedFor),
+			_ => Err(crate::Error::Config(
+				"TRUST_PROXY must be `off`, `cf`, or `x-forwarded-for`".to_string(),
+			)),
+		}
+	}
+}
+
+newtype!(
+	/// A normalized web origin: lowercase scheme and host, effective port
+	/// omitted when it is the scheme default (`http://example.com`,
+	/// `https://example.com:8443`). Construction rejects paths, credentials,
+	/// queries, fragments, wildcards, opaque `null`, and non-http(s) schemes.
+	WebOrigin(String),
+	derive(Eq, Hash)
+);
+
+impl WebOrigin {
+	pub fn try_new(raw: &str) -> crate::Result<Self> {
+		let trimmed = raw.trim();
+		if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("null") {
+			return Err(crate::Error::Config("origin must not be empty or null".to_string()));
+		}
+		let url = Url::parse(trimmed)
+			.map_err(|_| crate::Error::Config("origin is not a valid URL".to_string()))?;
+		let scheme = url.scheme();
+		if scheme != "http" && scheme != "https" {
+			return Err(crate::Error::Config("origin scheme must be http or https".to_string()));
+		}
+		if !url.username().is_empty() || url.password().is_some() {
+			return Err(crate::Error::Config("origin must not contain credentials".to_string()));
+		}
+		if url.path() != "/" {
+			return Err(crate::Error::Config("origin must not contain a path".to_string()));
+		}
+		if url.query().is_some() || url.fragment().is_some() {
+			return Err(crate::Error::Config(
+				"origin must not contain a query or fragment".to_string(),
+			));
+		}
+		let host = url
+			.host()
+			.ok_or_else(|| crate::Error::Config("origin must contain a host".to_string()))?;
+		let host = match host {
+			url::Host::Domain(domain) => {
+				let domain = domain.to_ascii_lowercase();
+				if domain.is_empty() || domain == "null" || domain.contains('*') {
+					return Err(crate::Error::Config("origin host is not allowed".to_string()));
+				}
+				domain
+			},
+			url::Host::Ipv4(v4) => v4.to_string(),
+			url::Host::Ipv6(v6) => format!("[{}]", v6),
+		};
+		let port = url
+			.port_or_known_default()
+			.ok_or_else(|| crate::Error::Config("origin has no port".to_string()))?;
+		if port == 0 {
+			return Err(crate::Error::Config("origin port must not be 0".to_string()));
+		}
+		let default_port = if scheme == "https" {
+			443
+		} else {
+			80
+		};
+		let canonical = if port == default_port {
+			format!("{scheme}://{host}")
+		} else {
+			format!("{scheme}://{host}:{port}")
+		};
+		Ok(Self(canonical))
+	}
+
+	pub fn is_https(&self) -> bool {
+		self.0.starts_with("https://")
+	}
+
+	pub fn is_loopback(&self) -> bool {
+		let Ok(url) = Url::parse(&self.0) else {
+			return false;
+		};
+		match url.host() {
+			Some(url::Host::Domain(domain)) => {
+				let domain = domain.to_ascii_lowercase();
+				domain == "localhost" || domain.ends_with(".localhost")
+			},
+			Some(url::Host::Ipv4(v4)) => v4.is_loopback(),
+			Some(url::Host::Ipv6(v6)) => v6.is_loopback(),
+			None => false,
 		}
 	}
 }
 
 /// CORS origins allowed to call the API (`ALLOWED_ORIGINS`, comma-separated).
-#[derive(Debug, Clone)]
-pub struct AllowedOrigins(pub Vec<String>);
+/// The list is normalized and validated as one deployment policy: origins
+/// cannot mix http and https, and http origins are only allowed for loopback
+/// development hosts. Non-loopback deployments must use https.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AllowedOrigins {
+	origins: Vec<WebOrigin>,
+}
 
-impl std::str::FromStr for AllowedOrigins {
-	type Err = crate::Error;
-
-	fn from_str(s: &str) -> crate::Result<Self> {
-		let origins: Vec<String> =
-			s.split(',').map(str::trim).filter(|o| !o.is_empty()).map(String::from).collect();
+impl AllowedOrigins {
+	pub fn try_new(raw: &str) -> crate::Result<Self> {
+		let mut origins = Vec::new();
+		for part in raw.split(',') {
+			let part = part.trim();
+			if part.is_empty() {
+				return Err(crate::Error::Config(
+					"ALLOWED_ORIGINS must list origins without empty entries".to_string(),
+				));
+			}
+			let origin = WebOrigin::try_new(part)?;
+			if !origins.contains(&origin) {
+				origins.push(origin);
+			}
+		}
 		if origins.is_empty() {
 			return Err(crate::Error::Config(
 				"ALLOWED_ORIGINS must list at least one origin".to_string(),
 			));
 		}
-		Ok(Self(origins))
+		let any_https = origins.iter().any(WebOrigin::is_https);
+		let any_http = origins.iter().any(|origin| !origin.is_https());
+		if any_https && any_http {
+			return Err(crate::Error::Config(
+				"ALLOWED_ORIGINS must not mix http and https origins".to_string(),
+			));
+		}
+		if any_http && origins.iter().any(|origin| !origin.is_loopback()) {
+			return Err(crate::Error::Config(
+				"http origins are only allowed for loopback development hosts; use https for non-loopback deployments"
+					.to_string(),
+			));
+		}
+		Ok(Self {
+			origins,
+		})
+	}
+
+	pub fn origins(&self) -> &[WebOrigin] {
+		&self.origins
+	}
+
+	pub fn is_https_only(&self) -> bool {
+		self.origins.iter().all(WebOrigin::is_https)
+	}
+
+	pub fn allows(&self, origin: &WebOrigin) -> bool {
+		self.origins.contains(origin)
+	}
+
+	/// True only for a syntactically valid origin that is on the allowlist.
+	/// Malformed or opaque values (`null`) never match.
+	pub fn allows_header(&self, raw: &str) -> bool {
+		WebOrigin::try_new(raw).is_ok_and(|origin| self.origins.contains(&origin))
+	}
+}
+
+impl std::str::FromStr for AllowedOrigins {
+	type Err = crate::Error;
+
+	fn from_str(s: &str) -> crate::Result<Self> {
+		Self::try_new(s)
 	}
 }
 

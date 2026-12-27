@@ -1,15 +1,14 @@
-//! Web server: the router, the bound listener, and the server state.
-
 use crate::{
 	Result,
 	core::{
 		handlers::chat::stream_hub::StreamRegistry,
 		models::{
 			auth::{JwtSecret, TokenHash},
-			config::{AssetsDir, DataDir, Host, LocalModelsUrl, Port, TrustProxy},
+			config::{AllowedOrigins, AssetsDir, DataDir, Host, LocalModelsUrl, Port, TrustProxy},
 		},
 	},
 	repository::{cache::CacheRepository, db::Database},
+	services::web::{handlers::auth::CookiePolicy, rate_limit::RateLimitStore},
 };
 use axum::{Router, middleware as axum_middleware};
 use std::{net::SocketAddr, sync::Arc};
@@ -39,17 +38,18 @@ pub struct HttpServerState {
 	/// exists. The plaintext is printed once to the server log and never
 	/// exposed through an endpoint.
 	pub setup_token_hash: Option<TokenHash>,
-	/// CORS origins allowed to call the API, from `Config::allowed_origins`.
-	pub cors_origins: Arc<Vec<String>>,
-	/// Auth cookies get `Secure` when every allowed origin is https (setup.rs
-	/// computes it; behind a reverse proxy we can't see TLS from the request).
-	pub cookie_secure: bool,
-	/// Whether a trusted reverse proxy reports the client IP; see
-	/// [`HttpServerState::client_ip`] and [`trusted_client_ip`] in
-	/// `middleware.rs` — the proxy must overwrite/append these headers itself
-	/// (CF-Connecting-IP, or appending the real client IP to X-Forwarded-For),
-	/// so clients cannot rotate fake values past the rate limiter.
+	/// CORS origins allowed to call the API, from `Config::allowed_origins`;
+	/// also drives exact unsafe-Origin matching and HTTPS/HSTS policy.
+	pub allowed_origins: AllowedOrigins,
+	/// One builder for setting and clearing auth cookies, derived from the
+	/// allowed-origin security policy.
+	pub cookie_policy: CookiePolicy,
+	/// Which proxy header names the client IP (`TRUST_PROXY`); `off` uses the
+	/// socket peer.
 	pub trust_proxy: TrustProxy,
+	/// Bounded fixed-window limiter storage for the pre-auth IP limiter and
+	/// the inner endpoint limiter.
+	pub rate_limits: Arc<RateLimitStore>,
 	/// Directory with the built SPA; served as the router fallback when it
 	/// exists on disk (routes/mod.rs), otherwise the server stays API-only.
 	pub assets_dir: AssetsDir,
@@ -76,11 +76,9 @@ pub struct HttpServer {
 
 impl HttpServer {
 	pub async fn new(config: HttpServerConfig, state: HttpServerState) -> Result<Self> {
-		let cors_origins = state.cors_origins.clone();
-
 		let router = routes::router(&state)
-			.layer(axum_middleware::from_fn(middleware::security_headers))
-			.layer(middleware::cors_layer(cors_origins))
+			.layer(axum_middleware::from_fn_with_state(state.clone(), middleware::security_headers))
+			.layer(middleware::cors_layer(state.allowed_origins.clone()))
 			.with_state(state);
 
 		let listener =

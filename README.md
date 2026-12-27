@@ -68,7 +68,7 @@ curl -O https://raw.githubusercontent.com/mvdschee/frammy/main/compose.yaml
 docker compose up -d
 ```
 
-Everything (the encrypted database, its keyfile and the JWT key) is stored in the mounted volume, so upgrades keep your data. In production, put the app behind TLS and set `ALLOWED_ORIGINS` to the origin you browse Frammy on. When that is an `https://` origin, auth cookies are served with the `Secure` flag. Behind a reverse proxy, also set `TRUST_PROXY=true` so rate limiting and logging use the visitor's real IP from the proxy's headers. Leave it off when Frammy is reachable directly, because otherwise anyone could fake that address by sending the headers themselves.
+Everything (the encrypted database, its keyfile and the JWT key) is stored in the mounted volume, so upgrades keep your data. In production, put the app behind TLS and set `ALLOWED_ORIGINS` to the https origin you browse Frammy on; auth cookies are then marked `Secure` and responses include HSTS. Http origins are accepted only for loopback development hosts, and mixed http/https lists are rejected at startup. Behind a reverse proxy, set `TRUST_PROXY` to the header that names the visitor: `cf` trusts `CF-Connecting-IP` and `x-forwarded-for` trusts the rightmost `X-Forwarded-For` entry. Leave it at the default `off` when Frammy is reachable directly, because otherwise anyone could fake their address by sending the header themselves.
 
 ### From source
 
@@ -112,8 +112,8 @@ The design studio's `render_preview` tool needs a headless browser on the machin
 | `PORT`             | `8080`                               | Port the HTTP server listens on.                                                                                                                |
 | `DATA_DIR`         | `.data/` (`./data` in the container) | Encrypted database, keyfiles, memories, workspaces.                                                                                             |
 | `ASSETS_DIR`       | `./frontend/dist`                    | Built SPA. When missing, the server stays API-only.                                                                                             |
-| `ALLOWED_ORIGINS`  | `http://localhost:3000`              | Comma-separated CORS origins allowed to call the API. Set this to the origin you browse Frammy on when it is not the same origin as the server. |
-| `TRUST_PROXY`      | `false`                              | Trust client-IP headers from a reverse proxy (`CF-Connecting-IP` / `X-Forwarded-For`). Leave off when the server is directly reachable.         |
+| `ALLOWED_ORIGINS`  | `http://localhost:3000`              | Comma-separated origins allowed to call the API and send unsafe requests. Must be all https for non-loopback deployments; http is only allowed for loopback development hosts. |
+| `TRUST_PROXY`      | `off`                                | Which visitor-IP header to trust behind a proxy: `off`, `cf` (`CF-Connecting-IP`), or `x-forwarded-for` (rightmost `X-Forwarded-For`). Leave `off` when directly reachable. |
 | `JWT_SECRET`       | generated `jwt.key` in `DATA_DIR`    | Optional HS256 override, at least 32 bytes. Useful when several instances share a secret.                                                       |
 | `LOCAL_MODELS_URL` | unset                                | OpenAI-compatible endpoint for the `local` provider. Unset disables the provider.                                                               |
 | `SCREENSHOT_BIN`   | unset                                | Path to the headless browser for `render_preview`; the engine is picked from the file name (`ladybird` → Ladybird, else `chrome-headless-shell`). |

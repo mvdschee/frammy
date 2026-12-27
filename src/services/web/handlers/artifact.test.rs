@@ -10,8 +10,10 @@ use crate::{
 		},
 	},
 	services::web::{
-		HttpServerState, middleware::security_headers, routes, tests::TEST_SETUP_TOKEN,
-		tests::test_state,
+		HttpServerState,
+		middleware::security_headers,
+		routes,
+		tests::{TEST_ORIGIN, TEST_SETUP_TOKEN, test_state},
 	},
 	utils::{TestDir, seed_user},
 };
@@ -31,8 +33,12 @@ const PREVIEW_CSP: &str = "default-src 'none'; script-src 'self'; style-src 'sel
 
 fn app(state: &HttpServerState) -> Router {
 	routes::router(state)
-		.layer(axum_middleware::from_fn(security_headers))
+		.layer(axum_middleware::from_fn_with_state(state.clone(), security_headers))
 		.with_state(state.clone())
+}
+
+fn connect_info() -> ConnectInfo<SocketAddr> {
+	ConnectInfo("10.0.0.1:50000".parse::<SocketAddr>().unwrap())
 }
 
 async fn call(app: &Router, req: Request<Body>) -> crate::Result<(StatusCode, HeaderMap, Vec<u8>)> {
@@ -50,7 +56,7 @@ fn header(headers: &HeaderMap, name: &str) -> Option<String> {
 }
 
 fn get_request(uri: &str, cookie: Option<&str>) -> crate::Result<Request<Body>> {
-	let mut builder = Request::builder().method("GET").uri(uri);
+	let mut builder = Request::builder().method("GET").uri(uri).extension(connect_info());
 	if let Some(cookie) = cookie {
 		builder = builder.header("cookie", cookie);
 	}
@@ -63,6 +69,7 @@ async fn login(app: &Router) -> crate::Result<String> {
 	let req = Request::builder()
 		.method("POST")
 		.uri("/api/v1/auth/login")
+		.header("origin", TEST_ORIGIN)
 		.header("content-type", "application/json")
 		.extension(ConnectInfo(addr))
 		.body(Body::from(format!(
@@ -132,7 +139,9 @@ async fn mint_preview_token(
 	let req = Request::builder()
 		.method("POST")
 		.uri(format!("/api/v1/artifacts/{artifact_id}/preview-token"))
+		.header("origin", TEST_ORIGIN)
 		.header("cookie", cookie)
+		.extension(connect_info())
 		.body(Body::empty())
 		.map_err(|e| crate::Error::Config(e.to_string()))?;
 	let (status, headers, body) = call(app, req).await?;
@@ -158,8 +167,10 @@ async fn fixture() -> crate::Result<Fixture> {
 	let req = Request::builder()
 		.method("POST")
 		.uri("/api/v1/artifacts")
+		.header("origin", TEST_ORIGIN)
 		.header("cookie", &cookie)
 		.header("content-type", "application/json")
+		.extension(connect_info())
 		.body(Body::from(r#"{"title":"Landing page","kind":"design"}"#))
 		.map_err(|e| crate::Error::Config(e.to_string()))?;
 	let (status, _, body) = call(&app, req).await?;
@@ -311,7 +322,9 @@ async fn preview_is_scoped_to_the_owner() -> crate::Result<()> {
 	let mint = Request::builder()
 		.method("POST")
 		.uri(format!("/api/v1/artifacts/{}/preview-token", foreign.id))
+		.header("origin", TEST_ORIGIN)
 		.header("cookie", &fx.cookie)
+		.extension(connect_info())
 		.body(Body::empty())
 		.map_err(|e| crate::Error::Config(e.to_string()))?;
 	let (status, headers, _) = call(&fx.app, mint).await?;
@@ -378,7 +391,9 @@ async fn preview_token_is_single_active_and_revocable() -> crate::Result<()> {
 	let revoke = Request::builder()
 		.method("DELETE")
 		.uri(format!("/api/v1/artifacts/{}/preview-token", fx.artifact_id))
+		.header("origin", TEST_ORIGIN)
 		.header("cookie", &fx.cookie)
+		.extension(connect_info())
 		.body(Body::empty())
 		.map_err(|e| crate::Error::Config(e.to_string()))?;
 	let (status, _, _) = call(&fx.app, revoke).await?;
@@ -392,7 +407,9 @@ async fn preview_token_is_single_active_and_revocable() -> crate::Result<()> {
 	let revoke_unknown = Request::builder()
 		.method("DELETE")
 		.uri(format!("/api/v1/artifacts/{unknown}/preview-token"))
+		.header("origin", TEST_ORIGIN)
 		.header("cookie", &fx.cookie)
+		.extension(connect_info())
 		.body(Body::empty())
 		.map_err(|e| crate::Error::Config(e.to_string()))?;
 	let (status, _, _) = call(&fx.app, revoke_unknown).await?;
@@ -402,6 +419,8 @@ async fn preview_token_is_single_active_and_revocable() -> crate::Result<()> {
 	let revoke_unauthed = Request::builder()
 		.method("DELETE")
 		.uri(format!("/api/v1/artifacts/{}/preview-token", fx.artifact_id))
+		.header("origin", TEST_ORIGIN)
+		.extension(connect_info())
 		.body(Body::empty())
 		.map_err(|e| crate::Error::Config(e.to_string()))?;
 	let (status, _, _) = call(&fx.app, revoke_unauthed).await?;

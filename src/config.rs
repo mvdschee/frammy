@@ -1,5 +1,3 @@
-//! Config: environment variables, path validation, and secrets.
-
 use crate::{
 	Error, Result,
 	core::{
@@ -13,7 +11,7 @@ use crate::{
 		},
 	},
 };
-use std::{env, fs};
+use std::env;
 
 pub const JWT_SECRET_MIN_LEN: usize = 32;
 pub const PASSWORD_MIN_LEN: usize = 8;
@@ -41,13 +39,17 @@ const PORT_DEFAULT: &str = "8080";
 /// optional: overrides the `jwt.key` keyfile (multi-instance setups sharing
 /// one secret)
 const JWT_SECRET_ENV: &str = "JWT_SECRET";
-/// CORS origins allowed to call the API, comma-separated; default is the dev SPA
+/// CORS origins allowed to call the API, comma-separated; default is the dev SPA.
+/// Full origins only (scheme/host/effective port); mixed http/https and
+/// non-loopback http origins are rejected at startup.
 const ALLOWED_ORIGINS_ENV: &str = "ALLOWED_ORIGINS";
-const ALLOWED_ORIGINS_DEFAULT: &str = "http://localhost:3000";
-/// optional: `true` when a reverse proxy fronts the server and reports the
-/// client IP in `CF-Connecting-IP` / `X-Forwarded-For`; default `false`
+const ALLOWED_ORIGINS_DEFAULT: &str = "http://localhost:5173";
+/// optional: which client-IP header to trust from a reverse proxy: `off`
+/// (default, use the socket peer), `cf` (`CF-Connecting-IP`), or
+/// `x-forwarded-for` (rightmost `X-Forwarded-For` entry). Only set when a
+/// proxy fronts Frammy.
 const TRUST_PROXY_ENV: &str = "TRUST_PROXY";
-const TRUST_PROXY_DEFAULT: &str = "false";
+const TRUST_PROXY_DEFAULT: &str = "off";
 
 // STATIC ASSETS (services/web, SPA fallback; relative to the working directory)
 /// optional: directory with the built SPA (`frontend/dist`); when missing the
@@ -86,13 +88,14 @@ impl Config {
 			Ok(secret) => Some(JwtSecret::try_new(secret)?),
 			Err(_) => None,
 		};
-		let allowed_origins: AllowedOrigins = load_env(ALLOWED_ORIGINS_ENV)
-			.unwrap_or_else(|_| ALLOWED_ORIGINS_DEFAULT.to_string())
-			.parse()?;
-		let trust_proxy = TrustProxy::try_new(
-			&load_env(TRUST_PROXY_ENV).unwrap_or_else(|_| TRUST_PROXY_DEFAULT.to_string()),
+		let allowed_origins = AllowedOrigins::try_new(
+			&load_env(ALLOWED_ORIGINS_ENV).unwrap_or_else(|_| ALLOWED_ORIGINS_DEFAULT.to_string()),
 		)
-		.map_err(|e| Error::Config(format!("invalid {TRUST_PROXY_ENV}: {e}")))?;
+		.map_err(|e| Error::Config(format!("invalid {ALLOWED_ORIGINS_ENV}: {e}")))?;
+		let trust_proxy_mode =
+			load_env(TRUST_PROXY_ENV).unwrap_or_else(|_| TRUST_PROXY_DEFAULT.to_string());
+		let trust_proxy = TrustProxy::try_new(&trust_proxy_mode)
+			.map_err(|e| Error::Config(format!("invalid {TRUST_PROXY_ENV}: {e}")))?;
 		let raw_assets_dir =
 			load_env(ASSETS_DIR_ENV).unwrap_or_else(|_| ASSETS_DIR_DEFAULT.to_string());
 		let safe_assets_dir = AssetsDir::try_new(&raw_assets_dir)?;

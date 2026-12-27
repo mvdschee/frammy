@@ -1,5 +1,3 @@
-//! Setup: the initialization of the filesystem, store, and web server.
-
 use crate::{
 	Result,
 	config::DIR_PERMISSION,
@@ -16,7 +14,10 @@ use crate::{
 		},
 	},
 	repository::{cache::CacheRepository, cipher, db::Database},
-	services::web::{self, HttpServer, HttpServerConfig, HttpServerState},
+	services::web::{
+		self, HttpServer, HttpServerConfig, HttpServerState, handlers::auth::CookiePolicy,
+		rate_limit::RateLimitStore,
+	},
 };
 use std::{fs::DirBuilder, os::unix::fs::DirBuilderExt, sync::Arc};
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
@@ -145,14 +146,8 @@ impl HandleServer {
 	}
 
 	pub async fn run(self) -> Result<()> {
-		// Secure cookies when every allowed origin is https (TLS in front of
-		// the SPA); mixed origins are treated as insecure and warned about.
-		let origins = &self.config.allowed_origins.0;
-		let all_https = origins.iter().all(|o| o.starts_with("https://"));
-		let any_https = origins.iter().any(|o| o.starts_with("https://"));
-		if any_https && !all_https {
-			tracing::warn!("ALLOWED_ORIGINS mixes http and https; auth cookies will not be Secure");
-		}
+		let origins = self.config.allowed_origins.clone();
+		let cookie_policy = CookiePolicy::from_origins(&origins);
 
 		// The database handle is shared with the background task workers, so
 		// the Arc is built here, before it moves into the server state.
@@ -176,9 +171,10 @@ impl HandleServer {
 			data_dir: Arc::new(self.config.data_dir.clone()),
 			jwt_secret: self.jwt_secret.clone(),
 			setup_token_hash,
-			cors_origins: Arc::new(origins.clone()),
-			cookie_secure: all_https,
-			trust_proxy: self.config.trust_proxy.clone(),
+			allowed_origins: origins,
+			cookie_policy,
+			trust_proxy: self.config.trust_proxy,
+			rate_limits: Arc::new(RateLimitStore::new()),
 			assets_dir: self.config.assets_dir.clone(),
 			local_models_url: self.config.local_models_url.clone(),
 			streams: Arc::new(StreamRegistry::default()),

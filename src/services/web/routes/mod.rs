@@ -1,6 +1,3 @@
-//! Routes: the HTTP API surface, grouped by feature (auth, chat, settings,
-//! memories, providers, system).
-
 use crate::{
 	core::handlers::filesystem,
 	services::web::{
@@ -9,7 +6,7 @@ use crate::{
 			artifact, auth, chat, group, instance_settings, instruction, memories, project,
 			providers, system, usage, user_settings,
 		},
-		middleware::{admin_only, preview_protected, protected},
+		middleware::{admin_only, origin_required, preview_protected, protected},
 		rate_limit,
 	},
 };
@@ -193,19 +190,23 @@ pub fn admin_routes() -> Router<HttpServerState> {
 /// disk — every other path serves the SPA with unknown paths falling back to
 /// `index.html` (client-side routing).
 pub fn router(state: &HttpServerState) -> Router<HttpServerState> {
+	let guarded = |router: Router<HttpServerState>| {
+		origin_required(rate_limit::outer_enforced(router, state), state)
+	};
+
 	let mut router = Router::new()
 		.route("/healthcheck", get(system::healthcheck_handler))
-		.nest("/api/v1", rate_limit::enforced(auth_routes(), state))
-		.nest("/api/v1", protected(protected_auth_routes(), state))
-		.nest("/api/v1", protected(provider_routes(), state))
-		.nest("/api/v1", protected(user_routes(), state))
-		.nest("/api/v1", protected(chat_routes(), state))
-		.nest("/api/v1", protected(artifact_routes(), state))
-		.nest("/api/v1", protected(project_routes(), state))
-		.nest("/api/v1", preview_protected(preview_routes(), state))
-		.nest("/api/v1", admin_only(admin_routes(), state))
+		.nest("/api/v1", guarded(rate_limit::enforced(auth_routes(), state)))
+		.nest("/api/v1", guarded(protected(protected_auth_routes(), state)))
+		.nest("/api/v1", guarded(protected(provider_routes(), state)))
+		.nest("/api/v1", guarded(protected(user_routes(), state)))
+		.nest("/api/v1", guarded(protected(chat_routes(), state)))
+		.nest("/api/v1", guarded(protected(artifact_routes(), state)))
+		.nest("/api/v1", guarded(protected(project_routes(), state)))
+		.nest("/api/v1", guarded(preview_protected(preview_routes(), state)))
+		.nest("/api/v1", guarded(admin_only(admin_routes(), state)))
 		// last, so it only catches paths no route above matched
-		.nest("/api/v1", Router::new().fallback(system::not_found_handler));
+		.nest("/api/v1", guarded(Router::new().fallback(system::not_found_handler)));
 
 	// assets dir comes from `safe_path`-validated config, never user input;
 	// checked once at construction, so a directory that appears after startup

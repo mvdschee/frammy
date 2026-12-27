@@ -1,6 +1,3 @@
-//! Middleware: error envelope, security headers, CORS, client IP, auth, and
-//! rate limiting.
-
 use crate::{
 	Error,
 	core::{
@@ -8,6 +5,7 @@ use crate::{
 		models::{
 			artifact::artifacts::{ArtifactId, PreviewToken},
 			auth::{AccessToken, Claims, ClientIp, Role, User, UserId},
+			config::{AllowedOrigins, TrustProxy, normalize_ip},
 		},
 	},
 	repository::db::Database,
@@ -15,8 +13,8 @@ use crate::{
 };
 use axum::{
 	Json, Router,
-	extract::{Path, Request, State},
-	http::{HeaderMap, HeaderValue, StatusCode},
+	extract::{ConnectInfo, Path, Request, State},
+	http::{HeaderMap, HeaderValue, Method, StatusCode, header},
 	middleware::{self, Next},
 	response::{IntoResponse, Response},
 };
@@ -25,7 +23,6 @@ use serde_json::{Value, json};
 use std::{
 	collections::HashMap,
 	net::{IpAddr, SocketAddr},
-	sync::Arc,
 };
 use tower_http::cors::{AllowOrigin, CorsLayer};
 
@@ -147,11 +144,19 @@ const PREVIEW_CSP: &str = "default-src 'none'; script-src 'self'; \
 	form-action 'none'; base-uri 'none'; frame-ancestors 'self'; \
 	sandbox allow-scripts allow-forms allow-popups";
 
+/// HSTS is sent only when the deployment's allowed origins are all https,
+/// i.e. behind a TLS terminator with an explicit HTTPS deployment policy.
+const HSTS_POLICY: &str = "max-age=31536000";
+
 /// Adds the security headers to every response. The artifact preview route
 /// (marked with [`PreviewFrame`]) is the only exception: it omits
 /// `X-Frame-Options` and sends [`PREVIEW_CSP`] so the studio iframe can frame
 /// it; every other global header is added to both.
-pub async fn security_headers(req: Request, next: Next) -> Response {
+pub async fn security_headers(
+	State(state): State<HttpServerState>,
+	req: Request,
+	next: Next,
+) -> Response {
 	let mut response = next.run(req).await;
 	let preview = response.extensions().get::<PreviewFrame>().is_some();
 	let headers = response.headers_mut();
@@ -174,72 +179,159 @@ pub async fn security_headers(req: Request, next: Next) -> Response {
 			APP_CSP
 		}),
 	);
+	if state.allowed_origins.is_https_only() {
+		headers.insert("Strict-Transport-Security", HeaderValue::from_static(HSTS_POLICY));
+	}
 
 	response
 }
 
-/// CORS with an origin predicate: allow only origins from config. Cookies are
-/// the credential channel, so allow credentials.
-pub fn cors_layer(allowed_origins: Arc<Vec<String>>) -> CorsLayer {
+/// CORS with an origin predicate: allow only normalized origins from config.
+/// Cookies are the credential channel, so allow credentials.
+pub fn cors_layer(allowed_origins: AllowedOrigins) -> CorsLayer {
 	let set: AllowOrigin = AllowOrigin::predicate(move |origin, _| {
-		allowed_origins.iter().any(|allowed| allowed.as_str() == origin.to_str().unwrap_or(""))
+		origin.to_str().ok().is_some_and(|value| allowed_origins.allows_header(value))
 	});
 
 	CorsLayer::new()
 		.allow_origin(set)
-		.allow_methods([
-			axum::http::Method::GET,
-			axum::http::Method::POST,
-			axum::http::Method::PUT,
-			axum::http::Method::PATCH,
-			axum::http::Method::DELETE,
-		])
-		.allow_headers([
-			axum::http::header::CONTENT_TYPE,
-			axum::http::header::ACCEPT,
-			axum::http::header::AUTHORIZATION,
-		])
+		.allow_methods([Method::GET, Method::POST, Method::PUT, Method::PATCH, Method::DELETE])
+		.allow_headers([header::CONTENT_TYPE, header::ACCEPT, header::AUTHORIZATION])
 		.allow_credentials(true)
+}
+
+// --- Origin enforcement ---
+
+/// Requires an exact allowlisted `Origin` on every unsafe API request (POST,
+/// PUT, PATCH, DELETE, ...). Missing, multiple, malformed, `null`, sibling,
+/// scheme or port mismatches are rejected before auth, DB, or body work.
+/// Safe methods (GET/HEAD/OPTIONS, which covers CORS preflight) are exempt.
+pub async fn require_allowed_origin(
+	State(state): State<HttpServerState>,
+	req: Request,
+	next: Next,
+) -> Response {
+	if is_safe_method(req.method()) {
+		return next.run(req).await;
+	}
+
+	let mut values = req.headers().get_all(header::ORIGIN).iter();
+	let Some(value) = values.next() else {
+		return forbidden_origin();
+	};
+	if values.next().is_some() {
+		return forbidden_origin();
+	}
+	let Ok(raw) = value.to_str() else {
+		return forbidden_origin();
+	};
+	if !state.allowed_origins.allows_header(raw) {
+		return forbidden_origin();
+	}
+
+	next.run(req).await
+}
+
+fn is_safe_method(method: &Method) -> bool {
+	method == Method::GET || method == Method::HEAD || method == Method::OPTIONS
+}
+
+fn forbidden_origin() -> Response {
+	(StatusCode::FORBIDDEN, error_json("forbidden")).into_response()
+}
+
+/// Wraps a router group with [`require_allowed_origin`].
+pub fn origin_required(
+	router: Router<HttpServerState>,
+	state: &HttpServerState,
+) -> Router<HttpServerState> {
+	router.layer(middleware::from_fn_with_state(state.clone(), require_allowed_origin))
 }
 
 // --- Client IP ---
 
 impl HttpServerState {
 	/// Client IP for rate limiting and the audit log: the socket address,
-	/// unless `TRUST_PROXY` is on and a reverse proxy reported the client.
-	/// See [`trusted_client_ip`] for which reported value is trusted and why.
-	pub fn client_ip(&self, headers: &HeaderMap, addr: &SocketAddr) -> ClientIp {
-		if *self.trust_proxy
-			&& let Some(ip) = trusted_client_ip(headers)
-		{
-			return ClientIp::from_ip(ip);
-		}
-		ClientIp::from_ip(addr.ip())
+	/// unless `TRUST_PROXY` trusts the proxy peer to report the client.
+	/// Missing peer information or malformed trusted-proxy headers fail
+	/// closed instead of collapsing callers into a shared `0.0.0.0` bucket.
+	pub fn client_ip(&self, headers: &HeaderMap, addr: &SocketAddr) -> crate::Result<ClientIp> {
+		let ip = resolve_client_ip(&self.trust_proxy, headers, addr.ip())?;
+		Ok(ClientIp::from_ip(ip))
 	}
 }
 
-/// The client as the trusted reverse proxy reports it, never as the raw
-/// request claims it. `CF-Connecting-IP` wins: the edge proxy overwrites it,
-/// so a client cannot spoof it. Otherwise the *rightmost* `X-Forwarded-For`
-/// entry is taken — the trusted proxy appends the real client IP last, while
-/// client-supplied entries sit leftmost. Trusting the leftmost entry would
-/// let a client rotate fake header values and bypass the rate limiter's IP
-/// key entirely. Values must parse as an IP, so garbage never reaches a
-/// cache key or a log line.
-fn trusted_client_ip(headers: &HeaderMap) -> Option<IpAddr> {
-	headers
-		.get("CF-Connecting-IP")
-		.and_then(|v| v.to_str().ok())
-		.and_then(|v| v.trim().parse::<IpAddr>().ok())
-		.or_else(|| {
-			headers
-				.get_all("X-Forwarded-For")
-				.iter()
-				.flat_map(|v| v.to_str().ok())
-				.flat_map(|v| v.split(','))
-				.filter_map(|part| part.trim().parse::<IpAddr>().ok())
-				.next_back()
-		})
+/// The [`HttpServerState::client_ip`] for a whole request: `ConnectInfo` is
+/// inserted by `into_make_service_with_connect_info`; its absence is an
+/// internal deployment error, not a shared bucket.
+pub(crate) fn request_client_ip(state: &HttpServerState, req: &Request) -> crate::Result<ClientIp> {
+	let addr = req
+		.extensions()
+		.get::<ConnectInfo<SocketAddr>>()
+		.map(|connect| connect.0)
+		.ok_or_else(|| Error::Config("missing peer address for request".to_string()))?;
+	state.client_ip(req.headers(), &addr)
+}
+
+/// Maximum `X-Forwarded-For` entries accepted before the header is treated as
+/// malformed.
+const MAX_XFF_ENTRIES: usize = 64;
+
+/// Resolves the client IP under `TRUST_PROXY`. `off` ignores forwarding
+/// headers; `cf` trusts `CF-Connecting-IP`; `x-forwarded-for` trusts the
+/// rightmost `X-Forwarded-For` entry. The selected header being missing,
+/// repeated, empty, or malformed fails closed.
+pub(crate) fn resolve_client_ip(
+	trust_proxy: &TrustProxy,
+	headers: &HeaderMap,
+	peer: IpAddr,
+) -> crate::Result<IpAddr> {
+	match trust_proxy {
+		TrustProxy::Off => Ok(normalize_ip(peer)),
+		TrustProxy::Cf => {
+			let mut values = headers.get_all("CF-Connecting-IP").iter();
+			let Some(value) = values.next() else {
+				return Err(Error::Config("CF-Connecting-IP header missing".to_string()));
+			};
+			if values.next().is_some() {
+				return Err(Error::Config("multiple CF-Connecting-IP headers".to_string()));
+			}
+			let raw = value.to_str().map_err(|_| {
+				Error::Config("CF-Connecting-IP header is not valid text".to_string())
+			})?;
+			let ip = raw.trim().parse::<IpAddr>().map_err(|_| {
+				Error::Config("CF-Connecting-IP header is not a valid IP address".to_string())
+			})?;
+			Ok(normalize_ip(ip))
+		},
+		TrustProxy::XForwardedFor => {
+			let mut entries = Vec::new();
+			for value in headers.get_all("X-Forwarded-For").iter() {
+				let raw = value.to_str().map_err(|_| {
+					Error::Config("X-Forwarded-For header is not valid text".to_string())
+				})?;
+				for part in raw.split(',') {
+					let part = part.trim();
+					if part.is_empty() {
+						return Err(Error::Config(
+							"X-Forwarded-For contains an empty entry".to_string(),
+						));
+					}
+					if entries.len() >= MAX_XFF_ENTRIES {
+						return Err(Error::Config("X-Forwarded-For chain is too long".to_string()));
+					}
+					let ip = part.parse::<IpAddr>().map_err(|_| {
+						Error::Config("X-Forwarded-For contains an invalid IP address".to_string())
+					})?;
+					entries.push(ip);
+				}
+			}
+			let Some(ip) = entries.last().copied() else {
+				return Err(Error::Config("X-Forwarded-For header missing".to_string()));
+			};
+			Ok(normalize_ip(ip))
+		},
+	}
 }
 
 // --- Auth middleware ---

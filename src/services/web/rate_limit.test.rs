@@ -1,4 +1,9 @@
-use super::{Limit, rule_for};
+use super::{HitOutcome, Limit, RateLimitStore, rule_for};
+use std::time::Duration;
+
+fn tier(method: &str, path: &str) -> Limit {
+	rule_for(method, path).unwrap_or_else(|| panic!("missing rule for {method} {path}"))
+}
 
 #[test]
 fn preview_assets_get_the_burst_tier() {
@@ -7,18 +12,179 @@ fn preview_assets_get_the_burst_tier() {
 		"/artifacts/{id}/preview/{token}/",
 		"/artifacts/{id}/preview/{token}/{*path}",
 	] {
-		assert_eq!(rule_for("GET", path).preset(), Limit::Asset.preset(), "{path}");
+		assert_eq!(tier("GET", path).preset(), Limit::Asset.preset(), "{path}");
 	}
-	assert_eq!(rule_for("POST", "/artifacts/{id}/preview-token").preset(), Limit::Asset.preset());
-	assert_eq!(rule_for("DELETE", "/artifacts/{id}/preview-token").preset(), Limit::Asset.preset());
+	assert_eq!(tier("POST", "/artifacts/{id}/preview-token").preset(), Limit::Asset.preset());
+	assert_eq!(tier("DELETE", "/artifacts/{id}/preview-token").preset(), Limit::Asset.preset());
 	// A full page load plus a burst of reloads must not trip the limiter.
 	assert!(Limit::Asset.preset().0 > Limit::Minimal.preset().0);
 }
 
 #[test]
-fn invite_routes_have_explicit_tiers() {
-	assert_eq!(rule_for("POST", "/auth/register").preset(), Limit::High.preset());
-	assert_eq!(rule_for("GET", "/admin/whitelist").preset(), Limit::Medium.preset());
-	assert_eq!(rule_for("POST", "/admin/whitelist").preset(), Limit::Medium.preset());
-	assert_eq!(rule_for("DELETE", "/admin/whitelist").preset(), Limit::Medium.preset());
+fn invite_setup_and_pricing_refresh_routes_have_explicit_tiers() {
+	assert_eq!(tier("POST", "/auth/login").preset(), Limit::High.preset());
+	assert_eq!(tier("POST", "/auth/register").preset(), Limit::High.preset());
+	assert_eq!(tier("GET", "/admin/whitelist").preset(), Limit::Medium.preset());
+	assert_eq!(tier("POST", "/admin/whitelist").preset(), Limit::Medium.preset());
+	assert_eq!(tier("DELETE", "/admin/whitelist").preset(), Limit::Medium.preset());
+	assert_eq!(
+		tier("POST", "/admin/providers/{provider}/models/refresh").preset(),
+		Limit::Medium.preset()
+	);
+}
+
+#[test]
+fn unlisted_routes_fail_closed() {
+	assert!(rule_for("GET", "/not-a-route").is_none());
+	assert!(rule_for("POST", "/conversations/{id}/not-a-route").is_none());
+}
+
+#[test]
+fn every_registered_route_has_an_explicit_tier() {
+	// Keep this list in sync with routes/mod.rs. An endpoint missing here
+	// would fail closed at runtime; the test catches it before deployment.
+	let routes: &[(&str, &str)] = &[
+		("POST", "/auth/register"),
+		("POST", "/auth/login"),
+		("POST", "/auth/refresh"),
+		("POST", "/auth/logout"),
+		("POST", "/auth/forgot-password"),
+		("POST", "/auth/reset-password"),
+		("GET", "/auth/state"),
+		("GET", "/auth/me"),
+		("PATCH", "/auth/me"),
+		("GET", "/providers/keys"),
+		("PUT", "/providers/{provider}/key"),
+		("DELETE", "/providers/{provider}/key"),
+		("GET", "/settings"),
+		("PUT", "/settings"),
+		("GET", "/providers/{provider}/models"),
+		("GET", "/providers/{provider}/account-usage"),
+		("GET", "/user/settings"),
+		("PUT", "/user/settings"),
+		("GET", "/user/memories"),
+		("POST", "/user/memories/import"),
+		("GET", "/user/memories/export"),
+		("GET", "/user/memories/trashed"),
+		("POST", "/user/memories/restore"),
+		("GET", "/user/memories/runs"),
+		("PUT", "/user/memories/{*path}"),
+		("DELETE", "/user/memories/{*path}"),
+		("POST", "/user/instruction/gather"),
+		("POST", "/user/instruction/apply"),
+		("GET", "/usage"),
+		("POST", "/conversations"),
+		("GET", "/conversations"),
+		("GET", "/conversations/trashed"),
+		("POST", "/conversations/bulk-delete"),
+		("POST", "/conversations/restore"),
+		("PATCH", "/conversations/{id}"),
+		("DELETE", "/conversations/{id}"),
+		("POST", "/groups"),
+		("GET", "/groups"),
+		("PATCH", "/groups/{id}"),
+		("DELETE", "/groups/{id}"),
+		("GET", "/conversations/{id}/messages"),
+		("POST", "/conversations/{id}/messages"),
+		("GET", "/conversations/{id}/compaction"),
+		("POST", "/conversations/{id}/compact"),
+		("GET", "/compactions"),
+		("GET", "/conversations/{id}/files/{*path}"),
+		("GET", "/conversations/{id}/stream"),
+		("POST", "/conversations/{id}/stream/stop"),
+		("POST", "/conversations/{id}/attachments"),
+		("GET", "/attachments/{id}"),
+		("POST", "/artifacts"),
+		("GET", "/artifacts"),
+		("GET", "/artifacts/{id}"),
+		("PATCH", "/artifacts/{id}"),
+		("DELETE", "/artifacts/{id}"),
+		("POST", "/artifacts/{id}/preview-token"),
+		("DELETE", "/artifacts/{id}/preview-token"),
+		("POST", "/projects"),
+		("GET", "/projects"),
+		("GET", "/projects/{id}"),
+		("PATCH", "/projects/{id}"),
+		("DELETE", "/projects/{id}"),
+		("GET", "/projects/{id}/files"),
+		("POST", "/projects/{id}/files"),
+		("GET", "/projects/{id}/files/{*path}"),
+		("GET", "/artifacts/{id}/preview/{token}"),
+		("GET", "/artifacts/{id}/preview/{token}/"),
+		("GET", "/artifacts/{id}/preview/{token}/{*path}"),
+		("POST", "/admin/whitelist"),
+		("GET", "/admin/whitelist"),
+		("DELETE", "/admin/whitelist"),
+		("POST", "/admin/providers/{provider}/verify"),
+		("GET", "/admin/providers/{provider}/verify"),
+		("GET", "/admin/pricing"),
+		("PUT", "/admin/pricing"),
+		("DELETE", "/admin/pricing/{provider}/{*model}"),
+		("POST", "/admin/memories/run"),
+		("GET", "/admin/memories/runs"),
+	];
+	for (method, path) in routes {
+		assert!(rule_for(method, path).is_some(), "missing rule for {method} {path}");
+	}
+}
+
+#[test]
+fn limiter_storage_bounds_capacity_and_reports_over_capacity() {
+	let store = RateLimitStore::with_capacity(2);
+	assert!(matches!(
+		store.hit("a", 60).unwrap(),
+		HitOutcome::Counted {
+			count: 1,
+			..
+		}
+	));
+	assert!(matches!(
+		store.hit("a", 60).unwrap(),
+		HitOutcome::Counted {
+			count: 2,
+			..
+		}
+	));
+	assert!(matches!(
+		store.hit("b", 60).unwrap(),
+		HitOutcome::Counted {
+			count: 1,
+			..
+		}
+	));
+	// At capacity, a brand-new key fails closed while existing keys continue.
+	match store.hit("c", 60).unwrap() {
+		HitOutcome::OverCapacity {
+			retry_after_secs,
+		} => assert!(retry_after_secs >= 1),
+		_ => panic!("expected over-capacity for a new key"),
+	}
+	assert!(matches!(
+		store.hit("a", 60).unwrap(),
+		HitOutcome::Counted {
+			count: 3,
+			..
+		}
+	));
+}
+
+#[test]
+fn limiter_storage_sweeps_expired_entries_before_rejecting() {
+	let store = RateLimitStore::with_capacity(1);
+	assert!(matches!(
+		store.hit("expired", 0).unwrap(),
+		HitOutcome::Counted {
+			count: 1,
+			..
+		}
+	));
+	std::thread::sleep(Duration::from_millis(2));
+	// The expired entry is swept when capacity is checked, so a new key fits.
+	assert!(matches!(
+		store.hit("fresh", 60).unwrap(),
+		HitOutcome::Counted {
+			count: 1,
+			..
+		}
+	));
 }

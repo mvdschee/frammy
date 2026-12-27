@@ -7,7 +7,7 @@ use crate::{
 		handlers::chat::stream_hub::StreamRegistry,
 		models::{
 			auth::{JwtSecret, TokenHash, User},
-			config::{AssetsDir, DataDir, TrustProxy},
+			config::{AllowedOrigins, AssetsDir, DataDir, TrustProxy},
 			filesystem::SafePath,
 		},
 	},
@@ -16,7 +16,10 @@ use crate::{
 		db::{Database, DbValue},
 		schemas,
 	},
-	services::web::{HttpServerState, routes},
+	services::web::{
+		HttpServerState, handlers::auth::CookiePolicy, middleware::security_headers,
+		rate_limit::RateLimitStore, routes,
+	},
 	utils::TestDir,
 };
 use axum::{
@@ -44,6 +47,10 @@ fn test_setup_hash() -> TokenHash {
 /// `TestDir` removes the whole store on drop, so nothing accumulates between
 /// runs.
 pub fn test_state(trust_proxy: bool) -> (HttpServerState, TestDir) {
+	test_state_with(trust_proxy, TEST_ORIGIN)
+}
+
+pub fn test_state_with(trust_proxy: bool, origins: &str) -> (HttpServerState, TestDir) {
 	let dir = TestDir::named(&format!("frammy-web-test-{}", Uuid::new_v4())).unwrap();
 	let dir_str = dir.path_str().into_owned();
 
@@ -53,20 +60,24 @@ pub fn test_state(trust_proxy: bool) -> (HttpServerState, TestDir) {
 	)
 	.unwrap();
 
+	let allowed_origins = AllowedOrigins::try_new(origins).unwrap();
+	let cookie_policy = CookiePolicy::from_origins(&allowed_origins);
+	let trust_proxy = if trust_proxy {
+		TrustProxy::try_new("x-forwarded-for").unwrap()
+	} else {
+		TrustProxy::try_new("off").unwrap()
+	};
+
 	let state = HttpServerState {
 		db: Arc::new(db),
 		cache: Arc::new(CacheRepository::new()),
 		data_dir: Arc::new(DataDir::try_new(&dir_str).unwrap()),
 		jwt_secret: JwtSecret::try_new("t".repeat(64)).unwrap(),
 		setup_token_hash: Some(test_setup_hash()),
-		cors_origins: Arc::new(vec!["http://localhost:3000".to_owned()]),
-		cookie_secure: false,
-		trust_proxy: TrustProxy::try_new(if trust_proxy {
-			"true"
-		} else {
-			"false"
-		})
-		.unwrap(),
+		allowed_origins,
+		cookie_policy,
+		trust_proxy,
+		rate_limits: Arc::new(RateLimitStore::new()),
 		assets_dir: AssetsDir::try_new(&dir_str).unwrap(),
 		local_models_url: None,
 		streams: Arc::new(StreamRegistry::default()),
@@ -81,10 +92,18 @@ fn app(state: &HttpServerState) -> Router {
 /// POST /api/v1/auth/login with an arbitrary body; oneshot requests carry no
 /// ConnectInfo normally (that is `into_make_service_with_connect_info`'s
 /// job), so it is injected here — all calls share one IP in the limiter.
+pub const TEST_ORIGIN: &str = "http://localhost:3000";
+
+fn connect_info() -> axum::extract::ConnectInfo<std::net::SocketAddr> {
+	axum::extract::ConnectInfo("10.0.0.1:50000".parse::<std::net::SocketAddr>().unwrap())
+}
+
 fn login(body: &str, content_type: Option<&str>) -> Request<Body> {
-	let mut builder = Request::builder().method("POST").uri("/api/v1/auth/login").extension(
-		axum::extract::ConnectInfo("10.0.0.1:50000".parse::<std::net::SocketAddr>().unwrap()),
-	);
+	let mut builder = Request::builder()
+		.method("POST")
+		.uri("/api/v1/auth/login")
+		.header("origin", TEST_ORIGIN)
+		.extension(connect_info());
 	if let Some(ct) = content_type {
 		builder = builder.header("content-type", ct);
 	}
@@ -179,6 +198,7 @@ fn get_me(jwt_cookie: &str) -> Request<Body> {
 		.method("GET")
 		.uri("/api/v1/auth/me")
 		.header("cookie", jwt_cookie)
+		.extension(connect_info())
 		.body(Body::empty())
 		.unwrap()
 }
@@ -187,15 +207,18 @@ fn post_logout(jwt_cookie: &str, refresh_cookie: &str) -> Request<Body> {
 	Request::builder()
 		.method("POST")
 		.uri("/api/v1/auth/logout")
+		.header("origin", TEST_ORIGIN)
 		.header("cookie", format!("{jwt_cookie}; {refresh_cookie}"))
+		.extension(connect_info())
 		.body(Body::empty())
 		.unwrap()
 }
 
 fn request(method: &str, uri: &str, body: Option<&str>, cookie: Option<&str>) -> Request<Body> {
-	let mut builder = Request::builder().method(method).uri(uri).extension(
-		axum::extract::ConnectInfo("10.0.0.1:50000".parse::<std::net::SocketAddr>().unwrap()),
-	);
+	let mut builder = Request::builder().method(method).uri(uri).extension(connect_info());
+	if method != "GET" {
+		builder = builder.header("origin", TEST_ORIGIN);
+	}
 	if body.is_some() {
 		builder = builder.header("content-type", "application/json");
 	}
@@ -320,8 +343,12 @@ async fn first_admin_requires_the_setup_token() {
 	assert_eq!(status, StatusCode::UNAUTHORIZED);
 	assert_eq!(state.db.count(schemas::USERS_COUNT, &[]).unwrap(), 0);
 
-	let state_probe =
-		Request::builder().method("GET").uri("/api/v1/auth/state").body(Body::empty()).unwrap();
+	let state_probe = Request::builder()
+		.method("GET")
+		.uri("/api/v1/auth/state")
+		.extension(connect_info())
+		.body(Body::empty())
+		.unwrap();
 	let (status, _, body) = call(&app, state_probe).await;
 	assert_eq!(status, StatusCode::OK);
 	assert_eq!(body, r#"{"first_run":true}"#);
@@ -557,4 +584,239 @@ async fn non_admins_cannot_manage_the_whitelist() {
 	assert_eq!(status, StatusCode::OK);
 	assert!(list_body.contains("pending@example.com"));
 	assert!(!list_body.contains("evil@example.com"));
+}
+
+fn login_with_origin(body: &str, origins: &[&str]) -> Request<Body> {
+	let mut builder = Request::builder()
+		.method("POST")
+		.uri("/api/v1/auth/login")
+		.header("content-type", "application/json")
+		.extension(connect_info());
+	for origin in origins {
+		builder = builder.header("origin", *origin);
+	}
+	builder.body(Body::from(body.to_owned())).unwrap()
+}
+
+const SETUP_LOGIN_BODY: &str = concat!(
+	r#"{"email":"admin@example.com","password":"hunter2hunter2","setup_token":""#,
+	"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+	r#""}"#
+);
+
+#[tokio::test]
+async fn unsafe_requests_require_an_exact_allowed_origin_before_auth_or_db() {
+	let (state, _dir) = test_state(false);
+	let app = app(&state);
+
+	// valid setup login without Origin must be rejected before the account is
+	// created
+	let (status, _, _) = call(&app, login_with_origin(SETUP_LOGIN_BODY, &[])).await;
+	assert_eq!(status, StatusCode::FORBIDDEN);
+	assert_eq!(state.db.count(schemas::USERS_COUNT, &[]).unwrap(), 0);
+
+	let bad_origins: &[&[&str]] = &[
+		&["null"],
+		&["not an origin"],
+		&["http://localhost:3001"],
+		&["https://localhost:3000"],
+		&["http://localhost:3000/extra"],
+		&["http://localhost:3000", "http://localhost:3000"],
+		&["http://localhost:3000", "http://localhost:3001"],
+	];
+	for origins in bad_origins {
+		let (status, _, _) = call(&app, login_with_origin(SETUP_LOGIN_BODY, origins)).await;
+		assert_eq!(status, StatusCode::FORBIDDEN, "origins {origins:?}");
+		assert_eq!(state.db.count(schemas::USERS_COUNT, &[]).unwrap(), 0);
+	}
+
+	// protected mutations also fail the Origin check before auth
+	let no_origin = Request::builder()
+		.method("POST")
+		.uri("/api/v1/artifacts")
+		.header("content-type", "application/json")
+		.extension(connect_info())
+		.body(Body::from(r#"{"title":"x","kind":"design"}"#))
+		.unwrap();
+	let (status, _, _) = call(&app, no_origin).await;
+	assert_eq!(status, StatusCode::FORBIDDEN);
+
+	let with_origin = Request::builder()
+		.method("POST")
+		.uri("/api/v1/artifacts")
+		.header("origin", TEST_ORIGIN)
+		.header("content-type", "application/json")
+		.extension(connect_info())
+		.body(Body::from(r#"{"title":"x","kind":"design"}"#))
+		.unwrap();
+	let (status, _, _) = call(&app, with_origin).await;
+	assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+	// the exact allowed origin proceeds through setup
+	let (status, _, _) = call(&app, login_with_origin(SETUP_LOGIN_BODY, &[TEST_ORIGIN])).await;
+	assert_eq!(status, StatusCode::OK);
+	assert_eq!(state.db.count(schemas::USERS_COUNT, &[]).unwrap(), 1);
+}
+
+#[tokio::test]
+async fn safe_requests_and_cors_preflight_are_exempt_from_origin_requirement() {
+	let (state, _dir) = test_state(false);
+	let app = app(&state);
+
+	let state_probe = Request::builder()
+		.method("GET")
+		.uri("/api/v1/auth/state")
+		.extension(connect_info())
+		.body(Body::empty())
+		.unwrap();
+	let (status, _, _) = call(&app, state_probe).await;
+	assert_eq!(status, StatusCode::OK);
+
+	let preflight = Request::builder()
+		.method("OPTIONS")
+		.uri("/api/v1/auth/login")
+		.header("access-control-request-method", "POST")
+		.extension(connect_info())
+		.body(Body::empty())
+		.unwrap();
+	let (status, _, _) = call(&app, preflight).await;
+	assert_ne!(status, StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn missing_peer_information_fails_closed_instead_of_sharing_a_bucket() {
+	let (state, _dir) = test_state(false);
+	let app = app(&state);
+	let req =
+		Request::builder().method("GET").uri("/api/v1/auth/state").body(Body::empty()).unwrap();
+	let (status, _, _) = call(&app, req).await;
+	assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+}
+
+#[tokio::test]
+async fn outer_ip_limiter_runs_before_token_verification() {
+	let (state, _dir) = test_state(false);
+	let app = app(&state);
+	for _ in 0..300 {
+		let _ = state.rate_limits.hit("outer:ip:10.0.0.1", 60).unwrap();
+	}
+	// An invalid token would be 401 after verification; the outer IP limiter
+	// rejects first with 429.
+	let (status, headers, body) = call(&app, get_me("jwt_token=not-a-real-token")).await;
+	assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+	assert_eq!(body, RATE_LIMITED_BODY);
+	assert!(headers.contains_key("Retry-After"));
+}
+
+fn cookie_attributes(response_headers: &HeaderMap, name: &str) -> HeaderMap {
+	let value = response_headers
+		.get_all("set-cookie")
+		.iter()
+		.filter_map(|v| v.to_str().ok())
+		.find(|v| v.starts_with(name))
+		.expect("cookie header");
+	let mut map = HeaderMap::new();
+	for part in value.split(';') {
+		let part = part.trim();
+		let key = part.split('=').next().unwrap_or("").to_ascii_lowercase();
+		if let Ok(header_name) = axum::http::HeaderName::from_bytes(key.as_bytes()) {
+			map.insert(header_name, axum::http::HeaderValue::from_str(part).unwrap());
+		}
+	}
+	map
+}
+
+#[tokio::test]
+async fn loopback_development_uses_insecure_cookies_and_no_hsts() {
+	let (state, _dir) = test_state(false);
+	let app = app(&state);
+	let (status, headers, _) = call(&app, login(SETUP_LOGIN_BODY, Some("application/json"))).await;
+	assert_eq!(status, StatusCode::OK);
+	let access = cookie_attributes(&headers, "jwt_token=");
+	assert!(!access.contains_key("secure"));
+	assert!(access.contains_key("httponly"));
+	assert!(access.contains_key("samesite"));
+	assert_eq!(access.get("samesite").and_then(|v| v.to_str().ok()), Some("SameSite=Strict"));
+
+	let jwt = cookie_from(&headers, "jwt_token");
+	let refresh = cookie_from(&headers, "refresh_token");
+	let (status, headers, _) = call(&app, post_logout(&jwt, &refresh)).await;
+	assert_eq!(status, StatusCode::OK);
+	let cleared_access = cookie_attributes(&headers, "jwt_token=");
+	assert!(cleared_access.contains_key("httponly"));
+	assert_eq!(
+		cleared_access.get("samesite").and_then(|v| v.to_str().ok()),
+		Some("SameSite=Strict")
+	);
+	assert_eq!(cleared_access.get("path").and_then(|v| v.to_str().ok()), Some("Path=/"));
+	assert!(!cleared_access.contains_key("secure"));
+
+	let with_headers = app_with_security_headers(&state);
+	let (status, headers, _) = call(
+		&with_headers,
+		Request::builder()
+			.method("GET")
+			.uri("/api/v1/auth/state")
+			.extension(connect_info())
+			.body(Body::empty())
+			.unwrap(),
+	)
+	.await;
+	assert_eq!(status, StatusCode::OK);
+	assert!(!headers.contains_key("strict-transport-security"));
+}
+
+#[tokio::test]
+async fn https_deployments_get_secure_cookies_and_hsts() {
+	let origin = "https://frammy.example.com";
+	let (state, _dir) = test_state_with(false, origin);
+	let app = app(&state);
+	let (status, headers, _) = call(&app, login_with_origin(SETUP_LOGIN_BODY, &[origin])).await;
+	assert_eq!(status, StatusCode::OK);
+	let access = cookie_attributes(&headers, "jwt_token=");
+	assert!(access.contains_key("secure"));
+	assert!(access.contains_key("httponly"));
+	assert_eq!(access.get("samesite").and_then(|v| v.to_str().ok()), Some("SameSite=Strict"));
+
+	let jwt = cookie_from(&headers, "jwt_token");
+	let refresh = cookie_from(&headers, "refresh_token");
+	let logout = Request::builder()
+		.method("POST")
+		.uri("/api/v1/auth/logout")
+		.header("origin", origin)
+		.header("cookie", format!("{jwt}; {refresh}"))
+		.extension(connect_info())
+		.body(Body::empty())
+		.unwrap();
+	let (status, headers, _) = call(&app, logout).await;
+	assert_eq!(status, StatusCode::OK);
+	let cleared_access = cookie_attributes(&headers, "jwt_token=");
+	assert!(cleared_access.contains_key("secure"));
+	assert_eq!(
+		cleared_access.get("samesite").and_then(|v| v.to_str().ok()),
+		Some("SameSite=Strict")
+	);
+
+	let with_headers = app_with_security_headers(&state);
+	let (status, headers, _) = call(
+		&with_headers,
+		Request::builder()
+			.method("GET")
+			.uri("/api/v1/auth/state")
+			.extension(connect_info())
+			.body(Body::empty())
+			.unwrap(),
+	)
+	.await;
+	assert_eq!(status, StatusCode::OK);
+	assert_eq!(
+		headers.get("strict-transport-security").and_then(|v| v.to_str().ok()),
+		Some("max-age=31536000")
+	);
+}
+
+fn app_with_security_headers(state: &HttpServerState) -> Router {
+	routes::router(state)
+		.layer(axum::middleware::from_fn_with_state(state.clone(), security_headers))
+		.with_state(state.clone())
 }

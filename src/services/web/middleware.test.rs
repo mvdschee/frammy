@@ -1,71 +1,134 @@
 // Regression tests for the proxy-trust rules behind the rate limiter's IP
-// key: the values a trusted proxy sets/overwrites itself are taken, while
-// client-supplied entries in the header chain are not.
+// key: TRUST_PROXY selects which header names the visitor, client-supplied
+// chains are read from the right, and malformed selected headers fail closed.
 use crate::{
 	Error,
 	core::models::config::TrustProxy,
-	services::web::middleware::{map_error, trusted_client_ip},
+	services::web::middleware::{map_error, resolve_client_ip},
 };
 use axum::{
 	body::to_bytes,
-	http::{HeaderMap, HeaderValue, StatusCode},
+	http::{HeaderMap, HeaderName, HeaderValue, StatusCode},
 };
 use std::net::{IpAddr, SocketAddr};
 
-fn headers(pairs: &[(&'static str, &'static str)]) -> HeaderMap {
+fn headers(pairs: &[(&str, &str)]) -> HeaderMap {
 	let mut map = HeaderMap::new();
 	for (name, value) in pairs {
-		map.insert(*name, HeaderValue::from_static(value));
+		map.insert(
+			HeaderName::from_bytes(name.as_bytes()).unwrap(),
+			HeaderValue::from_str(value).unwrap(),
+		);
 	}
 	map
 }
 
-fn ip_of(headers: &HeaderMap) -> Option<IpAddr> {
-	trusted_client_ip(headers)
+fn headers_multi(pairs: &[(&str, &str)]) -> HeaderMap {
+	let mut map = HeaderMap::new();
+	for (name, value) in pairs {
+		map.append(
+			HeaderName::from_bytes(name.as_bytes()).unwrap(),
+			HeaderValue::from_str(value).unwrap(),
+		);
+	}
+	map
+}
+
+fn off() -> TrustProxy {
+	TrustProxy::try_new("off").unwrap()
+}
+
+fn cf() -> TrustProxy {
+	TrustProxy::try_new("cf").unwrap()
+}
+
+fn xff() -> TrustProxy {
+	TrustProxy::try_new("x-forwarded-for").unwrap()
+}
+
+fn ip_of(trust: &TrustProxy, headers: &HeaderMap, peer: &str) -> Option<IpAddr> {
+	resolve_client_ip(trust, headers, peer.parse().unwrap()).ok()
 }
 
 #[test]
-fn cf_connecting_ip_wins_over_forwarded_for() {
+fn trust_proxy_off_ignores_all_forwarding_headers() {
+	let h = headers(&[
+		("CF-Connecting-IP", "203.0.113.7"),
+		("X-Forwarded-For", "203.0.113.7"),
+		("X-Real-IP", "203.0.113.7"),
+	]);
+	assert_eq!(ip_of(&off(), &h, "198.51.100.1"), Some("198.51.100.1".parse().unwrap()));
+}
+
+#[test]
+fn cf_uses_only_cf_connecting_ip() {
 	let h = headers(&[("CF-Connecting-IP", "203.0.113.7"), ("X-Forwarded-For", "9.9.9.9")]);
-	assert_eq!(ip_of(&h), Some("203.0.113.7".parse().unwrap()));
+	assert_eq!(ip_of(&cf(), &h, "198.51.100.1"), Some("203.0.113.7".parse().unwrap()));
 }
 
 #[test]
-fn rightmost_forwarded_for_entry_is_taken() {
-	// the trusted proxy appends the real client IP last; the leftmost entry
-	// is client-supplied and must not be trusted
-	let h = headers(&[("X-Forwarded-For", "198.51.100.9, 203.0.113.4")]);
-	assert_eq!(ip_of(&h), Some("203.0.113.4".parse().unwrap()));
+fn cf_missing_multiple_or_malformed_header_fails_closed() {
+	let peer = "198.51.100.1";
+	assert!(ip_of(&cf(), &headers(&[]), peer).is_none());
+	assert!(ip_of(&cf(), &headers(&[("CF-Connecting-IP", "not-an-ip")]), peer).is_none());
+	let duplicate =
+		headers_multi(&[("CF-Connecting-IP", "203.0.113.7"), ("CF-Connecting-IP", "203.0.113.8")]);
+	assert!(ip_of(&cf(), &duplicate, peer).is_none());
 }
 
 #[test]
-fn a_client_supplied_leftmost_entry_cannot_rotate_the_ip() {
+fn xff_takes_the_rightmost_entry() {
+	// the trusted proxy appends the real client IP last; the leftmost entries
+	// are client-supplied and must not be trusted
 	let h = headers(&[("X-Forwarded-For", "1.1.1.1, 2.2.2.2, 203.0.113.4")]);
-	assert_eq!(ip_of(&h), Some("203.0.113.4".parse().unwrap()));
+	assert_eq!(ip_of(&xff(), &h, "10.0.0.1"), Some("203.0.113.4".parse().unwrap()));
 }
 
 #[test]
-fn trailing_garbage_falls_back_to_the_rightmost_ip() {
-	let h = headers(&[("X-Forwarded-For", "203.0.113.4, not-an-ip")]);
-	assert_eq!(ip_of(&h), Some("203.0.113.4".parse().unwrap()));
+fn xff_combines_repeated_headers_in_wire_order() {
+	let h =
+		headers_multi(&[("X-Forwarded-For", "203.0.113.4"), ("X-Forwarded-For", "198.51.100.9")]);
+	assert_eq!(ip_of(&xff(), &h, "10.0.0.1"), Some("198.51.100.9".parse().unwrap()));
+}
+
+#[test]
+fn xff_malformed_chains_fail_closed() {
+	let peer = "10.0.0.1";
+	let cases = [
+		"",
+		"203.0.113.4, not-an-ip",
+		"not-an-ip, 203.0.113.4",
+		"203.0.113.4,",
+		", 203.0.113.4",
+		"203.0.113.4:8080",
+	];
+	for case in cases {
+		let h = headers(&[("X-Forwarded-For", case)]);
+		assert!(ip_of(&xff(), &h, peer).is_none(), "chain {case:?} must fail closed");
+	}
+	assert!(ip_of(&xff(), &headers(&[]), peer).is_none(), "missing header must fail closed");
+}
+
+#[test]
+fn xff_chain_is_bounded() {
+	let long = std::iter::repeat_n("203.0.113.4", 65).collect::<Vec<_>>().join(", ");
+	let h = headers(&[("X-Forwarded-For", &long)]);
+	assert!(ip_of(&xff(), &h, "10.0.0.1").is_none());
+}
+
+#[test]
+fn ipv4_mapped_ipv6_addresses_are_normalized() {
+	let h = headers(&[("X-Forwarded-For", "203.0.113.4")]);
+	assert_eq!(ip_of(&xff(), &h, "::ffff:10.0.0.1"), Some("203.0.113.4".parse().unwrap()));
+	let h = headers(&[("X-Forwarded-For", "::ffff:203.0.113.4")]);
+	assert_eq!(ip_of(&xff(), &h, "10.0.0.1"), Some("203.0.113.4".parse().unwrap()));
 }
 
 #[test]
 fn spoofed_x_real_ip_is_ignored() {
-	// X-Real-IP is client-settable, so it is no longer trusted at all
 	let h = headers(&[("X-Real-IP", "198.51.100.9")]);
-	assert_eq!(ip_of(&h), None);
-}
-
-#[test]
-fn unparseable_values_are_skipped() {
-	let h = headers(&[("X-Forwarded-For", "not-an-ip, 203.0.113.4")]);
-	assert_eq!(ip_of(&h), Some("203.0.113.4".parse().unwrap()));
-}
-
-#[test]
-fn absent_headers_yield_none() {
-	assert_eq!(ip_of(&headers(&[])), None);
+	// X-Real-IP is never read; the selected header is missing so it fails closed
+	assert!(ip_of(&xff(), &h, "10.0.0.1").is_none());
 }
 
 #[test]
@@ -77,14 +140,15 @@ fn without_trust_proxy_the_socket_address_wins() {
 		("X-Real-IP", "203.0.113.7"),
 	]);
 	let addr: SocketAddr = "10.0.0.1:50000".parse().unwrap();
-	assert_eq!(state.client_ip(&h, &addr).to_string(), "10.0.0.1");
+	assert_eq!(state.client_ip(&h, &addr).unwrap().to_string(), "10.0.0.1");
 }
 
 #[test]
-fn with_trust_proxy_the_reported_client_wins() {
+fn with_trust_proxy_the_selected_header_wins() {
 	let (state, _dir) = crate::services::web::tests::test_state(true);
-	let trust = TrustProxy::try_new("true").unwrap();
-	assert_eq!(*state.trust_proxy, *trust);
+	let h = headers(&[("X-Forwarded-For", "203.0.113.7")]);
+	let addr: SocketAddr = "10.0.0.1:50000".parse().unwrap();
+	assert_eq!(state.client_ip(&h, &addr).unwrap().to_string(), "203.0.113.7");
 }
 
 async fn mapped(error: Error) -> (StatusCode, serde_json::Value) {

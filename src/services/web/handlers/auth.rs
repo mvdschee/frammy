@@ -1,12 +1,13 @@
-//! Auth handlers: login, register, refresh, logout, and whitelisting.
-
 use crate::{
 	core::{
 		handlers::auth as core_auth,
-		models::auth::{
-			AccessToken, Claims, Email, ForgotPayload, LoginPayload, Name, NamePayload, Password,
-			RefreshToken, ResetPayload, ResetToken, SuccessAuthResponse, UserPayload,
-			WhitelistEmailPayload,
+		models::{
+			auth::{
+				AccessToken, Claims, Email, ForgotPayload, LoginPayload, Name, NamePayload,
+				Password, RefreshToken, ResetPayload, ResetToken, SuccessAuthResponse, UserPayload,
+				WhitelistEmailPayload,
+			},
+			config::AllowedOrigins,
 		},
 	},
 	services::web::{
@@ -48,35 +49,72 @@ pub struct InviteResponse {
 	pub invite_token: String,
 }
 
-/// Sets both auth cookies. `http_only` (no JS access) + `SameSite=Strict`.
-/// `Secure` comes from `HttpServerState::cookie_secure` (all-https origins).
-fn auth_cookies(jar: CookieJar, res: &SuccessAuthResponse, secure: bool) -> CookieJar {
-	let access = Cookie::build((JWT_COOKIE, res.access_token.to_string()))
-		.path(JWT_COOKIE_PATH)
-		.http_only(true)
-		.same_site(SameSite::Strict)
-		.secure(secure)
-		.max_age(Duration::seconds(core_auth::ACCESS_TOKEN_TTL_SECS as i64));
-
-	let refresh = Cookie::build((REFRESH_COOKIE, res.refresh_token.to_string()))
-		.path(REFRESH_COOKIE_PATH)
-		.http_only(true)
-		.same_site(SameSite::Strict)
-		.secure(secure)
-		.max_age(Duration::days(core_auth::REFRESH_TOKEN_TTL_DAYS));
-
-	jar.add(access).add(refresh)
+#[derive(Clone, Copy)]
+enum CookieSecurity {
+	Secure,
+	LoopbackInsecure,
 }
 
-// Removal must match the original cookie's path exactly: without an explicit
-// path the browser defaults to the request's directory (/api/v1/auth), which
-// would leave the path-"/" access cookie alive after logout.
-fn cleared_cookies(jar: CookieJar) -> CookieJar {
-	let access = Cookie::build((JWT_COOKIE, "")).path(JWT_COOKIE_PATH).max_age(Duration::ZERO);
-	let refresh =
-		Cookie::build((REFRESH_COOKIE, "")).path(REFRESH_COOKIE_PATH).max_age(Duration::ZERO);
+/// One policy builder for auth cookie setting and clearing. `Secure` follows
+/// the validated origin policy: https-only deployments get Secure cookies,
+/// while http loopback development origins do not. Clearing reuses the same
+/// path/HttpOnly/SameSite/Secure attributes as setting so removals always
+/// match.
+#[derive(Clone, Copy)]
+pub struct CookiePolicy {
+	security: CookieSecurity,
+}
 
-	jar.add(access).add(refresh)
+impl CookiePolicy {
+	pub fn from_origins(origins: &AllowedOrigins) -> Self {
+		let security = if origins.is_https_only() {
+			CookieSecurity::Secure
+		} else {
+			CookieSecurity::LoopbackInsecure
+		};
+		Self {
+			security,
+		}
+	}
+
+	fn build(
+		&self,
+		name: &'static str,
+		value: String,
+		path: &'static str,
+		max_age: Duration,
+	) -> Cookie<'static> {
+		Cookie::build((name, value))
+			.path(path)
+			.http_only(true)
+			.same_site(SameSite::Strict)
+			.secure(matches!(self.security, CookieSecurity::Secure))
+			.max_age(max_age)
+			.build()
+	}
+
+	pub fn set(&self, jar: CookieJar, res: &SuccessAuthResponse) -> CookieJar {
+		let access = self.build(
+			JWT_COOKIE,
+			res.access_token.to_string(),
+			JWT_COOKIE_PATH,
+			Duration::seconds(core_auth::ACCESS_TOKEN_TTL_SECS as i64),
+		);
+		let refresh = self.build(
+			REFRESH_COOKIE,
+			res.refresh_token.to_string(),
+			REFRESH_COOKIE_PATH,
+			Duration::days(core_auth::REFRESH_TOKEN_TTL_DAYS),
+		);
+		jar.add(access).add(refresh)
+	}
+
+	pub fn clear(&self, jar: CookieJar) -> CookieJar {
+		let access = self.build(JWT_COOKIE, String::new(), JWT_COOKIE_PATH, Duration::ZERO);
+		let refresh =
+			self.build(REFRESH_COOKIE, String::new(), REFRESH_COOKIE_PATH, Duration::ZERO);
+		jar.add(access).add(refresh)
+	}
 }
 
 // --- Handlers ---
@@ -94,15 +132,13 @@ pub async fn register_handler(
 ) -> Response {
 	tracing::debug!("POST /api/v1/auth/register");
 
-	match core_auth::register(
-		&state.db,
-		&state.jwt_secret,
-		&state.client_ip(&headers, &addr),
-		payload,
-	)
-	.await
-	{
-		Ok(res) => (StatusCode::OK, auth_cookies(jar, &res, state.cookie_secure)).into_response(),
+	let client_ip = match state.client_ip(&headers, &addr) {
+		Ok(ip) => ip,
+		Err(e) => return map_error(e),
+	};
+
+	match core_auth::register(&state.db, &state.jwt_secret, &client_ip, payload).await {
+		Ok(res) => (StatusCode::OK, state.cookie_policy.set(jar, &res)).into_response(),
 		Err(e) => map_error(e),
 	}
 }
@@ -116,16 +152,21 @@ pub async fn login_handler(
 ) -> Response {
 	tracing::debug!("POST /api/v1/auth/login");
 
+	let client_ip = match state.client_ip(&headers, &addr) {
+		Ok(ip) => ip,
+		Err(e) => return map_error(e),
+	};
+
 	match core_auth::login(
 		&state.db,
 		&state.jwt_secret,
-		&state.client_ip(&headers, &addr),
+		&client_ip,
 		payload,
 		state.setup_token_hash.as_ref(),
 	)
 	.await
 	{
-		Ok(res) => (StatusCode::OK, auth_cookies(jar, &res, state.cookie_secure)).into_response(),
+		Ok(res) => (StatusCode::OK, state.cookie_policy.set(jar, &res)).into_response(),
 		Err(e) => map_error(e),
 	}
 }
@@ -144,7 +185,7 @@ pub async fn refresh_handler(State(state): State<HttpServerState>, jar: CookieJa
 	)
 	.await
 	{
-		Ok(res) => (StatusCode::OK, auth_cookies(jar, &res, state.cookie_secure)).into_response(),
+		Ok(res) => (StatusCode::OK, state.cookie_policy.set(jar, &res)).into_response(),
 		Err(e) => map_error(e),
 	}
 }
@@ -164,7 +205,7 @@ pub async fn logout_handler(State(state): State<HttpServerState>, jar: CookieJar
 	.await;
 
 	match logout {
-		Ok(()) => (StatusCode::OK, cleared_cookies(jar)).into_response(),
+		Ok(()) => (StatusCode::OK, state.cookie_policy.clear(jar)).into_response(),
 		Err(e) => map_error(e),
 	}
 }
