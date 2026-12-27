@@ -6,7 +6,11 @@
 use super::cipher;
 use crate::{
 	Error, Result,
-	core::{handlers::filesystem::check_path_exists, models::filesystem::SafePath},
+	config::FILE_PERMISSION,
+	core::{
+		handlers::filesystem::{self, ConfinedDir},
+		models::filesystem::{RelativePath, SafePath},
+	},
 };
 use rusqlite::{Connection, Row, ToSql, TransactionBehavior, params_from_iter, types::Assign};
 use std::sync::Mutex;
@@ -183,10 +187,30 @@ impl Database {
 	/// creating the keyfile at `keyfile_path` (config-built SafePaths), and
 	/// applies pending migrations.
 	pub fn open(db_path: &SafePath, keyfile_path: &SafePath) -> Result<Self> {
+		let (parent, db_name) = filesystem::open_parent_of(db_path).map_err(|e| {
+			Error::Database(format!("Failed to open store directory for {db_path}: {e}"))
+		})?;
+		let exists = parent
+			.exists(&db_name)
+			.map_err(|e| Error::Database(format!("Failed to inspect {db_path}: {e}")))?;
+		if exists {
+			// tighten an existing store to owner-only before reading or writing
+			parent
+				.set_file_permissions(&db_name, FILE_PERMISSION)
+				.map_err(|e| Error::Database(format!("Failed to secure {db_path}: {e}")))?;
+		} else {
+			// pre-create with 0600 so SQLCipher opens an owner-only file and
+			// derives the same mode for its journals
+			parent
+				.create_new(&db_name, &[])
+				.map_err(|e| Error::Database(format!("Failed to create {db_path}: {e}")))?;
+		}
+
 		let key = cipher::ensure_keyfile(keyfile_path)?;
 
-		let exists = check_path_exists(db_path);
-
+		// Residual: SQLCipher opens the database by path through its C API, so
+		// this one open is not descriptor-relative. The private `0700` data
+		// directory, owner-only file mode, and nonroot runtime mitigate it.
 		let conn = Connection::open(db_path.as_str())
 			.map_err(|e| Error::Database(format!("Failed to open {}: {}", db_path, e)))?;
 		cipher::unlock(&conn, &key)?;
@@ -194,6 +218,7 @@ impl Database {
 			tracing::info!("no store found; created a new one at {}", db_path);
 		}
 		migrate(&conn)?;
+		secure_store_files(&parent, &db_name, db_path)?;
 
 		Ok(Self {
 			conn: Mutex::new(conn),
@@ -282,6 +307,27 @@ fn migrate(conn: &Connection) -> Result<()> {
 	check_foreign_keys(conn)?;
 	conn.pragma_update(None, "foreign_keys", true)?;
 
+	Ok(())
+}
+
+/// Keeps the store and any SQLite journal sidecars owner-only (`0600`).
+fn secure_store_files(
+	parent: &ConfinedDir,
+	db_name: &RelativePath,
+	db_path: &SafePath,
+) -> Result<()> {
+	let name = db_name.as_str();
+	for suffix in ["", "-wal", "-shm", "-journal"] {
+		let candidate = RelativePath::try_new(&format!("{name}{suffix}"))?;
+		let exists = parent
+			.exists(&candidate)
+			.map_err(|e| Error::Database(format!("Failed to inspect {db_path}{suffix}: {e}")))?;
+		if exists {
+			parent
+				.set_file_permissions(&candidate, FILE_PERMISSION)
+				.map_err(|e| Error::Database(format!("Failed to secure {db_path}{suffix}: {e}")))?;
+		}
+	}
 	Ok(())
 }
 

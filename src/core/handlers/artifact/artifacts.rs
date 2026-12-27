@@ -35,7 +35,7 @@ pub fn create_artifact(
 ) -> Result<Artifact> {
 	let artifact = Artifact::try_new(user_id, payload.title, payload.kind)?;
 	let folder = artifact_dir(data_dir, user_id, artifact.id)?;
-	filesystem::create_dir(folder.as_ref())?;
+	filesystem::create_root_dir(folder.as_ref())?;
 
 	db.execute(
 		schemas::ARTIFACTS_INSERT,
@@ -306,9 +306,8 @@ pub fn load_preview_file(
 		raw_path
 	};
 	let relative = filesystem::validate_relative(raw_path).map_err(|_| not_found())?;
-	let path = filesystem::safe_path(folder.as_ref().as_str(), relative.as_str())
+	let bytes = filesystem::read_regular_under(folder.as_ref(), &relative, PREVIEW_MAX_BYTES)
 		.map_err(|_| not_found())?;
-	let bytes = filesystem::read_regular_file(&path, PREVIEW_MAX_BYTES).map_err(|_| not_found())?;
 
 	Ok(PreviewFile {
 		bytes,

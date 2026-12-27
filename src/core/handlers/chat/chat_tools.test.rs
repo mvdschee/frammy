@@ -15,7 +15,7 @@ use crate::{
 		},
 	},
 	services::providers::ToolCall,
-	utils::TestDir,
+	utils::{TestDir, read_test_file, write_test_file},
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use image::GenericImageView;
@@ -44,8 +44,8 @@ fn context(dir: &TestDir, linked: bool) -> Result<ToolContext> {
 	let base = dir.path_str();
 	let workspace_dir = filesystem::safe_path(&base, "user/workspaces/chat")?;
 	let artifact_dir = filesystem::safe_path(&base, "user/artifacts/design")?;
-	filesystem::create_dir(&workspace_dir)?;
-	filesystem::create_dir(&artifact_dir)?;
+	filesystem::create_root_dir(&workspace_dir)?;
+	filesystem::create_root_dir(&artifact_dir)?;
 
 	let workspace: ToolWorkspace = if linked {
 		ArtifactPath::try_new(artifact_dir)?.into()
@@ -69,12 +69,14 @@ fn context(dir: &TestDir, linked: bool) -> Result<ToolContext> {
 }
 
 fn exists(dir: &TestDir, relative: &str) -> Result<bool> {
-	let path = filesystem::safe_path(&dir.path_str(), relative)?;
-	Ok(filesystem::check_path_exists(&path))
+	let root = SafePath::new(&dir.path_str())?;
+	let rel = filesystem::validate_relative(relative)?;
+	filesystem::exists_under(&root, &rel)
 }
 
 fn write_under(dir: &TestDir, relative: &str, bytes: &[u8]) -> Result<SafePath> {
-	filesystem::write_file_under(&dir.path_str(), relative, bytes)
+	write_test_file(&dir.path_str(), relative, bytes)?;
+	filesystem::safe_path(&dir.path_str(), relative)
 }
 
 fn text(output: ToolOutput) -> Result<String> {
@@ -447,14 +449,14 @@ fn render_preview_validates_its_page_before_touching_a_browser() -> Result<()> {
 
 	// a directory is not a page
 	let pages = filesystem::safe_path(&dir.path_str(), "user/artifacts/design/pages")?;
-	filesystem::create_dir(&pages)?;
+	filesystem::create_root_dir(&pages)?;
 	let message =
 		tool_error(execute_tool(&call("render_preview", json!({"path": "pages"})), &ctx))?;
 	assert!(message.contains("not a regular file"));
 
 	// a symlink pointing out of the workspace is rejected
 	let secret = filesystem::safe_path(&dir.path_str(), "user/workspaces/chat/secret.html")?;
-	filesystem::write_file_under(&dir.path_str(), "user/workspaces/chat/secret.html", b"secret")?;
+	write_test_file(&dir.path_str(), "user/workspaces/chat/secret.html", b"secret")?;
 	let link = filesystem::safe_path(&dir.path_str(), "user/artifacts/design/link.html")?;
 	std::os::unix::fs::symlink(secret.as_str(), link.as_str())?;
 	let message =
@@ -541,8 +543,10 @@ fn edit_file_rejects_traversal() -> Result<()> {
 	);
 	assert!(matches!(err, Err(Error::Chat(_))));
 
-	let secret = filesystem::safe_path(&dir.path_str(), "user/workspaces/chat/secret.txt")?;
-	assert_eq!(filesystem::read_file(&secret)?, b"secret");
+	assert_eq!(
+		read_test_file(&dir.path_str(), "user/workspaces/chat/secret.txt", 64 * 1024)?,
+		b"secret"
+	);
 	Ok(())
 }
 
@@ -573,7 +577,10 @@ fn file_tools_reject_symlinks() -> Result<()> {
 		&ctx,
 	);
 	assert!(matches!(err, Err(Error::Chat(_))));
-	assert_eq!(filesystem::read_file(&secret)?, b"secret");
+	assert_eq!(
+		read_test_file(&dir.path_str(), "user/workspaces/chat/secret.txt", 64 * 1024)?,
+		b"secret"
+	);
 	Ok(())
 }
 
@@ -652,8 +659,8 @@ fn project_file_tool_reads_the_project_folder_without_writes() -> Result<()> {
 	assert!(!has_project_tool(&ctx));
 
 	let project_dir = filesystem::safe_path(&dir.path_str(), "user/projects/voorra")?;
-	filesystem::create_dir(&project_dir)?;
-	filesystem::write_file_under(project_dir.as_str(), "notes.txt", b"project notes")?;
+	filesystem::create_root_dir(&project_dir)?;
+	write_test_file(project_dir.as_str(), "notes.txt", b"project notes")?;
 	ctx.project_files = Some(project_dir.clone());
 	assert!(has_project_tool(&ctx));
 

@@ -35,7 +35,7 @@ use crate::{
 				},
 			},
 			config::{DataDir, LocalModelsUrl},
-			filesystem::{ConversationPath, SafePath, ToolWorkspace},
+			filesystem::{ConversationPath, RelativePath, SafePath, ToolWorkspace},
 			settings::ZeroRetention,
 			usage::TaskType,
 		},
@@ -360,8 +360,10 @@ fn remove_workspace(
 	user_id: UserId,
 	conversation_id: ConversationId,
 ) -> Result<()> {
-	let workspace = workspace_dir(data_dir, user_id, conversation_id)?;
-	filesystem::remove_dir_tree(&workspace)
+	filesystem::remove_dir_tree_under(
+		data_dir.as_ref(),
+		&workspace_relative(user_id, conversation_id)?,
+	)
 }
 
 // --- Message storage helpers ---
@@ -1294,8 +1296,16 @@ pub(crate) fn workspace_dir(
 	user_id: UserId,
 	conversation_id: ConversationId,
 ) -> Result<ConversationPath> {
-	filesystem::safe_path(data_dir.as_str(), &format!("{user_id}/workspaces/{conversation_id}"))
+	filesystem::safe_path(data_dir.as_str(), workspace_relative(user_id, conversation_id)?.as_str())
 		.and_then(ConversationPath::try_new)
+}
+
+/// A conversation workspace path relative to the data dir.
+pub(crate) fn workspace_relative(
+	user_id: UserId,
+	conversation_id: ConversationId,
+) -> Result<RelativePath> {
+	RelativePath::try_new(&format!("{user_id}/workspaces/{conversation_id}"))
 }
 
 /// The file-tool workspace and attachments root for a conversation: a chat
@@ -1351,7 +1361,7 @@ pub fn load_workspace_file(
 }
 
 fn ensure_workspace(path: &SafePath) -> Result<()> {
-	filesystem::create_dir(path)
+	filesystem::create_root_dir(path)
 }
 
 fn persist_assistant_reply(

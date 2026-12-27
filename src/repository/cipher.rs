@@ -5,31 +5,35 @@
 // regenerated; losing it means losing the data.
 use crate::{
 	Error, Result,
-	config::{FILE_PERMISSION, JWT_KEY_FILE, KEY_BYTES},
-	core::models::filesystem::SafePath,
+	config::{JWT_KEY_FILE, KEY_BYTES},
+	core::{
+		handlers::filesystem::{self, ConfinedDir},
+		models::filesystem::{RelativePath, SafePath},
+	},
 };
 use rusqlite::Connection;
-use std::{fs, io::Write, os::unix::fs::OpenOptionsExt};
+
+/// Most bytes a keyfile may hold: 64 hex characters plus a trailing newline,
+/// bounded so a huge or hostile file cannot be loaded into memory.
+const KEYFILE_MAX_BYTES: u64 = 128;
 
 /// The keyfile, read back or generated on first run. Returns the 64 lowercase
 /// hex characters SQLCipher opens with. The raw key never leaves the
 /// repository; no Debug or logging of it anywhere.
 pub fn ensure_keyfile(path: &SafePath) -> Result<String> {
-	if let Some(key) = read_keyfile(path)? {
+	let (parent, name) = filesystem::open_parent_of(path).map_err(|e| {
+		Error::Database(format!("Failed to open keyfile directory for {path}: {e}"))
+	})?;
+	if let Some(key) = read_hex_key_in(&parent, &name, "Keyfile", path)? {
 		return Ok(key);
 	}
 
 	let key = generate_key()?;
 	tracing::info!("no keyfile found; generated a new one at {}", path);
 	// 0600 (FILE_PERMISSION): the keyfile is the only thing that opens the store
-	let mut file = fs::OpenOptions::new()
-		.write(true)
-		.create_new(true)
-		.mode(FILE_PERMISSION)
-		.open(path.as_str())
-		.map_err(|e| Error::Database(format!("Failed to create keyfile {}: {}", path, e)))?;
-	file.write_all(key.as_bytes())
-		.map_err(|e| Error::Database(format!("Failed to write keyfile {}: {}", path, e)))?;
+	parent
+		.create_new(&name, key.as_bytes())
+		.map_err(|e| Error::Database(format!("Failed to create keyfile {path}: {e}")))?;
 
 	Ok(key)
 }
@@ -39,23 +43,21 @@ pub fn ensure_keyfile(path: &SafePath) -> Result<String> {
 /// 64 hex characters, 0600, never regenerated. `JWT_SECRET` (see config.rs)
 /// overrides the file, so multiple instances can share one secret.
 pub fn ensure_jwt_keyfile(data_dir: &SafePath) -> Result<String> {
-	let path = crate::core::handlers::filesystem::safe_path(data_dir.as_str(), JWT_KEY_FILE)?;
+	let parent = ConfinedDir::open_trusted(data_dir)
+		.map_err(|e| Error::Config(format!("Failed to open data dir for jwt keyfile: {e}")))?;
+	let name = RelativePath::try_new(JWT_KEY_FILE)?;
+	let path = filesystem::safe_path(data_dir.as_str(), JWT_KEY_FILE)?;
 
-	if let Some(key) = read_hex_key(&path, "jwt keyfile")? {
+	if let Some(key) = read_hex_key_in(&parent, &name, "jwt keyfile", &path)? {
 		return Ok(key);
 	}
 
 	let key = generate_key()?;
 	tracing::info!("no jwt keyfile found; generated a new one at {}", path);
 	// 0600 (FILE_PERMISSION): the keyfile signs every access token
-	let mut file = fs::OpenOptions::new()
-		.write(true)
-		.create_new(true)
-		.mode(FILE_PERMISSION)
-		.open(path.as_str())
-		.map_err(|e| Error::Config(format!("Failed to create jwt keyfile {}: {}", path, e)))?;
-	file.write_all(key.as_bytes())
-		.map_err(|e| Error::Config(format!("Failed to write jwt keyfile {}: {}", path, e)))?;
+	parent
+		.create_new(&name, key.as_bytes())
+		.map_err(|e| Error::Config(format!("Failed to create jwt keyfile {path}: {e}")))?;
 
 	Ok(key)
 }
@@ -70,28 +72,33 @@ pub fn unlock(conn: &Connection, key: &str) -> Result<()> {
 		.map_err(|_| Error::Database("The database key doesn't open this file".to_string()))
 }
 
-fn read_keyfile(path: &SafePath) -> Result<Option<String>> {
-	read_hex_key(path, "Keyfile")
-}
-
-/// Shared read-back for both keyfiles: hex, lowercase, `KEY_BYTES` long.
-/// `label` appears in error messages ("Keyfile", "jwt keyfile").
-fn read_hex_key(path: &SafePath, label: &str) -> Result<Option<String>> {
-	let content = match fs::read(path.as_str()) {
-		Ok(content) => content,
-		Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-		Err(e) => return Err(e.into()),
-	};
+/// Shared read-back for both keyfiles: bounded no-follow read, hex,
+/// lowercase, `KEY_BYTES` long. `label` appears in error messages
+/// ("Keyfile", "jwt keyfile").
+fn read_hex_key_in(
+	parent: &ConfinedDir,
+	name: &RelativePath,
+	label: &str,
+	path: &SafePath,
+) -> Result<Option<String>> {
+	if !parent.exists(name)? {
+		return Ok(None);
+	}
+	parent
+		.set_file_permissions(name, crate::config::FILE_PERMISSION)
+		.map_err(|e| Error::Database(format!("Failed to secure {label} {path}: {e}")))?;
+	let content = parent
+		.read_bounded(name, KEYFILE_MAX_BYTES)
+		.map_err(|e| Error::Database(format!("Failed to read {label} {path}: {e}")))?;
 
 	let key = String::from_utf8(content)
-		.map_err(|_| Error::Database(format!("{label} {} is not valid UTF-8", path)))?
+		.map_err(|_| Error::Database(format!("{label} {path} is not valid UTF-8")))?
 		.trim()
 		.to_string();
 
 	if !is_valid_key(&key) {
 		return Err(Error::Database(format!(
-			"{label} {} is not {} hex characters",
-			path,
+			"{label} {path} is not {} hex characters",
 			KEY_BYTES * 2
 		)));
 	}
@@ -111,3 +118,7 @@ fn is_valid_key(key: &str) -> bool {
 	key.len() == KEY_BYTES * 2
 		&& key.chars().all(|c| c.is_ascii_digit() || ('a'..='f').contains(&c))
 }
+
+#[cfg(test)]
+#[path = "cipher.test.rs"]
+mod tests;

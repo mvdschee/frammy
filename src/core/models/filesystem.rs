@@ -303,6 +303,39 @@ impl RelativePath {
 	pub fn root() -> Self {
 		RelativePath(SafePath::root())
 	}
+
+	/// The parent relative path, one level up. `None` for the empty root
+	/// path; a top-level file's parent is [`RelativePath::root`].
+	pub fn parent(&self) -> Option<RelativePath> {
+		let raw = self.as_str();
+		if raw.is_empty() {
+			return None;
+		}
+		match raw.rsplit_once('/') {
+			Some((parent, _)) => RelativePath::try_new(parent).ok(),
+			None => Some(RelativePath::root()),
+		}
+	}
+
+	/// The final path component, if any.
+	pub fn file_name(&self) -> Option<&str> {
+		let raw = self.as_str();
+		if raw.is_empty() {
+			return None;
+		}
+		raw.rsplit('/').next()
+	}
+
+	/// Joins a validated child path onto this one.
+	pub fn join(&self, child: &RelativePath) -> Result<RelativePath> {
+		if child.as_str().is_empty() {
+			return Ok(self.clone());
+		}
+		if self.as_str().is_empty() {
+			return Ok(child.clone());
+		}
+		RelativePath::try_new(&format!("{}/{}", self.as_str(), child.as_str()))
+	}
 }
 
 /// Rejects relative paths for the absolute-folder wrapper types.

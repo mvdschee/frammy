@@ -21,7 +21,7 @@ use crate::{
 		},
 	},
 	repository::db::Database,
-	utils::{TestDir, seed_user},
+	utils::{TestDir, seed_user, write_test_file},
 };
 
 fn open_store(name: &str) -> Result<(Database, DataDir, TestDir)> {
@@ -63,7 +63,7 @@ fn projects_round_trip_update_and_provision_the_folder() -> Result<()> {
 	assert_eq!(created.instruction.as_ref().map(|i| i.to_string()).as_deref(), Some("use Dutch"));
 
 	let folder = project_dir(&data_dir, user, created.id)?;
-	assert!(filesystem::check_path_exists(folder.as_ref()));
+	assert!(std::path::Path::new(folder.as_ref().as_str()).exists());
 	assert_eq!(get_project(&db, user, created.id)?.id, created.id);
 
 	// title/description/instruction update: absent unchanged, Some(None) clears
@@ -135,9 +135,9 @@ fn project_files_list_serve_and_stay_confined() -> Result<()> {
 	let user = seed_user(&db, UserId::new());
 	let project = create_project(&db, &data_dir, user, create_payload("Voorra")?)?;
 	let folder = project_dir(&data_dir, user, project.id)?;
-	filesystem::write_file_under(folder.as_ref().as_str(), "notes.txt", b"hello")?;
-	filesystem::write_file_under(folder.as_ref().as_str(), "assets/app.css", b"body{}")?;
-	filesystem::write_file_under(folder.as_ref().as_str(), ".hidden", b"skip")?;
+	write_test_file(folder.as_ref().as_str(), "notes.txt", b"hello")?;
+	write_test_file(folder.as_ref().as_str(), "assets/app.css", b"body{}")?;
+	write_test_file(folder.as_ref().as_str(), ".hidden", b"skip")?;
 
 	let entries = list_project_files(&db, &data_dir, user, project.id)?;
 	let paths: Vec<_> = entries.iter().map(|e| e.path.as_str().to_string()).collect();
@@ -150,7 +150,7 @@ fn project_files_list_serve_and_stay_confined() -> Result<()> {
 
 	// traversal, missing files and symlinks read as not found
 	let escape_rel = format!("{user}/escape.txt");
-	filesystem::write_file_under(data_dir.as_str(), &escape_rel, b"secret")?;
+	write_test_file(data_dir.as_str(), &escape_rel, b"secret")?;
 	let escape_path = format!("{}/{escape_rel}", data_dir.as_str());
 	std::os::unix::fs::symlink(&escape_path, format!("{}/link.txt", folder.as_ref().as_str()))?;
 	for raw in ["../escape.txt", "link.txt", "assets", "missing.txt"] {

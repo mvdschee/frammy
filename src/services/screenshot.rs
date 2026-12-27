@@ -6,8 +6,11 @@
 use crate::{
 	Error, Result,
 	core::{
-		handlers::filesystem,
-		models::{chat::conversations::MediaType, filesystem::SafePath},
+		handlers::filesystem::ConfinedDir,
+		models::{
+			chat::conversations::MediaType,
+			filesystem::{RelativePath, SafePath},
+		},
 	},
 	newtype,
 	services::image_processing,
@@ -107,9 +110,11 @@ fn capture_with(
 ) -> Result<Screenshot> {
 	let page_url = file_url(page)?;
 	let temp = TempDir::create()?;
-	let base = temp.safe_path()?;
-	let profile = filesystem::safe_path(base.as_str(), "profile")?;
-	let output = filesystem::safe_path(base.as_str(), "screenshot.png")?;
+	let profile = SafePath::new(&temp.absolute("profile"))
+		.map_err(|e| Error::Chat(format!("screenshot profile path: {e}")))?;
+	let output = SafePath::new(&temp.absolute("screenshot.png"))
+		.map_err(|e| Error::Chat(format!("screenshot output path: {e}")))?;
+	let output_name = RelativePath::try_new("screenshot.png")?;
 
 	let mut command = browser_command(
 		browser.engine,
@@ -125,10 +130,12 @@ fn capture_with(
 		return Err(Error::Chat(format!("screenshot browser failed ({status})")));
 	}
 
-	if !filesystem::check_path_exists(&output) {
+	if !temp.dir.exists(&output_name).map_err(|e| Error::Chat(format!("screenshot output: {e}")))? {
 		return Err(Error::Chat("screenshot browser did not produce a screenshot".to_string()));
 	}
-	let png = filesystem::read_regular_file(&output, MAX_PNG_BYTES)
+	let png = temp
+		.dir
+		.read_bounded(&output_name, MAX_PNG_BYTES)
 		.map_err(|e| Error::Chat(format!("screenshot output: {e}")))?;
 	if image_processing::sniff(&png) != Some(MediaType::Png) {
 		return Err(Error::Chat("screenshot browser did not produce a PNG".to_string()));
@@ -139,41 +146,72 @@ fn capture_with(
 	})
 }
 
-/// The `file://` URL for a page. Canonicalized first because `DATA_DIR` may be
-/// relative (the container default is `./data`) and `Url::from_file_path`
-/// needs an absolute path; the URL constructor percent-encodes spaces and
+/// The `file://` URL for a page. `DATA_DIR` is always resolved to an absolute
+/// path by config, and the page was verified through its confined workspace
+/// handle before this call; the URL constructor percent-encodes spaces and
 /// reserved characters.
 fn file_url(page: &SafePath) -> Result<String> {
-	let absolute = fs::canonicalize(page.as_str())
-		.map_err(|e| Error::Chat(format!("cannot resolve the preview page: {e}")))?;
-	Url::from_file_path(&absolute)
+	if !page.as_str().starts_with('/') {
+		return Err(Error::Chat("preview page path must be absolute".to_string()));
+	}
+	Url::from_file_path(page.as_str())
 		.map(|url| url.to_string())
 		.map_err(|_| Error::Chat("cannot build a file URL for the preview page".to_string()))
 }
 
 /// A unique scratch directory for one screenshot (output file and the
-/// browser's throwaway profile), removed when the capture returns.
-struct TempDir(PathBuf);
+/// browser's throwaway profile), created `0700` through a confined handle
+/// and removed when the capture returns.
+struct TempDir {
+	parent: ConfinedDir,
+	name: RelativePath,
+	dir: ConfinedDir,
+	base: String,
+}
 
 impl TempDir {
 	fn create() -> Result<Self> {
-		let dir = env::temp_dir().join(format!("frammy-render-{}", Uuid::new_v4()));
-		fs::create_dir_all(&dir)
+		let temp_root = env::temp_dir();
+		let temp_root = if temp_root.is_absolute() {
+			temp_root
+		} else {
+			let cwd = env::current_dir()
+				.map_err(|e| Error::Chat(format!("cannot resolve the screenshot temp dir: {e}")))?;
+			cwd.join(temp_root)
+		};
+		let root_str = temp_root
+			.to_str()
+			.ok_or_else(|| Error::Chat("screenshot temp dir is not valid UTF-8".to_string()))?;
+		let root_safe = SafePath::new(root_str)
+			.map_err(|e| Error::Chat(format!("screenshot temp dir: {e}")))?;
+		let parent = ConfinedDir::open_trusted(&root_safe)
+			.map_err(|e| Error::Chat(format!("cannot open the screenshot temp root: {e}")))?;
+		let name_str = format!("frammy-render-{}", Uuid::new_v4());
+		let name = RelativePath::try_new(&name_str)
+			.map_err(|e| Error::Chat(format!("screenshot temp dir: {e}")))?;
+		parent
+			.create_dir_all(&name)
 			.map_err(|e| Error::Chat(format!("cannot create the screenshot temp dir: {e}")))?;
-		Ok(Self(dir))
+		let dir = parent
+			.open_dir(&name)
+			.map_err(|e| Error::Chat(format!("cannot open the screenshot temp dir: {e}")))?;
+		let base = format!("{}/{name_str}", root_safe.as_str().trim_end_matches('/'));
+		Ok(Self {
+			parent,
+			name,
+			dir,
+			base,
+		})
 	}
 
-	fn safe_path(&self) -> Result<SafePath> {
-		SafePath::new(&self.0.to_string_lossy())
-			.map_err(|e| Error::Chat(format!("screenshot temp dir: {e}")))
+	fn absolute(&self, child: &str) -> String {
+		format!("{}/{child}", self.base)
 	}
 }
 
 impl Drop for TempDir {
 	fn drop(&mut self) {
-		// foxguard: ignore[rs/fs-remove-all]
-		// unique temp folder created by this module, nothing else lives here
-		let _ = fs::remove_dir_all(&self.0);
+		let _ = self.parent.remove_dir_all(&self.name);
 	}
 }
 
@@ -363,9 +401,9 @@ fn browser_command(
 	command
 }
 
-/// True when the effective uid is 0 (the container default). Reads
-/// `/proc/self/status` so no unsafe uid call is needed; non-Linux hosts and
-/// unreadable procfs answer false.
+/// True when the effective uid is 0 (the container default). Reads the fixed
+/// procfs path `/proc/self/status` so no unsafe uid call is needed; non-Linux
+/// hosts and unreadable procfs answer false. Phase 7 removes this root branch.
 fn running_as_root() -> bool {
 	fs::read_to_string("/proc/self/status")
 		.ok()

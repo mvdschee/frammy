@@ -26,7 +26,7 @@ use crate::{
 		db::{Database, DbValue},
 		schemas,
 	},
-	utils::{TestDir, seed_user},
+	utils::{TestDir, seed_user, write_test_file},
 };
 
 fn open_store(name: &str) -> Result<(Database, DataDir, TestDir)> {
@@ -201,7 +201,7 @@ async fn pending_uploads_are_swept_only_when_old_and_unsent() -> Result<()> {
 		data_dir.as_str(),
 		&format!("{user}/workspaces/{}/attachments", conversation.id),
 	)?;
-	filesystem::write_file_under(folder.as_str(), "keep.txt", b"keep")?;
+	write_test_file(folder.as_str(), "keep.txt", b"keep")?;
 
 	let future = chrono::Utc::now() + chrono::Duration::minutes(1);
 	assert_eq!(sweep_pending(&data_dir, user, conversation.id, future)?, 1);
@@ -210,13 +210,13 @@ async fn pending_uploads_are_swept_only_when_old_and_unsent() -> Result<()> {
 		data_dir.as_str(),
 		&format!("{user}/workspaces/{}/attachments/{}", conversation.id, pending.id),
 	)?;
-	assert!(!filesystem::check_path_exists(&pending_path));
+	assert!(!std::path::Path::new(pending_path.as_str()).exists());
 	let sent_path = filesystem::safe_path(
 		data_dir.as_str(),
 		&format!("{user}/workspaces/{}/attachments/{}.txt", conversation.id, sent.id),
 	)?;
-	assert!(filesystem::check_path_exists(&sent_path));
-	assert!(filesystem::check_path_exists(&filesystem::safe_path(folder.as_str(), "keep.txt")?));
+	assert!(std::path::Path::new(sent_path.as_str()).exists());
+	assert!(std::path::Path::new(folder.as_str()).join("keep.txt").exists());
 
 	// a fresh pending upload is untouched by an older cutoff, then swept by a
 	// newer one
@@ -230,7 +230,7 @@ async fn pending_uploads_are_swept_only_when_old_and_unsent() -> Result<()> {
 		data_dir.as_str(),
 		&format!("{user}/workspaces/{}/attachments/{}", conversation.id, fresh.id),
 	)?;
-	assert!(!filesystem::check_path_exists(&fresh_path));
+	assert!(!std::path::Path::new(fresh_path.as_str()).exists());
 	Ok(())
 }
 

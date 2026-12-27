@@ -116,6 +116,24 @@ pub fn json_error_location(error: &::serde_json::Error) -> String {
 /// environment's `TMPDIR`.
 pub struct TestDir(::std::path::PathBuf);
 
+/// Writes one test file through the confined helper, from a trusted root
+/// string and a relative path. Test-only convenience for fixtures.
+#[cfg(test)]
+pub fn write_test_file(root: &str, relative: &str, bytes: &[u8]) -> crate::Result<()> {
+	let root = crate::core::models::filesystem::SafePath::new(root)?;
+	let relative = crate::core::handlers::filesystem::validate_relative(relative)?;
+	crate::core::handlers::filesystem::write_file_under(&root, &relative, bytes)
+}
+
+/// Reads one test file through the confined helper, from a trusted root
+/// string and a relative path.
+#[cfg(test)]
+pub fn read_test_file(root: &str, relative: &str, max_bytes: u64) -> crate::Result<Vec<u8>> {
+	let root = crate::core::models::filesystem::SafePath::new(root)?;
+	let relative = crate::core::handlers::filesystem::validate_relative(relative)?;
+	crate::core::handlers::filesystem::read_regular_under(&root, &relative, max_bytes)
+}
+
 #[cfg(test)]
 pub fn seed_user(
 	db: &crate::repository::db::Database,

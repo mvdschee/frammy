@@ -43,7 +43,7 @@ tracing-subscriber = { version = "0.3.24", features = ["env-filter"] }
 axum = { version = "0.8.9", features = ["macros", "multipart"] }
 axum-extra = { version = "0.12.6", features = ["cookie"] }
 tower = { version = "0.5.3", features = ["util"] }
-tower-http = { version = "0.7.1", features = ["cors", "fs", "set-header"] }
+tower-http = { version = "0.7.1", features = ["cors", "set-header"] }
 # cookie max_age via axum-extra's cookie::Duration
 time = "0.3.55"
 

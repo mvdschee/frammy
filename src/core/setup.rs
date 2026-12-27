@@ -5,7 +5,7 @@ use crate::{
 		handlers::{
 			auth::{first_run, generate_setup_token},
 			chat::stream_hub::StreamRegistry,
-			filesystem::{check_path_exists, create_dir},
+			filesystem::{self, ConfinedDir},
 			tasks::{JobContext, spawn as spawn_tasks},
 		},
 		models::{
@@ -19,7 +19,7 @@ use crate::{
 		rate_limit::RateLimitStore,
 	},
 };
-use std::{fs::DirBuilder, os::unix::fs::DirBuilderExt, sync::Arc};
+use std::sync::Arc;
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
 
 pub struct HandleLogging {
@@ -55,11 +55,15 @@ impl HandleFileSystem {
 	pub fn run(&self) -> Result<()> {
 		tracing::info!("setup filesystem...");
 
-		if !check_path_exists(&self.data_dir) {
-			tracing::info!("creating data directory at {}", &self.data_dir);
-			create_dir(&self.data_dir)?
-		} else {
-			tracing::info!("data directory already exists at {}", &self.data_dir);
+		match ConfinedDir::try_open_trusted(self.data_dir.as_ref())? {
+			Some(dir) => {
+				dir.set_self_permissions(DIR_PERMISSION)?;
+				tracing::info!("data directory already exists at {}", &self.data_dir);
+			},
+			None => {
+				tracing::info!("creating data directory at {}", &self.data_dir);
+				filesystem::create_root_dir(self.data_dir.as_ref())?
+			},
 		}
 
 		Ok(())

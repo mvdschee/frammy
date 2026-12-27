@@ -1,10 +1,11 @@
 use crate::{
+	Result,
 	core::handlers::filesystem,
 	services::web::{
 		HttpServerState,
 		handlers::{
 			artifact, auth, chat, group, instance_settings, instruction, memories, project,
-			providers, system, usage, user_settings,
+			providers, static_assets, system, usage, user_settings,
 		},
 		middleware::{admin_only, origin_required, preview_protected, protected},
 		rate_limit,
@@ -13,10 +14,10 @@ use crate::{
 use axum::{
 	Router,
 	extract::DefaultBodyLimit,
+	http::{Method, Uri},
 	routing::{delete, get, patch, post, put},
 };
-use std::path::Path;
-use tower_http::services::{ServeDir, ServeFile};
+use std::sync::Arc;
 
 /// Protected provider routes: per-user API key management (presence only),
 /// the instance settings document and the live model list.
@@ -189,7 +190,7 @@ pub fn admin_routes() -> Router<HttpServerState> {
 /// (unknown API paths get a JSON 404), and — when the built SPA exists on
 /// disk — every other path serves the SPA with unknown paths falling back to
 /// `index.html` (client-side routing).
-pub fn router(state: &HttpServerState) -> Router<HttpServerState> {
+pub fn router(state: &HttpServerState) -> Result<Router<HttpServerState>> {
 	let guarded = |router: Router<HttpServerState>| {
 		origin_required(rate_limit::outer_enforced(router, state), state)
 	};
@@ -208,17 +209,16 @@ pub fn router(state: &HttpServerState) -> Router<HttpServerState> {
 		// last, so it only catches paths no route above matched
 		.nest("/api/v1", guarded(Router::new().fallback(system::not_found_handler)));
 
-	// assets dir comes from `safe_path`-validated config, never user input;
-	// checked once at construction, so a directory that appears after startup
-	// is not served until restart
-	// foxguard: ignore[rs/no-path-traversal]
-	let path = Path::new(state.assets_dir.as_str());
-	if path.is_dir() {
-		router = router.fallback_service(
-			ServeDir::new(state.assets_dir.as_str())
-				.fallback(ServeFile::new(path.join("index.html"))),
-		);
+	// Confined whole-server fallback for the built SPA: the asset root is
+	// opened once here and served through its handle. Disjoint from the data
+	// root (checked above); a missing asset directory leaves the server API-only.
+	if let Some(site) = static_assets::open(&state.data_dir, &state.assets_dir)? {
+		let site = Arc::new(site);
+		router = router.fallback(move |method: Method, uri: Uri| {
+			let site = Arc::clone(&site);
+			async move { static_assets::serve(&site, method, uri).await }
+		});
 	}
 
-	router
+	Ok(router)
 }

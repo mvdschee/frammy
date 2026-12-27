@@ -76,7 +76,7 @@ pub struct HttpServer {
 
 impl HttpServer {
 	pub async fn new(config: HttpServerConfig, state: HttpServerState) -> Result<Self> {
-		let router = routes::router(&state)
+		let router = routes::router(&state)?
 			.layer(axum_middleware::from_fn_with_state(state.clone(), middleware::security_headers))
 			.layer(middleware::cors_layer(state.allowed_origins.clone()))
 			.with_state(state);

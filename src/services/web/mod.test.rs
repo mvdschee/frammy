@@ -51,8 +51,11 @@ pub fn test_state(trust_proxy: bool) -> (HttpServerState, TestDir) {
 }
 
 pub fn test_state_with(trust_proxy: bool, origins: &str) -> (HttpServerState, TestDir) {
-	let dir = TestDir::named(&format!("frammy-web-test-{}", Uuid::new_v4())).unwrap();
-	let dir_str = dir.path_str().into_owned();
+	let root = TestDir::named(&format!("frammy-web-test-{}", Uuid::new_v4())).unwrap();
+	let data_path = root.child("data").unwrap();
+	let assets_path = root.child("assets").unwrap();
+	let dir_str = data_path.to_string_lossy().into_owned();
+	let assets_str = assets_path.to_string_lossy().into_owned();
 
 	let db = Database::open(
 		&SafePath::new(&format!("{dir_str}/{STORE_DB_FILE}")).unwrap(),
@@ -78,15 +81,15 @@ pub fn test_state_with(trust_proxy: bool, origins: &str) -> (HttpServerState, Te
 		cookie_policy,
 		trust_proxy,
 		rate_limits: Arc::new(RateLimitStore::new()),
-		assets_dir: AssetsDir::try_new(&dir_str).unwrap(),
+		assets_dir: AssetsDir::try_new(&assets_str).unwrap(),
 		local_models_url: None,
 		streams: Arc::new(StreamRegistry::default()),
 	};
-	(state, dir)
+	(state, root)
 }
 
 fn app(state: &HttpServerState) -> Router {
-	routes::router(state).with_state(state.clone())
+	routes::router(state).unwrap().with_state(state.clone())
 }
 
 /// POST /api/v1/auth/login with an arbitrary body; oneshot requests carry no
@@ -817,6 +820,14 @@ async fn https_deployments_get_secure_cookies_and_hsts() {
 
 fn app_with_security_headers(state: &HttpServerState) -> Router {
 	routes::router(state)
+		.unwrap()
 		.layer(axum::middleware::from_fn_with_state(state.clone(), security_headers))
 		.with_state(state.clone())
+}
+
+#[test]
+fn router_rejects_an_asset_root_overlapping_the_data_dir() {
+	let (mut state, _root) = test_state(false);
+	state.assets_dir = AssetsDir::try_new(state.data_dir.as_ref().as_str()).unwrap();
+	assert!(routes::router(&state).is_err());
 }

@@ -42,7 +42,7 @@ pub fn create_project(
 	let project =
 		Project::try_new(user_id, payload.title, payload.description, payload.instruction)?;
 	let folder = project_dir(data_dir, user_id, project.id)?;
-	filesystem::create_dir(folder.as_ref())?;
+	filesystem::create_root_dir(folder.as_ref())?;
 
 	db.execute(
 		schemas::PROJECTS_INSERT,
@@ -211,10 +211,11 @@ pub fn upload_project_file(
 	let project = load_owned_project(db, user_id, project_id)?;
 	filesystem::check_user_storage(data_dir, user_id, StoredBytes::new(content.len() as u64))?;
 	let folder = project_dir(data_dir, project.user_id, project.id)?;
-	filesystem::write_file_under(folder.as_ref().as_str(), file_name.as_str(), content)?;
+	let relative = filesystem::validate_relative(file_name.as_str())?;
+	filesystem::write_file_under(folder.as_ref(), &relative, content)?;
 
 	Ok(ProjectFileEntry {
-		path: filesystem::validate_relative(file_name.as_str())?,
+		path: relative,
 		size: StoredBytes::new(content.len() as u64),
 	})
 }

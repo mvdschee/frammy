@@ -52,7 +52,7 @@ use crate::{
 			CONVERSATIONS_UPDATE_TITLE, MEMORY_PROGRESS_UPSERT, MESSAGES_INSERT,
 		},
 	},
-	utils::{TestDir, seed_user},
+	utils::{TestDir, seed_user, write_test_file},
 };
 use chrono::Utc;
 use std::path::Path;
@@ -246,8 +246,8 @@ fn a_purge_removes_only_expired_rows() -> Result<()> {
 	// on-disk workspaces for both: only the expired one's goes away
 	let old_workspace = workspace_dir(&data_dir, user, old)?;
 	let fresh_workspace = workspace_dir(&data_dir, user, fresh)?;
-	fs_handlers::write_file_under(old_workspace.as_str(), "notes.txt", b"old")?;
-	fs_handlers::write_file_under(fresh_workspace.as_str(), "notes.txt", b"fresh")?;
+	write_test_file(old_workspace.as_str(), "notes.txt", b"old")?;
+	write_test_file(fresh_workspace.as_str(), "notes.txt", b"fresh")?;
 
 	// Two deletes; the old one's timestamp is moved back past the cutoff by
 	// hand (the purge only removes what was deleted before it), the fresh
@@ -545,15 +545,15 @@ fn workspace_file_route_serves_artifact_files_for_linked_chats() -> Result<()> {
 
 	let artifact_folder = artifact_dir(&data_dir, user, artifact.id)?;
 	let folder = artifact_folder.as_ref().as_str();
-	fs_handlers::write_file_under(folder, "assets/app.css", b"body{color:red}")?;
-	fs_handlers::write_file_under(folder, "index.html", b"<h1>artifact</h1>")?;
-	fs_handlers::write_file_under(folder, "pix.png", &png()?)?;
+	write_test_file(folder, "assets/app.css", b"body{color:red}")?;
+	write_test_file(folder, "index.html", b"<h1>artifact</h1>")?;
+	write_test_file(folder, "pix.png", &png()?)?;
 
 	let conversation_workspace = workspace_dir(&data_dir, user, linked.id)?;
 	let chat_folder = conversation_workspace.as_str();
 	// a same-named file in the conversation workspace must not win while linked
-	fs_handlers::write_file_under(chat_folder, "index.html", b"<h1>chat</h1>")?;
-	fs_handlers::write_file_under(chat_folder, "notes.txt", b"only in the chat")?;
+	write_test_file(chat_folder, "index.html", b"<h1>chat</h1>")?;
+	write_test_file(chat_folder, "notes.txt", b"only in the chat")?;
 
 	let file = load_workspace_file(&db, &data_dir, user, linked.id, "assets/app.css")?;
 	assert_eq!(file.bytes, b"body{color:red}");
@@ -575,7 +575,7 @@ fn workspace_file_route_serves_artifact_files_for_linked_chats() -> Result<()> {
 	// plain chats keep serving their own workspace
 	let plain = create_conversation(&db, user, create_conversation_payload(None)?)?;
 	let plain_workspace = workspace_dir(&data_dir, user, plain.id)?;
-	fs_handlers::write_file_under(plain_workspace.as_str(), "notes.txt", b"plain chat")?;
+	write_test_file(plain_workspace.as_str(), "notes.txt", b"plain chat")?;
 	let file = load_workspace_file(&db, &data_dir, user, plain.id, "notes.txt")?;
 	assert_eq!(file.bytes, b"plain chat");
 	assert_eq!(file.media_type, ServeMediaType::Text);
@@ -592,12 +592,12 @@ fn workspace_file_route_rejects_traversal_symlinks_and_foreign_chats() -> Result
 
 	let artifact_folder = artifact_dir(&data_dir, user, artifact.id)?;
 	let folder = artifact_folder.as_ref().as_str();
-	fs_handlers::write_file_under(folder, "index.html", b"<h1>ok</h1>")?;
-	fs_handlers::write_file_under(folder, "assets/app.css", b"body{}")?;
+	write_test_file(folder, "index.html", b"<h1>ok</h1>")?;
+	write_test_file(folder, "assets/app.css", b"body{}")?;
 
 	// a real file outside the artifact folder, reachable only by escaping it
 	let escape_rel = format!("{user}/artifacts/escape.txt");
-	fs_handlers::write_file_under(data_dir.as_str(), &escape_rel, b"secret")?;
+	write_test_file(data_dir.as_str(), &escape_rel, b"secret")?;
 	let escape_path = format!("{}/{escape_rel}", data_dir.as_str());
 	std::os::unix::fs::symlink(&escape_path, format!("{folder}/link.txt"))?;
 
@@ -614,11 +614,7 @@ fn workspace_file_route_rejects_traversal_symlinks_and_foreign_chats() -> Result
 	let other_chat =
 		create_conversation(&db, other, create_conversation_payload(Some(other_artifact.id))?)?;
 	let other_folder = artifact_dir(&data_dir, other, other_artifact.id)?;
-	fs_handlers::write_file_under(
-		other_folder.as_ref().as_str(),
-		"index.html",
-		b"<h1>theirs</h1>",
-	)?;
+	write_test_file(other_folder.as_ref().as_str(), "index.html", b"<h1>theirs</h1>")?;
 	let err = load_workspace_file(&db, &data_dir, user, other_chat.id, "index.html");
 	assert!(matches!(err, Err(Error::NotFound(_))));
 	Ok(())
@@ -736,7 +732,7 @@ fn the_system_prompt_orders_sections_from_general_to_specific() -> Result<()> {
 		},
 	)?;
 	let project_folder = project_handlers::project_dir(&data_dir, user, project.id)?;
-	fs_handlers::write_file_under(project_folder.as_ref().as_str(), "notes.txt", b"shared")?;
+	write_test_file(project_folder.as_ref().as_str(), "notes.txt", b"shared")?;
 
 	let settings = UserSettings {
 		system_instruction: Some(SystemInstruction::try_new("be brief")?),
@@ -745,7 +741,7 @@ fn the_system_prompt_orders_sections_from_general_to_specific() -> Result<()> {
 	user_settings_core::update_user_settings(&db, user, &settings)?;
 
 	let memories_root = memories::memories_dir(&data_dir, user)?;
-	fs_handlers::write_file_under(memories_root.as_str(), "profile.md", b"Name: Sam")?;
+	write_test_file(memories_root.as_str(), "profile.md", b"Name: Sam")?;
 
 	let conversation = create_conversation(
 		&db,
@@ -807,7 +803,7 @@ fn tool_roots_prefer_artifact_then_project_then_chat_workspace() -> Result<()> {
 	assert_eq!(workspace.as_ref().as_str(), artifact_folder.as_ref().as_str());
 
 	// workspace file route follows the project workspace
-	fs_handlers::write_file_under(project_folder.as_ref().as_str(), "notes.txt", b"shared")?;
+	write_test_file(project_folder.as_ref().as_str(), "notes.txt", b"shared")?;
 	let file = load_workspace_file(&db, &data_dir, user, in_project.id, "notes.txt")?;
 	assert_eq!(file.bytes, b"shared");
 

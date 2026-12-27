@@ -1,7 +1,11 @@
 use crate::{
 	Error, Result,
 	core::{
-		handlers::{chat::cross_chat, filesystem, memory::memories},
+		handlers::{
+			chat::cross_chat,
+			filesystem::{self, ConfinedDir, EntryKind},
+			memory::memories,
+		},
 		models::{
 			artifact::artifacts::ArtifactId,
 			auth::UserId,
@@ -32,7 +36,7 @@ use crate::{
 	utils::json_error_location,
 };
 use serde_json::Value;
-use std::{fs, sync::Arc};
+use std::sync::Arc;
 
 /// Max tool-call rounds per user message, so a looping model cannot spin.
 /// Building a design takes many file edits in a row, so the bound is
@@ -704,49 +708,45 @@ fn get_current_time() -> Result<String> {
 	Ok(chrono::Utc::now().to_rfc3339())
 }
 
-/// Resolves a validated relative path against the workspace. The path itself
-/// was confined at argument-parse time; this only joins the base.
-fn resolve_in_workspace(ctx: &ToolContext, relative: &RelativePath) -> Result<SafePath> {
-	filesystem::safe_path(ctx.workspace.as_ref().as_str(), relative.as_str())
-}
-
-/// Resolves a path against the conversation workspace where attachments live.
-/// `view_image` falls back to it when the tool workspace is an artifact folder
-/// and the relative path (e.g. `attachments/<id>.jpg`) is not an artifact file.
-fn resolve_in_attachments(ctx: &ToolContext, relative: &RelativePath) -> Result<SafePath> {
-	filesystem::safe_path(ctx.attachments.as_str(), relative.as_str())
-}
-
 fn list_files(ctx: &ToolContext, relative: Option<RelativePath>) -> Result<String> {
-	let base = resolve_in_workspace(ctx, relative.as_ref().unwrap_or(&RelativePath::root()))?;
-	let label = relative.as_ref().map(|p| p.as_str()).filter(|s| !s.is_empty()).unwrap_or(".");
+	let start = relative.unwrap_or(RelativePath::root());
+	let label = if start.as_str().is_empty() {
+		"."
+	} else {
+		start.as_str()
+	};
+	let root = ConfinedDir::open_trusted(ctx.workspace.as_ref())
+		.map_err(|e| Error::Chat(format!("cannot list {label}: {e}")))?;
+	let start_dir =
+		root.open_dir(&start).map_err(|e| Error::Chat(format!("cannot list {label}: {e}")))?;
 
 	let mut entries = Vec::new();
-	let mut stack = vec![base];
-	while let Some(dir) = stack.pop() {
-		let read = fs::read_dir(dir.as_str())
-			.map_err(|e| Error::Chat(format!("cannot list {label}: {e}")))?;
-		for entry in read {
-			let entry = entry.map_err(|e| Error::Chat(format!("cannot list: {e}")))?;
-			let file_type =
-				entry.file_type().map_err(|e| Error::Chat(format!("cannot list: {e}")))?;
+	// (open directory handle, its path relative to the workspace root)
+	let mut stack = vec![(start_dir, start.as_str().to_string())];
+	while let Some((dir, prefix)) = stack.pop() {
+		let listed = dir.entries().map_err(|e| Error::Chat(format!("cannot list {label}: {e}")))?;
+		for entry in listed {
 			// symlinks are an escape hatch out of a confined directory
-			if file_type.is_symlink() {
+			if matches!(entry.kind, EntryKind::Symlink | EntryKind::Other) {
 				continue;
 			}
 
-			let path = entry.path();
-			let name = path
-				.strip_prefix(ctx.workspace.as_str())
-				.map(|p| p.to_string_lossy().to_string())
-				.unwrap_or_else(|_| path.to_string_lossy().to_string());
+			let name = if prefix.is_empty() {
+				entry.name.as_str().to_string()
+			} else {
+				format!("{prefix}/{}", entry.name.as_str())
+			};
 
-			if file_type.is_dir() {
-				entries.push(format!("{name}/"));
-				let child = entry.file_name().to_string_lossy().to_string();
-				stack.push(filesystem::safe_path(dir.as_str(), &child)?);
-			} else if file_type.is_file() {
-				entries.push(name);
+			match entry.kind {
+				EntryKind::Dir => {
+					entries.push(format!("{name}/"));
+					let child = dir
+						.open_dir(&entry.name)
+						.map_err(|e| Error::Chat(format!("cannot list: {e}")))?;
+					stack.push((child, name));
+				},
+				EntryKind::File => entries.push(name),
+				EntryKind::Symlink | EntryKind::Other => {},
 			}
 
 			if entries.len() >= LIST_MAX_ENTRIES {
@@ -775,13 +775,15 @@ fn read_file(ctx: &ToolContext, relative: RelativePath) -> Result<String> {
 /// [`READ_MAX_BYTES`]; shared by the workspace `read_file` and the read-only
 /// project `read_project_file`.
 fn read_text_file(base: &SafePath, relative: &RelativePath) -> Result<String> {
-	let path = filesystem::safe_path(base.as_str(), relative.as_str())?;
+	let dir = ConfinedDir::open_trusted(base)
+		.map_err(|e| Error::Chat(format!("cannot read {relative}: {e}")))?;
 
-	if !filesystem::check_path_exists(&path) {
+	if !dir.exists(relative).map_err(|e| Error::Chat(format!("cannot read {relative}: {e}")))? {
 		return Err(Error::Chat(format!("{relative} does not exist")));
 	}
 
-	let metadata = filesystem::regular_file_metadata(&path)
+	let metadata = dir
+		.regular_metadata(relative)
 		.map_err(|e| Error::Chat(format!("cannot read {relative}: {e}")))?;
 
 	if metadata.len() > READ_MAX_BYTES as u64 {
@@ -791,7 +793,8 @@ fn read_text_file(base: &SafePath, relative: &RelativePath) -> Result<String> {
 		)));
 	}
 
-	let bytes = filesystem::read_file(&path)
+	let bytes = dir
+		.read_bounded(relative, READ_MAX_BYTES as u64)
 		.map_err(|e| Error::Chat(format!("cannot read {relative}: {e}")))?;
 
 	String::from_utf8(bytes).map_err(|_| Error::Chat(format!("{relative} is not valid UTF-8")))
@@ -815,12 +818,16 @@ fn write_file(ctx: &ToolContext, relative: RelativePath, content: &str) -> Resul
 		)));
 	}
 
-	let path = resolve_in_workspace(ctx, &relative)?;
+	let dir = ConfinedDir::open_or_create_trusted(ctx.workspace.as_ref())
+		.map_err(|e| Error::Chat(format!("cannot write {relative}: {e}")))?;
 
 	// The account quota counts the file's growth, not its full size, so an
 	// overwrite of an existing file stays possible near the limit.
-	let existing = if filesystem::check_path_exists(&path) {
-		filesystem::regular_file_metadata(&path)
+	let existing = if dir
+		.exists(&relative)
+		.map_err(|e| Error::Chat(format!("cannot write {relative}: {e}")))?
+	{
+		dir.regular_metadata(&relative)
 			.map_err(|e| Error::Chat(format!("cannot write {relative}: {e}")))?
 			.len()
 	} else {
@@ -831,13 +838,12 @@ fn write_file(ctx: &ToolContext, relative: RelativePath, content: &str) -> Resul
 	filesystem::check_storage_quota(&ctx.storage_root, StoredBytes::new(incoming))
 		.map_err(|e| Error::Chat(e.to_string()))?;
 
-	if let Some(parent) = filesystem::parent_dir(&path) {
-		filesystem::create_dir(&parent)
+	if let Some(parent) = relative.parent() {
+		dir.create_dir_all(&parent)
 			.map_err(|e| Error::Chat(format!("cannot create parent of {relative}: {e}")))?;
 	}
 
-	// reuse the app's 0600 file writer via a SafePath on the resolved path
-	filesystem::write_file(&path, content.as_bytes())
+	dir.write_atomic(&relative, content.as_bytes())
 		.map_err(|e| Error::Chat(format!("cannot write {relative}: {e}")))?;
 
 	Ok(format!("wrote {relative} ({} bytes)", content.len()))
@@ -858,14 +864,18 @@ fn edit_file(
 		return Err(Error::Chat("old_string must not be empty".to_string()));
 	}
 
-	let path = resolve_in_workspace(ctx, &relative)?;
+	let dir = ConfinedDir::open_or_create_trusted(ctx.workspace.as_ref())
+		.map_err(|e| Error::Chat(format!("cannot read {relative}: {e}")))?;
 
-	if !filesystem::check_path_exists(&path) {
+	if !dir.exists(&relative).map_err(|e| Error::Chat(format!("cannot read {relative}: {e}")))? {
 		return Err(Error::Chat(format!("{relative} does not exist")));
 	}
 
-	let content = filesystem::read_utf8_file(&path, WRITE_MAX_BYTES as u64)
+	let bytes = dir
+		.read_bounded(&relative, WRITE_MAX_BYTES as u64)
 		.map_err(|e| Error::Chat(format!("cannot read {relative}: {e}")))?;
+	let content = String::from_utf8(bytes)
+		.map_err(|_| Error::Chat(format!("{relative} is not valid UTF-8")))?;
 
 	let matches = content.matches(old_string).count();
 	if matches == 0 {
@@ -894,7 +904,7 @@ fn edit_file(
 	filesystem::check_storage_quota(&ctx.storage_root, StoredBytes::new(growth))
 		.map_err(|e| Error::Chat(e.to_string()))?;
 
-	filesystem::write_file(&path, updated.as_bytes())
+	dir.write_atomic(&relative, updated.as_bytes())
 		.map_err(|e| Error::Chat(format!("cannot write {relative}: {e}")))?;
 
 	Ok(format!("edited {relative} ({} bytes)", updated.len()))
@@ -926,19 +936,23 @@ fn delete_memory(memories: &SafePath, path: MemoryPath) -> Result<String> {
 /// the model can see. Only bytes that sniff to a known media type are
 /// accepted; text files should go through `read_file`.
 fn view_image(ctx: &ToolContext, relative: RelativePath) -> Result<ToolOutput> {
-	let path = resolve_in_workspace(ctx, &relative)?;
-	let path = if filesystem::check_path_exists(&path) {
-		path
-	} else {
-		resolve_in_attachments(ctx, &relative)?
+	let map_err = |e: Error| Error::Chat(format!("cannot read {relative}: {e}"));
+	let workspace = ConfinedDir::try_open_trusted(ctx.workspace.as_ref()).map_err(map_err)?;
+	let dir = match workspace {
+		Some(dir) if dir.exists(&relative).map_err(map_err)? => dir,
+		_ => {
+			let attachments = ConfinedDir::try_open_trusted(&ctx.attachments).map_err(map_err)?;
+			let Some(dir) = attachments else {
+				return Err(Error::Chat(format!("{relative} does not exist")));
+			};
+			if !dir.exists(&relative).map_err(map_err)? {
+				return Err(Error::Chat(format!("{relative} does not exist")));
+			}
+			dir
+		},
 	};
 
-	if !filesystem::check_path_exists(&path) {
-		return Err(Error::Chat(format!("{relative} does not exist")));
-	}
-
-	let metadata = filesystem::regular_file_metadata(&path)
-		.map_err(|e| Error::Chat(format!("cannot read {relative}: {e}")))?;
+	let metadata = dir.regular_metadata(&relative).map_err(map_err)?;
 
 	if metadata.len() > IMAGE_MAX_BYTES as u64 {
 		return Err(Error::Chat(format!(
@@ -947,8 +961,7 @@ fn view_image(ctx: &ToolContext, relative: RelativePath) -> Result<ToolOutput> {
 		)));
 	}
 
-	let bytes = filesystem::read_file(&path)
-		.map_err(|e| Error::Chat(format!("cannot read {relative}: {e}")))?;
+	let bytes = dir.read_bounded(&relative, IMAGE_MAX_BYTES as u64).map_err(map_err)?;
 
 	let media_type = image_processing::sniff(&bytes)
 		.ok_or_else(|| Error::Chat(format!("{relative} is not an image file")))?;
@@ -976,14 +989,18 @@ fn render_preview(
 		_ => filesystem::validate_relative("index.html")
 			.map_err(|e| Error::Chat(format!("default preview page: {e}")))?,
 	};
-	let path = resolve_in_workspace(ctx, &relative)?;
-
-	if !filesystem::check_path_exists(&path) {
-		return Err(Error::Chat(format!("{relative} does not exist")));
-	}
-	filesystem::regular_file_metadata(&path)
+	let dir = ConfinedDir::open_trusted(ctx.workspace.as_ref())
 		.map_err(|e| Error::Chat(format!("cannot render {relative}: {e}")))?;
 
+	if !dir.exists(&relative).map_err(|e| Error::Chat(format!("cannot render {relative}: {e}")))? {
+		return Err(Error::Chat(format!("{relative} does not exist")));
+	}
+	dir.regular_metadata(&relative)
+		.map_err(|e| Error::Chat(format!("cannot render {relative}: {e}")))?;
+
+	// Lexical join for the browser's file URL only: the page was already
+	// verified as a regular file through the confined handle above.
+	let path = filesystem::safe_path(ctx.workspace.as_ref().as_str(), relative.as_str())?;
 	let shot = screenshot::capture(&path, width, height)?;
 
 	Ok(ToolOutput::Image {
@@ -999,13 +1016,15 @@ fn render_preview(
 /// for the model to echo into its reply. Bytes are served on request by the
 /// workspace-file route, never to the model.
 fn share_file(ctx: &ToolContext, relative: RelativePath) -> Result<ToolOutput> {
-	let path = resolve_in_workspace(ctx, &relative)?;
+	let dir = ConfinedDir::open_trusted(ctx.workspace.as_ref())
+		.map_err(|e| Error::Chat(format!("cannot read {relative}: {e}")))?;
 
-	if !filesystem::check_path_exists(&path) {
+	if !dir.exists(&relative).map_err(|e| Error::Chat(format!("cannot read {relative}: {e}")))? {
 		return Err(Error::Chat(format!("{relative} does not exist")));
 	}
 
-	let metadata = filesystem::regular_file_metadata(&path)
+	let metadata = dir
+		.regular_metadata(&relative)
 		.map_err(|e| Error::Chat(format!("cannot read {relative}: {e}")))?;
 	let size = metadata.len();
 

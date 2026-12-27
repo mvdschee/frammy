@@ -2,11 +2,11 @@ use crate::{
 	Error, Result,
 	config::FILE_PERMISSION,
 	core::{
-		handlers::filesystem,
+		handlers::filesystem::{self, ConfinedDir, EntryKind},
 		models::{
 			auth::UserId,
 			config::DataDir,
-			filesystem::SafePath,
+			filesystem::{RelativePath, SafePath},
 			memory::memories::{
 				FILE_MAX_BYTES, FOLDERS, ImportReport, ImportSkipped, ImportedFile, MAX_DEPTH,
 				MemoryContent, MemoryFile, MemoryPath, TrashedMemory,
@@ -15,7 +15,7 @@ use crate::{
 	},
 };
 use chrono::{DateTime, Utc};
-use std::{fs, io::Write as _};
+use std::io::Write as _;
 use zip::{CompressionMethod, ZipWriter, write::SimpleFileOptions};
 
 /// Bounds keeping one account's memory tree small enough to inject into a
@@ -41,11 +41,12 @@ pub const TRASH_DIR_NAME: &str = ".trash";
 /// Trash entry layout: `{root}/.trash/{moved_at_millis}/{original path}` —
 /// the top-level name doubles as the purge timestamp, the inside keeps the
 /// original relative path so a restore can move the file back verbatim.
-fn trash_entry(root: &SafePath, moved_at_millis: i64, path: &MemoryPath) -> Result<SafePath> {
-	filesystem::safe_path(
-		root.as_str(),
-		&format!("{TRASH_DIR_NAME}/{moved_at_millis}/{}", path.as_str()),
-	)
+fn trash_entry_relative(stamp: i64, path: &MemoryPath) -> Result<RelativePath> {
+	RelativePath::try_new(&format!("{TRASH_DIR_NAME}/{stamp}/{}", path.as_str()))
+}
+
+fn memory_relative(path: &MemoryPath) -> Result<RelativePath> {
+	RelativePath::try_new(path.as_str())
 }
 
 /// All memory files under `root`, sorted by path. Dot files and symlinks
@@ -53,16 +54,23 @@ fn trash_entry(root: &SafePath, moved_at_millis: i64, path: &MemoryPath) -> Resu
 /// applies); the walk stops at the caps so a huge tree cannot flood the
 /// response or the prompt.
 pub fn list_memory_files(root: &SafePath) -> Result<Vec<MemoryFile>> {
+	let Some(root_dir) = ConfinedDir::try_open_trusted(root)? else {
+		return Ok(Vec::new());
+	};
+	list_memory_files_in(&root_dir)
+}
+
+fn list_memory_files_in(root_dir: &ConfinedDir) -> Result<Vec<MemoryFile>> {
 	let mut files = Vec::new();
 	let mut total_bytes = 0usize;
-	walk(root, root, 0, &mut files, &mut total_bytes)?;
+	walk(root_dir, "", 0, &mut files, &mut total_bytes)?;
 	files.sort_by(|a, b| a.path.cmp(&b.path));
 	Ok(files)
 }
 
 fn walk(
-	root: &SafePath,
-	dir: &SafePath,
+	dir: &ConfinedDir,
+	prefix: &str,
 	depth: usize,
 	files: &mut Vec<MemoryFile>,
 	total_bytes: &mut usize,
@@ -71,49 +79,43 @@ fn walk(
 		return Ok(());
 	}
 
-	let entries = match fs::read_dir(dir.as_str()) {
-		Ok(entries) => entries,
-		// A fresh account has no memories directory yet; that is an empty list.
-		Err(_) if dir.as_str() == root.as_str() => return Ok(()),
-		Err(e) => return Err(Error::FileSystem(format!("Failed to read {}: {e}", dir.as_str()))),
-	};
-
-	for entry in entries {
-		let entry = entry
-			.map_err(|e| Error::FileSystem(format!("Failed to list {}: {e}", dir.as_str())))?;
-		// symlink_metadata: a symlinked entry (file or dir) is skipped, so the
-		// tree cannot point outside the memories root.
-		let metadata = match fs::symlink_metadata(entry.path()) {
-			Ok(metadata) => metadata,
-			Err(_) => continue,
-		};
-		let name = entry.file_name().to_string_lossy().to_string();
+	for entry in dir.read_dir(&RelativePath::root())? {
+		let name = entry.name.as_str();
 		if name.starts_with('.') {
 			continue;
 		}
+		let relative = if prefix.is_empty() {
+			name.to_string()
+		} else {
+			format!("{prefix}/{name}")
+		};
 
-		if metadata.is_dir() {
-			let child = filesystem::safe_path(dir.as_str(), &name)?;
-			walk(root, &child, depth + 1, files, total_bytes)?;
-		} else if metadata.is_file() && name.ends_with(".md") {
-			if files.len() >= MAX_FILES || *total_bytes >= TOTAL_MAX_BYTES {
-				return Ok(());
-			}
-			let raw = entry.path().to_string_lossy().to_string();
-			let stripped = raw.strip_prefix(root.as_str()).unwrap_or(&name).to_string();
-			// a file on disk that no longer validates (e.g. dropped in
-			// manually, off-taxonomy) is skipped, not a whole-listing failure
-			let Ok(path) = MemoryPath::try_new(&stripped) else {
-				continue;
-			};
-			let full = filesystem::safe_path(dir.as_str(), &name)?;
-			let content = filesystem::read_utf8_file(&full, FILE_MAX_BYTES as u64)?;
-			*total_bytes += content.len();
-			files.push(MemoryFile {
-				path,
-				updated_at: filesystem::file_modified(&full)?,
-				content,
-			});
+		match entry.kind {
+			EntryKind::Dir => {
+				let child = dir.open_dir(&entry.name)?;
+				walk(&child, &relative, depth + 1, files, total_bytes)?;
+			},
+			EntryKind::File if name.ends_with(".md") => {
+				if files.len() >= MAX_FILES || *total_bytes >= TOTAL_MAX_BYTES {
+					return Ok(());
+				}
+				// a file on disk that no longer validates (e.g. dropped in
+				// manually, off-taxonomy) is skipped, not a whole-listing failure
+				let Ok(path) = MemoryPath::try_new(&relative) else {
+					continue;
+				};
+				let bytes = dir.read_bounded(&entry.name, FILE_MAX_BYTES as u64)?;
+				let content = String::from_utf8(bytes)
+					.map_err(|_| Error::FileSystem(format!("{relative} is not UTF-8")))?;
+				*total_bytes += content.len();
+				files.push(MemoryFile {
+					path,
+					updated_at: dir.modified(&entry.name)?,
+					content,
+				});
+			},
+			EntryKind::Symlink | EntryKind::Other => {},
+			EntryKind::File => {},
 		}
 	}
 
@@ -122,17 +124,22 @@ fn walk(
 
 /// One memory file's content, by its validated path.
 pub fn read_memory_file(root: &SafePath, path: MemoryPath) -> Result<MemoryFile> {
-	let full = full_path(root, &path)?;
+	let Some(root_dir) = ConfinedDir::try_open_trusted(root)? else {
+		return Err(Error::NotFound("memory not found".to_string()));
+	};
+	let relative = memory_relative(&path)?;
 
 	// existence first, so a missing file is a normal not-found rather than
 	// a filesystem error from the read
-	if !filesystem::check_path_exists(&full) {
+	if !root_dir.exists(&relative)? {
 		return Err(Error::NotFound("memory not found".to_string()));
 	}
-	let content = filesystem::read_utf8_file(&full, FILE_MAX_BYTES as u64)?;
+	let bytes = root_dir.read_bounded(&relative, FILE_MAX_BYTES as u64)?;
+	let content = String::from_utf8(bytes)
+		.map_err(|_| Error::FileSystem(format!("{} is not UTF-8", relative.as_str())))?;
 	Ok(MemoryFile {
 		path,
-		updated_at: filesystem::file_modified(&full)?,
+		updated_at: root_dir.modified(&relative)?,
 		content,
 	})
 }
@@ -145,7 +152,8 @@ pub fn write_memory_file(
 	path: MemoryPath,
 	content: MemoryContent,
 ) -> Result<MemoryFile> {
-	let existing = list_memory_files(root)?;
+	let root_dir = ConfinedDir::open_or_create_trusted(root)?;
+	let existing = list_memory_files_in(&root_dir)?;
 	if !existing.iter().any(|file| file.path.as_str() == path.as_str()) {
 		if existing.len() >= MAX_FILES {
 			return Err(Error::Chat(format!("at most {MAX_FILES} memory files")));
@@ -158,7 +166,11 @@ pub fn write_memory_file(
 		}
 	}
 
-	filesystem::write_file_under(root.as_str(), path.as_str(), content.as_str().as_bytes())?;
+	let relative = memory_relative(&path)?;
+	if let Some(parent) = relative.parent() {
+		root_dir.create_dir_all(&parent)?;
+	}
+	root_dir.write_atomic(&relative, content.as_str().as_bytes())?;
 
 	Ok(MemoryFile {
 		path,
@@ -172,24 +184,25 @@ pub fn write_memory_file(
 /// folders). The move is a rename within the root, so a delete stays
 /// undoable and agent-initiated deletes get the same safety.
 pub fn delete_memory_file(root: &SafePath, path: MemoryPath) -> Result<()> {
-	let full = full_path(root, &path)?;
-
-	let metadata = fs::symlink_metadata(full.as_str())
-		.map_err(|_| Error::NotFound("memory not found".to_string()))?;
-	if !metadata.is_file() {
+	let Some(root_dir) = ConfinedDir::try_open_trusted(root)? else {
+		return Err(Error::NotFound("memory not found".to_string()));
+	};
+	let relative = memory_relative(&path)?;
+	if root_dir.regular_metadata(&relative).is_err() {
 		return Err(Error::NotFound("memory not found".to_string()));
 	}
 
-	let entry = trash_entry(root, Utc::now().timestamp_millis(), &path)?;
-	if let Some(parent) = filesystem::parent_dir(&entry) {
-		filesystem::create_dir(&parent)?;
+	let entry = trash_entry_relative(Utc::now().timestamp_millis(), &path)?;
+	if let Some(parent) = entry.parent() {
+		root_dir.create_dir_all(&parent)?;
 	}
-	filesystem::rename(&full, &entry)?;
+	root_dir.rename(&relative, &entry)?;
 
-	if let Some(parent) = filesystem::parent_dir(&full)
-		&& fs::read_dir(parent.as_str()).is_ok_and(|mut entries| entries.next().is_none())
+	if let Some(parent) = relative.parent()
+		&& !parent.as_str().is_empty()
+		&& root_dir.is_dir_empty(&parent).unwrap_or(false)
 	{
-		let _ = fs::remove_dir(parent.as_str());
+		let _ = root_dir.remove_empty_dir(&parent);
 	}
 	Ok(())
 }
@@ -198,37 +211,40 @@ pub fn delete_memory_file(root: &SafePath, path: MemoryPath) -> Result<()> {
 /// file at that path blocks the restore (nothing is overwritten); the trash
 /// copy stays, so the caller can free the path and try again.
 pub fn restore_memory_file(root: &SafePath, path: MemoryPath) -> Result<()> {
-	let full = full_path(root, &path)?;
-	if filesystem::check_path_exists(&full) {
+	let Some(root_dir) = ConfinedDir::try_open_trusted(root)? else {
+		return Err(Error::NotFound("memory not found".to_string()));
+	};
+	let relative = memory_relative(&path)?;
+	if root_dir.exists(&relative)? {
 		return Err(Error::Chat("a memory file already exists at this path".to_string()));
 	}
 
-	let entry = newest_trash_entry(root, &path)?
+	let entry = newest_trash_entry(&root_dir, &path)?
 		.ok_or_else(|| Error::NotFound("memory not found".to_string()))?;
 	// the delete may have pruned the now-empty parent directories, so the
 	// destination's tree is rebuilt first (rename does not create parents)
-	if let Some(parent) = filesystem::parent_dir(&full) {
-		filesystem::create_dir(&parent)?;
+	if let Some(parent) = relative.parent() {
+		root_dir.create_dir_all(&parent)?;
 	}
-	filesystem::rename(&entry, &full)?;
+	root_dir.rename(&entry, &relative)?;
 
 	// the timestamp directory is empty once its last file left
-	if let Some(parent) = filesystem::parent_dir(&entry)
-		&& fs::read_dir(parent.as_str()).is_ok_and(|mut entries| entries.next().is_none())
+	if let Some(parent) = entry.parent()
+		&& root_dir.is_dir_empty(&parent).unwrap_or(false)
 	{
-		let _ = fs::remove_dir(parent.as_str());
+		let _ = root_dir.remove_empty_dir(&parent);
 	}
 	Ok(())
 }
 
 /// The trash copy of `path` in the newest timestamp directory that holds one.
 /// A missing trash directory (nothing deleted yet) reads as none found.
-fn newest_trash_entry(root: &SafePath, path: &MemoryPath) -> Result<Option<SafePath>> {
-	let trash = filesystem::safe_path(root.as_str(), TRASH_DIR_NAME)?;
-	let mut stamps = match fs::read_dir(trash.as_str()) {
+fn newest_trash_entry(root_dir: &ConfinedDir, path: &MemoryPath) -> Result<Option<RelativePath>> {
+	let trash = RelativePath::try_new(TRASH_DIR_NAME)?;
+	let mut stamps = match root_dir.read_dir(&trash) {
 		Ok(entries) => entries
-			.filter_map(|entry| entry.ok())
-			.filter_map(|entry| entry.file_name().to_string_lossy().to_string().parse::<i64>().ok())
+			.into_iter()
+			.filter_map(|entry| entry.name.as_str().parse::<i64>().ok())
 			.collect::<Vec<i64>>(),
 		Err(_) => return Ok(None),
 	};
@@ -237,8 +253,8 @@ fn newest_trash_entry(root: &SafePath, path: &MemoryPath) -> Result<Option<SafeP
 	stamps.reverse();
 
 	for stamp in stamps {
-		let entry = trash_entry(root, stamp, path)?;
-		if filesystem::check_path_exists(&entry) {
+		let entry = trash_entry_relative(stamp, path)?;
+		if root_dir.exists(&entry)? {
 			return Ok(Some(entry));
 		}
 	}
@@ -249,24 +265,27 @@ fn newest_trash_entry(root: &SafePath, path: &MemoryPath) -> Result<Option<SafeP
 /// removal, names are the moved-at timestamps). A missing trash directory is
 /// the normal nothing-to-purge case.
 pub fn purge_expired_trash(root: &SafePath, cutoff: DateTime<Utc>) -> Result<()> {
-	let trash = filesystem::safe_path(root.as_str(), TRASH_DIR_NAME)?;
-	let entries = match fs::read_dir(trash.as_str()) {
+	let Some(root_dir) = ConfinedDir::try_open_trusted(root)? else {
+		return Ok(());
+	};
+	let trash = RelativePath::try_new(TRASH_DIR_NAME)?;
+	let entries = match root_dir.read_dir(&trash) {
 		Ok(entries) => entries,
 		Err(_) => return Ok(()),
 	};
 
 	for entry in entries {
-		let entry = entry.map_err(|e| Error::FileSystem(format!("Failed to list trash: {e}")))?;
-		let Ok(stamp) = entry.file_name().to_string_lossy().to_string().parse::<i64>() else {
+		let Ok(stamp) = entry.name.as_str().parse::<i64>() else {
 			continue;
 		};
+		if entry.kind != EntryKind::Dir {
+			continue;
+		}
 		if DateTime::from_timestamp_millis(stamp).is_some_and(|at| at < cutoff) {
-			// foxguard: ignore[rs/fs-remove-all] — the directory name is a
-			// parsed integer inside the validated `.trash` path, never user
-			// input
-			fs::remove_dir_all(entry.path()).map_err(|e| {
-				Error::FileSystem(format!("Failed to purge {}: {e}", entry.path().display()))
-			})?;
+			let rel = RelativePath::try_new(&format!("{TRASH_DIR_NAME}/{stamp}"))?;
+			root_dir
+				.remove_dir_all(&rel)
+				.map_err(|e| Error::FileSystem(format!("Failed to purge {}: {e}", rel.as_str())))?;
 		}
 	}
 	Ok(())
@@ -278,11 +297,14 @@ pub fn purge_expired_trash(root: &SafePath, cutoff: DateTime<Utc>) -> Result<()>
 /// relative path that no longer validates (tampered with by hand) is
 /// skipped, not a whole-list failure.
 pub fn list_trash(root: &SafePath) -> Result<Vec<TrashedMemory>> {
-	let trash = filesystem::safe_path(root.as_str(), TRASH_DIR_NAME)?;
-	let mut stamps = match fs::read_dir(trash.as_str()) {
+	let Some(root_dir) = ConfinedDir::try_open_trusted(root)? else {
+		return Ok(vec![]);
+	};
+	let trash = RelativePath::try_new(TRASH_DIR_NAME)?;
+	let mut stamps = match root_dir.read_dir(&trash) {
 		Ok(entries) => entries
-			.filter_map(|entry| entry.ok())
-			.filter_map(|entry| entry.file_name().to_string_lossy().to_string().parse::<i64>().ok())
+			.into_iter()
+			.filter_map(|entry| entry.name.as_str().parse::<i64>().ok())
 			.collect::<Vec<i64>>(),
 		Err(_) => return Ok(vec![]),
 	};
@@ -296,8 +318,11 @@ pub fn list_trash(root: &SafePath) -> Result<Vec<TrashedMemory>> {
 		let Some(deleted_at) = DateTime::from_timestamp_millis(stamp) else {
 			continue;
 		};
-		let stamp_dir = filesystem::safe_path(trash.as_str(), &stamp.to_string())?;
-		collect_trash_files(&stamp_dir, String::new(), 0, deleted_at, &mut files)?;
+		let stamp_rel = RelativePath::try_new(&format!("{TRASH_DIR_NAME}/{stamp}"))?;
+		let Ok(stamp_dir) = root_dir.open_dir(&stamp_rel) else {
+			continue;
+		};
+		collect_trash_files(&stamp_dir, "", 0, deleted_at, &mut files)?;
 	}
 
 	let mut listed = Vec::new();
@@ -319,8 +344,8 @@ pub fn list_trash(root: &SafePath) -> Result<Vec<TrashedMemory>> {
 /// Recursively lists the regular files under one trash timestamp directory,
 /// as `(relative path, moved-at)` pairs. Depth-bounded like the memory walk.
 fn collect_trash_files(
-	dir: &SafePath,
-	prefix: String,
+	dir: &ConfinedDir,
+	prefix: &str,
 	depth: usize,
 	deleted_at: DateTime<Utc>,
 	files: &mut Vec<(String, DateTime<Utc>)>,
@@ -328,29 +353,28 @@ fn collect_trash_files(
 	if depth > MAX_DEPTH || files.len() >= MAX_FILES {
 		return Ok(());
 	}
-	let entries = match fs::read_dir(dir.as_str()) {
+	let entries = match dir.read_dir(&RelativePath::root()) {
 		Ok(entries) => entries,
 		Err(_) => return Ok(()),
 	};
 
 	for entry in entries {
-		let entry = entry.map_err(|e| Error::FileSystem(format!("Failed to list trash: {e}")))?;
-		let metadata = match fs::symlink_metadata(entry.path()) {
-			Ok(metadata) => metadata,
-			Err(_) => continue,
-		};
-		let name = entry.file_name().to_string_lossy().to_string();
+		let name = entry.name.as_str();
 		let relative = if prefix.is_empty() {
-			name.clone()
+			name.to_string()
 		} else {
 			format!("{prefix}/{name}")
 		};
 
-		if metadata.is_dir() {
-			let child = filesystem::safe_path(dir.as_str(), &name)?;
-			collect_trash_files(&child, relative, depth + 1, deleted_at, files)?;
-		} else if metadata.is_file() && name.ends_with(".md") {
-			files.push((relative, deleted_at));
+		match entry.kind {
+			EntryKind::Dir => {
+				let child = dir.open_dir(&entry.name)?;
+				collect_trash_files(&child, &relative, depth + 1, deleted_at, files)?;
+			},
+			EntryKind::File if name.ends_with(".md") => {
+				files.push((relative, deleted_at));
+			},
+			EntryKind::Symlink | EntryKind::Other | EntryKind::File => {},
 		}
 	}
 	Ok(())
@@ -400,7 +424,8 @@ fn map_import_path(raw: &str) -> Option<MemoryPath> {
 /// overwrite of an existing path is charged its full size again, so the
 /// byte check is conservative.
 pub fn import_memory_files(root: &SafePath, files: &[ImportedFile]) -> Result<ImportReport> {
-	let existing = list_memory_files(root)?;
+	let root_dir = ConfinedDir::open_or_create_trusted(root)?;
+	let existing = list_memory_files_in(&root_dir)?;
 
 	let mut known: std::collections::HashSet<String> =
 		existing.iter().map(|file| file.path.as_str().to_string()).collect();
@@ -440,14 +465,13 @@ pub fn import_memory_files(root: &SafePath, files: &[ImportedFile]) -> Result<Im
 			}
 		}
 
-		// every write goes through filesystem::write_file_under: the mapped
-		// path is validated, normalized and confined to the root via
-		// safe_path, and parent directories are created there
-		filesystem::write_file_under(
-			root.as_str(),
-			memory_path.as_str(),
-			content.as_str().as_bytes(),
-		)?;
+		// every write resolves the mapped path relative to the root handle and
+		// creates its parent directories there
+		let relative = memory_relative(&memory_path)?;
+		if let Some(parent) = relative.parent() {
+			root_dir.create_dir_all(&parent)?;
+		}
+		root_dir.write_atomic(&relative, content.as_str().as_bytes())?;
 
 		known.insert(memory_path.as_str().to_string());
 		if is_new {
@@ -546,13 +570,6 @@ pub fn profile_block(root: &SafePath, max_chars: usize) -> Result<String> {
 pub fn index_block(root: &SafePath) -> Result<String> {
 	let all = list_memory_files(root)?;
 	Ok(all.iter().map(|file| format!("- {}", file.path)).collect::<Vec<_>>().join("\n"))
-}
-
-/// Confined absolute path of one memory file. Fails closed: any join error
-/// reads as an invalid path, not a filesystem error.
-fn full_path(root: &SafePath, path: &MemoryPath) -> Result<SafePath> {
-	filesystem::safe_path(root.as_str(), path.as_str())
-		.map_err(|_| Error::Chat("invalid memory path".to_string()))
 }
 
 #[cfg(test)]

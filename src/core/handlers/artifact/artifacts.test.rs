@@ -23,7 +23,7 @@ use crate::{
 		db::{Database, DbValue},
 		schemas,
 	},
-	utils::{TestDir, seed_user},
+	utils::{TestDir, seed_user, write_test_file},
 };
 
 fn open_store(name: &str) -> Result<(Database, DataDir, TestDir)> {
@@ -97,7 +97,7 @@ fn create_list_get_patch_delete_round_trips() -> Result<()> {
 	assert_eq!(created.user_id, user);
 
 	let folder = artifact_dir(&data_dir, user, created.id)?;
-	assert!(fs_handlers::check_path_exists(folder.as_ref()));
+	assert!(std::path::Path::new(folder.as_ref().as_str()).exists());
 
 	let listed = list_artifacts(&db, user)?;
 	assert_eq!(listed.len(), 1);
@@ -119,7 +119,7 @@ fn create_list_get_patch_delete_round_trips() -> Result<()> {
 		&[DbValue::Text(created.id.to_string())],
 	)?;
 	assert_eq!(deleted_rows, 1);
-	assert!(fs_handlers::check_path_exists(folder.as_ref()));
+	assert!(std::path::Path::new(folder.as_ref().as_str()).exists());
 	Ok(())
 }
 
@@ -184,8 +184,8 @@ fn folders_are_provisioned_and_isolated_per_user() -> Result<()> {
 
 	let alice_folder = artifact_dir(&data_dir, alice, alice_artifact.id)?;
 	let bob_folder = artifact_dir(&data_dir, bob, bob_artifact.id)?;
-	assert!(fs_handlers::check_path_exists(alice_folder.as_ref()));
-	assert!(fs_handlers::check_path_exists(bob_folder.as_ref()));
+	assert!(std::path::Path::new(alice_folder.as_ref().as_str()).exists());
+	assert!(std::path::Path::new(bob_folder.as_ref().as_str()).exists());
 
 	let alice_path = alice_folder.as_ref().as_str().to_string();
 	let bob_path = bob_folder.as_ref().as_str().to_string();
@@ -197,9 +197,9 @@ fn folders_are_provisioned_and_isolated_per_user() -> Result<()> {
 	assert_ne!(alice_path, bob_path);
 
 	// a file in Alice's folder never shows up in Bob's
-	fs_handlers::write_file_under(&alice_path, "index.html", b"<h1>alice</h1>")?;
+	write_test_file(&alice_path, "index.html", b"<h1>alice</h1>")?;
 	let leaked = fs_handlers::safe_path(&bob_path, "index.html")?;
-	assert!(!fs_handlers::check_path_exists(&leaked));
+	assert!(!std::path::Path::new(leaked.as_str()).exists());
 
 	// the same artifact id under another user still resolves to a separate folder
 	let same_id_for_bob = artifact_dir(&data_dir, bob, alice_artifact.id)?;
@@ -272,10 +272,10 @@ fn preview_file_serves_index_and_typed_assets() -> Result<()> {
 	let folder = artifact_dir(&data_dir, user, artifact.id)?;
 	let base = folder.as_ref().as_str().to_string();
 
-	fs_handlers::write_file_under(&base, "index.html", b"<!doctype html><h1>hi</h1>")?;
-	fs_handlers::write_file_under(&base, "assets/app.css", b"body{}")?;
-	fs_handlers::write_file_under(&base, "assets/app.mjs", b"export {}")?;
-	fs_handlers::write_file_under(&base, "assets/icon.SVG", b"<svg></svg>")?;
+	write_test_file(&base, "index.html", b"<!doctype html><h1>hi</h1>")?;
+	write_test_file(&base, "assets/app.css", b"body{}")?;
+	write_test_file(&base, "assets/app.mjs", b"export {}")?;
+	write_test_file(&base, "assets/icon.SVG", b"<svg></svg>")?;
 
 	// empty path falls back to the folder's index.html
 	let index = load_preview_file(&db, &data_dir, user, artifact.id, "")?;
@@ -307,7 +307,7 @@ fn preview_file_serves_index_and_typed_assets() -> Result<()> {
 
 	// traversal is rejected even when the escape target exists on disk
 	let sibling = format!("{user}/artifacts/escape.txt");
-	fs_handlers::write_file_under(data_dir.as_str(), &sibling, b"secret")?;
+	write_test_file(data_dir.as_str(), &sibling, b"secret")?;
 	assert!(matches!(
 		load_preview_file(&db, &data_dir, user, artifact.id, "../escape.txt"),
 		Err(Error::NotFound(_))
@@ -326,7 +326,7 @@ fn preview_file_hides_foreign_and_deleted_artifacts() -> Result<()> {
 	let other = seed_user(&db, UserId::new());
 	let artifact = create_artifact(&db, &data_dir, owner, create_payload("Design")?)?;
 	let folder = artifact_dir(&data_dir, owner, artifact.id)?;
-	fs_handlers::write_file_under(folder.as_ref().as_str(), "index.html", b"<h1>mine</h1>")?;
+	write_test_file(folder.as_ref().as_str(), "index.html", b"<h1>mine</h1>")?;
 
 	assert!(matches!(
 		load_preview_file(&db, &data_dir, other, artifact.id, "index.html"),

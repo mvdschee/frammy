@@ -368,6 +368,7 @@ pub async fn enforce_outer(
 		Ok(ip) => format!("outer:ip:{ip}"),
 		Err(e) => return map_error(e),
 	};
+
 	match check_limit(&state, &key, u64::from(OUTER_IP_LIMIT), OUTER_IP_WINDOW_SECS) {
 		Ok(None) => next.run(req).await,
 		Ok(Some(res)) => res,

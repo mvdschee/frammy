@@ -1,6 +1,6 @@
 //! Handlers: the domain logic, grouped by feature domain. Shared
-//! infrastructure (auth, filesystem, usage) and the background scheduler
-//! (tasks) stay flat at the root.
+//! infrastructure (auth, usage), the filesystem layer (with its confined
+//! submodule) and the background scheduler (tasks) stay at the root.
 
 pub mod artifact;
 pub mod auth;

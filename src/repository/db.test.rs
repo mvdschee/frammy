@@ -22,7 +22,7 @@ use crate::{
 	utils::{TestDir, seed_user},
 };
 use rusqlite::{Row, params_from_iter};
-use std::path::Path;
+use std::{os::unix::fs::PermissionsExt, path::Path};
 
 use super::{Database, DbValue};
 
@@ -67,6 +67,32 @@ fn open_creates_keyfile_and_schema() -> Result<()> {
 		)
 		.unwrap();
 	assert_eq!(count.unwrap().0, 3);
+	Ok(())
+}
+
+#[test]
+fn store_files_are_owner_only_and_sidecars_are_tightened() -> Result<()> {
+	let dir = TestDir::named("frammy-db-test-perms").unwrap();
+	let (db_path, key_path) = temp_paths(dir.path())?;
+	let mode = |path: &str| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
+
+	{
+		let _db = Database::open(&db_path, &key_path).unwrap();
+		assert_eq!(mode(db_path.as_str()), 0o600);
+		assert_eq!(mode(key_path.as_str()), 0o600);
+	}
+
+	// existing SQLite sidecars are tightened when the store opens
+	for suffix in ["-wal", "-shm", "-journal"] {
+		let sidecar = format!("{}{suffix}", db_path.as_str());
+		std::fs::write(&sidecar, b"").unwrap();
+		std::fs::set_permissions(&sidecar, std::fs::Permissions::from_mode(0o644)).unwrap();
+	}
+	let (parent, name) = crate::core::handlers::filesystem::open_parent_of(&db_path)?;
+	super::secure_store_files(&parent, &name, &db_path)?;
+	for suffix in ["-wal", "-shm", "-journal"] {
+		assert_eq!(mode(&format!("{}{suffix}", db_path.as_str())), 0o600);
+	}
 	Ok(())
 }
 

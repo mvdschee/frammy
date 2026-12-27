@@ -15,7 +15,7 @@ use crate::{
 		routes,
 		tests::{TEST_ORIGIN, TEST_SETUP_TOKEN, test_state},
 	},
-	utils::{TestDir, seed_user},
+	utils::{TestDir, seed_user, write_test_file},
 };
 use axum::{
 	Router,
@@ -33,6 +33,7 @@ const PREVIEW_CSP: &str = "default-src 'none'; script-src 'self'; style-src 'sel
 
 fn app(state: &HttpServerState) -> Router {
 	routes::router(state)
+		.unwrap()
 		.layer(axum_middleware::from_fn_with_state(state.clone(), security_headers))
 		.with_state(state.clone())
 }
@@ -109,7 +110,7 @@ struct Fixture {
 
 impl Fixture {
 	fn write(&self, path: &str, bytes: &[u8]) -> crate::Result<()> {
-		fs_handlers::write_file_under(&self.folder, path, bytes)?;
+		write_test_file(&self.folder, path, bytes)?;
 		Ok(())
 	}
 
@@ -274,7 +275,7 @@ async fn preview_rejects_traversal_symlinks_and_directory_listing() -> crate::Re
 	// a real file immediately outside the artifact folder, reached only by
 	// escaping it — never served
 	let escape_rel = format!("{}/artifacts/escape.txt", fx.user_id);
-	fs_handlers::write_file_under(fx.state.data_dir.as_str(), &escape_rel, b"secret")?;
+	write_test_file(fx.state.data_dir.as_str(), &escape_rel, b"secret")?;
 	let escape_path = format!("{}/{escape_rel}", fx.state.data_dir.as_str());
 	std::os::unix::fs::symlink(&escape_path, format!("{}/link.txt", fx.folder))?;
 
@@ -305,11 +306,7 @@ async fn preview_is_scoped_to_the_owner() -> crate::Result<()> {
 	let foreign =
 		create_artifact(&fx.state.db, &fx.state.data_dir, other, design_payload("Theirs")?)?;
 	let foreign_folder = artifact_dir(&fx.state.data_dir, other, foreign.id)?;
-	fs_handlers::write_file_under(
-		foreign_folder.as_ref().as_str(),
-		"index.html",
-		b"<h1>theirs</h1>",
-	)?;
+	write_test_file(foreign_folder.as_ref().as_str(), "index.html", b"<h1>theirs</h1>")?;
 
 	// a token minted for the owner's artifact does not open a foreign artifact
 	let (status, _, body) =

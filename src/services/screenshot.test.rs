@@ -301,8 +301,9 @@ fn run_with_timeout_kills_a_hung_browser() -> Result<()> {
 #[test]
 fn temp_dir_is_removed_on_drop() -> Result<()> {
 	let temp = TempDir::create()?;
-	let path = temp.0.clone();
+	let path = std::path::PathBuf::from(&temp.base);
 	assert!(path.is_dir());
+	assert_eq!(fs::metadata(&path)?.permissions().mode() & 0o777, 0o700);
 	drop(temp);
 	assert!(!path.exists());
 	Ok(())

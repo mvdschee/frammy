@@ -3,14 +3,17 @@
 use crate::{
 	Error, Result,
 	core::{
-		handlers::{chat::conversations, filesystem},
+		handlers::{
+			chat::conversations,
+			filesystem::{self, ConfinedDir},
+		},
 		models::{
 			auth::UserId,
 			chat::conversations::{
 				AttachmentId, ConversationId, MessageAttachment, ServeMediaType, StoredBytes,
 			},
 			config::DataDir,
-			filesystem::{SafePath, UploadFileName},
+			filesystem::{RelativePath, UploadFileName},
 		},
 	},
 	repository::{
@@ -27,6 +30,8 @@ pub const ATTACHMENT_TEXT_MAX_BYTES: usize = 64 * 1024;
 
 /// Most pending-attachment files one sweep pass inspects per conversation.
 const PENDING_SWEEP_MAX_ENTRIES: usize = 1000;
+/// Bytes read from a pending upload to sniff its media type at send time.
+const SNIFF_PREFIX_BYTES: usize = 4096;
 
 /// One uploaded attachment, stored on disk in the conversation's workspace.
 pub struct SavedAttachment {
@@ -87,14 +92,14 @@ pub async fn upload_attachment(
 	};
 
 	let id = AttachmentId::new();
-	let path = pending_path(data_dir, user_id, conversation_id, id)?;
+	let path = pending_relative(user_id, conversation_id, id)?;
+	let data_root = ConfinedDir::open_trusted(data_dir.as_ref())?;
 	// the workspace may not exist yet on the first message: create the whole
 	// attachments dir
-	filesystem::create_dir(
-		&filesystem::parent_dir(&path)
-			.ok_or_else(|| Error::FileSystem("attachment path has no parent".to_string()))?,
-	)?;
-	filesystem::write_file(&path, &bytes)?;
+	if let Some(parent) = path.parent() {
+		data_root.create_dir_all(&parent)?;
+	}
+	data_root.write_atomic(&path, &bytes)?;
 
 	Ok(SavedAttachment {
 		id,
@@ -132,14 +137,14 @@ pub fn read_stored(
 	data_dir: &DataDir,
 	attachment: &MessageAttachment,
 ) -> Result<AttachmentContent> {
-	let path = attachment_path(
-		data_dir,
+	let data_root = ConfinedDir::open_trusted(data_dir.as_ref())?;
+	let path = attachment_relative(
 		attachment.user_id,
 		attachment.conversation_id,
 		attachment.id,
 		attachment.media_type,
 	)?;
-	let bytes = filesystem::read_file(&path)?;
+	let bytes = data_root.read_bounded(&path, filesystem::MAX_UPLOAD_BYTES as u64)?;
 
 	Ok(AttachmentContent {
 		bytes,
@@ -150,8 +155,8 @@ pub fn read_stored(
 
 /// Send-time step between upload and the message's attachment row: confirms
 /// the pending file exists, decides its media type (image sniffing first,
-/// then the upload name), and renames it to its final `{id}.{ext}` name.
-/// Returns the stored byte count and media type for the row.
+/// then the upload name) from a bounded prefix, and renames it to its final
+/// `{id}.{ext}` name. Returns the stored byte count and media type for the row.
 pub(crate) fn finalize_pending(
 	data_dir: &DataDir,
 	user_id: UserId,
@@ -159,26 +164,26 @@ pub(crate) fn finalize_pending(
 	id: AttachmentId,
 	file_name: Option<&UploadFileName>,
 ) -> Result<(StoredBytes, ServeMediaType)> {
-	let pending = pending_path(data_dir, user_id, conversation_id, id)?;
-	if !filesystem::check_path_exists(&pending) {
+	let data_root = ConfinedDir::open_trusted(data_dir.as_ref())?;
+	let pending = pending_relative(user_id, conversation_id, id)?;
+	if !data_root.exists(&pending)? {
 		return Err(Error::NotFound("attachment not uploaded".to_string()));
 	}
 
-	let bytes = filesystem::read_file(&pending)?;
-	let media_type = if let Some(image) = image_processing::sniff(&bytes) {
+	let size = data_root.regular_metadata(&pending)?.len();
+	let prefix = data_root.read_prefix(&pending, SNIFF_PREFIX_BYTES)?;
+	let media_type = if let Some(image) = image_processing::sniff(&prefix) {
 		ServeMediaType::from(image)
 	} else {
 		let name = file_name.ok_or_else(|| {
 			Error::Upload("file name is required for file attachments".to_string())
 		})?;
-		filesystem::sniff_media_type(&bytes, name.as_str())
+		filesystem::sniff_media_type(&prefix, name.as_str())
 	};
-	filesystem::rename(
-		&pending,
-		&attachment_path(data_dir, user_id, conversation_id, id, media_type)?,
-	)?;
+	let finalized = attachment_relative(user_id, conversation_id, id, media_type)?;
+	data_root.rename(&pending, &finalized)?;
 
-	Ok((StoredBytes::new(bytes.len() as u64), media_type))
+	Ok((StoredBytes::new(size), media_type))
 }
 
 /// Prompt text for a non-image attachment: text-like files (valid UTF-8,
@@ -203,14 +208,14 @@ pub fn file_prompt(data_dir: &DataDir, attachment: &MessageAttachment) -> Result
 		return Ok(format!("{header}. Binary file contents are not included."));
 	}
 
-	let path = attachment_path(
-		data_dir,
+	let data_root = ConfinedDir::open_trusted(data_dir.as_ref())?;
+	let path = attachment_relative(
 		attachment.user_id,
 		attachment.conversation_id,
 		attachment.id,
 		attachment.media_type,
 	)?;
-	let bytes = filesystem::read_file_prefix(&path, ATTACHMENT_TEXT_MAX_BYTES + 4)?;
+	let bytes = data_root.read_prefix(&path, ATTACHMENT_TEXT_MAX_BYTES + 4)?;
 	let Some(text) = decode_text_prefix(&bytes) else {
 		return Ok(format!("{header}. Binary file contents are not included."));
 	};
@@ -253,46 +258,38 @@ fn truncate_at_char_boundary(text: &str, max_bytes: usize) -> &str {
 	&text[..end]
 }
 
-/// `{data_dir}/{user}/workspaces/{conversation}/attachments/{id}.{ext}` —
-/// inside the model's tool workspace and with an extension so the model can
-/// tell the type.
-pub(crate) fn attachment_path(
-	data_dir: &DataDir,
+/// `{user}/workspaces/{conversation}/attachments/{id}.{ext}` — relative to the
+/// data dir, inside the model's tool workspace and with an extension so the
+/// model can tell the type.
+pub(crate) fn attachment_relative(
 	user_id: UserId,
 	conversation_id: ConversationId,
 	id: AttachmentId,
 	media_type: ServeMediaType,
-) -> Result<SafePath> {
-	filesystem::safe_path(
-		data_dir.as_str(),
-		&format!("{user_id}/workspaces/{conversation_id}/attachments/{id}.{}", media_type.ext()),
-	)
+) -> Result<RelativePath> {
+	RelativePath::try_new(&format!(
+		"{user_id}/workspaces/{conversation_id}/attachments/{id}.{}",
+		media_type.ext()
+	))
 }
 
 /// The uploaded-but-not-yet-sent file: extension-less, since the media type
 /// is only stamped on at send time (see [`finalize_pending`]).
-fn pending_path(
-	data_dir: &DataDir,
+fn pending_relative(
 	user_id: UserId,
 	conversation_id: ConversationId,
 	id: AttachmentId,
-) -> Result<SafePath> {
-	filesystem::safe_path(
-		data_dir.as_str(),
-		&format!("{user_id}/workspaces/{conversation_id}/attachments/{id}"),
-	)
+) -> Result<RelativePath> {
+	RelativePath::try_new(&format!("{user_id}/workspaces/{conversation_id}/attachments/{id}"))
 }
 
-/// The attachments folder inside a conversation's workspace.
-fn attachments_dir(
-	data_dir: &DataDir,
+/// The attachments folder inside a conversation's workspace, relative to the
+/// data dir.
+fn attachments_dir_relative(
 	user_id: UserId,
 	conversation_id: ConversationId,
-) -> Result<SafePath> {
-	filesystem::safe_path(
-		data_dir.as_str(),
-		&format!("{user_id}/workspaces/{conversation_id}/attachments"),
-	)
+) -> Result<RelativePath> {
+	RelativePath::try_new(&format!("{user_id}/workspaces/{conversation_id}/attachments"))
 }
 
 /// Removes uploads that were stored but never sent, once they are older than
@@ -306,19 +303,23 @@ pub fn sweep_pending(
 	conversation_id: ConversationId,
 	cutoff: DateTime<Utc>,
 ) -> Result<usize> {
-	let dir = attachments_dir(data_dir, user_id, conversation_id)?;
-	let entries = filesystem::list_regular_files(&dir, PENDING_SWEEP_MAX_ENTRIES)?;
+	let data_root = ConfinedDir::open_trusted(data_dir.as_ref())?;
+	let attachments_rel = attachments_dir_relative(user_id, conversation_id)?;
+	if !data_root.exists(&attachments_rel)? {
+		return Ok(0);
+	}
+	let attachments = data_root.open_dir(&attachments_rel)?;
+	let entries = filesystem::list_regular_files_from(&attachments, PENDING_SWEEP_MAX_ENTRIES)?;
 	let mut removed = 0;
 	for (relative, _) in entries {
 		let name = relative.as_str();
 		if name.contains('.') || AttachmentId::parse(name).is_err() {
 			continue;
 		}
-		let path = filesystem::safe_path(dir.as_str(), name)?;
-		if filesystem::file_modified(&path)? >= cutoff {
+		if attachments.modified(&relative)? >= cutoff {
 			continue;
 		}
-		filesystem::remove_file(&path)?;
+		attachments.remove_file(&relative)?;
 		removed += 1;
 	}
 	Ok(removed)
