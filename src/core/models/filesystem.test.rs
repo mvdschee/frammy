@@ -1,5 +1,8 @@
-use super::ConfigPath;
-use crate::{Error, core::handlers::filesystem::validate_relative};
+use super::{ArtifactPath, ConfigPath, ConversationPath, ProjectPath, RelativePath, SafePath};
+use crate::{
+	Error,
+	core::handlers::filesystem::{safe_path, validate_relative},
+};
 
 #[test]
 fn absolute_config_paths_are_preserved_and_normalized() {
@@ -46,4 +49,52 @@ fn join_relative_builds_a_child_under_the_config_path() -> crate::Result<()> {
 	let nested = base.join_relative(&validate_relative("nested/store.db")?)?;
 	assert_eq!(nested.as_str(), "/data/nested/store.db");
 	Ok(())
+}
+
+#[test]
+fn safe_path_joins_children_inside_the_base() -> crate::Result<()> {
+	assert_eq!(safe_path("/data/user1", "notes/a.md")?.as_str(), "/data/user1/notes/a.md");
+	assert_eq!(safe_path("/data/user1", "")?.as_str(), "/data/user1");
+	assert_eq!(safe_path("/data/user1", ".")?.as_str(), "/data/user1");
+	assert_eq!(safe_path("/data/user1", "notes/../a.md")?.as_str(), "/data/user1/a.md");
+	// a leading slash means relative to the base, not absolute
+	assert_eq!(safe_path("/data/user1", "/notes/a.md")?.as_str(), "/data/user1/notes/a.md");
+	assert_eq!(safe_path("data/user1", "notes/a.md")?.as_str(), "data/user1/notes/a.md");
+	Ok(())
+}
+
+#[test]
+fn safe_path_rejects_traversal_out_of_the_base() {
+	assert!(matches!(safe_path("/data/user1", "../user2/file"), Err(Error::FileSystem(_))));
+	assert!(matches!(safe_path("/data/user1", ".."), Err(Error::FileSystem(_))));
+	assert!(matches!(safe_path("/data/user1", "../../etc/passwd"), Err(Error::FileSystem(_))));
+	assert!(matches!(safe_path("data/user1", "../user2/file"), Err(Error::FileSystem(_))));
+}
+
+#[test]
+fn safe_path_containment_is_component_aware() {
+	// a sibling with a shared string prefix is not inside the base
+	assert!(matches!(safe_path("/data/user1", "../user10/file"), Err(Error::FileSystem(_))));
+	assert!(matches!(safe_path("/data/user1", "../user1-archive/file"), Err(Error::FileSystem(_))));
+	assert_eq!(
+		safe_path("/data/user1", "../user1/notes.md").unwrap().as_str(),
+		"/data/user1/notes.md"
+	);
+}
+
+#[test]
+fn relative_path_validation_lives_in_its_constructor() -> crate::Result<()> {
+	assert_eq!(RelativePath::try_new("/data")?.as_str(), "data");
+	assert_eq!(RelativePath::try_new("a/./b")?.as_str(), "a/b");
+	assert_eq!(RelativePath::root().as_str(), "");
+	assert!(matches!(RelativePath::try_new("../escape"), Err(Error::FileSystem(_))));
+	Ok(())
+}
+
+#[test]
+fn absolute_folder_wrappers_reject_relative_paths() {
+	let relative = SafePath::new("relative/path").unwrap();
+	assert!(matches!(ConversationPath::try_new(relative.clone()), Err(Error::FileSystem(_))));
+	assert!(matches!(ArtifactPath::try_new(relative.clone()), Err(Error::FileSystem(_))));
+	assert!(matches!(ProjectPath::try_new(relative), Err(Error::FileSystem(_))));
 }

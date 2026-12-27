@@ -10,8 +10,8 @@ use std::{
 // --- SAFEPATH ---
 newtype!(
 	/// Safe path is a constructed string that has been through
-	/// validation that it can escape its base
-	/// no further checks are needed it is safe to use
+	/// validation that it cannot traverse above its root. Joining it through
+	/// `filesystem::safe_path` also checks that it stays inside that base.
 	///
 	/// It doens't validated that the file exist only that the path is safe to use
 	SafePath(String)
@@ -148,9 +148,11 @@ newtype!(
 	ConversationPath(SafePath)
 );
 
-impl From<SafePath> for ConversationPath {
-	fn from(path: SafePath) -> Self {
-		ConversationPath(path)
+impl ConversationPath {
+	/// Wraps a validated absolute path.
+	pub fn try_new(path: SafePath) -> Result<Self> {
+		require_absolute(&path)?;
+		Ok(ConversationPath(path))
 	}
 }
 
@@ -175,9 +177,11 @@ newtype!(
 	ArtifactPath(SafePath)
 );
 
-impl From<SafePath> for ArtifactPath {
-	fn from(path: SafePath) -> Self {
-		ArtifactPath(path)
+impl ArtifactPath {
+	/// Wraps a validated absolute path.
+	pub fn try_new(path: SafePath) -> Result<Self> {
+		require_absolute(&path)?;
+		Ok(ArtifactPath(path))
 	}
 }
 
@@ -203,9 +207,11 @@ newtype!(
 	ProjectPath(SafePath)
 );
 
-impl From<SafePath> for ProjectPath {
-	fn from(path: SafePath) -> Self {
-		ProjectPath(path)
+impl ProjectPath {
+	/// Wraps a validated absolute path.
+	pub fn try_new(path: SafePath) -> Result<Self> {
+		require_absolute(&path)?;
+		Ok(ProjectPath(path))
 	}
 }
 
@@ -268,16 +274,10 @@ impl From<ToolWorkspace> for SafePath {
 // without further checks. An empty path is the base itself.
 newtype!(
 	/// Validated workspace-relative path. Constructed through
-	/// `filesystem::validate_relative` (normalized, no traversal), so it is
-	/// safe to resolve against any base.
+	/// `RelativePath::try_new` (normalized, no traversal), so it is safe to
+	/// resolve against any base.
 	RelativePath(SafePath)
 );
-
-impl From<SafePath> for RelativePath {
-	fn from(path: SafePath) -> Self {
-		RelativePath(path)
-	}
-}
 
 /// Unwraps back to the `SafePath` for filesystem handlers.
 impl AsRef<SafePath> for RelativePath {
@@ -287,10 +287,30 @@ impl AsRef<SafePath> for RelativePath {
 }
 
 impl RelativePath {
+	/// Validates and normalizes a relative path (model-supplied or from a
+	/// URL): leading slashes are stripped (a leading slash means "relative to
+	/// the base"), `.` and `..` resolved without touching the filesystem,
+	/// traversal above the root rejected.
+	pub fn try_new(raw: &str) -> Result<Self> {
+		let path = SafePath::new(raw.trim_start_matches('/'))?;
+		if path.as_str().starts_with('/') {
+			return Err(Error::FileSystem("path must be relative".to_string()));
+		}
+		Ok(RelativePath(path))
+	}
+
 	/// The base directory itself (empty normalized path).
 	pub fn root() -> Self {
 		RelativePath(SafePath::root())
 	}
+}
+
+/// Rejects relative paths for the absolute-folder wrapper types.
+fn require_absolute(path: &SafePath) -> Result<()> {
+	if !path.as_str().starts_with('/') {
+		return Err(Error::FileSystem("path must be absolute".to_string()));
+	}
+	Ok(())
 }
 
 // --- UPLOAD FILE NAME ---

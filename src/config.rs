@@ -72,10 +72,8 @@ impl Config {
 		let raw_data_dir = load_env(DATA_DIR_ENV).unwrap_or_else(|_| DATA_DIR_DEFAULT.to_string());
 
 		let data_dir = DataDir::try_new(&raw_data_dir)?;
-		let db_path =
-			StoreDbPath::from(data_dir.join_relative(&validate_relative(STORE_DB_FILE)?)?);
-		let keyfile_path =
-			StoreKeyPath::from(data_dir.join_relative(&validate_relative(STORE_KEY_FILE)?)?);
+		let db_path = StoreDbPath::try_new(&data_dir, &validate_relative(STORE_DB_FILE)?)?;
+		let keyfile_path = StoreKeyPath::try_new(&data_dir, &validate_relative(STORE_KEY_FILE)?)?;
 
 		let host = Host::try_new(
 			load_env(HOST_ENV).unwrap_or_else(|_| HOST_DEFAULT.to_string()).as_str(),

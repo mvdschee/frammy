@@ -159,7 +159,7 @@ pub(crate) fn artifact_dir(
 	artifact_id: ArtifactId,
 ) -> Result<ArtifactPath> {
 	filesystem::safe_path(data_dir.as_str(), &format!("{user_id}/artifacts/{artifact_id}"))
-		.map(ArtifactPath::from)
+		.and_then(ArtifactPath::try_new)
 }
 
 /// Largest preview file read into memory (the share-file cap).

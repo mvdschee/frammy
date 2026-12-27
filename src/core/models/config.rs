@@ -3,7 +3,7 @@
 use crate::{
 	core::models::{
 		auth::JwtSecret,
-		filesystem::{ConfigPath, SafePath},
+		filesystem::{ConfigPath, RelativePath, SafePath},
 	},
 	newtype,
 };
@@ -72,10 +72,36 @@ newtype!(
 	StoreDbPath(ConfigPath)
 );
 
+impl StoreDbPath {
+	/// Builds the store file path directly inside the data dir.
+	pub fn try_new(data_dir: &DataDir, relative: &RelativePath) -> crate::Result<Self> {
+		Ok(StoreDbPath(store_file_in(data_dir, relative)?))
+	}
+}
+
 newtype!(
 	/// The keyfile that opens the store, inside the data dir.
 	StoreKeyPath(ConfigPath)
 );
+
+impl StoreKeyPath {
+	/// Builds the store keyfile path directly inside the data dir.
+	pub fn try_new(data_dir: &DataDir, relative: &RelativePath) -> crate::Result<Self> {
+		Ok(StoreKeyPath(store_file_in(data_dir, relative)?))
+	}
+}
+
+/// Joins a single-file relative name onto the data dir for the derived store
+/// paths; nested paths are rejected so the store file is a direct child.
+fn store_file_in(data_dir: &DataDir, relative: &RelativePath) -> crate::Result<ConfigPath> {
+	let name = relative.as_str();
+	if name.is_empty() || name.contains('/') {
+		return Err(crate::Error::Config(
+			"store path must be a single file name in the data dir".to_string(),
+		));
+	}
+	data_dir.join_relative(relative)
+}
 
 impl DataDir {
 	pub fn try_new(raw: &str) -> crate::Result<Self> {
@@ -89,33 +115,15 @@ impl AsRef<SafePath> for DataDir {
 	}
 }
 
-impl From<ConfigPath> for DataDir {
-	fn from(path: ConfigPath) -> Self {
-		DataDir(path)
-	}
-}
-
 impl AsRef<SafePath> for StoreDbPath {
 	fn as_ref(&self) -> &SafePath {
 		self.0.as_ref()
 	}
 }
 
-impl From<ConfigPath> for StoreDbPath {
-	fn from(path: ConfigPath) -> Self {
-		StoreDbPath(path)
-	}
-}
-
 impl AsRef<SafePath> for StoreKeyPath {
 	fn as_ref(&self) -> &SafePath {
 		self.0.as_ref()
-	}
-}
-
-impl From<ConfigPath> for StoreKeyPath {
-	fn from(path: ConfigPath) -> Self {
-		StoreKeyPath(path)
 	}
 }
 
@@ -134,12 +142,6 @@ impl AssetsDir {
 impl AsRef<SafePath> for AssetsDir {
 	fn as_ref(&self) -> &SafePath {
 		self.0.as_ref()
-	}
-}
-
-impl From<ConfigPath> for AssetsDir {
-	fn from(path: ConfigPath) -> Self {
-		AssetsDir(path)
 	}
 }
 
@@ -221,3 +223,7 @@ impl std::str::FromStr for AllowedOrigins {
 		Ok(Self(origins))
 	}
 }
+
+#[cfg(test)]
+#[path = "config.test.rs"]
+mod tests;

@@ -743,7 +743,8 @@ fn list_files(ctx: &ToolContext, relative: Option<RelativePath>) -> Result<Strin
 
 			if file_type.is_dir() {
 				entries.push(format!("{name}/"));
-				stack.push(SafePath::new(&path.to_string_lossy())?);
+				let child = entry.file_name().to_string_lossy().to_string();
+				stack.push(filesystem::safe_path(dir.as_str(), &child)?);
 			} else if file_type.is_file() {
 				entries.push(name);
 			}

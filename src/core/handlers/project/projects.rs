@@ -138,7 +138,7 @@ pub(crate) fn project_dir(
 	project_id: ProjectId,
 ) -> Result<ProjectPath> {
 	filesystem::safe_path(data_dir.as_str(), &format!("{user_id}/projects/{project_id}"))
-		.map(ProjectPath::from)
+		.and_then(ProjectPath::try_new)
 }
 
 /// Up to [`PROJECT_FILES_PROMPT_MAX`] relative paths in the project's shared

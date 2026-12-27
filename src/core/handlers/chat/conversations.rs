@@ -1261,7 +1261,7 @@ pub(crate) fn workspace_dir(
 	conversation_id: ConversationId,
 ) -> Result<ConversationPath> {
 	filesystem::safe_path(data_dir.as_str(), &format!("{user_id}/workspaces/{conversation_id}"))
-		.map(ConversationPath::from)
+		.and_then(ConversationPath::try_new)
 }
 
 /// The file-tool workspace and attachments root for a conversation: a chat

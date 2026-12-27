@@ -413,21 +413,32 @@ pub fn validate_relative(file_path: &str) -> Result<RelativePath> {
 	// user input is validated (components normalized) before returning
 	// a leading slash means "relative to the base", never "absolute": a
 	// model-supplied "/etc/passwd" must not escape the base directory
-	SafePath::new(file_path.trim_start_matches('/')).map(RelativePath::from)
+	RelativePath::try_new(file_path)
 }
 
 /// Constructs a safe path by joining `base` and `file_path` and normalizing it.
-/// It prevents directory traversal attacks by ensuring `file_path` does not escape `base` logically.
-/// Does not require the file to exist.
+/// It prevents directory traversal attacks by ensuring the normalized result
+/// stays inside `base` component-wise (a sibling string prefix such as
+/// `/data/user1` vs `/data/user10` is not inside it). It does not require the
+/// file to exist.
 pub fn safe_path(base: &str, file_path: &str) -> Result<SafePath> {
-	// foxguard: ignore[rs/no-path-traversal]
 	// `file_path` is often user input (validated model/URL paths): it is
-	// normalized and confined to `base` here, before the joined path is
-	// returned. A leading slash in `file_path` means "relative to the base",
-	// because `Path::join` would otherwise drop the base entirely on an
-	// absolute input
-	let base_path = Path::new(base);
-	SafePath::new(&base_path.join(file_path.trim_start_matches('/')).to_string_lossy())
+	// normalized and confined to `base` here. A leading slash in `file_path`
+	// means "relative to the base", because `Path::join` would otherwise drop
+	// the base entirely on an absolute input.
+	let base = SafePath::new(base)?;
+	// foxguard: ignore[rs/no-path-traversal]
+	// `base` was normalized through SafePath; this line is part of the
+	// component-aware containment defense below
+	let base_path = Path::new(base.as_str());
+	let joined = base_path.join(file_path.trim_start_matches('/'));
+	let candidate = SafePath::new(&joined.to_string_lossy())?;
+	// foxguard: ignore[rs/no-path-traversal]
+	// the candidate is normalized and rejected unless it is inside `base_path`
+	if !Path::new(candidate.as_str()).starts_with(base_path) {
+		return Err(Error::FileSystem("Path escapes the base directory".to_string()));
+	}
+	Ok(candidate)
 }
 
 /// Media type of stored bytes for serving: byte-sniffing first, then a

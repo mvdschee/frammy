@@ -106,7 +106,7 @@ fn walk(
 			let Ok(path) = MemoryPath::try_new(&stripped) else {
 				continue;
 			};
-			let full = SafePath::new(&entry.path().to_string_lossy())?;
+			let full = filesystem::safe_path(dir.as_str(), &name)?;
 			let content = filesystem::read_utf8_file(&full, FILE_MAX_BYTES as u64)?;
 			*total_bytes += content.len();
 			files.push(MemoryFile {

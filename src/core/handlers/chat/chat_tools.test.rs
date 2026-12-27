@@ -48,14 +48,14 @@ fn context(dir: &TestDir, linked: bool) -> Result<ToolContext> {
 	filesystem::create_dir(&artifact_dir)?;
 
 	let workspace: ToolWorkspace = if linked {
-		ArtifactPath::from(artifact_dir).into()
+		ArtifactPath::try_new(artifact_dir)?.into()
 	} else {
-		ConversationPath::from(workspace_dir.clone()).into()
+		ConversationPath::try_new(workspace_dir.clone())?.into()
 	};
 
 	Ok(ToolContext {
 		workspace,
-		attachments: ConversationPath::from(workspace_dir),
+		attachments: ConversationPath::try_new(workspace_dir)?,
 		memories: filesystem::safe_path(&base, "user/memories")?,
 		storage_root: filesystem::safe_path(&base, "user")?,
 		search: None,
