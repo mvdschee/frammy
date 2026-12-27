@@ -73,7 +73,7 @@ fn open_db(name: &str) -> Result<(Database, TestDir)> {
 }
 
 fn data_dir_for(dir: &TestDir) -> Result<DataDir> {
-	Ok(DataDir::from(SafePath::new(&dir.path_str())?))
+	DataDir::try_new(&dir.path_str())
 }
 
 fn create_design(db: &Database, data_dir: &DataDir, user: UserId, title: &str) -> Result<Artifact> {

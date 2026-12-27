@@ -2,7 +2,10 @@
 
 use crate::{Error, Result, newtype};
 use serde::{Deserialize, Serialize};
-use std::path::{Component, Path, PathBuf};
+use std::{
+	env,
+	path::{Component, Path, PathBuf},
+};
 
 // --- SAFEPATH ---
 newtype!(
@@ -78,6 +81,63 @@ fn normalize_components(file_path: &str) -> Result<PathBuf> {
 		result.push(component);
 	}
 	Ok(result)
+}
+
+// --- CONFIG PATH ---
+// Trusted, operator-supplied path from environment configuration. Unlike
+// `RelativePath`, a leading slash is absolute, and relative values resolve
+// against the process working directory; the result is always absolute.
+newtype!(
+	/// Trusted absolute path from operator configuration (`DATA_DIR`,
+	/// `ASSETS_DIR`, the store files). Constructed only through
+	/// [`ConfigPath::try_new`], which resolves relative values against the
+	/// working directory and normalizes the result.
+	ConfigPath(SafePath)
+);
+
+impl ConfigPath {
+	/// Resolves a configured path: absolute values stay absolute as
+	/// configured, relative values are joined onto the process working
+	/// directory. The result is normalized lexically and always absolute.
+	pub fn try_new(raw: &str) -> Result<Self> {
+		let trimmed = raw.trim();
+		if trimmed.is_empty() {
+			return Err(Error::Config("path must not be empty".to_string()));
+		}
+		let resolved = if trimmed.starts_with('/') {
+			trimmed.to_string()
+		} else {
+			let cwd = env::current_dir()
+				.map_err(|e| Error::Config(format!("cannot resolve relative path: {e}")))?;
+			let cwd = cwd.to_str().ok_or_else(|| {
+				Error::Config("working directory must be valid UTF-8".to_string())
+			})?;
+			format!("{cwd}/{trimmed}")
+		};
+		let normalized =
+			SafePath::new(&resolved).map_err(|e| Error::Config(format!("invalid path: {e}")))?;
+		if !normalized.as_str().starts_with('/') {
+			return Err(Error::Config("path must resolve to an absolute path".to_string()));
+		}
+		Ok(Self(normalized))
+	}
+
+	/// Joins a validated relative child onto this base (derived store files).
+	pub fn join_relative(&self, relative: &RelativePath) -> Result<Self> {
+		if relative.as_str().starts_with('/') {
+			return Err(Error::Config("relative path must not be absolute".to_string()));
+		}
+		let joined = format!("{}/{}", self.as_str(), relative.as_str());
+		let normalized =
+			SafePath::new(&joined).map_err(|e| Error::Config(format!("invalid path: {e}")))?;
+		Ok(Self(normalized))
+	}
+}
+
+impl AsRef<SafePath> for ConfigPath {
+	fn as_ref(&self) -> &SafePath {
+		&self.0
+	}
 }
 
 // --- CONVERSATION PATH ---
@@ -293,3 +353,7 @@ impl ReplaceAll {
 		self.0
 	}
 }
+
+#[cfg(test)]
+#[path = "filesystem.test.rs"]
+mod tests;

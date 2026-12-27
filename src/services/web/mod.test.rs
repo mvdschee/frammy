@@ -55,7 +55,7 @@ pub fn test_state(trust_proxy: bool) -> (HttpServerState, TestDir) {
 	let state = HttpServerState {
 		db: Arc::new(db),
 		cache: Arc::new(CacheRepository::new()),
-		data_dir: Arc::new(DataDir::from(SafePath::new(&dir_str).unwrap())),
+		data_dir: Arc::new(DataDir::try_new(&dir_str).unwrap()),
 		jwt_secret: JwtSecret::try_new("t".repeat(64)).unwrap(),
 		setup_token_hash: Some(test_setup_hash()),
 		cors_origins: Arc::new(vec!["http://localhost:3000".to_owned()]),
@@ -66,7 +66,7 @@ pub fn test_state(trust_proxy: bool) -> (HttpServerState, TestDir) {
 			"false"
 		})
 		.unwrap(),
-		assets_dir: AssetsDir::from(SafePath::new(&dir_str).unwrap()),
+		assets_dir: AssetsDir::try_new(&dir_str).unwrap(),
 		local_models_url: None,
 		streams: Arc::new(StreamRegistry::default()),
 	};

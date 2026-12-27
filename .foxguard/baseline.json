@@ -152,7 +152,7 @@
       "line": 51
     },
     {
-      "fingerprint": "207614ed610616154c5ea0e8fa9f3efa55a96feff24b7c70e099a73c5c7684b9",
+      "fingerprint": "981faffa49d4b814de0a837bad2768236564b4bafbc5e285ac088d60940759ea",
       "rule_id": "rs/no-unwrap-in-lib",
       "file": "src/services/web/mod.test.rs",
       "line": 58
@@ -170,7 +170,7 @@
       "line": 63
     },
     {
-      "fingerprint": "b54f18d17bab2833675e3cd54f1092c9569e07a8332e65296171660df0627a2c",
+      "fingerprint": "f4ba4324c146fc87f42b133ceaa52eab0bec82a8403ef946fa01b4dc88693699",
       "rule_id": "rs/no-unwrap-in-lib",
       "file": "src/services/web/mod.test.rs",
       "line": 69

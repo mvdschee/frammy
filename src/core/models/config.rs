@@ -1,7 +1,10 @@
 //! Config: the domain types for the application configuration.
 
 use crate::{
-	core::models::{auth::JwtSecret, filesystem::SafePath},
+	core::models::{
+		auth::JwtSecret,
+		filesystem::{ConfigPath, SafePath},
+	},
 	newtype,
 };
 use std::convert::AsRef;
@@ -60,70 +63,82 @@ impl AsRef<str> for LogLevel {
 }
 
 newtype!(
-	/// Root data directory (validated in `config.rs` via `safe_path`).
-	DataDir(SafePath)
+	/// Root data directory (`DATA_DIR`), resolved by `ConfigPath::try_new`.
+	DataDir(ConfigPath)
 );
 
 newtype!(
 	/// The encrypted SQLite store file inside the data dir.
-	StoreDbPath(SafePath)
+	StoreDbPath(ConfigPath)
 );
 
 newtype!(
 	/// The keyfile that opens the store, inside the data dir.
-	StoreKeyPath(SafePath)
+	StoreKeyPath(ConfigPath)
 );
 
-/// Unwraps back to the `SafePath` for filesystem handlers.
-impl AsRef<SafePath> for DataDir {
-	fn as_ref(&self) -> &SafePath {
-		&self.0
+impl DataDir {
+	pub fn try_new(raw: &str) -> crate::Result<Self> {
+		Ok(DataDir(ConfigPath::try_new(raw)?))
 	}
 }
 
-impl From<SafePath> for DataDir {
-	fn from(path: SafePath) -> Self {
+impl AsRef<SafePath> for DataDir {
+	fn as_ref(&self) -> &SafePath {
+		self.0.as_ref()
+	}
+}
+
+impl From<ConfigPath> for DataDir {
+	fn from(path: ConfigPath) -> Self {
 		DataDir(path)
 	}
 }
 
 impl AsRef<SafePath> for StoreDbPath {
 	fn as_ref(&self) -> &SafePath {
-		&self.0
+		self.0.as_ref()
 	}
 }
 
-impl From<SafePath> for StoreDbPath {
-	fn from(path: SafePath) -> Self {
+impl From<ConfigPath> for StoreDbPath {
+	fn from(path: ConfigPath) -> Self {
 		StoreDbPath(path)
 	}
 }
 
 impl AsRef<SafePath> for StoreKeyPath {
 	fn as_ref(&self) -> &SafePath {
-		&self.0
+		self.0.as_ref()
 	}
 }
 
-impl From<SafePath> for StoreKeyPath {
-	fn from(path: SafePath) -> Self {
+impl From<ConfigPath> for StoreKeyPath {
+	fn from(path: ConfigPath) -> Self {
 		StoreKeyPath(path)
 	}
 }
 
 newtype!(
-	/// Directory with the built SPA (validated via `safe_path`).
-	AssetsDir(SafePath)
+	/// Directory with the built SPA (`ASSETS_DIR`), resolved by
+	/// `ConfigPath::try_new`.
+	AssetsDir(ConfigPath)
 );
 
-impl AsRef<SafePath> for AssetsDir {
-	fn as_ref(&self) -> &SafePath {
-		&self.0
+impl AssetsDir {
+	pub fn try_new(raw: &str) -> crate::Result<Self> {
+		Ok(AssetsDir(ConfigPath::try_new(raw)?))
 	}
 }
 
-impl From<SafePath> for AssetsDir {
-	fn from(path: SafePath) -> Self {
+impl AsRef<SafePath> for AssetsDir {
+	fn as_ref(&self) -> &SafePath {
+		self.0.as_ref()
+	}
+}
+
+impl From<ConfigPath> for AssetsDir {
+	fn from(path: ConfigPath) -> Self {
 		AssetsDir(path)
 	}
 }

@@ -225,7 +225,7 @@ fn context_window_is_read_from_the_saved_settings() -> Result<()> {
 #[test]
 fn history_without_a_compaction_is_the_full_raw_list() -> Result<()> {
 	let (db, dir) = open_db("frammy-compaction-test-history-full")?;
-	let data_dir = DataDir::from(SafePath::new(dir.path().to_str().unwrap())?);
+	let data_dir = DataDir::try_new(dir.path().to_str().unwrap())?;
 	let user = UserId::new();
 	let conversation_id = Uuid::new_v4().to_string();
 	seed_conversation(&db, &conversation_id, &user)?;
@@ -244,7 +244,7 @@ fn history_without_a_compaction_is_the_full_raw_list() -> Result<()> {
 #[test]
 fn history_with_a_compaction_is_summary_then_recency_window() -> Result<()> {
 	let (db, dir) = open_db("frammy-compaction-test-history-compacted")?;
-	let data_dir = DataDir::from(SafePath::new(dir.path().to_str().unwrap())?);
+	let data_dir = DataDir::try_new(dir.path().to_str().unwrap())?;
 	let user = UserId::new();
 	let conversation_id = Uuid::new_v4().to_string();
 	seed_conversation(&db, &conversation_id, &user)?;
@@ -287,7 +287,7 @@ fn history_with_a_compaction_is_summary_then_recency_window() -> Result<()> {
 #[test]
 fn history_window_never_reaches_back_into_the_summarized_range() -> Result<()> {
 	let (db, dir) = open_db("frammy-compaction-test-history-clamped")?;
-	let data_dir = DataDir::from(SafePath::new(dir.path().to_str().unwrap())?);
+	let data_dir = DataDir::try_new(dir.path().to_str().unwrap())?;
 	let user = UserId::new();
 	let conversation_id = Uuid::new_v4().to_string();
 	seed_conversation(&db, &conversation_id, &user)?;

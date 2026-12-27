@@ -31,7 +31,7 @@ fn open_store(name: &str) -> Result<(Database, DataDir, TestDir)> {
 		&SafePath::new(&format!("{dir_str}/{STORE_DB_FILE}"))?,
 		&SafePath::new(&format!("{dir_str}/{STORE_KEY_FILE}"))?,
 	)?;
-	let data_dir = DataDir::from(SafePath::new(&dir_str)?);
+	let data_dir = DataDir::try_new(&dir_str)?;
 	Ok((db, data_dir, dir))
 }
 

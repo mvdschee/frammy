@@ -3,7 +3,7 @@
 use crate::{
 	Error, Result,
 	core::{
-		handlers::filesystem::safe_path,
+		handlers::filesystem::validate_relative,
 		models::{
 			auth::JwtSecret,
 			config::{
@@ -21,7 +21,6 @@ pub const PASSWORD_MIN_LEN: usize = 8;
 pub const KEY_BYTES: usize = 32;
 
 // FILESYSTEM
-const BASE_DIR: &str = "./";
 pub const FILE_PERMISSION: u32 = 0o600;
 pub const DIR_PERMISSION: u32 = 0o700;
 const DATA_DIR_ENV: &str = "DATA_DIR";
@@ -70,13 +69,13 @@ const RUST_LOG_DEFAULT: &str = "frammy=info,tower_http=info";
 impl Config {
 	pub fn init() -> Result<Self> {
 		let rust_log = load_env(RUST_LOG).unwrap_or_else(|_| RUST_LOG_DEFAULT.to_string());
-		let data_dir = load_env(DATA_DIR_ENV).unwrap_or_else(|_| DATA_DIR_DEFAULT.to_string());
+		let raw_data_dir = load_env(DATA_DIR_ENV).unwrap_or_else(|_| DATA_DIR_DEFAULT.to_string());
 
-		let safe_data_dir = DataDir::from(safe_path(BASE_DIR, data_dir.as_str())?);
-		let safe_db_path =
-			StoreDbPath::from(safe_path(safe_data_dir.as_ref().as_str(), STORE_DB_FILE)?);
-		let safe_keyfile_path =
-			StoreKeyPath::from(safe_path(safe_data_dir.as_ref().as_str(), STORE_KEY_FILE)?);
+		let data_dir = DataDir::try_new(&raw_data_dir)?;
+		let db_path =
+			StoreDbPath::from(data_dir.join_relative(&validate_relative(STORE_DB_FILE)?)?);
+		let keyfile_path =
+			StoreKeyPath::from(data_dir.join_relative(&validate_relative(STORE_KEY_FILE)?)?);
 
 		let host = Host::try_new(
 			load_env(HOST_ENV).unwrap_or_else(|_| HOST_DEFAULT.to_string()).as_str(),
@@ -96,10 +95,9 @@ impl Config {
 			&load_env(TRUST_PROXY_ENV).unwrap_or_else(|_| TRUST_PROXY_DEFAULT.to_string()),
 		)
 		.map_err(|e| Error::Config(format!("invalid {TRUST_PROXY_ENV}: {e}")))?;
-		let safe_assets_dir = AssetsDir::from(safe_path(
-			BASE_DIR,
-			load_env(ASSETS_DIR_ENV).unwrap_or_else(|_| ASSETS_DIR_DEFAULT.to_string()).as_str(),
-		)?);
+		let raw_assets_dir =
+			load_env(ASSETS_DIR_ENV).unwrap_or_else(|_| ASSETS_DIR_DEFAULT.to_string());
+		let safe_assets_dir = AssetsDir::try_new(&raw_assets_dir)?;
 		let local_models_url = match load_env(LOCAL_MODELS_URL_ENV) {
 			Ok(url) => Some(LocalModelsUrl::try_new(&url)?),
 			Err(_) => None,
@@ -107,9 +105,9 @@ impl Config {
 
 		Ok(Config {
 			log_level: LogLevel::from(rust_log),
-			data_dir: safe_data_dir,
-			db_path: safe_db_path,
-			keyfile_path: safe_keyfile_path,
+			data_dir,
+			db_path,
+			keyfile_path,
 			host,
 			port: Port::try_new(port)?,
 			jwt_secret_override,
