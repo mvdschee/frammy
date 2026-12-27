@@ -1,5 +1,7 @@
 //! Filesystem: the file operations and path validation.
 
+pub mod confined;
+
 use crate::{
 	Error, Result,
 	config::{DIR_PERMISSION, FILE_PERMISSION},

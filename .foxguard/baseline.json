@@ -2,6 +2,24 @@
   "version": 1,
   "entries": [
     {
+      "fingerprint": "ea0068e30d020ee6bc9dedb912ce3363015ad107f2306c1dede422367b36e33e",
+      "rule_id": "rs/no-unwrap-in-lib",
+      "file": "src/core/handlers/filesystem/confined.test.rs",
+      "line": 12
+    },
+    {
+      "fingerprint": "9bd36708ff868e85ced2350970eb268b194690a364bb8dae9caeeaecf248eb88",
+      "rule_id": "rs/no-unwrap-in-lib",
+      "file": "src/core/handlers/filesystem/confined.test.rs",
+      "line": 17
+    },
+    {
+      "fingerprint": "1ecce07000e244b12414171e16ad6a8ac234c41214c83b2a192da42a358e13ea",
+      "rule_id": "rs/no-unwrap-in-lib",
+      "file": "src/core/handlers/filesystem/confined.test.rs",
+      "line": 17
+    },
+    {
       "fingerprint": "f4a25fdada7da6225d2e9f4473d0af2fc7381d643d7ae84359ae1986ae2222f5",
       "rule_id": "rs/no-unwrap-in-lib",
       "file": "src/core/handlers/memory/memories.test.rs",
