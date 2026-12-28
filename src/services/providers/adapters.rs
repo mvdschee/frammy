@@ -431,10 +431,8 @@ fn wire_messages(messages: &[p::ChatMessage]) -> Result<Vec<Value>> {
 				.collect::<Vec<_>>()
 				.join("\n"),
 		};
-		let call_id = m
-			.tool_call_id
-			.clone()
-			.ok_or(Error::Provider(ProviderError::InvalidRequest))?;
+		let call_id =
+			m.tool_call_id.clone().ok_or(Error::Provider(ProviderError::InvalidRequest))?;
 		let note = p::ChatMessage {
 			role: p::ChatRole::Tool,
 			content: p::ChatContent::Text(text),

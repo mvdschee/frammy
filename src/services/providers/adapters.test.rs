@@ -616,12 +616,9 @@ async fn consecutive_tool_result_images_share_one_user_message() {
 		tool_calls: Vec::new(),
 	};
 
-	let body = super::wire_messages(&[
-		tool_message("call_0"),
-		tool_message("call_1"),
-		text_tool_message,
-	])
-	.expect("messages serialize");
+	let body =
+		super::wire_messages(&[tool_message("call_0"), tool_message("call_1"), text_tool_message])
+			.expect("messages serialize");
 	assert_eq!(body.len(), 4);
 	assert_eq!(body[0]["role"], "tool");
 	assert_eq!(body[1]["role"], "tool");
