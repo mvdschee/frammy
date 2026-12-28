@@ -28,6 +28,7 @@ const MIGRATIONS: &[&str] = &[
 	include_str!("../../migrations/0010_add_whitelist_token_hash.sql"),
 	include_str!("../../migrations/0011_add_sessions.sql"),
 	include_str!("../../migrations/0012_enforce_foreign_keys.sql"),
+	include_str!("../../migrations/0013_scrub_verification_details.sql"),
 ];
 
 /// 1-based version of the migration that introduces the foreign keys. The

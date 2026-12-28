@@ -203,8 +203,8 @@ import * as adminApi from "@/features/admin/api/admin";
 import ModelPickerDialog from "./ModelPickerDialog.vue";
 import {
     getSettings,
-    listModels,
     listVerifications,
+    refreshModels,
     verifyModels,
     type ModelInfoDto,
     type ModelVerificationDto,
@@ -371,12 +371,14 @@ async function loadKeyStatus(): Promise<void> {
 }
 
 // Fetches the provider's catalog once; repeated calls (re-enabling, remounts
-// in the same session) reuse the loaded list.
+// in the same session) reuse the loaded list. This admin form is the explicit
+// refresh action: the backend fetch also seeds published rates for the
+// provider's selected models. Read-only polling stays on the public list.
 async function loadModelList(provider: string): Promise<void> {
     if (modelState[provider]) return;
     modelState[provider] = { loading: true, error: false, list: [] };
     try {
-        modelState[provider].list = await listModels(provider);
+        modelState[provider].list = await refreshModels(provider);
     } catch {
         modelState[provider].error = true;
     } finally {

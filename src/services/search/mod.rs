@@ -6,9 +6,13 @@ use crate::{
 	core::models::providers::keys::{ProviderApiKey, ProviderId},
 	newtype,
 };
-use std::{fmt, future::Future};
+use std::{
+	fmt,
+	future::Future,
+	net::{Ipv4Addr, Ipv6Addr},
+};
 pub use tavily::TavilyProvider;
-use url::Url;
+use url::{Host, Url};
 
 pub mod adapters;
 pub mod tavily;
@@ -20,6 +24,8 @@ const QUERY_MAX_CHARS: usize = 512;
 /// zero would return nothing, and anything near a million characters would
 /// blow the model's context budget anyway.
 const FETCH_CAP_HARD_MAX: usize = 1_000_000;
+/// Longest web address accepted from a tool argument.
+const WEB_URL_MAX_CHARS: usize = 2048;
 
 // --- Registration ---
 //
@@ -127,19 +133,71 @@ impl SearchQuery {
 }
 
 /// A web page address the fetch tool may request: a parseable URL whose
-/// scheme is http or https. Construction is the validation; no unchecked
-/// side door exists.
+/// scheme is http or https, bounded in length. Local/private-literal targets
+/// are rejected as defense in depth; this cannot prove the search provider's
+/// own destination policy (see `docs/provider-policy.md`). Construction is the
+/// validation; no unchecked side door exists.
 pub struct WebUrl(Url);
 
 impl WebUrl {
 	pub fn try_new(raw: &str) -> Result<Self> {
-		let url =
-			Url::parse(raw.trim()).map_err(|e| Error::Chat(format!("invalid web address: {e}")))?;
-		match url.scheme() {
-			"http" | "https" => Ok(Self(url)),
-			other => Err(Error::Chat(format!("unsupported web address scheme `{other}`"))),
+		let raw = raw.trim();
+		if raw.chars().count() > WEB_URL_MAX_CHARS {
+			return Err(Error::Chat(format!(
+				"web address too long (max {WEB_URL_MAX_CHARS} characters)"
+			)));
 		}
+		let url = Url::parse(raw).map_err(|_| Error::Chat("invalid web address".to_string()))?;
+		match url.scheme() {
+			"http" | "https" => {},
+			other => return Err(Error::Chat(format!("unsupported web address scheme `{other}`"))),
+		}
+		if let Some(host) = url.host()
+			&& is_local_host(host)
+		{
+			return Err(Error::Chat(
+				"web address must not target a local or private host".to_string(),
+			));
+		}
+		Ok(Self(url))
 	}
+}
+
+/// Defense in depth for literal local/private destinations. Hostnames that
+/// resolve to private addresses are not resolved here; the search provider's
+/// destination policy remains the boundary.
+fn is_local_host(host: Host<&str>) -> bool {
+	match host {
+		Host::Domain(domain) => {
+			let domain = domain.trim_end_matches('.').to_ascii_lowercase();
+			domain == "localhost" || domain.ends_with(".localhost")
+		},
+		Host::Ipv4(addr) => is_local_ipv4(addr),
+		Host::Ipv6(addr) => is_local_ipv6(addr),
+	}
+}
+
+fn is_local_ipv4(addr: Ipv4Addr) -> bool {
+	let octets = addr.octets();
+	addr.is_loopback()
+		|| addr.is_private()
+		|| addr.is_link_local()
+		|| addr.is_unspecified()
+		|| addr.is_broadcast()
+		|| addr.is_multicast()
+		|| (octets[0] == 100 && (64..=127).contains(&octets[1]))
+		|| (octets[0] == 192 && octets[1] == 0 && octets[2] == 0)
+}
+
+fn is_local_ipv6(addr: Ipv6Addr) -> bool {
+	if addr.is_loopback() || addr.is_unspecified() || addr.is_multicast() {
+		return true;
+	}
+	if let Some(v4) = addr.to_ipv4_mapped() {
+		return is_local_ipv4(v4);
+	}
+	let segments = addr.segments();
+	(segments[0] & 0xfe00) == 0xfc00 || (segments[0] & 0xffc0) == 0xfe80
 }
 
 impl fmt::Display for WebUrl {

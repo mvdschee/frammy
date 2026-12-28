@@ -16,7 +16,7 @@ use crate::{
 		},
 	},
 	repository::db::Database,
-	utils::{TestDir, seed_user},
+	utils::{TestDir, seed_openrouter_settings, seed_user},
 };
 
 fn open_db(name: &str) -> Result<(Database, TestDir)> {
@@ -26,6 +26,7 @@ fn open_db(name: &str) -> Result<(Database, TestDir)> {
 		&SafePath::new(&format!("{dir_str}/{STORE_DB_FILE}"))?,
 		&SafePath::new(&format!("{dir_str}/{STORE_KEY_FILE}"))?,
 	)?;
+	seed_openrouter_settings(&db)?;
 	Ok((db, dir))
 }
 

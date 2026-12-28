@@ -515,7 +515,7 @@ async fn compact_conversation(
 				}
 				break;
 			},
-			ProviderEvent::Error(message) => return Err(Error::Chat(message)),
+			ProviderEvent::Error(error) => return Err(Error::Provider(error)),
 			_ => {},
 		}
 	}

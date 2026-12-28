@@ -1,9 +1,10 @@
 //! OpenAI-compatible chat completion adapter for provider APIs.
 
 use crate::{
-	Error, Result,
+	Error, ProviderError, Result,
 	core::models::{
 		providers::keys::ProviderApiKey,
+		settings::MODEL_ID_MAX_CHARS,
 		usage::{CachedTokens, CompletionTokens, CostUsd, PromptTokens},
 	},
 	services::providers as p,
@@ -11,12 +12,45 @@ use crate::{
 };
 use futures_util::StreamExt;
 use serde_json::{Value, json};
-use std::{sync::LazyLock, time::Duration};
+use std::{
+	sync::LazyLock,
+	time::{Duration, Instant},
+};
+use tokio::time;
 use tokio_stream::wrappers::ReceiverStream;
 
-/// Upper bound on connecting to a provider. Streams get no read timeout on
-/// purpose: a slow model is not a failure.
+/// Upper bound on connecting to a provider.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+/// Upper bound on waiting for response headers before a stream starts.
+const RESPONSE_HEADER_TIMEOUT: Duration = Duration::from_secs(120);
+/// Idle bound on one stream: no bytes for this long ends it.
+const STREAM_IDLE_TIMEOUT: Duration = Duration::from_secs(120);
+/// Hard wall-clock bound on one stream.
+const STREAM_TOTAL_TIMEOUT: Duration = Duration::from_secs(30 * 60);
+/// Total time bound for one non-stream JSON request/response.
+const JSON_REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
+/// Bound on one non-stream JSON response body (`/models`, account endpoints).
+pub(crate) const JSON_BODY_MAX_BYTES: usize = 4 * 1024 * 1024;
+/// Bound on reading a non-success response body. The bytes are inspected only
+/// to classify a failure (e.g. a zero-retention rejection) and are never
+/// surfaced or logged.
+pub(crate) const ERROR_BODY_MAX_BYTES: usize = 8 * 1024;
+/// Bound on one SSE frame before its terminator arrives.
+const SSE_FRAME_MAX_BYTES: usize = 1024 * 1024;
+/// Bound on all raw bytes read from one SSE stream.
+const SSE_STREAM_MAX_BYTES: usize = 16 * 1024 * 1024;
+/// Bound on accumulated reply + reasoning text per stream.
+const STREAM_TEXT_MAX_BYTES: usize = 4 * 1024 * 1024;
+/// Bound on distinct streamed tool calls per round.
+const MAX_TOOL_CALLS_PER_ROUND: usize = 64;
+const TOOL_CALL_ID_MAX_BYTES: usize = 256;
+const TOOL_CALL_NAME_MAX_BYTES: usize = 128;
+/// Per-call and per-round argument bounds.
+const TOOL_CALL_ARGUMENTS_MAX_BYTES: usize = 1024 * 1024;
+const TOOL_CALL_TOTAL_ARGUMENTS_MAX_BYTES: usize = 4 * 1024 * 1024;
+/// Bound on model entries returned by one provider listing.
+const MAX_MODEL_ENTRIES: usize = 2000;
+const MODEL_NAME_MAX_CHARS: usize = 200;
 
 /// One client for every provider request. A `reqwest::Client` owns a
 /// connection pool and the TLS config; building one per request throws
@@ -25,6 +59,101 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 static CLIENT: LazyLock<std::result::Result<reqwest::Client, String>> = LazyLock::new(|| {
 	reqwest::Client::builder().connect_timeout(CONNECT_TIMEOUT).build().map_err(|e| e.to_string())
 });
+
+/// Maps a `reqwest` failure to a typed provider error without its diagnostic
+/// text: reqwest errors carry URLs and transport details that must not reach
+/// responses, logs or the model.
+pub(crate) fn request_error(error: reqwest::Error) -> Error {
+	if error.is_timeout() {
+		Error::Provider(ProviderError::Timeout)
+	} else {
+		Error::Provider(ProviderError::Transport)
+	}
+}
+
+/// Reads a response body with an explicit byte cap. A declared larger
+/// `Content-Length` fails before reading; a streamed body that grows past the
+/// cap fails as soon as the cap is crossed. The cap-plus-one check is exact:
+/// `body.len() + chunk.len() > limit` rejects the first overflowing byte.
+pub(crate) async fn read_body_bounded(
+	response: reqwest::Response,
+	limit: usize,
+) -> Result<Vec<u8>> {
+	if let Some(length) = response.content_length()
+		&& length > limit as u64
+	{
+		return Err(Error::Provider(ProviderError::ResponseLimitExceeded));
+	}
+	let mut stream = response.bytes_stream();
+	let mut body = Vec::new();
+	while let Some(chunk) = stream.next().await {
+		let chunk = chunk.map_err(request_error)?;
+		if body.len().saturating_add(chunk.len()) > limit {
+			return Err(Error::Provider(ProviderError::ResponseLimitExceeded));
+		}
+		body.extend_from_slice(&chunk);
+	}
+	Ok(body)
+}
+
+/// Reads at most [`ERROR_BODY_MAX_BYTES`] of a non-success response for
+/// classification only. Read errors and overflow stop the read and still let
+/// the caller classify by status.
+pub(crate) async fn read_error_body(response: reqwest::Response) -> Vec<u8> {
+	let mut stream = response.bytes_stream();
+	let mut body = Vec::new();
+	while body.len() < ERROR_BODY_MAX_BYTES {
+		let Some(Ok(chunk)) = stream.next().await else {
+			break;
+		};
+		let remaining = ERROR_BODY_MAX_BYTES - body.len();
+		let keep = remaining.min(chunk.len());
+		body.extend_from_slice(&chunk[..keep]);
+	}
+	body
+}
+
+/// Classifies a non-success HTTP response into a typed provider error. The
+/// body is inspected only for the documented zero-retention rejection wording
+/// when the request asked for zero retention; the text is never returned,
+/// logged or persisted.
+pub(crate) fn classify_http_status(
+	status: reqwest::StatusCode,
+	zero_retention_requested: bool,
+	body: &[u8],
+) -> ProviderError {
+	match status.as_u16() {
+		401 | 403 => return ProviderError::Authentication,
+		429 => return ProviderError::RateLimit,
+		408 | 504 => return ProviderError::Timeout,
+		_ => {},
+	}
+	if zero_retention_requested && is_zero_retention_rejection(body) {
+		return ProviderError::ZeroRetentionUnsupported;
+	}
+	if status.is_client_error() {
+		ProviderError::InvalidRequest
+	} else {
+		ProviderError::InvalidResponse
+	}
+}
+
+/// Providers signal a zero-retention rejection with error wording instead of a
+/// structured code; this is the single classification point, and it only runs
+/// for requests that asked for zero retention. It matches on a bounded body
+/// prefix that is then discarded, so no raw provider text escapes.
+fn is_zero_retention_rejection(body: &[u8]) -> bool {
+	String::from_utf8_lossy(body).to_lowercase().contains("data policy")
+}
+
+/// Char-boundary-safe truncation to at most `max_chars` characters.
+pub(crate) fn truncate_chars(text: &str, max_chars: usize) -> String {
+	if text.chars().count() <= max_chars {
+		return text.to_owned();
+	}
+	let cut = text.char_indices().nth(max_chars).map(|(index, _)| index).unwrap_or(text.len());
+	text[..cut].to_owned()
+}
 
 /// Adapter for any OpenAI chat-completions-compatible endpoint
 /// (OpenRouter, Groq, DeepSeek, Mistral, Ollama, vLLM, ...): one standard
@@ -90,7 +219,7 @@ impl OpenAiAdapter {
 	/// The shared HTTP client. Errors only when it could not be built, in
 	/// which case no request can be sent at all.
 	fn client(&self) -> Result<&reqwest::Client> {
-		self.client.as_ref().map_err(|e| Error::Provider(format!("http client: {e}")))
+		self.client.as_ref().map_err(|_| Error::Provider(ProviderError::Transport))
 	}
 
 	/// Lists the provider's models via `GET {base_url}/models` — part of the
@@ -98,15 +227,25 @@ impl OpenAiAdapter {
 	/// metadata comes from the [`Self::with_model_parser`] hook.
 	pub async fn list_models(&self) -> Result<Vec<p::ModelInfo>> {
 		let parsed = self.get_json("/models").await?;
-		let entries = parsed["data"]
-			.as_array()
-			.ok_or_else(|| Error::Provider("models response without a data list".to_string()))?;
+		let entries =
+			parsed["data"].as_array().ok_or(Error::Provider(ProviderError::InvalidResponse))?;
+		if entries.len() > MAX_MODEL_ENTRIES {
+			return Err(Error::Provider(ProviderError::ResponseLimitExceeded));
+		}
 
 		Ok(entries
 			.iter()
 			.filter_map(|m| match self.parse_model.as_ref() {
 				Some(parse) => parse(m),
 				None => parse_standard_model(m),
+			})
+			.filter(|model| {
+				let id = model.id.trim();
+				!id.is_empty() && id.chars().count() <= MODEL_ID_MAX_CHARS
+			})
+			.map(|mut model| {
+				model.name = truncate_chars(&model.name, MODEL_NAME_MAX_CHARS);
+				model
 			})
 			.collect())
 	}
@@ -118,19 +257,25 @@ impl OpenAiAdapter {
 		if !self.api_key.expose().is_empty() {
 			builder = builder.bearer_auth(self.api_key.expose());
 		}
-		let body = builder
-			.send()
+		let request = async {
+			let response = builder.send().await.map_err(request_error)?;
+			let status = response.status();
+			if !status.is_success() {
+				let body = read_error_body(response).await;
+				tracing::warn!("provider {path} error response: {status}, {} bytes", body.len());
+				return Err(Error::Provider(classify_http_status(status, false, &body)));
+			}
+			let body = read_body_bounded(response, JSON_BODY_MAX_BYTES).await?;
+			let text = String::from_utf8(body)
+				.map_err(|_| Error::Provider(ProviderError::InvalidResponse))?;
+			serde_json::from_str(&text).map_err(|e| {
+				tracing::debug!("provider {path} response parse at {}", json_error_location(&e));
+				Error::Provider(ProviderError::InvalidResponse)
+			})
+		};
+		time::timeout(JSON_REQUEST_TIMEOUT, request)
 			.await
-			.map_err(|e| {
-				Error::Provider(format!("{path} request: cannot reach {}: {e}", self.base_url))
-			})?
-			.error_for_status()
-			.map_err(|e| Error::Provider(format!("{path} status: {e}")))?
-			.text()
-			.await
-			.map_err(|e| Error::Provider(format!("{path} body: {e}")))?;
-		serde_json::from_str(&body)
-			.map_err(|e| Error::Provider(format!("{path} parse at {}", json_error_location(&e))))
+			.map_err(|_| Error::Provider(ProviderError::Timeout))?
 	}
 
 	/// POSTs one JSON body to the provider root with bearer auth; used by
@@ -140,19 +285,25 @@ impl OpenAiAdapter {
 		if !self.api_key.expose().is_empty() {
 			builder = builder.bearer_auth(self.api_key.expose());
 		}
-		let text = builder
-			.send()
+		let request = async {
+			let response = builder.send().await.map_err(request_error)?;
+			let status = response.status();
+			if !status.is_success() {
+				let body = read_error_body(response).await;
+				tracing::warn!("provider account error response: {status}, {} bytes", body.len());
+				return Err(Error::Provider(classify_http_status(status, false, &body)));
+			}
+			let body = read_body_bounded(response, JSON_BODY_MAX_BYTES).await?;
+			let text = String::from_utf8(body)
+				.map_err(|_| Error::Provider(ProviderError::InvalidResponse))?;
+			serde_json::from_str(&text).map_err(|e| {
+				tracing::debug!("provider account response parse at {}", json_error_location(&e));
+				Error::Provider(ProviderError::InvalidResponse)
+			})
+		};
+		time::timeout(JSON_REQUEST_TIMEOUT, request)
 			.await
-			.map_err(|e| {
-				Error::Provider(format!("post request: cannot reach {}: {e}", self.base_url))
-			})?
-			.error_for_status()
-			.map_err(|e| Error::Provider(format!("post status: {e}")))?
-			.text()
-			.await
-			.map_err(|e| Error::Provider(format!("post body: {e}")))?;
-		serde_json::from_str(&text)
-			.map_err(|e| Error::Provider(format!("post parse at {}", json_error_location(&e))))
+			.map_err(|_| Error::Provider(ProviderError::Timeout))?
 	}
 
 	fn build_body(&self, request: &p::ChatRequest) -> Result<Value> {
@@ -188,28 +339,6 @@ impl OpenAiAdapter {
 			body_obj.extend(extra_obj.clone());
 		}
 		Ok(body)
-	}
-}
-
-/// Pulls the human-readable message out of an error body. Providers disagree
-/// on the envelope — OpenAI-style `{"error":{"message":..}}`, Z.ai-style
-/// `{"message":..}`, FastAPI/Tavily-style `{"detail":..}`, or a plain-text
-/// body — so fall back to a truncated raw body. The result goes on the wire
-/// to the user, keep it free of JSON noise.
-pub(crate) fn extract_error_message(body: &str) -> String {
-	if let Ok(v) = serde_json::from_str::<Value>(body)
-		&& let Some(msg) = v["error"]["message"]
-			.as_str()
-			.or_else(|| v["message"].as_str())
-			.or_else(|| v["detail"].as_str())
-	{
-		return msg.to_string();
-	}
-	let raw = body.trim();
-	if raw.chars().count() <= 300 {
-		raw.to_string()
-	} else {
-		format!("{}…", raw.chars().take(300).collect::<String>())
 	}
 }
 
@@ -253,9 +382,9 @@ fn message_body(m: &p::ChatMessage) -> Result<Value> {
 		},
 		p::ChatRole::Tool => json!({
 			"role": "tool",
-			"tool_call_id": m.tool_call_id.as_deref().ok_or_else(|| {
-				Error::Provider("tool message without tool_call_id".to_string())
-			})?,
+			"tool_call_id": m.tool_call_id.as_deref().ok_or(Error::Provider(
+				ProviderError::InvalidRequest
+			))?,
 			// text-only results stay a string (accepted everywhere); image
 			// results (view_image) become a part array, which routers map to
 			// the underlying provider's image-in-tool-result shape
@@ -297,53 +426,175 @@ impl p::Provider for OpenAiAdapter {
 			}
 		}
 
-		let response = builder.send().await.map_err(|e| {
-			Error::Provider(format!(
-				"chat completions request: cannot reach {}: {e}",
-				self.base_url
-			))
-		})?;
+		let limits = StreamLimits::default();
+		let response = time::timeout(limits.response_header_timeout, builder.send())
+			.await
+			.map_err(|_| Error::Provider(ProviderError::Timeout))?
+			.map_err(request_error)?;
 		if !response.status().is_success() {
 			let status = response.status();
-			let text = response.text().await.unwrap_or_default();
+			// Reading an error body is bounded in both bytes and time; a
+			// stalled error response still classifies by status.
+			let body =
+				time::timeout(limits.idle, read_error_body(response)).await.unwrap_or_default();
 			// The body is untrusted provider text and can echo request content:
-			// log its size only. The short extracted message still goes to the
-			// requester through the error.
-			tracing::error!("provider error response: {status}, {} bytes", text.len());
-			return Err(Error::Provider(format!(
-				"chat completions failed ({status}): {}",
-				extract_error_message(&text)
+			// log its size only, and classify into safe metadata.
+			tracing::error!(
+				"provider chat completions error response: {status}, {} bytes",
+				body.len()
+			);
+			return Err(Error::Provider(classify_http_status(
+				status,
+				request.zero_retention.value(),
+				&body,
 			)));
 		}
 
 		let (tx, rx) = tokio::sync::mpsc::channel::<p::ProviderEvent>(32);
-		tokio::spawn(stream_sse(response, tx));
+		tokio::spawn(stream_sse(response, request.zero_retention.value(), tx));
 		Ok(ReceiverStream::new(rx).boxed())
+	}
+}
+
+/// Limits for one SSE stream, injectable so tests can exercise bounds without
+/// waiting for production timeouts.
+#[derive(Debug, Clone, Copy)]
+struct StreamLimits {
+	response_header_timeout: Duration,
+	idle: Duration,
+	total: Duration,
+	max_frame_bytes: usize,
+	max_stream_bytes: usize,
+	max_text_bytes: usize,
+	max_tool_calls: usize,
+	max_tool_call_id_bytes: usize,
+	max_tool_call_name_bytes: usize,
+	max_tool_call_arguments_bytes: usize,
+	max_tool_call_total_arguments_bytes: usize,
+}
+
+impl Default for StreamLimits {
+	fn default() -> Self {
+		Self {
+			response_header_timeout: RESPONSE_HEADER_TIMEOUT,
+			idle: STREAM_IDLE_TIMEOUT,
+			total: STREAM_TOTAL_TIMEOUT,
+			max_frame_bytes: SSE_FRAME_MAX_BYTES,
+			max_stream_bytes: SSE_STREAM_MAX_BYTES,
+			max_text_bytes: STREAM_TEXT_MAX_BYTES,
+			max_tool_calls: MAX_TOOL_CALLS_PER_ROUND,
+			max_tool_call_id_bytes: TOOL_CALL_ID_MAX_BYTES,
+			max_tool_call_name_bytes: TOOL_CALL_NAME_MAX_BYTES,
+			max_tool_call_arguments_bytes: TOOL_CALL_ARGUMENTS_MAX_BYTES,
+			max_tool_call_total_arguments_bytes: TOOL_CALL_TOTAL_ARGUMENTS_MAX_BYTES,
+		}
 	}
 }
 
 /// Reads the SSE body, maps each frame to our events and sends them.
 /// Text deltas pass through; tool-call fragments are accumulated (and emitted
-/// as `ToolDelta` for the UI) so the terminal `Done` carries them assembled.
-async fn stream_sse(response: reqwest::Response, tx: tokio::sync::mpsc::Sender<p::ProviderEvent>) {
-	let mut stream = response.bytes_stream();
-	let mut frames = SseFrames::default();
-	let mut state = ParseState::default();
+/// as bounded `ToolDelta` metadata for the UI) so the terminal `Done` carries
+/// them assembled.
+async fn stream_sse(
+	response: reqwest::Response,
+	zero_retention_requested: bool,
+	tx: tokio::sync::mpsc::Sender<p::ProviderEvent>,
+) {
+	stream_sse_with_limits(response, zero_retention_requested, StreamLimits::default(), tx).await;
+}
 
-	while let Some(chunk) = stream.next().await {
-		let Ok(bytes) = chunk else {
-			let e = chunk.unwrap_err();
-			let _ = tx.send(p::ProviderEvent::Error(format!("chat completions stream: {e}"))).await;
+async fn stream_sse_with_limits(
+	response: reqwest::Response,
+	zero_retention_requested: bool,
+	limits: StreamLimits,
+	tx: tokio::sync::mpsc::Sender<p::ProviderEvent>,
+) {
+	let started = Instant::now();
+	let mut stream = response.bytes_stream();
+	let mut frames = SseFrames::with_limit(limits.max_frame_bytes);
+	let mut state = ParseState::new(limits, zero_retention_requested);
+	let mut total_bytes = 0usize;
+
+	loop {
+		let Some(remaining) = limits.total.checked_sub(started.elapsed()) else {
+			fail_stream(&tx, ProviderError::Timeout).await;
 			return;
 		};
-		if send_frames(frames.push(&bytes), &mut state, &tx).await {
+		let next = match time::timeout(limits.idle.min(remaining), stream.next()).await {
+			Ok(next) => next,
+			Err(_) => {
+				fail_stream(&tx, ProviderError::Timeout).await;
+				return;
+			},
+		};
+		let Some(chunk) = next else {
+			break;
+		};
+		let bytes = match chunk {
+			Ok(bytes) => bytes,
+			Err(e) => {
+				let error = if e.is_timeout() {
+					ProviderError::Timeout
+				} else {
+					ProviderError::Transport
+				};
+				fail_stream(&tx, error).await;
+				return;
+			},
+		};
+		total_bytes = total_bytes.saturating_add(bytes.len());
+		if total_bytes > limits.max_stream_bytes {
+			fail_stream(&tx, ProviderError::ResponseLimitExceeded).await;
 			return;
+		}
+		let complete = match frames.push(&bytes) {
+			Ok(frames) => frames,
+			Err(Error::Provider(error)) => {
+				fail_stream(&tx, error).await;
+				return;
+			},
+			Err(_) => {
+				fail_stream(&tx, ProviderError::InvalidResponse).await;
+				return;
+			},
+		};
+		match send_frames(complete, &mut state, &tx).await {
+			Ok(true) => return,
+			Ok(false) => {},
+			Err(Error::Provider(error)) => {
+				fail_stream(&tx, error).await;
+				return;
+			},
+			Err(_) => {
+				fail_stream(&tx, ProviderError::InvalidResponse).await;
+				return;
+			},
 		}
 	}
 
 	// Some providers close the stream without a final blank line or event.
-	if send_frames(frames.finish(), &mut state, &tx).await {
-		return;
+	let complete = match frames.finish() {
+		Ok(frames) => frames,
+		Err(Error::Provider(error)) => {
+			fail_stream(&tx, error).await;
+			return;
+		},
+		Err(_) => {
+			fail_stream(&tx, ProviderError::InvalidResponse).await;
+			return;
+		},
+	};
+	match send_frames(complete, &mut state, &tx).await {
+		Ok(true) => return,
+		Err(Error::Provider(error)) => {
+			fail_stream(&tx, error).await;
+			return;
+		},
+		Err(_) => {
+			fail_stream(&tx, ProviderError::InvalidResponse).await;
+			return;
+		},
+		Ok(false) => {},
 	}
 	if !state.done {
 		let _ = tx
@@ -356,18 +607,22 @@ async fn stream_sse(response: reqwest::Response, tx: tokio::sync::mpsc::Sender<p
 	}
 }
 
+async fn fail_stream(tx: &tokio::sync::mpsc::Sender<p::ProviderEvent>, error: ProviderError) {
+	let _ = tx.send(p::ProviderEvent::Error(error)).await;
+}
+
 /// Sends the events of complete frames. Returns true when the stream is over.
 async fn send_frames(
 	frames: Vec<String>,
 	state: &mut ParseState,
 	tx: &tokio::sync::mpsc::Sender<p::ProviderEvent>,
-) -> bool {
+) -> Result<bool> {
 	for frame in &frames {
-		if send_frame(frame, state, tx).await {
-			return true;
+		if send_frame(frame, state, tx).await? {
+			return Ok(true);
 		}
 	}
-	false
+	Ok(false)
 }
 
 /// Parses one frame's `data:` lines into events and sends them. Returns true
@@ -377,7 +632,7 @@ async fn send_frame(
 	frame: &str,
 	state: &mut ParseState,
 	tx: &tokio::sync::mpsc::Sender<p::ProviderEvent>,
-) -> bool {
+) -> Result<bool> {
 	for line in frame.lines() {
 		// `: OPENROUTER PROCESSING` style comments, `event:` and empty
 		// lines carry no payload. The space after `data:` is optional.
@@ -396,54 +651,80 @@ async fn send_frame(
 					})
 					.await;
 			}
-			return true;
+			return Ok(true);
 		}
 		let Ok(v) = serde_json::from_str::<Value>(data) else {
 			continue; // keep-alive frames or formats we don't care about
 		};
 
-		for event in map_frame(&v, state) {
+		for event in map_frame(&v, state)? {
 			let terminal =
 				matches!(event, p::ProviderEvent::Done { .. } | p::ProviderEvent::Error(_));
 			if tx.send(event).await.is_err() {
-				return true;
+				return Ok(true);
 			}
 			if terminal {
-				return true;
+				return Ok(true);
 			}
 		}
 	}
-	false
+	Ok(false)
 }
 
 /// Buffers raw SSE bytes and hands out complete frames. Bytes are held until
 /// their terminator arrives, so a multi-byte character cut across two chunks
-/// is never decoded on its own.
-#[derive(Debug, Default)]
+/// is never decoded on its own. A frame (terminated or still buffering) that
+/// grows past the limit fails the stream.
 struct SseFrames {
 	buf: Vec<u8>,
+	max_frame_bytes: usize,
+}
+
+impl Default for SseFrames {
+	fn default() -> Self {
+		Self::with_limit(SSE_FRAME_MAX_BYTES)
+	}
 }
 
 impl SseFrames {
+	fn with_limit(max_frame_bytes: usize) -> Self {
+		Self {
+			buf: Vec::new(),
+			max_frame_bytes,
+		}
+	}
+
 	/// Adds a chunk and returns every frame it completes.
-	fn push(&mut self, chunk: &[u8]) -> Vec<String> {
+	fn push(&mut self, chunk: &[u8]) -> Result<Vec<String>> {
 		self.buf.extend_from_slice(chunk);
 		let mut frames = Vec::new();
 		while let Some((end, sep_len)) = frame_end(&self.buf) {
+			if end > self.max_frame_bytes {
+				self.buf.clear();
+				return Err(Error::Provider(ProviderError::ResponseLimitExceeded));
+			}
 			frames.push(String::from_utf8_lossy(&self.buf[..end]).into_owned());
 			self.buf.drain(..end + sep_len);
 		}
-		frames
+		if self.buf.len() > self.max_frame_bytes {
+			self.buf.clear();
+			return Err(Error::Provider(ProviderError::ResponseLimitExceeded));
+		}
+		Ok(frames)
 	}
 
 	/// The frame still in the buffer when the body ends, if any.
-	fn finish(&mut self) -> Vec<String> {
+	fn finish(&mut self) -> Result<Vec<String>> {
 		if self.buf.is_empty() {
-			return Vec::new();
+			return Ok(Vec::new());
+		}
+		if self.buf.len() > self.max_frame_bytes {
+			self.buf.clear();
+			return Err(Error::Provider(ProviderError::ResponseLimitExceeded));
 		}
 		let frame = String::from_utf8_lossy(&self.buf).into_owned();
 		self.buf.clear();
-		vec![frame]
+		Ok(vec![frame])
 	}
 }
 
@@ -461,7 +742,7 @@ fn frame_end(buf: &[u8]) -> Option<(usize, usize)> {
 		.min_by_key(|(pos, _)| *pos)
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug)]
 struct ParseState {
 	/// Tool-call fragments by delta index, kept in call order: `None` slots
 	/// are indexes we haven't seen a fragment for (parallel calls).
@@ -469,6 +750,14 @@ struct ParseState {
 	finish_reason: Option<p::FinishReason>,
 	/// A terminal event was already emitted for this stream.
 	done: bool,
+	/// The request asked for zero-retention routing; only then can a provider
+	/// error be classified as a zero-retention rejection.
+	zero_retention_requested: bool,
+	/// Accumulated reply + reasoning text bytes.
+	output_bytes: usize,
+	/// Accumulated tool-call argument bytes across every call.
+	tool_arguments_total: usize,
+	limits: StreamLimits,
 }
 
 #[derive(Debug, Default)]
@@ -479,7 +768,7 @@ struct PartialCall {
 }
 
 impl PartialCall {
-	/// The call as assembled so far, for the UI's running-tool state.
+	/// The full call as assembled, for the terminal `Done`.
 	fn snapshot(&self, index: usize) -> p::ToolCall {
 		p::ToolCall {
 			id: if self.id.is_empty() {
@@ -491,9 +780,31 @@ impl PartialCall {
 			arguments_json: self.arguments.clone(),
 		}
 	}
+
+	/// Bounded metadata for the UI's running-tool state; arguments are only
+	/// sent assembled in the terminal `Done`.
+	fn delta(&self, index: usize) -> p::ToolCallDelta {
+		p::ToolCallDelta {
+			index,
+			id: (!self.id.is_empty()).then(|| self.id.clone()),
+			name: self.name.clone(),
+		}
+	}
 }
 
 impl ParseState {
+	fn new(limits: StreamLimits, zero_retention_requested: bool) -> Self {
+		Self {
+			calls: Vec::new(),
+			finish_reason: None,
+			done: false,
+			zero_retention_requested,
+			output_bytes: 0,
+			tool_arguments_total: 0,
+			limits,
+		}
+	}
+
 	fn fragment(&mut self, index: usize) -> &mut PartialCall {
 		if index >= self.calls.len() {
 			self.calls.resize_with(index + 1, || None);
@@ -503,23 +814,57 @@ impl ParseState {
 
 	/// Merges one streamed tool-call fragment into its slot (the first chunk
 	/// carries id + name, later chunks append argument fragments) and returns
-	/// the call as assembled so far.
-	fn absorb(&mut self, tc: &Value) -> p::ToolCall {
-		let index = tc["index"].as_u64().unwrap_or_default() as usize;
-		let entry = self.fragment(index);
-		if let Some(id) = tc["id"].as_str() {
-			entry.id = id.to_string();
+	/// bounded metadata for the UI. Indexes are validated with a checked
+	/// conversion and the count/ID/name/argument bounds before any allocation.
+	fn absorb(&mut self, tc: &Value) -> Result<p::ToolCallDelta> {
+		let raw_index = tc["index"].as_u64().unwrap_or_default();
+		let index = usize::try_from(raw_index)
+			.map_err(|_| Error::Provider(ProviderError::ResponseLimitExceeded))?;
+		if index >= self.limits.max_tool_calls {
+			return Err(Error::Provider(ProviderError::ResponseLimitExceeded));
 		}
-		if let Some(name) = tc["function"]["name"].as_str() {
-			entry.name.push_str(name);
+		if let Some(id) = tc["id"].as_str()
+			&& id.len() > self.limits.max_tool_call_id_bytes
+		{
+			return Err(Error::Provider(ProviderError::ResponseLimitExceeded));
 		}
-		if let Some(args) = tc["function"]["arguments"].as_str() {
-			entry.arguments.push_str(args);
+		let name_fragment = tc["function"]["name"].as_str();
+		let arguments_fragment = tc["function"]["arguments"].as_str();
+		let arguments_len = arguments_fragment.map_or(0, str::len);
+		if arguments_len > 0
+			&& self.tool_arguments_total.saturating_add(arguments_len)
+				> self.limits.max_tool_call_total_arguments_bytes
+		{
+			return Err(Error::Provider(ProviderError::ResponseLimitExceeded));
 		}
-		entry.snapshot(index)
+
+		let max_name = self.limits.max_tool_call_name_bytes;
+		let max_arguments = self.limits.max_tool_call_arguments_bytes;
+		let delta = {
+			let entry = self.fragment(index);
+			if let Some(id) = tc["id"].as_str() {
+				entry.id = id.to_string();
+			}
+			if let Some(name) = name_fragment {
+				if entry.name.len().saturating_add(name.len()) > max_name {
+					return Err(Error::Provider(ProviderError::ResponseLimitExceeded));
+				}
+				entry.name.push_str(name);
+			}
+			if let Some(args) = arguments_fragment {
+				if entry.arguments.len().saturating_add(args.len()) > max_arguments {
+					return Err(Error::Provider(ProviderError::ResponseLimitExceeded));
+				}
+				entry.arguments.push_str(args);
+			}
+			entry.delta(index)
+		};
+		self.tool_arguments_total = self.tool_arguments_total.saturating_add(arguments_len);
+		Ok(delta)
 	}
 
-	fn assemble(&mut self) -> Vec<p::ToolCall> {
+	/// The assembled calls for the terminal `Done`, cloned once per call.
+	fn assemble(&self) -> Vec<p::ToolCall> {
 		self.calls
 			.iter()
 			.enumerate()
@@ -535,19 +880,45 @@ impl ParseState {
 			})
 			.collect()
 	}
+
+	fn add_output_bytes(&mut self, bytes: usize) -> Result<()> {
+		let total = self.output_bytes.saturating_add(bytes);
+		if total > self.limits.max_text_bytes {
+			return Err(Error::Provider(ProviderError::ResponseLimitExceeded));
+		}
+		self.output_bytes = total;
+		Ok(())
+	}
 }
 
-fn map_frame(v: &Value, state: &mut ParseState) -> Vec<p::ProviderEvent> {
+/// Classifies a mid-stream provider error object into a typed error. Only
+/// structured numeric codes and a zero-retention request's documented wording
+/// are inspected; the message itself is never surfaced.
+fn classify_error_value(error: &Value, zero_retention_requested: bool) -> ProviderError {
+	if zero_retention_requested
+		&& error
+			.get("message")
+			.and_then(Value::as_str)
+			.is_some_and(|message| message.to_lowercase().contains("data policy"))
+	{
+		return ProviderError::ZeroRetentionUnsupported;
+	}
+	match error.get("code").and_then(Value::as_u64) {
+		Some(401 | 403) => ProviderError::Authentication,
+		Some(429) => ProviderError::RateLimit,
+		Some(408 | 504) => ProviderError::Timeout,
+		Some(code) if (400..500).contains(&code) => ProviderError::InvalidRequest,
+		_ => ProviderError::InvalidResponse,
+	}
+}
+
+fn map_frame(v: &Value, state: &mut ParseState) -> Result<Vec<p::ProviderEvent>> {
 	// Provider-side errors arrive as a frame with an `error` object instead of
 	// choices (OpenRouter does this mid-stream).
 	if let Some(err) = v.get("error") {
 		state.done = true;
-		let message = err
-			.get("message")
-			.and_then(Value::as_str)
-			.map(str::to_string)
-			.unwrap_or_else(|| err.to_string());
-		return vec![p::ProviderEvent::Error(message)];
+		let error = classify_error_value(err, state.zero_retention_requested);
+		return Ok(vec![p::ProviderEvent::Error(error)]);
 	}
 
 	let choice = &v["choices"][0];
@@ -555,20 +926,22 @@ fn map_frame(v: &Value, state: &mut ParseState) -> Vec<p::ProviderEvent> {
 	let mut events = Vec::new();
 
 	if let Some(t) = delta["content"].as_str() {
+		state.add_output_bytes(t.len())?;
 		events.push(p::ProviderEvent::Delta(t.to_string()));
 	}
 	// OpenRouter names it `reasoning`, OpenAI o-series `reasoning_content`.
 	if let Some(t) = delta["reasoning"].as_str().or_else(|| delta["reasoning_content"].as_str()) {
+		state.add_output_bytes(t.len())?;
 		events.push(p::ProviderEvent::ReasoningDelta(t.to_string()));
 	}
 
 	// Tool-call fragments: the first chunk carries id + name, later chunks
-	// append argument fragments; merge by index.
+	// append argument fragments; merge by index. The UI gets bounded metadata
+	// (no growing argument copies); the tool loop consumes the assembled
+	// calls in `Done`.
 	if let Some(parts) = delta["tool_calls"].as_array() {
 		for tc in parts {
-			// The call so far goes to the UI (running-tool state); the tool
-			// loop only consumes the assembled calls in `Done`.
-			events.push(p::ProviderEvent::ToolDelta(state.absorb(tc)));
+			events.push(p::ProviderEvent::ToolDelta(state.absorb(tc)?));
 		}
 	}
 
@@ -586,7 +959,7 @@ fn map_frame(v: &Value, state: &mut ParseState) -> Vec<p::ProviderEvent> {
 			usage: Some(usage),
 		});
 	}
-	events
+	Ok(events)
 }
 
 /// Parses the OpenAI-style `usage` object: token counts everywhere, cache

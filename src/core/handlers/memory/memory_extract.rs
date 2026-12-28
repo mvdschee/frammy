@@ -501,7 +501,7 @@ async fn run_memory_rounds(rounds: MemoryRounds, writes: &mut usize) -> Result<(
 					}
 					break;
 				},
-				ProviderEvent::Error(message) => return Err(Error::Chat(message)),
+				ProviderEvent::Error(error) => return Err(Error::Provider(error)),
 				_ => {},
 			}
 		}

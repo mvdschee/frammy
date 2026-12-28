@@ -3,8 +3,12 @@
 //! for single-shot request/response endpoints (no streaming).
 
 use crate::{
-	Error, Result, core::models::providers::keys::ProviderApiKey,
-	services::providers::adapters::extract_error_message, utils::json_error_location,
+	Error, ProviderError, Result,
+	core::models::providers::keys::ProviderApiKey,
+	services::providers::adapters::{
+		classify_http_status, read_body_bounded, read_error_body, request_error,
+	},
+	utils::json_error_location,
 };
 use serde::{Serialize, de::DeserializeOwned};
 use std::{sync::LazyLock, time::Duration};
@@ -15,6 +19,9 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 /// request timeout is safe here, unlike the SSE chat adapters: a slow page
 /// extraction is not a failure, but it must end.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
+/// Bound on one search/extract JSON response body (a fetched page can be up
+/// to the fetch character cap plus JSON escaping and envelope overhead).
+const SEARCH_JSON_BODY_MAX_BYTES: usize = 8 * 1024 * 1024;
 
 /// One client for every search request. A `reqwest::Client` owns a
 /// connection pool and the TLS config; building one per request throws
@@ -52,13 +59,12 @@ impl JsonAdapter {
 	/// The shared HTTP client. Errors only when it could not be built, in
 	/// which case no request can be sent at all.
 	fn client(&self) -> Result<&reqwest::Client> {
-		self.client.as_ref().map_err(|e| Error::Provider(format!("http client: {e}")))
+		self.client.as_ref().map_err(|_| Error::Provider(ProviderError::Transport))
 	}
 
 	/// POSTs one JSON body to `{base_url}{path}` with bearer auth and parses
-	/// the JSON response. On a non-2xx response the provider's own error body
-	/// is untrusted text that can echo request content: log its size only;
-	/// the short extracted message still reaches the model as the tool error.
+	/// the JSON response. The body read is bounded and the response body is
+	/// never logged or returned on failure: only the status and size are.
 	pub async fn post_json<B: Serialize, R: DeserializeOwned>(
 		&self,
 		path: &str,
@@ -71,23 +77,21 @@ impl JsonAdapter {
 			.json(body)
 			.send()
 			.await
-			.map_err(|e| {
-				Error::Provider(format!("{path} request: cannot reach {}: {e}", self.base_url))
-			})?;
+			.map_err(request_error)?;
 
 		let status = response.status();
-		let text =
-			response.text().await.map_err(|e| Error::Provider(format!("{path} body: {e}")))?;
-
 		if !status.is_success() {
-			tracing::error!("{path} error response: {status}, {} bytes", text.len());
-			return Err(Error::Provider(format!(
-				"{path} failed ({status}): {}",
-				extract_error_message(&text)
-			)));
+			let body = read_error_body(response).await;
+			tracing::error!("{path} error response: {status}, {} bytes", body.len());
+			return Err(Error::Provider(classify_http_status(status, false, &body)));
 		}
 
-		serde_json::from_str(&text)
-			.map_err(|e| Error::Provider(format!("{path} parse at {}", json_error_location(&e))))
+		let body = read_body_bounded(response, SEARCH_JSON_BODY_MAX_BYTES).await?;
+		let text =
+			String::from_utf8(body).map_err(|_| Error::Provider(ProviderError::InvalidResponse))?;
+		serde_json::from_str(&text).map_err(|e| {
+			tracing::debug!("{path} parse at {}", json_error_location(&e));
+			Error::Provider(ProviderError::InvalidResponse)
+		})
 	}
 }

@@ -102,8 +102,29 @@ const messages = ref<Message[]>([]);
 const stream = ref<StreamState>(idleStream());
 const error = ref<string | null>(null);
 // Provider's own message from a stream `error` event, shown under the
-// generic banner so the user can act on it (e.g. an unsupported effort).
+// generic banner so the user can act on it (e.g. a zero-retention rejection).
 const errorDetail = ref<string | null>(null);
+
+// Stable SSE error codes → i18n keys. The wire carries only a generic
+// message; translated wording comes from here.
+const STREAM_ERROR_KEYS: Record<string, string> = {
+    provider_authentication: "chat.streamErrors.authentication",
+    provider_rate_limit: "chat.streamErrors.rateLimit",
+    provider_zero_retention: "chat.streamErrors.zeroRetention",
+    provider_invalid_request: "chat.streamErrors.invalidRequest",
+    provider_invalid_response: "chat.streamErrors.invalidResponse",
+    provider_transport: "chat.streamErrors.transport",
+    provider_timeout: "chat.streamErrors.timeout",
+    provider_response_limit: "chat.streamErrors.responseLimit",
+    workspace_unavailable: "chat.streamErrors.workspace",
+    tool_round_limit: "chat.streamErrors.toolRoundLimit",
+    stream_failed: "chat.streamErrors.streamFailed",
+};
+
+function streamErrorDetail(code: string, message: string): string {
+    const key = STREAM_ERROR_KEYS[code];
+    return key ? t(key) : message;
+}
 // Files chosen (or dropped) but not yet sent; they upload with the next send.
 const pendingAttachments = ref<PendingAttachment[]>([]);
 const attachmentError = ref<string | null>(null);
@@ -405,7 +426,7 @@ function handleEvent(event: StreamEvent): void {
             // Show what arrived before the banner; nothing more will come.
             flushPending();
             error.value = "chat.streamFailed";
-            errorDetail.value = event.message;
+            errorDetail.value = streamErrorDetail(event.code, event.message);
             break;
         case "title":
             // Sidebar updates live when the server generates a title

@@ -4,6 +4,73 @@ use thiserror::Error as DisplayError;
 
 pub type Result<T> = core::result::Result<T, Error>;
 
+/// Typed provider/search failure categories. Safe metadata only: no upstream
+/// body, reqwest diagnostic, internal URL or echoed request text can enter
+/// this type. Each variant maps to one stable machine `code` and a generic
+/// client message, so REST envelopes and SSE error events never expose raw
+/// provider text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProviderError {
+	/// The provider rejected the credentials (401/403).
+	Authentication,
+	/// The provider throttled the request (429).
+	RateLimit,
+	/// The provider refused zero-retention traffic, or the provider cannot
+	/// enforce zero retention and the request was stopped before any network
+	/// call (Runware).
+	ZeroRetentionUnsupported,
+	/// The provider rejected the request (400/404/422 and similar).
+	InvalidRequest,
+	/// The provider's response was malformed or violated the wire contract.
+	InvalidResponse,
+	/// Connection/transport failure before or during a response.
+	Transport,
+	/// Waiting for headers, a stream read or a whole request timed out.
+	Timeout,
+	/// A response body, SSE frame or stream exceeded its explicit bound.
+	ResponseLimitExceeded,
+}
+
+impl ProviderError {
+	/// Stable machine code for REST envelopes and SSE error events.
+	pub const fn code(self) -> &'static str {
+		match self {
+			Self::Authentication => "provider_authentication",
+			Self::RateLimit => "provider_rate_limit",
+			Self::ZeroRetentionUnsupported => "provider_zero_retention",
+			Self::InvalidRequest => "provider_invalid_request",
+			Self::InvalidResponse => "provider_invalid_response",
+			Self::Transport => "provider_transport",
+			Self::Timeout => "provider_timeout",
+			Self::ResponseLimitExceeded => "provider_response_limit",
+		}
+	}
+
+	/// Generic client wording. Deliberately carries no upstream text.
+	pub const fn client_message(self) -> &'static str {
+		match self {
+			Self::Authentication => "provider authentication failed",
+			Self::RateLimit => "provider rate limit reached",
+			Self::ZeroRetentionUnsupported => {
+				"provider has no zero-retention endpoint for this request"
+			},
+			Self::InvalidRequest => "provider rejected the request",
+			Self::InvalidResponse => "provider returned an invalid response",
+			Self::Transport => "provider could not be reached",
+			Self::Timeout => "provider request timed out",
+			Self::ResponseLimitExceeded => "provider response exceeded the size limit",
+		}
+	}
+}
+
+impl std::fmt::Display for ProviderError {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		f.write_str(self.client_message())
+	}
+}
+
+impl std::error::Error for ProviderError {}
+
 /// Domain errors. `Display` is the internal/diagnostic description; the API
 /// layer never sends it in an HTTP error envelope. `map_error` maps every
 /// variant to generic client wording plus a stable machine `code` for the few
@@ -100,13 +167,14 @@ pub enum Error {
 	#[error("not found: {0}")]
 	NotFound(String),
 
-	/// Model provider failure (request build, transport, a rejected request).
-	/// The reason carries the provider's own message. HTTP errors map to a
-	/// generic 502; the chat SSE stream forwards the reason in its error event
-	/// so the requesting user can act on it. The text can echo request
-	/// content: never log it — log [`Error::label`] and metadata instead.
+	/// Model provider failure. Safe metadata only: the variant names the
+	/// failure class; raw provider bodies, reqwest diagnostics, internal URLs
+	/// and text that may echo user content never enter this type. HTTP errors
+	/// map to a generic envelope with a stable machine code; the SSE stream
+	/// carries the same code and generic message. Never log raw upstream text —
+	/// log [`Error::label`] or [`ProviderError::code`] plus metadata instead.
 	#[error("provider error: {0}")]
-	Provider(String),
+	Provider(#[from] ProviderError),
 
 	/// The resource is busy with another run (e.g. a background pass is
 	/// already in flight). Client: generic 409.

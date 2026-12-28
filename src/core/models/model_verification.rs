@@ -18,7 +18,8 @@ pub enum VerificationStatus {
 	/// model cannot serve zero-retention traffic.
 	#[serde(rename = "zdr")]
 	ZdrUnsupported,
-	/// The request failed; `ModelVerification::detail` carries the message.
+	/// The request failed; `ModelVerification::detail` carries a generic safe
+	/// message (never raw provider text).
 	#[serde(rename = "error")]
 	Error,
 }
@@ -53,7 +54,8 @@ pub struct ModelVerification {
 	pub provider: ProviderId,
 	pub model: AllowedModel,
 	pub status: VerificationStatus,
-	/// The provider message on `Error`.
+	/// A generic safe failure message on `Error`; raw provider bodies and
+	/// diagnostics are never stored here.
 	pub detail: Option<String>,
 	pub verified_at: DateTime<Utc>,
 }

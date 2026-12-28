@@ -1,5 +1,6 @@
 use super::{
-	build_system_prompt, insert_message, insert_user_message_with_attachments, to_chat_message,
+	build_system_prompt, insert_message, insert_user_message_with_attachments, send_message,
+	to_chat_message,
 };
 use crate::{
 	Error, Result,
@@ -14,11 +15,12 @@ use crate::{
 				attachments,
 				conversations::{
 					create_conversation, delete_conversation, delete_conversations_bulk,
-					list_conversations, list_trashed, load_owned_conversation, load_workspace_file,
-					purge_expired, restore_conversations_bulk, tool_roots, update_conversation,
-					workspace_dir,
+					get_messages, list_conversations, list_trashed, load_owned_conversation,
+					load_workspace_file, purge_expired, restore_conversations_bulk, tool_roots,
+					update_conversation, workspace_dir,
 				},
 				groups as group_handlers,
+				stream_hub::StreamRegistry,
 			},
 			filesystem as fs_handlers,
 			memory::memories,
@@ -31,6 +33,7 @@ use crate::{
 				Artifact, ArtifactId, ArtifactKind, ArtifactTitle, CreateArtifactPayload,
 				UpdateArtifactPayload,
 			},
+			auth::Caller,
 			auth::UserId,
 			chat::{
 				conversations::{
@@ -59,10 +62,10 @@ use crate::{
 		},
 	},
 	services::providers::{ChatContent, ChatPart},
-	utils::{TestDir, seed_user, write_test_file},
+	utils::{TestDir, seed_openrouter_settings, seed_user, write_test_file},
 };
 use chrono::Utc;
-use std::path::Path;
+use std::{path::Path, sync::Arc};
 use uuid::Uuid;
 
 /// SafePath pair the way config builds them, inside the temp data dir.
@@ -82,7 +85,16 @@ fn temp_paths(
 fn open_db(name: &str) -> Result<(Database, TestDir)> {
 	let dir = TestDir::named(name)?;
 	let (db_path, key_path) = temp_paths(dir.path())?;
-	Ok((Database::open(&db_path, &key_path)?, dir))
+	let db = Database::open(&db_path, &key_path)?;
+	seed_openrouter_settings(&db)?;
+	Ok((db, dir))
+}
+
+fn open_empty_db(name: &str) -> Result<(Database, TestDir)> {
+	let dir = TestDir::named(name)?;
+	let (db_path, key_path) = temp_paths(dir.path())?;
+	let db = Database::open(&db_path, &key_path)?;
+	Ok((db, dir))
 }
 
 fn data_dir_for(dir: &TestDir) -> Result<DataDir> {
@@ -324,6 +336,51 @@ fn configured_providers_and_models_gate_conversation_selection() -> Result<()> {
 	update.model = Some(AllowedModel::try_new("openai/gpt-4o")?);
 	let moved = update_conversation(&db, user, created.id, update)?;
 	assert_eq!(moved.model.as_str(), "openai/gpt-4o");
+	Ok(())
+}
+
+#[test]
+fn fresh_and_cleared_settings_reject_conversation_create_and_update() -> Result<()> {
+	let (db, _dir) = open_empty_db("frammy-conversations-test-fail-closed")?;
+	let user = seed_user(&db, UserId::new());
+
+	// Fresh install: no provider entry, so creation fails closed.
+	let err = create_conversation(&db, user, create_conversation_payload(None)?);
+	assert!(matches!(err, Err(Error::Chat(message)) if message.contains("not configured")));
+
+	// With configured settings the conversation exists...
+	seed_openrouter_settings(&db)?;
+	let created = create_conversation(&db, user, create_conversation_payload(None)?)?;
+
+	// ... and clearing the document rejects both create and update.
+	instance_settings::update_settings(&db, &InstanceSettings::default())?;
+	let err = update_conversation(&db, user, created.id, update_payload(None));
+	assert!(matches!(err, Err(Error::Chat(message)) if message.contains("not configured")));
+	let err = create_conversation(&db, user, create_conversation_payload(None)?);
+	assert!(matches!(err, Err(Error::Chat(message)) if message.contains("not configured")));
+	Ok(())
+}
+
+#[tokio::test]
+async fn send_message_fails_closed_on_cleared_settings_before_persisting() -> Result<()> {
+	let (db, dir) = open_db("frammy-conversations-test-send-fail-closed")?;
+	let data_dir = data_dir_for(&dir)?;
+	let user = seed_user(&db, UserId::new());
+	let conversation = create_conversation(&db, user, create_conversation_payload(None)?)?;
+	instance_settings::update_settings(&db, &InstanceSettings::default())?;
+
+	let payload = SendMessagePayload::try_new("hello".to_string(), None)?;
+	let caller = Caller {
+		id: user,
+		email: "user@example.com".parse()?,
+	};
+	let registry = StreamRegistry::default();
+	let db = Arc::new(db);
+	let err =
+		send_message(Arc::clone(&db), data_dir, caller, conversation.id, payload, &registry, None)
+			.await;
+	assert!(matches!(err, Err(Error::Chat(message)) if message.contains("not configured")));
+	assert!(get_messages(&db, user, conversation.id)?.is_empty());
 	Ok(())
 }
 

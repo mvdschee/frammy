@@ -198,6 +198,9 @@ pub fn admin_routes() -> Router<HttpServerState> {
 		delete "/admin/whitelist" => auth::whitelist_remove_handler,
 		post "/admin/providers/{provider}/verify" => instance_settings::verify_models_handler,
 		get "/admin/providers/{provider}/verify" => instance_settings::list_verifications_handler,
+		post "/admin/providers/{provider}/models/refresh" => {
+			instance_settings::refresh_models_handler
+		},
 		get "/admin/pricing" => usage::list_pricing_handler,
 		put "/admin/pricing" => usage::set_pricing_handler,
 		delete "/admin/pricing/{provider}/{*model}" => usage::delete_pricing_handler,

@@ -1,3 +1,9 @@
+use super::conversations::{ReplyError, ReplyEvent};
+use crate::{
+	core::models::{auth::UserId, chat::conversations::ConversationId},
+	services::providers::ProviderEvent,
+};
+use futures_util::{Stream, StreamExt, stream};
 use std::{
 	collections::{HashMap, VecDeque},
 	sync::{
@@ -6,18 +12,16 @@ use std::{
 	},
 	time::{Duration, Instant},
 };
-
-use futures_util::{Stream, StreamExt, stream};
 use tokio::sync::broadcast;
-
-use crate::core::models::{auth::UserId, chat::conversations::ConversationId};
-
-use super::conversations::ReplyEvent;
 
 /// Buffered events per run, so a reconnecting client can replay everything
 /// past its last seen sequence number. Deltas are tiny; this is a few MB at
 /// worst.
 const BUFFER_MAX_EVENTS: usize = 4000;
+
+/// Byte budget for one run's replay buffer. A slow or reconnectable run with
+/// large tool-call payloads is trimmed by bytes too, not only event count.
+const BUFFER_MAX_BYTES: usize = 16 * 1024 * 1024;
 
 /// Broadcast queue per subscriber. A subscriber that cannot keep up lags and
 /// gets a `reset` (it falls back to the persisted history), never blocking
@@ -78,6 +82,20 @@ impl StreamRegistry {
 	}
 }
 
+/// Trims a replay buffer to both budgets, oldest first. The newest event is
+/// kept even if it alone exceeds the byte budget so a reconnect can still
+/// receive the run's terminal event; a resume point behind the trimmed head
+/// becomes a `reset` in `stream_from`.
+fn trim_buffer(buffer: &mut BufferState, max_events: usize, max_bytes: usize) {
+	while buffer.events.len() > max_events || (buffer.bytes > max_bytes && buffer.events.len() > 1)
+	{
+		let Some((_, removed)) = buffer.events.pop_front() else {
+			break;
+		};
+		buffer.bytes = buffer.bytes.saturating_sub(event_bytes(&removed));
+	}
+}
+
 /// Locks with poison recovery instead of panicking: a poisoned mutex only
 /// means a task panicked while holding the lock, not that the data itself is
 /// inconsistent. Every critical section in this module is panic-free
@@ -89,6 +107,40 @@ fn lock_recovered<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 	mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+#[derive(Default)]
+struct BufferState {
+	events: VecDeque<(u64, Arc<ReplyEvent>)>,
+	/// Approximate serialized bytes held in `events`.
+	bytes: usize,
+}
+
+/// Estimate of one event's buffered payload bytes. Exact serialization would
+/// cost more CPU than the bound is worth; every field that can grow is
+/// counted (text, reasoning, tool metadata, assembled call arguments).
+fn event_bytes(event: &ReplyEvent) -> usize {
+	match event {
+		ReplyEvent::Provider(ProviderEvent::Delta(text))
+		| ReplyEvent::Provider(ProviderEvent::ReasoningDelta(text)) => text.len(),
+		ReplyEvent::Provider(ProviderEvent::ToolDelta(delta)) => {
+			delta.id.as_ref().map_or(0, String::len).saturating_add(delta.name.len())
+		},
+		ReplyEvent::Provider(ProviderEvent::Done {
+			tool_calls,
+			..
+		}) => tool_calls.iter().fold(0usize, |total, call| {
+			total
+				.saturating_add(call.id.len())
+				.saturating_add(call.name.len())
+				.saturating_add(call.arguments_json.len())
+		}),
+		ReplyEvent::Provider(ProviderEvent::Error(error)) => error.code().len(),
+		ReplyEvent::Failed(ReplyError::Provider(error)) => error.code().len(),
+		ReplyEvent::Failed(error) => error.message().len(),
+		ReplyEvent::Title(title) => title.len(),
+		ReplyEvent::Reset => 0,
+	}
+}
+
 /// One reply run: a sequence-numbered, replayable event buffer. Event
 /// sequence numbers start at 1; the SSE wire carries them as `id:` lines so
 /// a client can resume with `?after=`.
@@ -97,7 +149,7 @@ pub struct HubStream {
 	pub user_id: UserId,
 	/// Next sequence number minus one: how many events the run emitted.
 	max_seq: AtomicU64,
-	buffer: Mutex<VecDeque<(u64, Arc<ReplyEvent>)>>,
+	buffer: Mutex<BufferState>,
 	sender: broadcast::Sender<(u64, Arc<ReplyEvent>)>,
 	/// Tasks still to report completion before the run counts as done.
 	pending_finishers: Mutex<usize>,
@@ -112,7 +164,7 @@ impl HubStream {
 		Self {
 			user_id,
 			max_seq: AtomicU64::new(0),
-			buffer: Mutex::new(VecDeque::new()),
+			buffer: Mutex::new(BufferState::default()),
 			sender,
 			pending_finishers: Mutex::new(finishers),
 			completed: AtomicBool::new(false),
@@ -127,12 +179,12 @@ impl HubStream {
 	pub fn emit(&self, event: ReplyEvent) -> u64 {
 		let seq = self.max_seq.fetch_add(1, Ordering::Relaxed) + 1;
 		let event = Arc::new(event);
+		let bytes = event_bytes(&event);
 		{
 			let mut buffer = lock_recovered(&self.buffer);
-			buffer.push_back((seq, Arc::clone(&event)));
-			while buffer.len() > BUFFER_MAX_EVENTS {
-				buffer.pop_front();
-			}
+			buffer.events.push_back((seq, Arc::clone(&event)));
+			buffer.bytes = buffer.bytes.saturating_add(bytes);
+			trim_buffer(&mut buffer, BUFFER_MAX_EVENTS, BUFFER_MAX_BYTES);
 		}
 		// No subscribers (or a full queue) is fine: everyone replays from
 		// the buffer on attach.
@@ -186,12 +238,13 @@ impl HubStream {
 			let buffer = lock_recovered(&self.buffer);
 			// A resume point older than the buffer's head is a gap the
 			// client cannot paper over: reset instead of replaying holes.
-			if let (Some(after), Some((first, _))) = (after, buffer.front())
+			if let (Some(after), Some((first, _))) = (after, buffer.events.front())
 				&& after + 1 < *first
 			{
 				return stream::once(async move { (0, Arc::new(ReplyEvent::Reset)) }).boxed();
 			}
 			buffer
+				.events
 				.iter()
 				.filter(move |(seq, _)| after.is_none_or(|after| *seq > after))
 				.cloned()
@@ -250,3 +303,7 @@ struct FollowState {
 	last: u64,
 	done: bool,
 }
+
+#[cfg(test)]
+#[path = "stream_hub.test.rs"]
+mod tests;

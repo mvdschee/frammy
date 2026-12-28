@@ -1,5 +1,5 @@
 use crate::{
-	Error, Result,
+	Error, ProviderError, Result,
 	core::{
 		handlers::{
 			providers::keys as provider_keys, settings::instance_settings,
@@ -121,15 +121,8 @@ async fn verify_one(
 	let mut stream = match registered.stream_chat(request).await {
 		Ok(stream) => stream,
 		Err(e) => {
-			return (
-				ModelVerification::new(
-					provider,
-					model,
-					VerificationStatus::Error,
-					Some(e.to_string()),
-				),
-				None,
-			);
+			tracing::debug!("model verification {provider}/{} failed: {}", model, e.label());
+			return (verification_from_error(provider, model, &e), None);
 		},
 	};
 
@@ -144,14 +137,8 @@ async fn verify_one(
 					usage,
 				);
 			},
-			ProviderEvent::Error(message) => {
-				let status = if is_zdr_rejection(&message) {
-					VerificationStatus::ZdrUnsupported
-				} else {
-					VerificationStatus::Error
-				};
-				let detail = (status == VerificationStatus::Error).then_some(message);
-				return (ModelVerification::new(provider, model, status, detail), None);
+			ProviderEvent::Error(error) => {
+				return (verification_from_provider_error(provider, model, error), None);
 			},
 			ProviderEvent::Delta(_)
 			| ProviderEvent::ReasoningDelta(_)
@@ -171,15 +158,70 @@ async fn verify_one(
 	)
 }
 
+/// Maps a typed provider failure to a verification result. A zero-retention
+/// refusal gets its own status; every other failure stores only the generic
+/// safe message, never raw provider body or echoed request text.
+fn verification_from_provider_error(
+	provider: &ProviderId,
+	model: AllowedModel,
+	error: ProviderError,
+) -> ModelVerification {
+	match error {
+		ProviderError::ZeroRetentionUnsupported => {
+			ModelVerification::new(provider, model, VerificationStatus::ZdrUnsupported, None)
+		},
+		other => ModelVerification::new(
+			provider,
+			model,
+			VerificationStatus::Error,
+			Some(other.client_message().to_string()),
+		),
+	}
+}
+
+/// Maps a start error (which may be a non-provider error such as a missing
+/// key) to a safe verification detail.
+fn verification_from_error(
+	provider: &ProviderId,
+	model: AllowedModel,
+	error: &Error,
+) -> ModelVerification {
+	match error {
+		Error::Provider(error) => verification_from_provider_error(provider, model, *error),
+		_ => ModelVerification::new(
+			provider,
+			model,
+			VerificationStatus::Error,
+			Some("provider request failed".to_string()),
+		),
+	}
+}
+
 /// The single user message every verification request sends.
 fn verify_message() -> providers::ChatMessage {
 	providers::ChatMessage::user("Reply with the single word: OK")
 }
 
-/// A zero-data-retention rejection, recognized by its wording. Deliberately
-/// raw: the provider error is wire output with no structured kind, so the
-/// classification can only match on the text until the provider boundary
-/// carries a typed error.
-fn is_zdr_rejection(message: &str) -> bool {
-	message.to_lowercase().contains("data policy")
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn verification_classifies_zero_retention_by_type_and_scrubs_details() {
+		let provider = ProviderId::try_new("runware").expect("provider id");
+		let model = AllowedModel::try_new("m").expect("model id");
+
+		let zdr = verification_from_provider_error(
+			&provider,
+			model.clone(),
+			ProviderError::ZeroRetentionUnsupported,
+		);
+		assert_eq!(zdr.status, VerificationStatus::ZdrUnsupported);
+		assert_eq!(zdr.detail, None);
+
+		let failed =
+			verification_from_provider_error(&provider, model, ProviderError::Authentication);
+		assert_eq!(failed.status, VerificationStatus::Error);
+		assert_eq!(failed.detail.as_deref(), Some("provider authentication failed"));
+	}
 }

@@ -43,11 +43,11 @@ Artifacts, design work and the writing editor with style skills are not built ye
 | Runware                    | Yes  | Yes            | OpenAI-compatible; balance and rolling usage.                      |
 | Local endpoint             | Yes  | No             | Set `LOCAL_MODELS_URL`; no API key unless the server requires one. |
 
-Provider settings are admin-only: enabled, allowed models, context windows, task model, default model, and zero data retention. Zero data retention is on by default and asks the provider not to keep or train on prompts and outputs. OpenRouter and Command Code route only through zero-retention endpoints while it is enabled, and the request fails if none is available; Runware has no documented zero-retention switch, so the setting cannot be enforced there.
+Provider settings are admin-only: enabled, allowed models, context windows, task model, default model, and zero data retention. Zero data retention is on by default and asks the provider not to keep or train on prompts and outputs. OpenRouter and Command Code route only through zero-retention endpoints while it is enabled, and the request fails if none is available; Runware has no documented zero-retention switch, so requests are refused while the setting is on. The local endpoint is operator-controlled and trusted by deployment policy; Frammy cannot independently prove any upstream provider's retention behaviour (see [docs/provider-policy.md](docs/provider-policy.md)).
 
 Model verification is also admin-only. It sends one small request per selected model with the admin's key and the provider's zero-retention setting, and stores the outcome as ok, no zero-retention endpoint, or an error. That way a model that does not work under the instance settings shows up before normal chats hit it.
 
-Web search and page fetching use Tavily (`web_search`, `web_fetch`).
+Web search and page fetching use Tavily (`web_search`, `web_fetch`). Tavily is the destination-policy boundary; Frammy rejects literal local/private URLs and bounds responses as defense in depth, but cannot prove Tavily's private-network or redirect defences locally (see [docs/provider-policy.md](docs/provider-policy.md)).
 
 ## Quick start
 
@@ -146,6 +146,7 @@ Frammy calls a model in these cases:
 - [Personalisation](docs/system-instruction.md): the system instruction and gather flow
 - [Usage accounting](docs/usage-accounting.md): tokens, cost and pricing
 - [Web search](docs/websearch.md): the search provider design
+- [Provider policy](docs/provider-policy.md): zero-retention behaviour and the web-fetch destination boundary
 
 ## FAQ
 

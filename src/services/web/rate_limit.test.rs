@@ -118,6 +118,7 @@ fn every_registered_route_has_an_explicit_tier() {
 		("DELETE", "/admin/whitelist"),
 		("POST", "/admin/providers/{provider}/verify"),
 		("GET", "/admin/providers/{provider}/verify"),
+		("POST", "/admin/providers/{provider}/models/refresh"),
 		("GET", "/admin/pricing"),
 		("PUT", "/admin/pricing"),
 		("DELETE", "/admin/pricing/{provider}/{*model}"),

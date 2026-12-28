@@ -83,11 +83,18 @@ export function listModels(provider: string): Promise<ModelInfoDto[]> {
     return request(`/providers/${provider}/models`);
 }
 
+// Explicit admin model refresh: fetches the live listing with the admin's key
+// and seeds the provider's selected models' published rates. Read-only model
+// polling (e.g. the local availability check) stays on listModels.
+export function refreshModels(provider: string): Promise<ModelInfoDto[]> {
+    return request(`/admin/providers/${provider}/models/refresh`, { method: "POST" });
+}
+
 // --- Model verification (admin) ---
 
 // Outcome of the per-model test request. `ok` = reachable with the admin's
 // key; `zdr` = no zero-retention endpoints for the model; `error` = anything
-// else (detail carries the provider message).
+// else (detail carries a generic safe message, never raw provider text).
 export type VerificationStatus = "ok" | "zdr" | "error";
 
 export interface ModelVerificationDto {

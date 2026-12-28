@@ -4,7 +4,7 @@
 //! [`stream_chat_completion`] functions.
 
 use crate::{
-	Error, Result,
+	Error, ProviderError, Result,
 	core::models::{
 		chat::conversations::{ConversationId, MediaType},
 		config::LocalModelsUrl,
@@ -186,9 +186,7 @@ impl ChatContent {
 	pub fn text(&self) -> Result<&String> {
 		match self {
 			Self::Text(text) => Ok(text),
-			Self::Multimodal(_) => Err(Error::Provider(
-				"multimodal content is only valid on user messages and tool results".to_string(),
-			)),
+			Self::Multimodal(_) => Err(Error::Provider(ProviderError::InvalidRequest)),
 		}
 	}
 }
@@ -251,6 +249,17 @@ pub struct ToolCall {
 	pub id: String,
 	pub name: String,
 	pub arguments_json: String,
+}
+
+/// Bounded metadata for one streamed tool-call fragment: the call index, the
+/// call id once known and the name assembled so far. The full arguments are
+/// sent only in the terminal `Done` call list, so the stream never clones an
+/// ever-growing argument string for every delta.
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct ToolCallDelta {
+	pub index: usize,
+	pub id: Option<String>,
+	pub name: String,
 }
 
 /// One `stream_chat` round: model, messages and the tools it may call.
@@ -336,20 +345,20 @@ pub enum ProviderEvent {
 	/// DeepSeek-R1). The chat UI can render it separately from `Delta`; the
 	/// tool loop ignores it. Not persisted in v1.
 	ReasoningDelta(String),
-	/// A tool-call fragment merged into its call: the call's id, name and
-	/// arguments as assembled at this point (the arguments may be an
-	/// incomplete JSON string). The chat UI shows the name while the call
-	/// streams in; the assembled calls are guaranteed in the terminal `Done`
-	/// and are the only thing the tool loop consumes.
-	ToolDelta(ToolCall),
+	/// A tool-call fragment merged into its call: bounded metadata only (the
+	/// call index, its id when known and its name so far). The chat UI shows
+	/// the name while the call streams in; the assembled calls with their
+	/// arguments are guaranteed in the terminal `Done` and are the only thing
+	/// the tool loop consumes.
+	ToolDelta(ToolCallDelta),
 	/// Terminal: round finished; tool calls are empty for a plain reply.
 	Done {
 		tool_calls: Vec<ToolCall>,
 		finish_reason: Option<FinishReason>,
 		usage: Option<Usage>,
 	},
-	/// Terminal: transport or parsing failure.
-	Error(String),
+	/// Terminal: typed provider failure (transport, parse, limit, rejection).
+	Error(ProviderError),
 }
 
 pub type ProviderStream = BoxStream<'static, ProviderEvent>;

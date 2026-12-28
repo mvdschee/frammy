@@ -41,19 +41,17 @@ pub fn get_settings(db: &Database) -> Result<InstanceSettings> {
 	}
 }
 
-/// Rejects a provider/model pair the instance settings do not allow: once the
-/// admin has configured providers, only an enabled provider and one of its
-/// allowed models can be selected. A store with no provider entries yet (a
-/// fresh instance) does not constrain the pair.
+/// Rejects a provider/model pair the instance settings do not allow: the
+/// provider must have a saved enabled entry with a nonempty allowed-model
+/// list containing `model`. Fresh or cleared settings fail closed — there is
+/// no bypass for an unconfigured instance, so the admin must configure a
+/// provider and its models before any conversation or model call.
 pub fn ensure_provider_allowed(
 	db: &Database,
 	provider: &ProviderId,
 	model: &AllowedModel,
 ) -> Result<()> {
 	let settings = get_settings(db)?;
-	if settings.providers.is_empty() {
-		return Ok(());
-	}
 
 	let entry = settings
 		.providers
@@ -65,6 +63,10 @@ pub fn ensure_provider_allowed(
 		return Err(Error::Chat(format!("provider `{provider}` is disabled")));
 	}
 
+	if entry.models.is_empty() {
+		return Err(Error::Chat(format!("provider `{provider}` allows no models")));
+	}
+
 	if !entry.models.iter().any(|allowed| allowed == model) {
 		return Err(Error::Chat(format!(
 			"model `{model}` is not allowed for provider `{provider}`"
@@ -74,9 +76,12 @@ pub fn ensure_provider_allowed(
 	Ok(())
 }
 
-/// Full replace of the instance settings document, stored as one JSON blob
-/// (removed when empty). Admin-only: the router gates the PUT.
-pub fn update_settings(db: &Database, settings: &InstanceSettings) -> Result<()> {
+/// Validates the settings document before it is stored: an enabled provider
+/// must allow at least one model, every task/default model reference must be
+/// one of that provider's allowed models, and the instance default model must
+/// point at an enabled provider's allowed model. A reference the runtime would
+/// refuse to use must not be saveable.
+fn validate_settings(settings: &InstanceSettings) -> Result<()> {
 	if let Some(web_search) = &settings.web_search {
 		// The provider id must name a registered search provider. The
 		// settings type cannot know the set, so the membership check lives
@@ -88,6 +93,62 @@ pub fn update_settings(db: &Database, settings: &InstanceSettings) -> Result<()>
 			)));
 		}
 	}
+
+	for entry in settings.providers.iter() {
+		if *entry.enabled && entry.models.is_empty() {
+			return Err(Error::Chat(format!(
+				"provider `{}` is enabled but allows no models",
+				entry.provider
+			)));
+		}
+		if let Some(task) = &entry.task_model
+			&& !entry.models.iter().any(|allowed| allowed == task)
+		{
+			return Err(Error::Chat(format!(
+				"task model `{task}` is not allowed for provider `{}`",
+				entry.provider
+			)));
+		}
+		if let Some(default) = &entry.default_model
+			&& !entry.models.iter().any(|allowed| allowed == default)
+		{
+			return Err(Error::Chat(format!(
+				"default model `{default}` is not allowed for provider `{}`",
+				entry.provider
+			)));
+		}
+	}
+
+	if let Some(default) = &settings.default_model {
+		let entry = settings.providers.iter().find(|p| p.provider == default.provider).ok_or_else(
+			|| {
+				Error::Chat(format!(
+					"default model provider `{}` is not configured",
+					default.provider
+				))
+			},
+		)?;
+		if !*entry.enabled {
+			return Err(Error::Chat(format!(
+				"default model provider `{}` is disabled",
+				default.provider
+			)));
+		}
+		if !entry.models.iter().any(|allowed| allowed == &default.model) {
+			return Err(Error::Chat(format!(
+				"default model `{}` is not allowed for provider `{}`",
+				default.model, default.provider
+			)));
+		}
+	}
+
+	Ok(())
+}
+
+/// Full replace of the instance settings document, stored as one JSON blob
+/// (removed when empty). Admin-only: the router gates the PUT.
+pub fn update_settings(db: &Database, settings: &InstanceSettings) -> Result<()> {
+	validate_settings(settings)?;
 
 	if settings.is_empty() {
 		db.execute(schemas::INSTANCE_KV_DELETE, vec![DbValue::Text(SETTINGS_KEY.to_string())])?;
@@ -182,3 +243,7 @@ pub fn provider_zero_retention(db: &Database, provider: &ProviderId) -> Result<Z
 		.map(|p| p.zero_retention)
 		.unwrap_or(ZeroRetention::new(true)))
 }
+
+#[cfg(test)]
+#[path = "instance_settings.test.rs"]
+mod tests;

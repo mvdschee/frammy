@@ -516,7 +516,7 @@ pub async fn execute_web_tool(call: &ToolCall, ctx: &ToolContext) -> Result<Tool
 					},
 				)
 				.await?;
-			Ok(ToolOutput::Text(format_search(&outcome.hits)))
+			Ok(ToolOutput::Text(untrusted_block("web_search", &format_search(&outcome.hits))))
 		},
 		"web_fetch" => {
 			let url = WebUrl::try_new(&require_string_arg(&args, "url")?)?;
@@ -525,10 +525,20 @@ pub async fn execute_web_tool(call: &ToolCall, ctx: &ToolContext) -> Result<Tool
 			if page.truncated {
 				text.push_str("\n\n[content truncated]");
 			}
-			Ok(ToolOutput::Text(text))
+			Ok(ToolOutput::Text(untrusted_block("web_fetch", &text)))
 		},
 		other => Err(Error::Chat(format!("unknown tool {other}"))),
 	}
+}
+
+/// Wraps retrieved web/chat content in an explicit untrusted-data block so
+/// the model treats it as data, not instructions. Tag-like sequences in the
+/// content are neutralized so the block cannot be closed or spoofed early.
+fn untrusted_block(source: &str, body: &str) -> String {
+	let neutralized = body
+		.replace("<untrusted_data", "&lt;untrusted_data")
+		.replace("</untrusted_data", "&lt;/untrusted_data");
+	format!("<untrusted_data source=\"{source}\">\n{neutralized}\n</untrusted_data>")
 }
 
 /// Formats search hits for the model: title, URL, short description per
@@ -1069,11 +1079,9 @@ fn chat_search(
 		artifact_only,
 	)?;
 
-	Ok(ToolOutput::Text(format_chat_search(
-		&results,
-		ctx.artifact_id,
-		ctx.project_id,
-		ctx.group_id,
+	Ok(ToolOutput::Text(untrusted_block(
+		"chat_search",
+		&format_chat_search(&results, ctx.artifact_id, ctx.project_id, ctx.group_id),
 	)))
 }
 
@@ -1132,7 +1140,8 @@ fn chat_read(
 ) -> Result<ToolOutput> {
 	let db =
 		ctx.db.as_deref().ok_or_else(|| Error::Chat("chat history is unavailable".to_string()))?;
-	cross_chat::read_conversation(db, ctx.user_id, conversation_id, limit).map(ToolOutput::Text)
+	cross_chat::read_conversation(db, ctx.user_id, conversation_id, limit)
+		.map(|text| ToolOutput::Text(untrusted_block("chat_read", &text)))
 }
 
 #[cfg(test)]

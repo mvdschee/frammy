@@ -2,7 +2,8 @@
 
 use super::adapters::OpenAiAdapter;
 use crate::{
-	Error, Result, core::models::providers::keys::ProviderApiKey, services::providers as p,
+	Error, ProviderError, Result, core::models::providers::keys::ProviderApiKey,
+	services::providers as p,
 };
 use serde_json::json;
 
@@ -98,18 +99,17 @@ impl p::Provider for OpenRouterProvider {
 		let value = self.inner.get_json("/key").await?;
 		let data = value.get("data").unwrap_or(&value);
 
-		let spent_raw = data["usage"]
-			.as_f64()
-			.ok_or_else(|| Error::Provider("openrouter key response without usage".to_string()))?;
+		let spent_raw =
+			data["usage"].as_f64().ok_or(Error::Provider(ProviderError::InvalidResponse))?;
 
-		let spent_total =
-			p::SpentTotal::try_new(spent_raw).map_err(|e| Error::Provider(e.to_string()))?;
+		let spent_total = p::SpentTotal::try_new(spent_raw)
+			.map_err(|_| Error::Provider(ProviderError::InvalidResponse))?;
 
 		let limit = data["limit"]
 			.as_f64()
 			.map(p::SpendLimit::try_new)
 			.transpose()
-			.map_err(|e| Error::Provider(e.to_string()))?;
+			.map_err(|_| Error::Provider(ProviderError::InvalidResponse))?;
 
 		Ok(Some(p::AccountUsage {
 			balance: None,

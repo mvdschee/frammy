@@ -7,7 +7,7 @@ use crate::core::{
 		HandleCache, HandleFileSystem, HandleJwtSecret, HandleLogging, HandleServer, HandleStore,
 	},
 };
-pub use error::{Error, Result};
+pub use error::{Error, ProviderError, Result};
 
 mod config;
 mod core;

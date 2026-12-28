@@ -183,8 +183,11 @@ fn sse_event((seq, event): (u64, Arc<ReplyEvent>)) -> Result<Event, Infallible> 
 				"usage": usage,
 			})
 		},
-		ReplyEvent::Provider(ProviderEvent::Error(message)) => {
-			json!({ "type": "error", "message": message })
+		ReplyEvent::Provider(ProviderEvent::Error(error)) => {
+			json!({ "type": "error", "code": error.code(), "message": error.client_message() })
+		},
+		ReplyEvent::Failed(error) => {
+			json!({ "type": "error", "code": error.code(), "message": error.message() })
 		},
 		ReplyEvent::Title(title) => json!({ "type": "title", "title": title }),
 		ReplyEvent::Reset => json!({ "type": "reset" }),
@@ -488,5 +491,26 @@ pub async fn get_workspace_file_handler(
 				.into_response()
 		},
 		Err(e) => map_error(e),
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+	use crate::{ProviderError, core::handlers::chat::conversations::ReplyError};
+	use futures_util::stream;
+
+	#[tokio::test]
+	async fn sse_error_event_carries_only_stable_code_and_generic_message() {
+		let events = stream::iter(vec![(
+			1u64,
+			Arc::new(ReplyEvent::Failed(ReplyError::Provider(ProviderError::Authentication))),
+		)]);
+		let response = as_sse(events).into_response();
+		let bytes = axum::body::to_bytes(response.into_body(), 64 * 1024).await.expect("SSE body");
+		let body = String::from_utf8_lossy(&bytes);
+		assert!(body.contains("\"type\":\"error\""), "{body}");
+		assert!(body.contains("\"code\":\"provider_authentication\""), "{body}");
+		assert!(body.contains("\"message\":\"provider authentication failed\""), "{body}");
 	}
 }

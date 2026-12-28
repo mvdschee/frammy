@@ -2,7 +2,7 @@ use super::stream_hub::{
 	HubStream, REPLY_LOOP_AND_TITLE_FINISHERS, REPLY_LOOP_FINISHERS, StreamRegistry,
 };
 use crate::{
-	Error, Result,
+	Error, ProviderError, Result,
 	core::{
 		handlers::{
 			artifact::artifacts as artifact_handlers,
@@ -73,6 +73,50 @@ pub enum ReplyEvent {
 	/// The subscriber fell too far behind the run's buffer; the stream ends
 	/// and the client falls back to the persisted history.
 	Reset,
+	/// A terminal failure of the run: a typed provider failure or an
+	/// app-owned local failure. The SSE wire exposes only the stable code and
+	/// generic message.
+	Failed(ReplyError),
+}
+
+/// A run-ending failure. Provider failures carry their typed class; the local
+/// variants are app-owned conditions. The wire carries only [`Self::code`]
+/// and [`Self::message`], never upstream text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReplyError {
+	Provider(ProviderError),
+	WorkspaceUnavailable,
+	ToolRoundLimit,
+	Internal,
+}
+
+impl ReplyError {
+	pub const fn code(self) -> &'static str {
+		match self {
+			Self::Provider(error) => error.code(),
+			Self::WorkspaceUnavailable => "workspace_unavailable",
+			Self::ToolRoundLimit => "tool_round_limit",
+			Self::Internal => "stream_failed",
+		}
+	}
+
+	pub const fn message(self) -> &'static str {
+		match self {
+			Self::Provider(error) => error.client_message(),
+			Self::WorkspaceUnavailable => "workspace could not be prepared",
+			Self::ToolRoundLimit => {
+				"the model kept requesting tools and the round limit was reached"
+			},
+			Self::Internal => "the reply stream failed",
+		}
+	}
+
+	fn from_error(error: Error) -> Self {
+		match error {
+			Error::Provider(error) => Self::Provider(error),
+			_ => Self::Internal,
+		}
+	}
 }
 
 // --- Conversation CRUD ---
@@ -172,7 +216,6 @@ pub fn update_conversation(
 	payload: UpdateConversationPayload,
 ) -> Result<Conversation> {
 	let mut conversation = load_owned_conversation(db, user_id, conversation_id)?;
-	let provider_or_model_changed = payload.provider.is_some() || payload.model.is_some();
 
 	// absent or null = unchanged, "" = clear, a value = set (payload fields
 	// carry Option<Option<Title>> / Option<Option<Effort>>)
@@ -185,13 +228,9 @@ pub fn update_conversation(
 	if let Some(model) = payload.model {
 		conversation.model = model;
 	}
-	if provider_or_model_changed {
-		instance_settings::ensure_provider_allowed(
-			db,
-			&conversation.provider,
-			&conversation.model,
-		)?;
-	}
+	// The stored pair is validated on every update: disabled or cleared
+	// provider settings fail closed here too, not only at create/send.
+	instance_settings::ensure_provider_allowed(db, &conversation.provider, &conversation.model)?;
 	if let Some(effort) = payload.effort {
 		conversation.effort = effort;
 	}
@@ -671,6 +710,9 @@ fn build_system_prompt(
 	};
 
 	system_prompt.push_str("\n\n");
+	system_prompt.push_str(prompts::INSTRUCTION_HIERARCHY);
+
+	system_prompt.push_str("\n\n");
 	system_prompt.push_str(prompts::CROSS_CHAT_TOOLS);
 
 	// Account-level: the account instruction always applies, followed by the
@@ -884,7 +926,7 @@ fn spawn_reply_loop(
 			Ok(roots) => roots,
 			Err(e) => {
 				tracing::error!("workspace path for conversation {conversation_id}: {}", e.label());
-				hub.emit(reply_error("workspace could not be prepared"));
+				hub.emit(ReplyEvent::Failed(ReplyError::WorkspaceUnavailable));
 				hub.finish_one();
 				return;
 			},
@@ -894,7 +936,7 @@ fn spawn_reply_loop(
 			Ok(root) => root,
 			Err(e) => {
 				tracing::error!("storage root for user {user_id}: {}", e.label());
-				hub.emit(reply_error("workspace could not be prepared"));
+				hub.emit(ReplyEvent::Failed(ReplyError::WorkspaceUnavailable));
 				hub.finish_one();
 				return;
 			},
@@ -902,7 +944,7 @@ fn spawn_reply_loop(
 		let storage = UserStorage::from_root(user_id, storage_root.clone());
 		if let Err(e) = ensure_workspace(&storage, workspace.as_ref()) {
 			tracing::error!("workspace setup for conversation {conversation_id}: {}", e.label());
-			hub.emit(reply_error("workspace could not be prepared"));
+			hub.emit(ReplyEvent::Failed(ReplyError::WorkspaceUnavailable));
 			hub.finish_one();
 			return;
 		}
@@ -911,7 +953,7 @@ fn spawn_reply_loop(
 			Ok(root) => root,
 			Err(e) => {
 				tracing::error!("memories path for user {user_id}: {}", e.label());
-				hub.emit(reply_error("workspace could not be prepared"));
+				hub.emit(ReplyEvent::Failed(ReplyError::WorkspaceUnavailable));
 				hub.finish_one();
 				return;
 			},
@@ -931,7 +973,7 @@ fn spawn_reply_loop(
 							"project path for conversation {conversation_id}: {}",
 							e.label()
 						);
-						hub.emit(reply_error("workspace could not be prepared"));
+						hub.emit(ReplyEvent::Failed(ReplyError::WorkspaceUnavailable));
 						hub.finish_one();
 						return;
 					},
@@ -992,9 +1034,6 @@ fn spawn_reply_loop(
 			let mut stream = match provider.stream_chat(request).await {
 				Ok(s) => s,
 				Err(e) => {
-					// What the admin needs to diagnose a rejection: the exact
-					// request shape that failed. The error text can carry the
-					// provider's own body, which may echo content: log its kind.
 					tracing::error!(
 						user = %actor,
 						provider = %conversation.provider,
@@ -1006,7 +1045,7 @@ fn spawn_reply_loop(
 						error = %e.label(),
 						"provider stream start (conversation {conversation_id})"
 					);
-					hub.emit(reply_error(&e.to_string()));
+					hub.emit(ReplyEvent::Failed(ReplyError::from_error(e)));
 					hub.finish_one();
 					return;
 				},
@@ -1041,9 +1080,9 @@ fn spawn_reply_loop(
 						round_tool_calls = tool_calls;
 						round_usage = usage;
 					},
-					ProviderEvent::Error(message) => {
-						// The provider's error text is untrusted and can echo
-						// content: log only the shape of the failure.
+					ProviderEvent::Error(error) => {
+						// Typed safe metadata only: log the failure class, never
+						// upstream text.
 						tracing::error!(
 							user = %actor,
 							provider = %conversation.provider,
@@ -1052,7 +1091,7 @@ fn spawn_reply_loop(
 							zero_retention = zero_retention.value(),
 							messages = messages.len(),
 							round,
-							error_chars = message.chars().count(),
+							error = error.code(),
 							"provider stream error (conversation {conversation_id})"
 						);
 						persist_assistant_reply(
@@ -1064,7 +1103,7 @@ fn spawn_reply_loop(
 							None,
 							None,
 						);
-						hub.emit(reply_error(&message));
+						hub.emit(ReplyEvent::Failed(ReplyError::Provider(error)));
 						hub.finish_one();
 						return;
 					},
@@ -1206,15 +1245,9 @@ fn spawn_reply_loop(
 		}
 
 		tracing::warn!("tool loop hit {MAX_TOOL_ROUNDS} rounds (conversation {conversation_id})");
-		hub.emit(reply_error("the model kept requesting tools and the round limit was reached"));
+		hub.emit(ReplyEvent::Failed(ReplyError::ToolRoundLimit));
 		hub.finish_one();
 	});
-}
-
-/// A terminal `Error` on the reply stream, for failures that originate here
-/// rather than with the provider.
-fn reply_error(message: &str) -> ReplyEvent {
-	ReplyEvent::Provider(ProviderEvent::Error(message.to_string()))
 }
 
 /// The search provider for the tool loop, when the admin turned web search
@@ -1358,7 +1391,7 @@ async fn generate_title(ctx: &ReplyContext, first_message: &str) -> Result<Strin
 				}
 				break;
 			},
-			ProviderEvent::Error(message) => return Err(Error::Chat(message)),
+			ProviderEvent::Error(error) => return Err(Error::Provider(error)),
 			_ => {},
 		}
 	}

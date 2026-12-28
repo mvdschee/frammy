@@ -898,3 +898,30 @@ fn session_allowlist_migration_preserves_existing_store_data() -> Result<()> {
 	assert!(super::check_foreign_keys(&conn).is_ok());
 	Ok(())
 }
+
+#[test]
+fn verification_detail_scrub_migration_clears_legacy_details() -> Result<()> {
+	let conn = rusqlite::Connection::open_in_memory()?;
+	// A store at the version before the detail scrub (0012).
+	for (index, sql) in super::MIGRATIONS.iter().take(12).enumerate() {
+		conn.execute_batch(&format!("BEGIN; {sql} PRAGMA user_version = {}; COMMIT;", index + 1))?;
+	}
+	conn.execute_batch(
+		"INSERT INTO users (id, email, name, password_hash, role, created_at)
+			VALUES ('u1', 'u1@example.com', NULL, 'hash', 'user', '2026-01-01T00:00:00+00:00');
+		 INSERT INTO model_verifications (user_id, provider, model, status, detail, verified_at)
+			VALUES ('u1', 'openrouter', 'm', 'error', 'raw provider secret body', '2026-01-01T00:00:00+00:00');",
+	)?;
+
+	super::migrate(&conn)?;
+
+	assert_eq!(user_version(&conn)?, super::MIGRATIONS.len() as u32);
+	let (status, detail): (String, Option<String>) = conn.query_row(
+		"SELECT status, detail FROM model_verifications WHERE user_id = 'u1' AND provider = 'openrouter' AND model = 'm'",
+		[],
+		|row| Ok((row.get(0)?, row.get(1)?)),
+	)?;
+	assert_eq!(status, "error");
+	assert_eq!(detail, None);
+	Ok(())
+}

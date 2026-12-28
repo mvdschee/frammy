@@ -232,3 +232,42 @@ fn api_routes_are_registered_through_the_policy_macro() {
 		"register API routes with the routes! macro so the policy table always supplies tier + body limit"
 	);
 }
+
+#[test]
+fn ordinary_model_listing_is_read_only_and_pricing_refresh_is_admin_only() {
+	let handlers =
+		fs::read_to_string(manifest_root().join("src/services/web/handlers/instance_settings.rs"))
+			.expect("read instance settings handlers");
+	let get_start = handlers.find("pub async fn list_models_handler").expect("GET handler");
+	let refresh_start =
+		handlers.find("pub async fn refresh_models_handler").expect("refresh handler");
+	let verify_start = handlers.find("pub async fn verify_models_handler").expect("verify handler");
+	assert!(get_start < refresh_start && refresh_start < verify_start, "handler order guard");
+	let get_body = &handlers[get_start..refresh_start];
+	assert!(
+		!get_body.contains("seed_pricing"),
+		"ordinary model listing must not write the shared pricing table"
+	);
+	let refresh_body = &handlers[refresh_start..verify_start];
+	assert!(
+		refresh_body.contains("seed_pricing"),
+		"the explicit refresh action must seed selected published rates"
+	);
+
+	let routes = fs::read_to_string(manifest_root().join("src/services/web/routes/mod.rs"))
+		.expect("read routes");
+	let admin_start = routes.find("pub fn admin_routes").expect("admin routes");
+	let router_start = routes.find("pub fn router").expect("router");
+	let admin_body = &routes[admin_start..router_start];
+	assert!(
+		admin_body.contains("post \"/admin/providers/{provider}/models/refresh\" =>"),
+		"model refresh must be registered in the admin-only route group"
+	);
+	let protected_start = routes.find("pub fn provider_routes").expect("provider routes");
+	let user_routes_start = routes.find("pub fn user_routes").expect("user routes");
+	let protected_body = &routes[protected_start..user_routes_start];
+	assert!(
+		!protected_body.contains("models/refresh"),
+		"model refresh must never be exposed on the protected (non-admin) group"
+	);
+}

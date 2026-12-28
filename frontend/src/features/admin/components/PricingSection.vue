@@ -123,11 +123,11 @@ import {
     type PricingEntryDto,
 } from "@/features/admin/api/settings";
 
-// Admin-editable model rates (USD per 1M tokens). Opening a provider's model
-// list seeds published rates for the provider's selected models; rows saved
-// here are marked manual so refreshes never clobber them. The model picker
-// lists the provider's selected models from the instance settings, not a
-// free-text id.
+// Admin-editable model rates (USD per 1M tokens). Refreshing a provider's
+// model list in the admin form seeds published rates for its selected models;
+// rows saved here are marked manual so refreshes never clobber them. The
+// model picker lists the provider's selected models from the instance
+// settings, not a free-text id.
 
 const entries = ref<PricingEntryDto[]>([]);
 const loading = ref(true);

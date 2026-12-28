@@ -1,5 +1,9 @@
-use super::{OpenAiAdapter, SseFrames, extract_error_message};
+use super::{
+	ERROR_BODY_MAX_BYTES, OpenAiAdapter, SseFrames, StreamLimits, classify_http_status,
+	read_body_bounded, read_error_body, stream_sse_with_limits,
+};
 use crate::{
+	Error, ProviderError,
 	core::models::{
 		chat::conversations::MediaType, providers::keys::ProviderApiKey, settings::ZeroRetention,
 	},
@@ -9,14 +13,16 @@ use futures_util::StreamExt;
 use std::{
 	io::{BufRead, BufReader, Read, Write},
 	net::TcpListener,
+	sync::{Arc, Mutex},
 	time::Duration,
 };
 
 /// One request-response mock: reads the request, answers with `response`,
 /// then closes. Returns the base_url to point the provider at.
-fn spawn_mock(response: &'static str) -> String {
+fn spawn_mock(response: impl Into<String>) -> String {
 	let listener = TcpListener::bind("127.0.0.1:0").expect("mock binds");
 	let addr = listener.local_addr().expect("mock addr");
+	let response = response.into();
 
 	std::thread::spawn(move || {
 		let (sock, _) = listener.accept().expect("mock accepts");
@@ -46,6 +52,73 @@ fn spawn_mock(response: &'static str) -> String {
 	});
 
 	format!("http://{addr}")
+}
+
+/// A mock that sends headers (and optional fixed bytes) and then keeps the
+/// socket open so the stream stalls.
+fn spawn_stalled_sse(prefix: &str) -> String {
+	let listener = TcpListener::bind("127.0.0.1:0").expect("mock binds");
+	let addr = listener.local_addr().expect("mock addr");
+	let prefix = prefix.to_owned();
+
+	std::thread::spawn(move || {
+		let (mut sock, _) = listener.accept().expect("mock accepts");
+		let mut reader = BufReader::new(sock.try_clone().expect("clone"));
+		let mut line = String::new();
+		loop {
+			reader.read_line(&mut line).expect("mock reads header");
+			if line.trim().is_empty() {
+				break;
+			}
+			line.clear();
+		}
+		let _ = sock.write_all(prefix.as_bytes());
+		let _ = sock.flush();
+		std::thread::sleep(Duration::from_millis(500));
+	});
+
+	format!("http://{addr}")
+}
+
+/// One raw GET to a mock URL, returning the response for the SSE reader.
+async fn raw_response(base_url: &str) -> reqwest::Response {
+	reqwest::Client::new().get(format!("{base_url}/stream")).send().await.expect("mock response")
+}
+
+/// Drives `stream_sse_with_limits` to completion and collects the events.
+async fn stream_events(response: reqwest::Response, limits: StreamLimits) -> Vec<p::ProviderEvent> {
+	let (tx, mut rx) = tokio::sync::mpsc::channel(16);
+	let collector = tokio::spawn(async move {
+		let mut events = Vec::new();
+		while let Some(event) = rx.recv().await {
+			events.push(event);
+		}
+		events
+	});
+	stream_sse_with_limits(response, false, limits, tx).await;
+	collector.await.expect("collector joins")
+}
+
+#[derive(Clone)]
+struct CaptureWriter(Arc<Mutex<Vec<u8>>>);
+
+impl Write for CaptureWriter {
+	fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+		self.0.lock().expect("capture lock").extend_from_slice(buf);
+		Ok(buf.len())
+	}
+
+	fn flush(&mut self) -> std::io::Result<()> {
+		Ok(())
+	}
+}
+
+impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for CaptureWriter {
+	type Writer = CaptureWriter;
+
+	fn make_writer(&'a self) -> Self::Writer {
+		self.clone()
+	}
 }
 
 fn provider_for(base_url: String) -> OpenAiAdapter {
@@ -137,25 +210,25 @@ async fn tool_deltas_carry_the_call_as_assembled_so_far() {
 		})
 		.collect::<Vec<_>>();
 
-	// The name is known from the first fragment; the arguments grow with
-	// each one up to the final value.
+	// Bounded metadata only: index, id and the name known so far; the
+	// arguments never travel in a `ToolDelta` snapshot.
 	assert_eq!(
 		deltas,
 		vec![
-			p::ToolCall {
-				id: "call_1".to_string(),
+			p::ToolCallDelta {
+				index: 0,
+				id: Some("call_1".to_string()),
 				name: "get_current_time".to_string(),
-				arguments_json: String::new(),
 			},
-			p::ToolCall {
-				id: "call_1".to_string(),
+			p::ToolCallDelta {
+				index: 0,
+				id: Some("call_1".to_string()),
 				name: "get_current_time".to_string(),
-				arguments_json: "{\"tz\"".to_string(),
 			},
-			p::ToolCall {
-				id: "call_1".to_string(),
+			p::ToolCallDelta {
+				index: 0,
+				id: Some("call_1".to_string()),
 				name: "get_current_time".to_string(),
-				arguments_json: "{\"tz\":1}".to_string(),
 			},
 		]
 	);
@@ -226,7 +299,7 @@ async fn error_frame_is_terminal() {
 	let base_url = spawn_mock(concat!(
 		"HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n",
 		"data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"partial\"}}]}\n\n",
-		"data: {\"error\":{\"message\":\"rate limited\"}}\n\n",
+		"data: {\"error\":{\"message\":\"rate limited s3cr3t\",\"code\":429}}\n\n",
 		"data: [DONE]\n\n",
 	));
 
@@ -238,44 +311,96 @@ async fn error_frame_is_terminal() {
 		events,
 		vec![
 			p::ProviderEvent::Delta("partial".to_string()),
-			p::ProviderEvent::Error("rate limited".to_string()),
+			p::ProviderEvent::Error(ProviderError::RateLimit),
 		]
 	);
 }
 
 #[tokio::test]
-async fn http_error_carries_the_body() {
-	let base_url = spawn_mock(
-		"HTTP/1.1 401 Unauthorized\r\ncontent-length: 19\r\nconnection: close\r\n\r\n{\"error\":\"bad key\"}",
+async fn http_error_is_typed_and_never_carries_the_provider_body() {
+	let secret = "sk-synthetic-secret-123";
+	let body = format!("{{\"error\":\"bad key {secret}\"}}");
+	let response = format!(
+		"HTTP/1.1 401 Unauthorized\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+		body.len()
 	);
+	let base_url = spawn_mock(response);
 
 	let Err(err) = p::Provider::stream_chat(&provider_for(base_url), request()).await else {
 		panic!("401 should be an error");
 	};
-
-	assert!(err.to_string().contains("401"), "{err}");
-	assert!(err.to_string().contains("bad key"), "{err}");
+	assert!(matches!(err, Error::Provider(ProviderError::Authentication)), "{err:?}");
+	assert!(!err.to_string().contains(secret));
+	assert!(!format!("{err:?}").contains(secret));
 }
 
-#[test]
-fn extracts_the_message_from_the_error_envelope() {
-	// Z.ai-style envelope: the message this whole path exists for.
-	assert_eq!(
-		extract_error_message(
-			"{\"message\":\"This model always thinks and does not support disabling thinking; \
-			 please use reasoning_effort: low, high, or max.\",\"type\":\"invalid_request_error\"}"
-		),
-		"This model always thinks and does not support disabling thinking; \
-		 please use reasoning_effort: low, high, or max."
+#[tokio::test]
+async fn provider_error_logs_never_include_the_raw_body() {
+	let secret = "sk-log-secret-789";
+	let body = format!("{{\"error\":\"bad key {secret}\"}}");
+	let response = format!(
+		"HTTP/1.1 429 Too Many Requests\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+		body.len()
 	);
-	// OpenAI-style envelope.
-	assert_eq!(extract_error_message("{\"error\":{\"message\":\"rate limited\"}}"), "rate limited");
-	// Plain text and unknown shapes fall back to the raw body.
-	assert_eq!(extract_error_message("gateway timeout"), "gateway timeout");
-	assert_eq!(extract_error_message("{\"error\":\"bad key\"}"), "{\"error\":\"bad key\"}");
-	// Oversized bodies are truncated to keep them displayable.
-	let long = "x".repeat(500);
-	assert!(extract_error_message(&long).chars().count() == 301);
+	let base_url = spawn_mock(response);
+	let logs = Arc::new(Mutex::new(Vec::new()));
+	let subscriber = tracing_subscriber::fmt()
+		.with_writer(CaptureWriter(logs.clone()))
+		.with_max_level(tracing::Level::TRACE)
+		.finish();
+	let _guard = tracing::subscriber::set_default(subscriber);
+	let Err(err) = p::Provider::stream_chat(&provider_for(base_url), request()).await else {
+		panic!("expected a rate-limit error");
+	};
+	assert!(matches!(err, Error::Provider(ProviderError::RateLimit)));
+	let logs_text =
+		String::from_utf8(logs.lock().expect("capture lock").clone()).unwrap_or_default();
+	assert!(!logs_text.contains(secret), "log leaked the provider body: {logs_text}");
+	assert!(
+		logs_text.contains("provider chat completions error response"),
+		"log capture did not see the adapter log: {logs_text}"
+	);
+	assert!(!err.to_string().contains(secret));
+}
+
+#[tokio::test]
+async fn classify_http_status_maps_safe_failure_classes() {
+	use reqwest::StatusCode;
+	let zdr = b"{\"error\":{\"message\":\"No endpoints found matching your data policy\"}}";
+	assert_eq!(
+		classify_http_status(StatusCode::UNAUTHORIZED, false, b"secret"),
+		ProviderError::Authentication
+	);
+	assert_eq!(
+		classify_http_status(StatusCode::FORBIDDEN, false, b"secret"),
+		ProviderError::Authentication
+	);
+	assert_eq!(
+		classify_http_status(StatusCode::TOO_MANY_REQUESTS, false, b"secret"),
+		ProviderError::RateLimit
+	);
+	assert_eq!(
+		classify_http_status(StatusCode::GATEWAY_TIMEOUT, false, b"secret"),
+		ProviderError::Timeout
+	);
+	assert_eq!(
+		classify_http_status(StatusCode::BAD_REQUEST, false, b"secret"),
+		ProviderError::InvalidRequest
+	);
+	assert_eq!(
+		classify_http_status(StatusCode::INTERNAL_SERVER_ERROR, false, b"secret"),
+		ProviderError::InvalidResponse
+	);
+	// The zero-retention wording only classifies when the request asked for
+	// zero retention; the body text is never surfaced.
+	assert_eq!(
+		classify_http_status(StatusCode::NOT_FOUND, true, zdr),
+		ProviderError::ZeroRetentionUnsupported
+	);
+	assert_eq!(
+		classify_http_status(StatusCode::NOT_FOUND, false, zdr),
+		ProviderError::InvalidRequest
+	);
 }
 
 #[test]
@@ -285,21 +410,38 @@ fn frame_split_survives_a_character_cut_across_chunks() {
 	let cut = body.windows(4).position(|w| w == "👋".as_bytes()).expect("emoji") + 2;
 	let mut frames = SseFrames::default();
 
-	assert!(frames.push(&body[..cut]).is_empty(), "incomplete frame stays buffered");
+	assert!(frames.push(&body[..cut]).expect("push").is_empty(), "incomplete frame stays buffered");
 	assert_eq!(
-		frames.push(&body[cut..]),
+		frames.push(&body[cut..]).expect("push"),
 		vec!["data: {\"choices\":[{\"delta\":{\"content\":\"héllo 👋\"}}]}"]
 	);
-	assert!(frames.finish().is_empty(), "nothing left after the terminator");
+	assert!(frames.finish().expect("finish").is_empty(), "nothing left after the terminator");
 }
 
 #[test]
 fn frames_split_on_crlf_and_without_a_final_blank_line() {
 	let mut frames = SseFrames::default();
 
-	assert_eq!(frames.push(b"data: a\r\n\r\ndata: b"), vec!["data: a"]);
-	assert_eq!(frames.finish(), vec!["data: b"]);
-	assert!(frames.finish().is_empty());
+	assert_eq!(frames.push(b"data: a\r\n\r\ndata: b").expect("push"), vec!["data: a"]);
+	assert_eq!(frames.finish().expect("finish"), vec!["data: b"]);
+	assert!(frames.finish().expect("finish").is_empty());
+}
+
+#[test]
+fn frames_reject_unterminated_and_oversized_frames() {
+	let mut frames = SseFrames::with_limit(16);
+	assert!(matches!(
+		frames.push(b"01234567890123456789"),
+		Err(Error::Provider(ProviderError::ResponseLimitExceeded))
+	));
+	let mut frames = SseFrames::with_limit(8);
+	assert!(matches!(
+		frames.push(b"data: 123456789\n\n"),
+		Err(Error::Provider(ProviderError::ResponseLimitExceeded))
+	));
+	// a multi-frame chunk still parses when each frame is within the limit
+	let mut frames = SseFrames::with_limit(8);
+	assert_eq!(frames.push(b"data: a\n\ndata: b\n\n").expect("push"), vec!["data: a", "data: b"]);
 }
 
 #[tokio::test]
@@ -447,4 +589,229 @@ async fn view_image_tool_result_serializes_as_content_parts() {
 	assert_eq!(parts[0]["text"], "image loaded: attachments/x.jpg (image/jpeg)");
 	assert_eq!(parts[1]["type"], "image_url");
 	assert_eq!(parts[1]["image_url"]["url"], "data:image/jpeg;base64,aGVsbG8");
+}
+
+fn chunked_sse_response(chunks: &[&str]) -> String {
+	let mut out = String::from(
+		"HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ntransfer-encoding: chunked\r\nconnection: close\r\n\r\n",
+	);
+	for chunk in chunks {
+		out.push_str(&format!("{:x}\r\n{chunk}\r\n", chunk.len()));
+	}
+	out.push_str("0\r\n\r\n");
+	out
+}
+
+fn sse_response(body: &str) -> String {
+	format!(
+		"HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+		body.len()
+	)
+}
+
+#[tokio::test]
+async fn chunked_sse_stream_is_parsed() {
+	let base_url = spawn_mock(chunked_sse_response(&[
+		"data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Hi\"}}]}\n\n",
+		"data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n",
+	]));
+	let stream =
+		p::Provider::stream_chat(&provider_for(base_url), request()).await.expect("stream starts");
+	let events = collect(stream).await;
+	assert_eq!(
+		events,
+		vec![
+			p::ProviderEvent::Delta("Hi".to_string()),
+			p::ProviderEvent::Done {
+				tool_calls: Vec::new(),
+				finish_reason: Some(p::FinishReason::Stop),
+				usage: None,
+			},
+		]
+	);
+}
+
+#[tokio::test]
+async fn stalled_stream_times_out() {
+	let base_url = spawn_stalled_sse(
+		"HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n",
+	);
+	let response = raw_response(&base_url).await;
+	let limits = StreamLimits {
+		idle: Duration::from_millis(30),
+		total: Duration::from_secs(5),
+		..StreamLimits::default()
+	};
+	let events = stream_events(response, limits).await;
+	assert_eq!(events, vec![p::ProviderEvent::Error(ProviderError::Timeout)]);
+}
+
+#[tokio::test]
+async fn oversized_stream_bytes_are_rejected() {
+	let base_url = spawn_mock(sse_response(&"x".repeat(100)));
+	let response = raw_response(&base_url).await;
+	let limits = StreamLimits {
+		max_stream_bytes: 32,
+		..StreamLimits::default()
+	};
+	let events = stream_events(response, limits).await;
+	assert_eq!(events, vec![p::ProviderEvent::Error(ProviderError::ResponseLimitExceeded)]);
+}
+
+#[tokio::test]
+async fn unterminated_stream_frame_is_rejected() {
+	let base_url = spawn_mock(sse_response("data: 0123456789abcdef0123456789abcdef"));
+	let response = raw_response(&base_url).await;
+	let limits = StreamLimits {
+		max_frame_bytes: 16,
+		..StreamLimits::default()
+	};
+	let events = stream_events(response, limits).await;
+	assert_eq!(events, vec![p::ProviderEvent::Error(ProviderError::ResponseLimitExceeded)]);
+}
+
+#[tokio::test]
+async fn json_body_reads_are_bounded() {
+	// Declared content-length over the cap fails before reading.
+	let base_url = spawn_mock(
+		"HTTP/1.1 200 OK\r\ncontent-length: 20\r\nconnection: close\r\n\r\n01234567890123456789",
+	);
+	let response = raw_response(&base_url).await;
+	let err = read_body_bounded(response, 10).await.expect_err("over limit");
+	assert!(matches!(err, Error::Provider(ProviderError::ResponseLimitExceeded)));
+
+	// A streamed body without content-length still stops at the cap.
+	let base_url = spawn_mock("HTTP/1.1 200 OK\r\nconnection: close\r\n\r\n01234567890123456789");
+	let response = raw_response(&base_url).await;
+	let err = read_body_bounded(response, 10).await.expect_err("over limit");
+	assert!(matches!(err, Error::Provider(ProviderError::ResponseLimitExceeded)));
+
+	// Error-body classification reads only a bounded prefix.
+	let long = "x".repeat(ERROR_BODY_MAX_BYTES + 100);
+	let base_url = spawn_mock({
+		let mut response =
+			String::from("HTTP/1.1 500 Internal Server Error\r\nconnection: close\r\n\r\n");
+		response.push_str(&long);
+		response
+	});
+	let response = raw_response(&base_url).await;
+	assert_eq!(read_error_body(response).await.len(), ERROR_BODY_MAX_BYTES);
+}
+
+#[tokio::test]
+async fn u64_max_tool_index_is_rejected_without_allocation() {
+	let body = "data: {\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":18446744073709551615,\"function\":{\"name\":\"x\",\"arguments\":\"{}\"}}]}}]}\n\n";
+	let base_url = spawn_mock(sse_response(body));
+	let response = raw_response(&base_url).await;
+	let events = stream_events(response, StreamLimits::default()).await;
+	assert_eq!(events, vec![p::ProviderEvent::Error(ProviderError::ResponseLimitExceeded)]);
+}
+
+#[tokio::test]
+async fn tool_call_count_id_name_and_argument_bounds_are_enforced() {
+	// Index at/over the count cap.
+	let base_url = spawn_mock(sse_response(
+		"data: {\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":2,\"function\":{\"name\":\"x\",\"arguments\":\"{}\"}}]}}]}\n\n",
+	));
+	let response = raw_response(&base_url).await;
+	let limits = StreamLimits {
+		max_tool_calls: 2,
+		..StreamLimits::default()
+	};
+	let events = stream_events(response, limits).await;
+	assert_eq!(events, vec![p::ProviderEvent::Error(ProviderError::ResponseLimitExceeded)]);
+
+	// Overlong id.
+	let base_url = spawn_mock(sse_response(
+		"data: {\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"id-too-long\",\"function\":{\"name\":\"x\",\"arguments\":\"{}\"}}]}}]}\n\n",
+	));
+	let response = raw_response(&base_url).await;
+	let limits = StreamLimits {
+		max_tool_call_id_bytes: 4,
+		..StreamLimits::default()
+	};
+	let events = stream_events(response, limits).await;
+	assert_eq!(events, vec![p::ProviderEvent::Error(ProviderError::ResponseLimitExceeded)]);
+
+	// Overlong name.
+	let base_url = spawn_mock(sse_response(
+		"data: {\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"name\":\"long-name\"}}]}}]}\n\n",
+	));
+	let response = raw_response(&base_url).await;
+	let limits = StreamLimits {
+		max_tool_call_name_bytes: 4,
+		..StreamLimits::default()
+	};
+	let events = stream_events(response, limits).await;
+	assert_eq!(events, vec![p::ProviderEvent::Error(ProviderError::ResponseLimitExceeded)]);
+
+	// Overlong accumulated arguments.
+	let base_url = spawn_mock(sse_response(
+		"data: {\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"arguments\":\"123456789\"}}]}}]}\n\n",
+	));
+	let response = raw_response(&base_url).await;
+	let limits = StreamLimits {
+		max_tool_call_arguments_bytes: 8,
+		..StreamLimits::default()
+	};
+	let events = stream_events(response, limits).await;
+	assert_eq!(events, vec![p::ProviderEvent::Error(ProviderError::ResponseLimitExceeded)]);
+}
+
+#[tokio::test]
+async fn reply_and_reasoning_accumulation_is_bounded() {
+	for field in ["content", "reasoning"] {
+		let body = format!(
+			"data: {{\"choices\":[{{\"index\":0,\"delta\":{{\"{field}\":\"abcdef\"}}}}]}}\n\n"
+		);
+		let base_url = spawn_mock(sse_response(&body));
+		let response = raw_response(&base_url).await;
+		let limits = StreamLimits {
+			max_text_bytes: 5,
+			..StreamLimits::default()
+		};
+		let events = stream_events(response, limits).await;
+		assert_eq!(
+			events,
+			vec![p::ProviderEvent::Error(ProviderError::ResponseLimitExceeded)],
+			"field {field}"
+		);
+	}
+}
+
+#[tokio::test]
+async fn list_models_rejects_too_many_entries_and_bounds_fields() {
+	let entries: Vec<String> =
+		(0..=super::MAX_MODEL_ENTRIES + 1).map(|i| format!("{{\"id\":\"model-{i}\"}}")).collect();
+	let body = format!("{{\"data\":[{}]}}", entries.join(","));
+	let response = format!(
+		"HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+		body.len()
+	);
+	let base_url = spawn_mock(response);
+	let err = provider_for(base_url).list_models().await.expect_err("too many entries");
+	assert!(matches!(err, Error::Provider(ProviderError::ResponseLimitExceeded)));
+
+	// Overlong ids are skipped and names are clipped.
+	let long_id = "i".repeat(201);
+	let body = format!("{{\"data\":[{{\"id\":\"ok\"}},{{\"id\":\"{long_id}\"}}]}}");
+	let response = format!(
+		"HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+		body.len()
+	);
+	let base_url = spawn_mock(response);
+	let adapter = OpenAiAdapter::new(base_url, &ProviderApiKey::new(String::new()))
+		.with_model_parser(|m| {
+			let id = m["id"].as_str()?.to_string();
+			Some(p::ModelInfo {
+				id,
+				name: "n".repeat(300),
+				context_length: None,
+				pricing: None,
+			})
+		});
+	let models = adapter.list_models().await.expect("models parse");
+	assert_eq!(models.len(), 1);
+	assert_eq!(models[0].id, "ok");
+	assert_eq!(models[0].name.chars().count(), super::MODEL_NAME_MAX_CHARS);
 }

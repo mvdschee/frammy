@@ -4,11 +4,14 @@
 use crate::{
 	config::{STORE_DB_FILE, STORE_KEY_FILE},
 	core::{
-		handlers::chat::stream_hub::StreamRegistry,
+		handlers::{chat::stream_hub::StreamRegistry, settings::instance_settings, usage},
 		models::{
 			auth::{JwtSecret, TokenHash, User},
-			config::{AllowedOrigins, AssetsDir, DataDir, TrustProxy},
+			config::{AllowedOrigins, AssetsDir, DataDir, LocalModelsUrl, TrustProxy},
 			filesystem::SafePath,
+			providers::keys::ProviderId,
+			settings::{AllowedModel, InstanceSettings},
+			usage::{CompletionRate, PricingPayload, PromptRate},
 		},
 	},
 	repository::{
@@ -16,11 +19,14 @@ use crate::{
 		db::{Database, DbValue},
 		schemas,
 	},
-	services::web::{
-		HttpServerState, handlers::auth::CookiePolicy, middleware::security_headers,
-		rate_limit::RateLimitStore, routes,
+	services::{
+		providers::{ModelInfo, ModelPricing},
+		web::{
+			HttpServerState, handlers::auth::CookiePolicy, middleware::security_headers,
+			rate_limit::RateLimitStore, routes,
+		},
 	},
-	utils::TestDir,
+	utils::{TestDir, seed_openrouter_settings},
 };
 use axum::{
 	Router,
@@ -29,7 +35,11 @@ use axum::{
 };
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use std::sync::Arc;
+use std::{
+	io::{BufRead, BufReader, Write},
+	net::TcpListener,
+	sync::Arc,
+};
 use tower::ServiceExt;
 use uuid::Uuid;
 
@@ -909,6 +919,7 @@ fn multipart_request(
 #[tokio::test]
 async fn upload_routes_override_the_json_body_limit_and_accept_one_file() {
 	let (state, _dir) = test_state(false);
+	seed_openrouter_settings(&state.db).unwrap();
 	let app = app(&state);
 	let admin = create_admin(&app).await;
 
@@ -952,4 +963,205 @@ async fn upload_routes_override_the_json_body_limit_and_accept_one_file() {
 	)
 	.await;
 	assert_eq!(status, StatusCode::BAD_REQUEST);
+}
+
+async fn create_regular_user(app: &Router, admin_cookie: &str, email: &str) -> String {
+	let (status, _, body) = admin_invite(app, admin_cookie, email).await;
+	assert_eq!(status, StatusCode::OK);
+	let token = invite_token(&body);
+	let (status, headers, _) =
+		call(app, register_request(email, "hunter2hunter2", &token, None)).await;
+	assert_eq!(status, StatusCode::OK);
+	cookie_from(&headers, "jwt_token")
+}
+
+/// A tiny OpenAI-compatible mock server that answers `times` requests with
+/// the given status line and body (any path). Returns the base URL for the
+/// `local` provider (`LOCAL_MODELS_URL`).
+fn spawn_json_server(times: usize, status_line: &str, body: String) -> String {
+	let listener = TcpListener::bind("127.0.0.1:0").expect("mock binds");
+	let addr = listener.local_addr().expect("mock addr");
+	let response = format!(
+		"{status_line}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+		body.len()
+	);
+	std::thread::spawn(move || {
+		for _ in 0..times {
+			let (sock, _) = listener.accept().expect("mock accepts");
+			let mut reader = BufReader::new(sock.try_clone().expect("clone"));
+			let mut line = String::new();
+			loop {
+				reader.read_line(&mut line).expect("mock reads header");
+				if line.trim().is_empty() {
+					break;
+				}
+				line.clear();
+			}
+			let mut sock = sock;
+			sock.write_all(response.as_bytes()).expect("mock writes");
+		}
+	});
+	format!("http://{addr}/v1")
+}
+
+fn state_with_local_url(base_url: &str) -> (HttpServerState, TestDir) {
+	let (mut state, dir) = test_state(false);
+	state.local_models_url = Some(LocalModelsUrl::try_new(base_url).expect("local url"));
+	(state, dir)
+}
+
+fn seed_local_provider(state: &HttpServerState) {
+	let settings: InstanceSettings = serde_json::from_str(
+		r#"{"providers":[{"provider":"local","enabled":true,"zero_retention":true,"models":["mock-a"]}]}"#,
+	)
+	.expect("settings json");
+	instance_settings::update_settings(&state.db, &settings).expect("save settings");
+}
+
+#[tokio::test]
+async fn non_admin_cannot_refresh_model_pricing() {
+	let (state, _dir) = test_state(false);
+	let app = app(&state);
+	let admin = create_admin(&app).await;
+	let user = create_regular_user(&app, &admin, "user@example.com").await;
+
+	let (status, _, _) = call(
+		&app,
+		request("POST", "/api/v1/admin/providers/local/models/refresh", None, Some(&user)),
+	)
+	.await;
+	assert_eq!(status, StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn model_listing_get_leaves_pricing_unchanged_and_refresh_preserves_manual_rates()
+-> crate::Result<()> {
+	let mock_body = r#"{"data":[{"id":"mock-a","name":"Mock A"}]}"#.to_string();
+	let base_url = spawn_json_server(2, "HTTP/1.1 200 OK", mock_body);
+	let (state, _dir) = state_with_local_url(&base_url);
+	seed_local_provider(&state);
+
+	let local = ProviderId::try_new("local")?;
+	let mock = AllowedModel::try_new("mock-a")?;
+	let catalog = vec![ModelInfo {
+		id: "mock-a".to_string(),
+		name: "Mock A".to_string(),
+		context_length: None,
+		pricing: Some(ModelPricing {
+			prompt: 0.5,
+			completion: 1.0,
+			cache_read: None,
+			cache_write: None,
+		}),
+	}];
+	usage::seed_pricing(&state.db, &local, &catalog, std::slice::from_ref(&mock))?;
+	let before = usage::list_pricing(&state.db)?;
+	assert_eq!(before.len(), 1);
+	assert_eq!(before[0].prompt, Some(PromptRate::try_new(0.5)?));
+	assert!(!before[0].manual.value());
+
+	let app = app(&state);
+	let admin = create_admin(&app).await;
+
+	// The ordinary GET returns the live listing without touching the table.
+	let (status, _, body) =
+		call(&app, request("GET", "/api/v1/providers/local/models", None, Some(&admin))).await;
+	assert_eq!(status, StatusCode::OK);
+	assert!(body.contains("mock-a"));
+	let after_get = usage::list_pricing(&state.db)?;
+	assert_eq!(after_get.len(), 1);
+	assert_eq!(after_get[0].prompt, before[0].prompt);
+	assert_eq!(after_get[0].updated_at, before[0].updated_at);
+
+	// A manual override survives the explicit admin refresh action.
+	usage::set_pricing(
+		&state.db,
+		&PricingPayload {
+			provider: local,
+			model: mock,
+			prompt: Some(PromptRate::try_new(2.0)?),
+			completion: Some(CompletionRate::try_new(3.0)?),
+			cache_read: None,
+			cache_write: None,
+		},
+	)?;
+	let (status, _, body) = call(
+		&app,
+		request("POST", "/api/v1/admin/providers/local/models/refresh", None, Some(&admin)),
+	)
+	.await;
+	assert_eq!(status, StatusCode::OK);
+	assert!(body.contains("mock-a"));
+	let after_refresh = usage::list_pricing(&state.db)?;
+	assert_eq!(after_refresh.len(), 1);
+	assert!(after_refresh[0].manual.value());
+	assert_eq!(after_refresh[0].prompt, Some(PromptRate::try_new(2.0)?));
+	assert_eq!(after_refresh[0].completion, Some(CompletionRate::try_new(3.0)?));
+	Ok(())
+}
+
+#[tokio::test]
+async fn provider_errors_on_rest_redact_raw_body_and_carry_a_stable_code() {
+	let secret = "sk-synthetic-rest-secret";
+	let body = format!("{{\"error\":\"bad key {secret}\"}}");
+	let base_url = spawn_json_server(1, "HTTP/1.1 401 Unauthorized", body);
+	let (state, _dir) = state_with_local_url(&base_url);
+	let app = app(&state);
+	let admin = create_admin(&app).await;
+
+	let (status, _, response) =
+		call(&app, request("GET", "/api/v1/providers/local/models", None, Some(&admin))).await;
+	assert_eq!(status, StatusCode::BAD_GATEWAY);
+	assert!(!response.contains(secret), "response leaked the provider body: {response}");
+	let value: Value = serde_json::from_str(&response).expect("error JSON");
+	assert_eq!(value["code"], "provider_authentication");
+	assert_eq!(value["error"], "provider authentication failed");
+}
+
+#[tokio::test]
+async fn verification_scrubs_provider_body_and_stored_detail() -> crate::Result<()> {
+	let secret = "sk-synthetic-verify-secret";
+	let body = format!("{{\"error\":\"bad key {secret}\"}}");
+	let base_url = spawn_json_server(1, "HTTP/1.1 401 Unauthorized", body);
+	let (state, _dir) = state_with_local_url(&base_url);
+	seed_local_provider(&state);
+	let app = app(&state);
+	let admin = create_admin(&app).await;
+
+	let (status, _, response) = call(
+		&app,
+		request(
+			"POST",
+			"/api/v1/admin/providers/local/verify",
+			Some(r#"{"models":["mock-a"]}"#),
+			Some(&admin),
+		),
+	)
+	.await;
+	assert_eq!(status, StatusCode::OK, "{response}");
+	assert!(!response.contains(secret), "verification response leaked: {response}");
+	let value: Value = serde_json::from_str(&response).expect("verification JSON");
+	assert_eq!(value[0]["status"], "error");
+	assert_eq!(value[0]["detail"], "provider authentication failed");
+
+	let (status, _, stored_response) =
+		call(&app, request("GET", "/api/v1/admin/providers/local/verify", None, Some(&admin)))
+			.await;
+	assert_eq!(status, StatusCode::OK);
+	assert!(!stored_response.contains(secret));
+	assert_eq!(
+		state.db.count(
+			"SELECT count(*) FROM model_verifications WHERE detail LIKE ?1",
+			&[DbValue::Text(format!("%{secret}%"))],
+		)?,
+		0
+	);
+	assert_eq!(
+		state.db.count(
+			"SELECT count(*) FROM model_verifications WHERE detail = ?1",
+			&[DbValue::Text("provider authentication failed".to_string())],
+		)?,
+		1
+	);
+	Ok(())
 }

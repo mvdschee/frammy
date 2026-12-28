@@ -82,12 +82,17 @@ pub fn map_error(error: Error) -> Response {
 			)
 		},
 		Error::NotFound(_) => (StatusCode::NOT_FOUND, "not found", None),
-		Error::Provider(_) => {
-			// The provider's message stays out of the response and the log: it
-			// is untrusted text that can echo request content. The event itself
-			// is still logged without it.
-			tracing::warn!("provider request failed");
-			(StatusCode::BAD_GATEWAY, "provider request failed", None)
+		Error::Provider(err) => {
+			// Typed safe metadata only: the raw upstream body/diagnostic is
+			// never in the error, and the wire gets a stable code plus generic
+			// wording.
+			tracing::warn!("provider request failed: {}", err.code());
+			let status = if matches!(err, crate::ProviderError::Timeout) {
+				StatusCode::GATEWAY_TIMEOUT
+			} else {
+				StatusCode::BAD_GATEWAY
+			};
+			(status, err.client_message(), Some(err.code()))
 		},
 		Error::Conflict(_) => (StatusCode::CONFLICT, "conflict", None),
 		Error::RateLimited => {

@@ -3,11 +3,14 @@
 //! key handling and error mapping follow the provider adapters.
 
 use crate::{
-	Error, Result,
+	Error, ProviderError, Result,
 	core::models::providers::keys::ProviderApiKey,
-	services::search::{
-		MaxFetchChars, Page, SearchHit, SearchOptions, SearchOutcome, SearchQuery, WebUrl,
-		adapters::JsonAdapter,
+	services::{
+		providers::adapters::truncate_chars,
+		search::{
+			MaxFetchChars, Page, SearchHit, SearchOptions, SearchOutcome, SearchQuery, WebUrl,
+			adapters::JsonAdapter,
+		},
 	},
 };
 use serde::{Deserialize, Serialize};
@@ -20,6 +23,14 @@ const SEARCH_DEPTH: &str = "basic";
 const EXTRACT_DEPTH: &str = "basic";
 /// Fetch returns the page as markdown, not raw HTML.
 const EXTRACT_FORMAT: &str = "markdown";
+/// Bounds on the provider's response fields: a provider can return more or
+/// longer hits than requested, and those strings go back into the model's
+/// context.
+const MAX_SEARCH_HITS: usize = 20;
+const TITLE_MAX_CHARS: usize = 512;
+const URL_MAX_CHARS: usize = 2048;
+const SNIPPET_MAX_CHARS: usize = 2000;
+const PUBLISHED_MAX_CHARS: usize = 64;
 
 /// One `/search` request body. The include flags stay off: the answer and
 /// raw-content fields would only spend credits on things the tool layer
@@ -116,11 +127,15 @@ impl TavilyProvider {
 			hits: res
 				.results
 				.into_iter()
+				.take(MAX_SEARCH_HITS)
 				.map(|hit| SearchHit {
-					title: hit.title,
-					url: hit.url,
-					snippet: hit.content,
-					published: hit.published_date,
+					title: truncate_chars(&hit.title, TITLE_MAX_CHARS),
+					url: truncate_chars(&hit.url, URL_MAX_CHARS),
+					snippet: truncate_chars(&hit.content, SNIPPET_MAX_CHARS),
+					published: hit
+						.published_date
+						.map(|date| truncate_chars(&date, PUBLISHED_MAX_CHARS))
+						.filter(|date| !date.is_empty()),
 				})
 				.collect(),
 		})
@@ -137,18 +152,17 @@ impl TavilyProvider {
 		};
 		let res: ExtractResponse = self.inner.post_json("/extract", &body).await?;
 
-		if let Some(failed) = res.failed_results.into_iter().next() {
-			let reason = if failed.error.is_empty() {
-				"extraction failed".to_string()
-			} else {
-				failed.error
-			};
-			return Err(Error::Provider(format!("extract {}: {reason}", failed.url)));
+		if res.failed_results.into_iter().next().is_some() {
+			// The provider's per-URL failure text is untrusted and can echo the
+			// URL/content; classify it without carrying the text.
+			return Err(Error::Provider(ProviderError::InvalidRequest));
 		}
 
-		let page = res.results.into_iter().next().ok_or_else(|| {
-			Error::Provider("extract returned no page and no failure report".to_string())
-		})?;
+		let page = res
+			.results
+			.into_iter()
+			.next()
+			.ok_or(Error::Provider(ProviderError::InvalidResponse))?;
 
 		let (markdown, truncated) = truncate(&page.raw_content, max_chars.value());
 		Ok(Page {

@@ -19,6 +19,7 @@ use crate::{
 	services::providers::{self, Usage},
 };
 use chrono::{DateTime, Datelike, NaiveDate, Utc};
+use rusqlite::params_from_iter;
 use uuid::Uuid;
 
 const TOKENS_PER_MILLION: f64 = 1_000_000.0;
@@ -280,7 +281,8 @@ pub fn delete_pricing(db: &Database, provider: &ProviderId, model: &AllowedModel
 }
 
 /// Writes the rates a model refresh carried into the table for the provider's
-/// selected models only. Seeded rows never overwrite manual overrides.
+/// selected models only, in one immediate transaction. Seeded rows never
+/// overwrite manual overrides (the SQL clause affects 0 rows for those).
 pub fn seed_pricing(
 	db: &Database,
 	provider: &ProviderId,
@@ -289,6 +291,9 @@ pub fn seed_pricing(
 ) -> Result<()> {
 	let updated_at = Utc::now().to_rfc3339();
 
+	// Validate every model and rate before starting the transaction, so one
+	// invalid entry never leaves earlier writes behind.
+	let mut rows = Vec::new();
 	for model in models {
 		if !selected.iter().any(|allowed| allowed.as_str() == model.id) {
 			continue;
@@ -303,21 +308,26 @@ pub fn seed_pricing(
 		let completion = CompletionRate::try_new(pricing.completion)?;
 		let cache_read = pricing.cache_read.map(CacheReadRate::try_new).transpose()?;
 		let cache_write = pricing.cache_write.map(CacheWriteRate::try_new).transpose()?;
-
-		db.execute(
-			schemas::MODEL_PRICING_SEED,
-			vec![
-				DbValue::Text(provider.to_string()),
-				DbValue::Text(model_id.to_string()),
-				DbValue::from_option_real(Some(prompt.value())),
-				DbValue::from_option_real(Some(completion.value())),
-				DbValue::from_option_real(cache_read.map(CacheReadRate::value)),
-				DbValue::from_option_real(cache_write.map(CacheWriteRate::value)),
-				DbValue::Text(updated_at.clone()),
-			],
-		)?;
+		rows.push((model_id, prompt, completion, cache_read, cache_write));
 	}
-	Ok(())
+
+	db.with_immediate_transaction(|tx| {
+		for (model_id, prompt, completion, cache_read, cache_write) in rows {
+			tx.execute(
+				schemas::MODEL_PRICING_SEED,
+				params_from_iter(vec![
+					DbValue::Text(provider.to_string()),
+					DbValue::Text(model_id.to_string()),
+					DbValue::from_option_real(Some(prompt.value())),
+					DbValue::from_option_real(Some(completion.value())),
+					DbValue::from_option_real(cache_read.map(CacheReadRate::value)),
+					DbValue::from_option_real(cache_write.map(CacheWriteRate::value)),
+					DbValue::Text(updated_at.clone()),
+				]),
+			)?;
+		}
+		Ok(())
+	})
 }
 
 /// USD for a round, frozen at save time: a provider-reported cost wins; with

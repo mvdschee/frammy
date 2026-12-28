@@ -52,6 +52,8 @@ pub async fn update_settings_handler(
 /// GET /api/v1/providers/{provider}/models — live model list from the
 /// provider. The caller's stored key is passed along for providers whose
 /// listing is not public (Runware); the key value never leaves this call.
+/// Read-only: pricing seeding is an explicit admin refresh action
+/// (`POST /admin/providers/{provider}/models/refresh`).
 pub async fn list_models_handler(
 	State(state): State<HttpServerState>,
 	Extension(claims): Extension<Claims>,
@@ -68,32 +70,53 @@ pub async fn list_models_handler(
 	match core_settings::list_models(&provider, api_key.as_ref(), state.local_models_url.as_ref())
 		.await
 	{
-		Ok(models) => {
-			// Model refresh seeds published rates for the provider's selected
-			// models only; manual admin overrides are preserved by the upsert.
-			let selected = match core_settings::get_settings(&state.db) {
-				Ok(settings) => settings
-					.providers
-					.into_iter()
-					.find(|p| p.provider == provider)
-					.map(|p| p.models)
-					.unwrap_or_default(),
-				Err(e) => {
-					tracing::warn!("load settings for pricing seed: {}", e.label());
-					Default::default()
-				},
-			};
-
-			if let Err(e) =
-				core_usage::seed_pricing(&state.db, &provider, &models, selected.as_slice())
-			{
-				tracing::warn!("seed pricing for {provider}: {}", e.label());
-			}
-
-			Json(models).into_response()
-		},
+		Ok(models) => Json(models).into_response(),
 		Err(e) => map_error(e),
 	}
+}
+
+/// POST /api/v1/admin/providers/{provider}/models/refresh — explicit admin
+/// model-list refresh: fetches the live listing with the admin's key and
+/// seeds the provider's selected models' published rates transactionally,
+/// preserving manual overrides. Returns the fetched listing.
+pub async fn refresh_models_handler(
+	State(state): State<HttpServerState>,
+	Extension(claims): Extension<Claims>,
+	Path(provider): Path<ProviderId>,
+) -> Response {
+	tracing::trace!("POST /api/v1/admin/providers/{provider}/models/refresh");
+
+	let api_key = match providers::load_key_or_empty(&state.db, claims.sub, &provider) {
+		Ok(api_key) => api_key,
+		Err(e) => return map_error(e),
+	};
+	let models = match core_settings::list_models(
+		&provider,
+		Some(&api_key),
+		state.local_models_url.as_ref(),
+	)
+	.await
+	{
+		Ok(models) => models,
+		Err(e) => return map_error(e),
+	};
+
+	let settings = match core_settings::get_settings(&state.db) {
+		Ok(settings) => settings,
+		Err(e) => return map_error(e),
+	};
+	let selected = settings
+		.providers
+		.iter()
+		.find(|entry| entry.provider == provider)
+		.map(|entry| entry.models.as_slice())
+		.unwrap_or(&[]);
+
+	if let Err(e) = core_usage::seed_pricing(&state.db, &provider, &models, selected) {
+		return map_error(e);
+	}
+
+	Json(models).into_response()
 }
 
 // --- Admin model verification ---

@@ -27,7 +27,7 @@ use crate::{
 		db::{Database, DbValue},
 		schemas,
 	},
-	utils::{TestDir, seed_user, write_test_file},
+	utils::{TestDir, seed_openrouter_settings, seed_user, write_test_file},
 };
 
 fn open_store(name: &str) -> Result<(Database, DataDir, TestDir)> {
@@ -37,6 +37,7 @@ fn open_store(name: &str) -> Result<(Database, DataDir, TestDir)> {
 		&SafePath::new(&format!("{dir_str}/{STORE_DB_FILE}"))?,
 		&SafePath::new(&format!("{dir_str}/{STORE_KEY_FILE}"))?,
 	)?;
+	seed_openrouter_settings(&db)?;
 	let data_dir = DataDir::try_new(&dir_str)?;
 	Ok((db, data_dir, dir))
 }

@@ -293,6 +293,42 @@ fn pricing_seeds_update_but_never_clobber_manual_overrides() -> crate::Result<()
 }
 
 #[test]
+fn pricing_seed_is_all_or_nothing_on_an_invalid_rate() -> crate::Result<()> {
+	let (db, _dir) = test_db()?;
+	let openrouter = provider("openrouter")?;
+	let selected = vec![model("good")?, model("bad")?];
+	let models = vec![
+		providers::ModelInfo {
+			id: "good".to_string(),
+			name: "Good".to_string(),
+			context_length: None,
+			pricing: Some(providers::ModelPricing {
+				prompt: 0.1,
+				completion: 0.2,
+				cache_read: None,
+				cache_write: None,
+			}),
+		},
+		providers::ModelInfo {
+			id: "bad".to_string(),
+			name: "Bad".to_string(),
+			context_length: None,
+			pricing: Some(providers::ModelPricing {
+				prompt: 0.3,
+				completion: -1.0,
+				cache_read: None,
+				cache_write: None,
+			}),
+		},
+	];
+
+	let err = usage::seed_pricing(&db, &openrouter, &models, &selected);
+	assert!(matches!(err, Err(crate::Error::Chat(_))));
+	assert!(usage::list_pricing(&db)?.is_empty(), "no partial seed may survive a failure");
+	Ok(())
+}
+
+#[test]
 fn cost_is_reported_when_given_else_computed_from_rates_else_none() -> crate::Result<()> {
 	let (db, _dir) = test_db()?;
 	let commandcode = provider("commandcode")?;

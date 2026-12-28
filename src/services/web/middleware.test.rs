@@ -167,10 +167,10 @@ async fn client_errors_are_generic_and_keep_only_the_branch_code() {
 	assert_eq!(body["error"], "invalid request");
 	assert!(body.get("code").is_none());
 
-	let (status, body) = mapped(Error::Provider("provider said secret".to_string())).await;
+	let (status, body) = mapped(Error::Provider(crate::ProviderError::InvalidRequest)).await;
 	assert_eq!(status, StatusCode::BAD_GATEWAY);
-	assert_eq!(body["error"], "provider request failed");
-	assert!(body.get("code").is_none());
+	assert_eq!(body["error"], "provider rejected the request");
+	assert_eq!(body["code"], "provider_invalid_request");
 
 	let (status, body) = mapped(Error::NotFound("attachment abc".to_string())).await;
 	assert_eq!(status, StatusCode::NOT_FOUND);

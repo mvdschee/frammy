@@ -10,6 +10,7 @@ Frammy's docs cover how the product works (still work in progress so expect some
 - [Groups and projects](projects.md) — sidebar groups, shared project folders and instructions
 - [Usage accounting](usage-accounting.md) — tokens, cost and pricing
 - [Web search](websearch.md) — the search provider design
+- [Provider policy](provider-policy.md) — zero-retention behaviour and the web-fetch destination boundary
 - [Cross-chat search](cross-chat-search.md) — design notes for searching across conversations
 
 ## Contributor notes

@@ -101,6 +101,14 @@ export interface ToolCall {
     arguments_json: string;
 }
 
+// Bounded metadata for a tool call streaming in: index, id when known, name so
+// far. The full arguments arrive once in the terminal `done` event.
+export interface ToolCallDelta {
+    index: number;
+    id: string | null;
+    name: string;
+}
+
 // --- SSE wire events (sse_event in services/web/handlers/chat.rs) ---
 
 export interface DeltaEvent {
@@ -113,11 +121,11 @@ export interface ReasoningEvent {
     text: string;
 }
 
-// A tool call as assembled so far: the name is complete from its first
-// fragment, the arguments may still be an incomplete JSON string.
+// A tool call as it streams in: the bounded metadata the UI needs (index, id
+// once known, name so far). Arguments arrive assembled in the `done` event.
 export interface ToolDeltaEvent {
     type: "tool_delta";
-    tool_call: ToolCall;
+    tool_call: ToolCallDelta;
 }
 
 export interface DoneEvent {
@@ -128,6 +136,8 @@ export interface DoneEvent {
 
 export interface ErrorEvent {
     type: "error";
+    // Stable machine code (e.g. `provider_timeout`); the message is generic.
+    code: string;
     message: string;
 }
 

@@ -63,12 +63,15 @@ admin sees the form again.
 
 - Key payload is `{api_key}` (not `key`); the key value is never returned —
   `GET /providers/keys` gives `[{provider, set}]` presence only.
-- Model listing (`GET /providers/{provider}/models`) is public for most
-  providers; Runware's needs the caller's stored key, so its picker only
-  fills in after the key is saved.
+- Model listing (`GET /providers/{provider}/models`) is public and read-only
+  for most providers; Runware's needs the caller's stored key, so its picker
+  only fills in after the key is saved. The admin form's model refresh uses
+  the explicit `POST /admin/providers/{provider}/models/refresh` action, which
+  also seeds published rates; the local availability poll stays on the GET.
 - Model verification (`POST/GET /admin/providers/{provider}/verify`, in
   `api/settings.ts`) tests each model with the admin's key; `zdr` means no
-  zero-retention endpoints for the model.
+  zero-retention endpoints for the model, and error details are generic safe
+  messages rather than raw provider text.
 - Whitelist invites are email-bound and one-time: `POST /admin/whitelist`
   upserts the email's invite and returns `{invite_token}` once with
   `Cache-Control: no-store`; `GET /admin/whitelist` lists emails only, and

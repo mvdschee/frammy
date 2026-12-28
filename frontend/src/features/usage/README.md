@@ -39,5 +39,6 @@ why ("rates are set in admin settings") instead of showing zero.
 
 Admin model pricing CRUD lives in `features/admin/` (`PricingSection.vue`,
 `api/settings.ts`); it writes the table the backend uses to compute costs for
-providers that do not report rates. Model refreshes seed published rates and
-never overwrite manual rows.
+providers that do not report rates. The admin model-list refresh seeds
+published rates and never overwrites manual rows; the ordinary model GET stays
+read-only.

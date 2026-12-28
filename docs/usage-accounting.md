@@ -102,9 +102,11 @@ and the table itself are optional per model.
 
 - **Seed**: OpenRouter's `/models` already carries per-token pricing (the
   adapter parses it today); the seeding writes those rates into the table on
-  model refresh, for the provider's selected models only. CommandCode
-  publishes no per-request rates, Runware's list carries none — their rows
-  start empty.
+  the admin's explicit model-list refresh (`POST
+  /admin/providers/{provider}/models/refresh`), for the provider's selected
+  models only. The ordinary `GET /providers/{provider}/models` read is
+  read-only and never writes the shared table. CommandCode publishes no
+  per-request rates, Runware's list carries none — their rows start empty.
 - **Admin**: CRUD in the admin settings next to the provider config. An
   override wins over the seeded rate; a manually filled model is marked as
   manually priced so seeds never clobber it.

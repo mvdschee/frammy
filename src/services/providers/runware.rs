@@ -2,7 +2,8 @@
 
 use super::adapters::OpenAiAdapter;
 use crate::{
-	Error, Result, core::models::providers::keys::ProviderApiKey, services::providers as p,
+	Error, ProviderError, Result, core::models::providers::keys::ProviderApiKey,
+	services::providers as p,
 };
 
 const BASE_URL: &str = "https://api.runware.ai/v1";
@@ -32,8 +33,8 @@ pub struct RunwareProvider {
 impl RunwareProvider {
 	/// `api_key` comes from the user's encrypted store, never from config.
 	/// Zero retention: Runware's OpenAI-compatible endpoint has no documented
-	/// ZDR switch, so the preference cannot be enforced and the request is
-	/// sent as-is.
+	/// ZDR switch, so a request that asks for zero retention is refused before
+	/// any network activity instead of silently sending data without it.
 	pub fn new(api_key: &ProviderApiKey) -> Self {
 		Self {
 			inner: OpenAiAdapter::new(BASE_URL, api_key),
@@ -43,6 +44,9 @@ impl RunwareProvider {
 
 impl p::Provider for RunwareProvider {
 	async fn stream_chat(&self, request: p::ChatRequest) -> Result<p::ProviderStream> {
+		if request.zero_retention.value() {
+			return Err(Error::Provider(ProviderError::ZeroRetentionUnsupported));
+		}
 		self.inner.stream_chat(request).await
 	}
 
@@ -58,30 +62,30 @@ impl p::Provider for RunwareProvider {
 		let entry = value["data"]
 			.as_array()
 			.and_then(|data| data.first())
-			.ok_or_else(|| Error::Provider("runware account response without data".to_string()))?;
+			.ok_or(Error::Provider(ProviderError::InvalidResponse))?;
 		let spent_raw = entry["usage"]
 			.as_f64()
 			.or_else(|| entry["totalUsage"].as_f64())
 			.or_else(|| entry["spent"].as_f64())
 			.unwrap_or(0.0);
-		let spent_total =
-			p::SpentTotal::try_new(spent_raw).map_err(|e| Error::Provider(e.to_string()))?;
+		let spent_total = p::SpentTotal::try_new(spent_raw)
+			.map_err(|_| Error::Provider(ProviderError::InvalidResponse))?;
 		let balance = entry["balance"]
 			.as_f64()
 			.map(p::AccountBalance::try_new)
 			.transpose()
-			.map_err(|e| Error::Provider(e.to_string()))?;
+			.map_err(|_| Error::Provider(ProviderError::InvalidResponse))?;
 		let spent_month = entry["monthlyUsage"]
 			.as_f64()
 			.or_else(|| entry["rollingUsage"].as_f64())
 			.map(p::SpentMonth::try_new)
 			.transpose()
-			.map_err(|e| Error::Provider(e.to_string()))?;
+			.map_err(|_| Error::Provider(ProviderError::InvalidResponse))?;
 		let limit = entry["limit"]
 			.as_f64()
 			.map(p::SpendLimit::try_new)
 			.transpose()
-			.map_err(|e| Error::Provider(e.to_string()))?;
+			.map_err(|_| Error::Provider(ProviderError::InvalidResponse))?;
 		Ok(Some(p::AccountUsage {
 			balance,
 			spent_total,

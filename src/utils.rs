@@ -153,6 +153,18 @@ pub fn seed_user(
 	user_id
 }
 
+/// Enables the OpenRouter provider with the models the core test fixtures
+/// use, so a test store created before provider settings still passes the
+/// fail-closed provider gate.
+#[cfg(test)]
+pub fn seed_openrouter_settings(db: &crate::repository::db::Database) -> crate::Result<()> {
+	let settings: crate::core::models::settings::InstanceSettings = serde_json::from_str(
+		r#"{"providers":[{"provider":"openrouter","enabled":true,"zero_retention":true,"models":["openai/gpt-4o-mini","openai/gpt-4o"]}]}"#,
+	)
+	.map_err(|e| crate::Error::Config(format!("test settings json: {e}")))?;
+	crate::core::handlers::settings::instance_settings::update_settings(db, &settings)
+}
+
 impl TestDir {
 	/// Creates a uniquely-named scratch directory under `test-tmp/`.
 	pub fn named(name: &str) -> ::std::io::Result<Self> {
