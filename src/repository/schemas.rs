@@ -20,15 +20,18 @@ pub const USERS_DELETE: &str = "DELETE FROM users WHERE id = ?1";
 pub const USERS_LIST_IDS: &str = "SELECT id FROM users";
 
 // --- WHITELIST ---
-/// Invite or reinvite: inserts the row or rotates its email-bound token hash,
-/// invalidating any previous invite URL.
-pub const WHITELIST_INVITE_UPSERT: &str = "INSERT INTO whitelist (email, token_hash) VALUES (?1, ?2) ON CONFLICT (email) DO UPDATE SET token_hash = excluded.token_hash";
-/// Stored invite hash (`NULL` for legacy rows that must be reinvited).
-pub const WHITELIST_FIND_TOKEN_BY_EMAIL: &str = "SELECT token_hash FROM whitelist WHERE email = ?1";
+/// Invite or reinvite: inserts the row or rotates its email-bound token hash
+/// and expiry, invalidating any previous invite URL.
+pub const WHITELIST_INVITE_UPSERT: &str = "INSERT INTO whitelist (email, token_hash, expires_at) VALUES (?1, ?2, ?3) ON CONFLICT (email) DO UPDATE SET token_hash = excluded.token_hash, expires_at = excluded.expires_at";
+/// Stored invite hash and expiry (`NULL` for legacy rows that must be reinvited).
+pub const WHITELIST_FIND_TOKEN_BY_EMAIL: &str =
+	"SELECT token_hash, expires_at FROM whitelist WHERE email = ?1";
 /// Consumes an invite only when both email and token hash match.
 pub const WHITELIST_CONSUME: &str = "DELETE FROM whitelist WHERE email = ?1 AND token_hash = ?2";
 pub const WHITELIST_REMOVE: &str = "DELETE FROM whitelist WHERE email = ?1";
 pub const WHITELIST_LIST: &str = "SELECT email FROM whitelist";
+pub const WHITELIST_PURGE_EXPIRED: &str =
+	"DELETE FROM whitelist WHERE expires_at IS NOT NULL AND expires_at < ?1";
 
 // --- REFRESH TOKENS ---
 pub const REFRESH_TOKENS_INSERT: &str = "INSERT INTO refresh_tokens (id, user_id, token_hash, expires_at, created_at, session_version, session_id) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)";

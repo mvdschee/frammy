@@ -12,9 +12,15 @@ use crate::{
 			filesystem::{RelativePath, SafePath},
 		},
 	},
+	services::web::{
+		HttpServerState,
+		middleware::{map_error, request_client_ip},
+		rate_limit::{self, Limit},
+	},
 };
 use axum::{
 	body::Body,
+	extract::Request,
 	http::{Method, StatusCode, Uri, header},
 	response::{IntoResponse, Response},
 };
@@ -56,6 +62,24 @@ fn ensure_disjoint(data_dir: &SafePath, assets_dir: &SafePath) -> Result<()> {
 	Ok(())
 }
 
+/// Rate-limited SPA fallback entry: one per-IP bucket at the asset tier before
+/// the confined static serve path.
+pub async fn serve_limited(state: &HttpServerState, site: &ConfinedDir, req: Request) -> Response {
+	let key = match request_client_ip(state, &req) {
+		Ok(ip) => format!("static:ip:{ip}"),
+		Err(e) => return map_error(e),
+	};
+	let (limit, window) = Limit::Asset.preset();
+	match rate_limit::check_limit(state, &key, u64::from(limit), window.as_secs()) {
+		Ok(None) => {},
+		Ok(Some(res)) => return res,
+		Err(e) => return map_error(e),
+	}
+	let method = req.method().clone();
+	let uri = req.uri().clone();
+	serve(site, method, uri).await
+}
+
 /// Serves one request from the asset root. Only GET and HEAD are served;
 /// unknown paths fall back to the root `index.html` for client-side routing.
 pub async fn serve(site: &ConfinedDir, method: Method, uri: Uri) -> Response {
@@ -69,7 +93,21 @@ pub async fn serve(site: &ConfinedDir, method: Method, uri: Uri) -> Response {
 	let Ok(index) = RelativePath::try_new("index.html") else {
 		return StatusCode::INTERNAL_SERVER_ERROR.into_response();
 	};
-	let (served, bytes) = if !requested.as_str().is_empty()
+	let (served, bytes) = if method == Method::HEAD {
+		// HEAD only checks that a regular servable file exists; it never reads
+		// the asset contents into memory.
+		let fits = |path: &RelativePath| {
+			site.regular_metadata(path).is_ok_and(|meta| meta.len() <= ASSET_MAX_BYTES)
+		};
+		let served = if !requested.as_str().is_empty() && fits(&requested) {
+			requested
+		} else if fits(&index) {
+			index
+		} else {
+			return StatusCode::NOT_FOUND.into_response();
+		};
+		(served, Vec::new())
+	} else if !requested.as_str().is_empty()
 		&& let Ok(bytes) = site.read_bounded(&requested, ASSET_MAX_BYTES)
 	{
 		(requested, bytes)

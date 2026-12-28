@@ -548,124 +548,124 @@
       "line": 272
     },
     {
-      "fingerprint": "7e70422af87fda1479d71a78fc085bf61cc6e94ddea64115f211f1930edcbd75",
+      "fingerprint": "115abf385eca964fb38d63ccfe7b57feccf7fdae539730742cadc98bb0a9bd44",
       "rule_id": "rs/no-unwrap-in-lib",
       "file": "src/services/web/mod.test.rs",
-      "line": 613
+      "line": 674
     },
     {
-      "fingerprint": "1f49864292badcc7b900651a5910c352e9d931e71a5b559896cf931a83ac3001",
+      "fingerprint": "2fda110746cda117305f4d8783425984432c6ea8b81090cce0c0f87d8f94485f",
       "rule_id": "rs/no-unwrap-in-lib",
       "file": "src/services/web/mod.test.rs",
-      "line": 727
+      "line": 788
     },
     {
-      "fingerprint": "a90c8213417d33fb8ae929426013b284e3bb1d30952416f38f010a7271f9ca69",
+      "fingerprint": "51522fa4544c670351543b86870fef95b0617b7c5af79632e45f19852bfe614d",
       "rule_id": "rs/no-unwrap-in-lib",
       "file": "src/services/web/mod.test.rs",
-      "line": 738
+      "line": 799
     },
     {
-      "fingerprint": "60e657c41952e58e5bc4825bcce4f8f5e0bd015ac045aed8a99e44fee0e3a985",
+      "fingerprint": "f937699700f8b51b2e0237090e702e46ea3cf01bbc996d06bb2ce10ba654953b",
       "rule_id": "rs/no-unwrap-in-lib",
       "file": "src/services/web/mod.test.rs",
-      "line": 834
+      "line": 895
     },
     {
-      "fingerprint": "f3ad5fe4a4fe3753df156fb10852d9462ffe387fffd05ad40fb723cfe862106c",
+      "fingerprint": "06abd311904f5b37a3082a0421e43d9585bb1d1991ecc246be0ba04b97291f0c",
       "rule_id": "rs/no-unwrap-in-lib",
       "file": "src/services/web/mod.test.rs",
-      "line": 910
+      "line": 971
     },
     {
-      "fingerprint": "1cc68e785017dffe1beb107e02cb3387c04e380bb1fcad4d1456d578837c4413",
+      "fingerprint": "ea6c336148ed55db18b618cdd1c5e90e7375dc0c9ea3fc0a59e19fedb21a2b6c",
       "rule_id": "rs/no-unwrap-in-lib",
       "file": "src/services/web/mod.test.rs",
-      "line": 984
+      "line": 1045
     },
     {
-      "fingerprint": "1e04b4544cad2eb89f5af4932c0fcfbec5c9a2100253c83ac246a9780efa3136",
+      "fingerprint": "8cd788ca70192eb90925b3cb97f380c5d08f907c2ceab196cfdcd294bbb0bf8f",
       "rule_id": "rs/no-unwrap-in-lib",
       "file": "src/services/web/mod.test.rs",
-      "line": 985
+      "line": 1046
     },
     {
-      "fingerprint": "4e0db3c172e425186e8c0e881ccf4f75256190233262dd030240e4c63c288b84",
+      "fingerprint": "54f33c3719c15fc3209bd6341fa97b9922638e4a8c988b54eaece33140b8da5f",
       "rule_id": "rs/no-unwrap-in-lib",
       "file": "src/services/web/mod.test.rs",
-      "line": 992
+      "line": 1053
     },
     {
-      "fingerprint": "1a2db87f54d95ee7afb83edda45d2182fa636c4719fd323b33dbce395d788efa",
+      "fingerprint": "89264fc86442932bda5921f8d1f54cbbf559de750f0630872ebac12266d99708",
       "rule_id": "rs/no-unwrap-in-lib",
       "file": "src/services/web/mod.test.rs",
-      "line": 993
+      "line": 1054
     },
     {
-      "fingerprint": "0c850c0092a1a90ae3d96a0cb8bc5c711b3446aaa39befa139f0b1f0134353af",
+      "fingerprint": "79715bed8a9c5c0798564bf6400fe56f85b06c867db81fa46dc7a05a23c22c0c",
       "rule_id": "rs/no-unwrap-in-lib",
       "file": "src/services/web/mod.test.rs",
-      "line": 996
+      "line": 1057
     },
     {
-      "fingerprint": "144715aa0b75701c5777470e8c75011e858276972347c6031aedf3f8fe251e5c",
+      "fingerprint": "a5cbc47e78f2f7b6a123bde5d8c96c9104553c490725b68c51c329f725157a99",
       "rule_id": "rs/no-unwrap-in-lib",
       "file": "src/services/web/mod.test.rs",
-      "line": 1003
+      "line": 1064
     },
     {
-      "fingerprint": "9e73f0d8dd7a0f178d63123ad2fbfa77d65117c4323a3e6880339adc0090eece",
+      "fingerprint": "c793929d68cb885669d0d21f8aebda4c8a70b7f09753ba65e20f8bbb203066bc",
       "rule_id": "rs/no-unwrap-in-lib",
       "file": "src/services/web/mod.test.rs",
-      "line": 1011
+      "line": 1072
     },
     {
-      "fingerprint": "f3ca287addf1a0818d5993986eb53d5afd9823392b78502686d818598e5588e3",
+      "fingerprint": "e7bba325466aa55964f601cb6eb1dd9f5c1aefb468ff03330b2ca41425769f95",
       "rule_id": "rs/no-unwrap-in-lib",
       "file": "src/services/web/mod.test.rs",
-      "line": 1016
+      "line": 1077
     },
     {
-      "fingerprint": "baebdb9e74a25222c23472ea97f2c259dab4c18f8482704e2deb285096903eab",
+      "fingerprint": "18f48b4e9a4f493e693d17e309900a8ce88e478e504051ba3e91d75b0bf9422e",
       "rule_id": "rs/no-unwrap-in-lib",
       "file": "src/services/web/mod.test.rs",
-      "line": 1020
+      "line": 1081
     },
     {
-      "fingerprint": "debd4b9da0c15be6329822f1c32828bf6fcbb193c368e833795a08a47d7cb22a",
+      "fingerprint": "5fc993e96ae15d3804db9b3c605fd9a5386af563bf44f6c677059efb6c6f52ac",
       "rule_id": "rs/no-hardcoded-secret",
       "file": "src/services/web/mod.test.rs",
-      "line": 1107
+      "line": 1168
     },
     {
-      "fingerprint": "453f162ff55ebffb211d7b1b898ce6d5aa275b51356e47ea61c1caba6f3a68c4",
+      "fingerprint": "3adccf12e401ddbab0757f50d30b701859c88ead85bb95e84f2041ad7067dea3",
       "rule_id": "rs/no-unwrap-in-lib",
       "file": "src/services/web/mod.test.rs",
-      "line": 1135
+      "line": 1196
     },
     {
-      "fingerprint": "afe8674e3e49b938c6889a44e5ba3b332f789bd457d23127d66a84f307692335",
+      "fingerprint": "ca992792a5d0909e1b2a00d0790bb689e53a823cd82a7489ac81ee32722b928e",
       "rule_id": "rs/no-unwrap-in-lib",
       "file": "src/services/web/mod.test.rs",
-      "line": 1136
+      "line": 1197
     },
     {
-      "fingerprint": "bcc1bd06984de063ec157659f5219a42f1d362355243146ffa66fed900fc51a9",
+      "fingerprint": "b16e0abf49f6187e26758c73faa0b3ebaef67d0528113c762ec2f0da0eb4a8ca",
       "rule_id": "rs/no-unwrap-in-lib",
       "file": "src/services/web/mod.test.rs",
-      "line": 1140
+      "line": 1201
     },
     {
-      "fingerprint": "0d810f7b95e3a702327b1c8de355302e24dda2708d206fbed4f00802c2c43b19",
+      "fingerprint": "e7e482c1d089dea5728fd9de05740219cce2300ee7d07378adb56b9538f81344",
       "rule_id": "rs/no-unwrap-in-lib",
       "file": "src/services/web/mod.test.rs",
-      "line": 1140
+      "line": 1201
     },
     {
-      "fingerprint": "0410e4f13e3c2ffc2512bee86b17c34fa30844925329a3e4998fb223f840f8a0",
+      "fingerprint": "eb222322d689be67a15557f4857133cc967377535a5db412245c480c0bc6a5a1",
       "rule_id": "rs/no-hardcoded-secret",
       "file": "src/services/web/mod.test.rs",
-      "line": 1337
+      "line": 1398
     }
   ]
 }

@@ -230,6 +230,29 @@ impl StreamRegistry {
 		hub.wait_completed(wait).await
 	}
 
+	/// Cancels every active run owned by `user_id` and waits up to `wait` for
+	/// them to finish. Returns `true` when none remain active.
+	pub async fn cancel_user_runs_and_wait(&self, user_id: UserId, wait: Duration) -> bool {
+		let hubs: Vec<Arc<HubStream>> = {
+			let mut runs = lock_recovered(&self.runs);
+			Self::sweep_locked(&mut runs);
+			runs.values()
+				.filter(|hub| hub.user_id == user_id && !hub.is_completed())
+				.cloned()
+				.collect()
+		};
+		for hub in &hubs {
+			hub.cancel();
+		}
+		let deadline = Instant::now() + wait;
+		for hub in &hubs {
+			if !hub.wait_completed(deadline.saturating_duration_since(Instant::now())).await {
+				return false;
+			}
+		}
+		true
+	}
+
 	/// Drops completed runs past their retention window and trims completed
 	/// runs oldest-first when their aggregate buffers exceed the byte budget.
 	/// Safe to call from the periodic background job.
@@ -526,7 +549,7 @@ impl HubStream {
 			// A resume point older than the buffer's head is a gap the
 			// client cannot paper over: reset instead of replaying holes.
 			if let (Some(after), Some((first, _))) = (after, buffer.events.front())
-				&& after + 1 < *first
+				&& after.checked_add(1).is_none_or(|next| next < *first)
 			{
 				return stream::once(async move { (0, Arc::new(ReplyEvent::Reset)) }).boxed();
 			}

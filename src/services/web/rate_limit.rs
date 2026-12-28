@@ -149,7 +149,7 @@ fn retry_after_seconds(expires_at: Instant, now: Instant) -> u64 {
 	u64::try_from(seconds).unwrap_or(u64::MAX).max(1)
 }
 
-fn check_limit(
+pub(crate) fn check_limit(
 	state: &HttpServerState,
 	key: &str,
 	limit: u64,

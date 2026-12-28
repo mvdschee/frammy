@@ -41,8 +41,11 @@ pub const PURGE_TASK_INTERVAL_SECS: u64 = 60 * 60;
 /// Unknown folders younger than this are left alone; the scanner rechecks the
 /// store before removing older ones.
 const ORPHAN_GRACE: Duration = Duration::hours(24);
-/// Largest number of entries one orphan scan inspects per account directory.
-const ORPHAN_SCAN_MAX_ENTRIES: usize = 1000;
+/// Most orphan folders one scan may remove per account directory. Every entry
+/// is inspected (within the account's entry quota), so protected entries at the
+/// start of listing cannot starve later orphans; repeated ticks continue the
+/// removals.
+const ORPHAN_MAX_REMOVALS_PER_SCAN: usize = 1000;
 
 pub struct PurgeContext {
 	pub db: Arc<Database>,
@@ -285,6 +288,11 @@ async fn purge_artifact_job(
 	if !claim_artifact_job(&ctx.db, job, now, cutoff)? {
 		return Ok(());
 	}
+	if !ctx.streams.cancel_user_runs_and_wait(job.user_id, STREAM_CANCEL_WAIT).await {
+		tracing::warn!("purge artifact {}: active runs did not stop", artifact_id);
+		fail_job(&ctx.db, job, "stream active", now)?;
+		return Ok(());
+	}
 	let folder = match artifact_handlers::artifact_dir(&ctx.data_dir, job.user_id, artifact_id) {
 		Ok(folder) => folder,
 		Err(e) => {
@@ -369,6 +377,11 @@ async fn purge_project_job(
 	cutoff: DateTime<Utc>,
 ) -> Result<()> {
 	if !claim_project_job(&ctx.db, job, now, cutoff)? {
+		return Ok(());
+	}
+	if !ctx.streams.cancel_user_runs_and_wait(job.user_id, STREAM_CANCEL_WAIT).await {
+		tracing::warn!("purge project {}: active runs did not stop", project_id);
+		fail_job(&ctx.db, job, "stream active", now)?;
 		return Ok(());
 	}
 	let folder = match project_handlers::project_dir(&ctx.data_dir, job.user_id, project_id) {
@@ -514,6 +527,7 @@ fn cleanup_expired_sessions(db: &Database, now: DateTime<Utc>) -> Result<()> {
 	let now = now.to_rfc3339();
 	db.execute(schemas::SESSIONS_PURGE_EXPIRED, vec![DbValue::Text(now.clone())])?;
 	db.execute(schemas::REFRESH_TOKENS_PURGE_EXPIRED, vec![DbValue::Text(now.clone())])?;
+	db.execute(schemas::WHITELIST_PURGE_EXPIRED, vec![DbValue::Text(now.clone())])?;
 	db.execute(schemas::PASSWORD_RESET_TOKENS_PURGE_EXPIRED, vec![DbValue::Text(now)])?;
 	Ok(())
 }
@@ -622,8 +636,9 @@ fn scan_orphans_in(
 		return Ok(());
 	}
 	let listing = user_dir.open_dir(&base)?.entries()?;
-	for (inspected, entry) in listing.into_iter().enumerate() {
-		if inspected >= ORPHAN_SCAN_MAX_ENTRIES {
+	let mut removed = 0usize;
+	for entry in listing {
+		if removed >= ORPHAN_MAX_REMOVALS_PER_SCAN {
 			break;
 		}
 		if entry.kind != EntryKind::Dir {
@@ -654,7 +669,10 @@ fn scan_orphans_in(
 			},
 		};
 		match storage.with_lock(|guard| guard.delete_dir_tree(&folder)) {
-			Ok(()) => tracing::info!("orphan scanner removed {} ({})", name, kind.dir_name()),
+			Ok(()) => {
+				removed += 1;
+				tracing::info!("orphan scanner removed {} ({})", name, kind.dir_name())
+			},
 			Err(e) => tracing::warn!("orphan folder ({}): {}", name, e.label()),
 		}
 	}

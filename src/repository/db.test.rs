@@ -106,7 +106,11 @@ fn reopen_with_keyfile_decrypts() -> Result<()> {
 		let db = Database::open(&db_path, &key_path).unwrap();
 		db.execute(
 			WHITELIST_INVITE_UPSERT,
-			vec![DbValue::Text("a@b.co".to_string()), DbValue::Text("hash".to_string())],
+			vec![
+				DbValue::Text("a@b.co".to_string()),
+				DbValue::Text("hash".to_string()),
+				DbValue::Text("2099-01-01T00:00:00+00:00".to_string()),
+			],
 		)
 		.unwrap();
 	}
@@ -177,6 +181,7 @@ fn immediate_transaction_commits_and_reports_affected_rows() -> Result<()> {
 			params_from_iter(vec![
 				DbValue::Text("a@b.co".to_string()),
 				DbValue::Text("hash-one".to_string()),
+				DbValue::Text("2099-01-01T00:00:00+00:00".to_string()),
 			]),
 		)?;
 		let second = conn.execute(
@@ -184,6 +189,7 @@ fn immediate_transaction_commits_and_reports_affected_rows() -> Result<()> {
 			params_from_iter(vec![
 				DbValue::Text("a@b.co".to_string()),
 				DbValue::Text("hash-two".to_string()),
+				DbValue::Text("2099-01-01T00:00:00+00:00".to_string()),
 			]),
 		)?;
 		Ok((first, second))
@@ -204,7 +210,11 @@ fn immediate_transaction_rolls_back_on_error() -> Result<()> {
 
 	db.execute(
 		WHITELIST_INVITE_UPSERT,
-		vec![DbValue::Text("keep@b.co".to_string()), DbValue::Text("hash".to_string())],
+		vec![
+			DbValue::Text("keep@b.co".to_string()),
+			DbValue::Text("hash".to_string()),
+			DbValue::Text("2099-01-01T00:00:00+00:00".to_string()),
+		],
 	)?;
 
 	let result: Result<()> = db.with_immediate_transaction(|conn| {
@@ -213,6 +223,7 @@ fn immediate_transaction_rolls_back_on_error() -> Result<()> {
 			params_from_iter(vec![
 				DbValue::Text("a@b.co".to_string()),
 				DbValue::Text("hash".to_string()),
+				DbValue::Text("2099-01-01T00:00:00+00:00".to_string()),
 			]),
 		)?;
 		Err(Error::InvalidCredentials)
@@ -328,13 +339,15 @@ fn invite_token_migration_keeps_legacy_whitelist_rows_unusable() -> Result<()> {
 
 	super::migrate(&conn)?;
 
-	// The new column is nullable and leaves the legacy row in place.
-	let token_hash: Option<String> = conn.query_row(
-		"SELECT token_hash FROM whitelist WHERE email = ?1",
+	// The new columns are nullable and leave the legacy row in place; its
+	// token hash stays NULL so it cannot register even with a fresh expiry.
+	let (token_hash, expires_at): (Option<String>, Option<String>) = conn.query_row(
+		"SELECT token_hash, expires_at FROM whitelist WHERE email = ?1",
 		["legacy@example.com"],
-		|row| row.get(0),
+		|row| Ok((row.get(0)?, row.get(1)?)),
 	)?;
 	assert_eq!(token_hash, None);
+	assert!(expires_at.is_some());
 	assert_eq!(user_version(&conn)?, super::MIGRATIONS.len() as u32);
 	Ok(())
 }

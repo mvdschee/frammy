@@ -602,18 +602,20 @@ async fn compact(
 
 	// A repeat without growth means the file stayed over the threshold after
 	// its last compaction: allowed (the model may shrink it this time), but
-	// worth a flag so a stubborn file is visible in the logs.
-	for file in &selected {
-		if let Some(row) = compacted.iter().find(|row| row.path == file.path.as_str())
-			&& file.content.len() <= row.last_size
-		{
-			tracing::warn!(
-				"memory compaction (user {user_id}): {} re-selected without shrinking, \
-				 compacted {} times so far",
-				file.path,
-				row.compact_count + 1
-			);
-		}
+	// worth a flag so stubborn files are visible in the logs. Paths are
+	// user-chosen, so only the count is logged.
+	let repeats = selected
+		.iter()
+		.filter(|file| {
+			compacted
+				.iter()
+				.any(|row| row.path == file.path.as_str() && file.content.len() <= row.last_size)
+		})
+		.count();
+	if repeats > 0 {
+		tracing::warn!(
+			"memory compaction (user {user_id}): {repeats} file(s) re-selected without shrinking"
+		);
 	}
 
 	let mut input = memories_state_block(ctx, user_id)?;

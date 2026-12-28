@@ -28,6 +28,7 @@ pub const ACCESS_TOKEN_TTL_SECS: usize = 15 * 60;
 pub const REFRESH_TOKEN_TTL_DAYS: i64 = 7;
 const SESSION_ABSOLUTE_TTL_DAYS: i64 = 30;
 const RESET_TOKEN_TTL_SECS: u64 = 60 * 60;
+const INVITE_TTL_DAYS: i64 = 7;
 
 // --- In-memory state ---
 //
@@ -197,18 +198,30 @@ fn email_param(email: &Email) -> DbValue {
 }
 
 /// Reads a whitelist row's stored invite hash inside an open transaction.
-/// `None` means no row or a legacy `NULL` invite; both cannot register.
-fn find_invite_hash(tx: &Connection, email: &Email) -> Result<Option<TokenHash>> {
+/// `None` means no row, a legacy `NULL` invite, or an expired invite; all
+/// cannot register.
+fn find_invite_hash(
+	tx: &Connection,
+	email: &Email,
+	now: DateTime<Utc>,
+) -> Result<Option<TokenHash>> {
 	let stored = tx
 		.query_row(
 			schemas::WHITELIST_FIND_TOKEN_BY_EMAIL,
 			params_from_iter(vec![email_param(email)]),
-			|row| row.get::<_, Option<String>>(0),
+			|row| Ok((row.get::<_, Option<String>>(0)?, row.get::<_, Option<String>>(1)?)),
 		)
-		.optional()?
-		.flatten();
-
-	Ok(stored.map(TokenHash::new))
+		.optional()?;
+	let Some((Some(hash), Some(expires_at))) = stored else {
+		return Ok(None);
+	};
+	let expires_at = DateTime::parse_from_rfc3339(&expires_at)
+		.map(|dt| dt.with_timezone(&Utc))
+		.map_err(|e| Error::Database(format!("invalid timestamp in column `expires_at`: {e}")))?;
+	if expires_at <= now {
+		return Ok(None);
+	}
+	Ok(Some(TokenHash::new(hash)))
 }
 
 // --- Access tokens (JWT, HS256, 15 min) ---
@@ -572,7 +585,8 @@ pub async fn register(
 	};
 
 	db.with_immediate_transaction(|tx| {
-		let stored = find_invite_hash(tx, &user.email)?.ok_or(Error::InvalidCredentials)?;
+		let stored =
+			find_invite_hash(tx, &user.email, user.created_at)?.ok_or(Error::InvalidCredentials)?;
 		if !hashes_equal(&provided_hash, &stored) {
 			return Err(Error::InvalidCredentials);
 		}
@@ -807,14 +821,20 @@ pub async fn reset_password(
 
 // --- Admin: whitelist management ---
 
-/// Admin: invite or reinvite a user. Upserts the email-bound token hash,
-/// rotating any previous invite, and returns the plaintext token once.
+/// Admin: invite or reinvite a user. Upserts the email-bound token hash with a
+/// seven-day expiry, rotating any previous invite, and returns the plaintext
+/// token once.
 pub async fn whitelist_invite(db: &Database, email: &Email) -> Result<InviteToken> {
 	let (token, hash) = generate_invite_token()?;
+	let expires_at = Utc::now() + ChronoDuration::days(INVITE_TTL_DAYS);
 
 	db.execute(
 		schemas::WHITELIST_INVITE_UPSERT,
-		vec![email_param(email), DbValue::Text(hash.expose().to_string())],
+		vec![
+			email_param(email),
+			DbValue::Text(hash.expose().to_string()),
+			DbValue::Text(expires_at.to_rfc3339()),
+		],
 	)?;
 
 	Ok(token)

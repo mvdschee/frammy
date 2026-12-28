@@ -521,6 +521,84 @@ async fn artifact_and_project_folders_follow_the_retention_window() -> Result<()
 	Ok(())
 }
 
+#[tokio::test]
+async fn artifact_and_project_purge_quiesce_active_runs() -> Result<()> {
+	let (db, data_dir, _dir) = open_store("frammy-purge-test-artifact-project-stream")?;
+	let user = seed_user(&db, UserId::new());
+
+	let artifact = create_artifact(
+		&db,
+		&data_dir,
+		user,
+		CreateArtifactPayload {
+			title: ArtifactTitle::try_new("Design")?,
+			kind: ArtifactKind::Design,
+		},
+	)?;
+	let artifact_folder = artifact_dir(&data_dir, user, artifact.id)?;
+	write_test_file(artifact_folder.as_ref().as_str(), "index.html", b"<h1>hi</h1>")?;
+	delete_artifact(&db, user, artifact.id)?;
+
+	let project = create_project(
+		&db,
+		&data_dir,
+		user,
+		CreateProjectPayload {
+			title: ProjectTitle::try_new("Voorra")?,
+			description: None,
+			instruction: None,
+		},
+	)?;
+	let project_folder = project_dir(&data_dir, user, project.id)?;
+	write_test_file(project_folder.as_ref().as_str(), "brief.md", b"shared")?;
+	delete_project(&db, user, project.id)?;
+
+	let ctx = context(&db, &data_dir);
+	let artifact_hub = ctx.streams.start(ConversationId::new(), user, 1)?;
+	let project_hub = ctx.streams.start(ConversationId::new(), user, 1)?;
+	let stopper = |hub: Arc<crate::core::handlers::chat::stream_hub::HubStream>| {
+		tokio::spawn(async move {
+			while !hub.is_cancelled() {
+				tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+			}
+			hub.finish_one();
+		})
+	};
+	let artifact_stopper = stopper(Arc::clone(&artifact_hub));
+	let project_stopper = stopper(Arc::clone(&project_hub));
+
+	tick_at(ctx, Utc::now() + Duration::hours(25)).await?;
+	artifact_stopper.await.expect("artifact stream stopper task");
+	project_stopper.await.expect("project stream stopper task");
+
+	assert!(artifact_hub.is_cancelled());
+	assert!(artifact_hub.is_completed());
+	assert!(project_hub.is_cancelled());
+	assert!(project_hub.is_completed());
+	assert!(!std::path::Path::new(artifact_folder.as_ref().as_str()).exists());
+	assert!(!std::path::Path::new(project_folder.as_ref().as_str()).exists());
+	Ok(())
+}
+
+#[test]
+fn orphan_scanner_reaches_orphans_past_protected_entries() -> Result<()> {
+	let (db, data_dir, _dir) = open_store("frammy-purge-test-orphan-starvation")?;
+	let user = seed_user(&db, UserId::new());
+	let workspaces_root = format!("{}/{user}/workspaces", data_dir.as_str());
+	std::fs::create_dir_all(&workspaces_root)?;
+	// Non-UUID entries that sort before the orphan and would have filled the
+	// old first-1000 inspection window.
+	for index in 0..=1000 {
+		std::fs::create_dir_all(format!("{workspaces_root}/a-{index:04}"))?;
+	}
+	let orphan_path = format!("{workspaces_root}/ffffffff-ffff-ffff-ffff-ffffffffffff");
+	std::fs::create_dir_all(&orphan_path)?;
+
+	scan_orphans(&db, &data_dir, Utc::now() + Duration::hours(1))?;
+	assert!(!std::path::Path::new(&orphan_path).exists());
+	Ok(())
+}
+
 #[test]
 fn failed_provisioning_compensates_the_new_folder() -> Result<()> {
 	let (db, data_dir, _dir) = open_store("frammy-purge-test-compensation")?;
@@ -725,6 +803,24 @@ async fn cleanup_removes_stale_memory_bookkeeping_and_expired_session_rows() -> 
 		],
 	)?;
 
+	// Expired and live invites.
+	db.execute(
+		schemas::WHITELIST_INVITE_UPSERT,
+		vec![
+			DbValue::Text("expired@example.com".to_string()),
+			DbValue::Text("expired-invite-hash".to_string()),
+			DbValue::Text(expired.to_rfc3339()),
+		],
+	)?;
+	db.execute(
+		schemas::WHITELIST_INVITE_UPSERT,
+		vec![
+			DbValue::Text("live@example.com".to_string()),
+			DbValue::Text("live-invite-hash".to_string()),
+			DbValue::Text(future.to_rfc3339()),
+		],
+	)?;
+
 	let ctx = context(&db, &data_dir);
 	tick_at(ctx, now).await?;
 
@@ -755,6 +851,20 @@ async fn cleanup_removes_stale_memory_bookkeeping_and_expired_session_rows() -> 
 			&[DbValue::Text(now.to_rfc3339())]
 		)?,
 		0
+	);
+	assert_eq!(
+		db.count(
+			"SELECT count(*) FROM whitelist WHERE email = ?1",
+			&[DbValue::Text("expired@example.com".to_string())],
+		)?,
+		0
+	);
+	assert_eq!(
+		db.count(
+			"SELECT count(*) FROM whitelist WHERE email = ?1",
+			&[DbValue::Text("live@example.com".to_string())],
+		)?,
+		1
 	);
 	assert_eq!(
 		db.count(

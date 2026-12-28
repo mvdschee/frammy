@@ -426,6 +426,67 @@ async fn concurrent_first_setups_cannot_create_two_admins() {
 }
 
 #[tokio::test]
+async fn expired_invites_cannot_register() {
+	let (state, _dir) = test_state(false);
+	let app = app(&state);
+	let admin = create_admin(&app).await;
+
+	let (status, _, body) = admin_invite(&app, &admin, "late@example.com").await;
+	assert_eq!(status, StatusCode::OK);
+	let token = invite_token(&body);
+
+	state
+		.db
+		.execute(
+			"UPDATE whitelist SET expires_at = ?2 WHERE email = ?1",
+			vec![
+				DbValue::Text("late@example.com".to_string()),
+				DbValue::Text("2020-01-01T00:00:00+00:00".to_string()),
+			],
+		)
+		.unwrap();
+
+	let (status, _, _) =
+		call(&app, register_request("late@example.com", "hunter2hunter2", &token, None)).await;
+	assert_eq!(status, StatusCode::UNAUTHORIZED);
+	assert_eq!(state.db.count(schemas::USERS_COUNT, &[]).unwrap(), 1);
+}
+
+#[tokio::test]
+async fn static_fallback_is_rate_limited_per_ip() {
+	let (state, _dir) = test_state(false);
+	crate::utils::write_test_file(
+		state.assets_dir.as_ref().as_str(),
+		"index.html",
+		b"<h1>index</h1>",
+	)
+	.unwrap();
+	let app = app(&state);
+	let static_request = || {
+		Request::builder()
+			.method("GET")
+			.uri("/")
+			.extension(connect_info())
+			.body(Body::empty())
+			.unwrap()
+	};
+
+	let (status, _, body) = call(&app, static_request()).await;
+	assert_eq!(status, StatusCode::OK);
+	assert_eq!(body, "<h1>index</h1>");
+
+	// The first request counted once at the Asset tier (100/min); fill the rest
+	// of that per-IP bucket and the next request gets 429 with Retry-After.
+	for _ in 0..100 {
+		state.rate_limits.hit("static:ip:10.0.0.1", 60).unwrap();
+	}
+	let (status, headers, body) = call(&app, static_request()).await;
+	assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+	assert_eq!(body, RATE_LIMITED_BODY);
+	assert!(headers.contains_key("Retry-After"));
+}
+
+#[tokio::test]
 async fn invite_registers_once_and_replay_is_refused() {
 	let (state, _dir) = test_state(false);
 	let app = app(&state);

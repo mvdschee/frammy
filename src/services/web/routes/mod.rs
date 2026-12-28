@@ -13,7 +13,6 @@ use crate::{
 use axum::{
 	Router,
 	extract::DefaultBodyLimit,
-	http::{Method, Uri},
 	routing::{delete, get, patch, post, put},
 };
 use std::sync::Arc;
@@ -240,9 +239,12 @@ pub fn router(state: &HttpServerState) -> Result<Router<HttpServerState>> {
 	// root (checked above); a missing asset directory leaves the server API-only.
 	if let Some(site) = static_assets::open(&state.data_dir, &state.assets_dir)? {
 		let site = Arc::new(site);
-		router = router.fallback(move |method: Method, uri: Uri| {
+		let fallback_state = state.clone();
+
+		router = router.fallback(move |req: axum::extract::Request| {
 			let site = Arc::clone(&site);
-			async move { static_assets::serve(&site, method, uri).await }
+			let state = fallback_state.clone();
+			async move { static_assets::serve_limited(&state, &site, req).await }
 		});
 	}
 

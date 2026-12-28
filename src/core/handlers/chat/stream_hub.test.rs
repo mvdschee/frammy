@@ -59,6 +59,17 @@ async fn evicted_events_reset_a_reconnecting_subscriber() {
 	assert_eq!(*events[0].1, ReplyEvent::Reset);
 }
 
+#[tokio::test]
+async fn max_resume_point_resets_instead_of_overflowing() {
+	let hub = Arc::new(HubStream::new(UserId::new(), 1));
+	hub.emit(delta("first"));
+
+	let events: Vec<(u64, Arc<ReplyEvent>)> =
+		hub.stream_from(Some(u64::MAX)).take(1).collect().await;
+	assert_eq!(events.len(), 1);
+	assert_eq!(*events[0].1, ReplyEvent::Reset);
+}
+
 #[test]
 fn registry_lookup_is_owner_scoped() {
 	let registry = StreamRegistry::default();
