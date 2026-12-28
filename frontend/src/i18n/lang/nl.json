@@ -107,6 +107,8 @@
         "moveTitle": "Chat verplaatsen",
         "moveCurrent": "Huidige",
         "moveUnfiled": "Geen groep of project",
+        "moveGroup": "Groep",
+        "moveProject": "Project",
         "moveEmpty": "Nog geen groepen of projecten.",
         "moveFailed": "Kon de chat niet verplaatsen.",
         "moveLoadFailed": "Kon de groepen en projecten niet laden.",
@@ -236,6 +238,7 @@
     "projects": {
         "libraryTitle": "Projecten",
         "new": "Nieuw project",
+        "namePlaceholder": "Projectnaam",
         "defaultTitle": "Naamloos project",
         "empty": "Nog geen projecten.",
         "loadFailed": "Kan de projecten niet laden.",

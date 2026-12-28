@@ -107,6 +107,8 @@
         "moveTitle": "Pindahkan obrolan",
         "moveCurrent": "Saat ini",
         "moveUnfiled": "Tanpa grup atau proyek",
+        "moveGroup": "Grup",
+        "moveProject": "Proyek",
         "moveEmpty": "Belum ada grup atau proyek.",
         "moveFailed": "Tidak bisa memindahkan obrolan.",
         "moveLoadFailed": "Tidak bisa memuat grup dan proyek.",
@@ -236,6 +238,7 @@
     "projects": {
         "libraryTitle": "Proyek",
         "new": "Proyek baru",
+        "namePlaceholder": "Nama proyek",
         "defaultTitle": "Proyek tanpa judul",
         "empty": "Belum ada proyek.",
         "loadFailed": "Tidak bisa memuat proyek.",

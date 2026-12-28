@@ -107,6 +107,8 @@
         "moveTitle": "Move chat",
         "moveCurrent": "Current",
         "moveUnfiled": "No group or project",
+        "moveGroup": "Group",
+        "moveProject": "Project",
         "moveEmpty": "No groups or projects yet.",
         "moveFailed": "Could not move the chat.",
         "moveLoadFailed": "Could not load groups and projects.",
@@ -236,6 +238,7 @@
     "projects": {
         "libraryTitle": "Projects",
         "new": "New project",
+        "namePlaceholder": "Project name",
         "defaultTitle": "Untitled project",
         "empty": "No projects yet.",
         "loadFailed": "Could not load projects.",

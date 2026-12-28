@@ -428,7 +428,9 @@ const editing = ref<string | null>(null);
 const editValue = ref("");
 const renameInput = ref<HTMLInputElement | null>(null);
 
-// Group/project section collapse and inline rename state
+// Group/project section collapse and inline rename state. Collapses are a
+// per-device pick like the width, so they live in localStorage too.
+const SECTIONS_KEY = "frammy.sidebar.collapsedSections";
 const collapsedSections = ref<Record<string, boolean>>({});
 const sectionEditing = ref<string | null>(null);
 const sectionEditValue = ref("");
@@ -547,8 +549,16 @@ const dragging = ref(false);
 const drag = ref<{ startX: number; startWidth: number } | null>(null);
 
 onMounted(() => {
-    const stored = Number(localStorage.getItem(WIDTH_KEY));
-    if (stored > 0) width.value = Math.min(MAX_WIDTH, Math.max(MIN_WIDTH, stored));
+    try {
+        const stored = JSON.parse(localStorage.getItem(SECTIONS_KEY) ?? "{}");
+        if (stored && typeof stored === "object" && !Array.isArray(stored)) {
+            collapsedSections.value = stored as Record<string, boolean>;
+        }
+    } catch {
+        // Corrupt or unavailable storage: start with every section open.
+    }
+    const storedWidth = Number(localStorage.getItem(WIDTH_KEY));
+    if (storedWidth > 0) width.value = Math.min(MAX_WIDTH, Math.max(MIN_WIDTH, storedWidth));
 });
 
 const widthStyle = computed(() => (width.value ? { width: `${width.value}px` } : undefined));
@@ -673,6 +683,11 @@ function isCollapsed(key: string): boolean {
 
 function toggleSection(key: string): void {
     collapsedSections.value = { ...collapsedSections.value, [key]: !collapsedSections.value[key] };
+    try {
+        localStorage.setItem(SECTIONS_KEY, JSON.stringify(collapsedSections.value));
+    } catch {
+        // Storage full or blocked: collapse still applies for this session.
+    }
 }
 
 function toggleSectionMenu(key: string): void {

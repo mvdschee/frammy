@@ -9,49 +9,71 @@
                     aria-modal="true"
                     tabindex="-1"
                     :aria-label="t('chat.moveTitle')"
+                    @keydown="onPanelKeydown"
                 >
                     <h2 class="title">{{ t("chat.moveTitle") }}</h2>
                     <p v-if="loadFailed" class="failed" role="alert">{{ t("chat.moveLoadFailed") }}</p>
                     <div class="lists">
-                        <section v-if="groups.length > 0" class="group">
-                            <h3>{{ t("groups.sectionTitle") }}</h3>
-                            <button
-                                v-for="g in groups"
-                                :key="g.id"
-                                type="button"
-                                class="option"
-                                :disabled="busy || currentGroupId === g.id"
-                                :aria-current="currentGroupId === g.id ? 'true' : undefined"
-                                @click="pick({ groupId: g.id })"
-                            >
-                                <span class="name">{{ g.name }}</span>
-                                <span v-if="currentGroupId === g.id" class="mark">{{ t("chat.moveCurrent") }}</span>
-                            </button>
-                        </section>
-                        <section v-if="projects.length > 0" class="group">
-                            <h3>{{ t("projects.sectionTitle") }}</h3>
-                            <button
-                                v-for="p in projects"
-                                :key="p.id"
-                                type="button"
-                                class="option"
-                                :disabled="busy || currentProjectId === p.id"
-                                :aria-current="currentProjectId === p.id ? 'true' : undefined"
-                                @click="pick({ projectId: p.id })"
-                            >
-                                <span class="name">{{ p.title }}</span>
-                                <span v-if="currentProjectId === p.id" class="mark">{{ t("chat.moveCurrent") }}</span>
-                            </button>
-                        </section>
                         <p v-if="groups.length === 0 && projects.length === 0" class="empty">
                             {{ t("chat.moveEmpty") }}
                         </p>
                         <button
+                            v-for="g in groups"
+                            :key="g.id"
                             type="button"
-                            class="option clear"
+                            class="option"
+                            :disabled="busy || currentGroupId === g.id"
+                            :aria-current="currentGroupId === g.id ? 'true' : undefined"
+                            @click="pick({ groupId: g.id })"
+                        >
+                            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                                <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
+                            </svg>
+                            <span class="name">{{ g.name }}</span>
+                            <span class="badge" :class="{ accent: currentGroupId === g.id }">
+                                <svg v-if="currentGroupId === g.id" class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                                    <path d="M8.5 12.5l3 3 5.5-6.5" />
+                                </svg>
+                                {{ currentGroupId === g.id ? t("chat.moveCurrent") : t("chat.moveGroup") }}
+                            </span>
+                        </button>
+                        <button
+                            v-for="p in projects"
+                            :key="p.id"
+                            type="button"
+                            class="option"
+                            :disabled="busy || currentProjectId === p.id"
+                            :aria-current="currentProjectId === p.id ? 'true' : undefined"
+                            @click="pick({ projectId: p.id })"
+                        >
+                            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                                <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
+                            </svg>
+                            <span class="name">{{ p.title }}</span>
+                            <span class="badge" :class="{ accent: currentProjectId === p.id }">
+                                <svg
+                                    v-if="currentProjectId === p.id"
+                                    class="icon"
+                                    viewBox="0 0 24 24"
+                                    aria-hidden="true"
+                                >
+                                    <path d="M8.5 12.5l3 3 5.5-6.5" />
+                                </svg>
+                                {{ currentProjectId === p.id ? t("chat.moveCurrent") : t("chat.moveProject") }}
+                            </span>
+                        </button>
+                        <button
+                            type="button"
+                            class="option dim"
                             :disabled="busy || isUnfiled"
+                            :aria-current="isUnfiled ? 'true' : undefined"
                             @click="pick({ unfiled: true })"
                         >
+                            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                                <path
+                                    d="M22 12h-6l-2 3h-4l-2-3H2M5.45 5.11L2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"
+                                />
+                            </svg>
                             <span class="name">{{ t("chat.moveUnfiled") }}</span>
                         </button>
                     </div>
@@ -133,6 +155,20 @@ function close(): void {
     open.value = false;
 }
 
+// Arrow keys walk the option list so the dialog works without leaving the
+// keyboard; Enter (the native button activation) picks.
+function onPanelKeydown(event: KeyboardEvent): void {
+    if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+    const options = Array.from(panel.value?.querySelectorAll<HTMLButtonElement>(".option:not(:disabled)") ?? []);
+    if (options.length === 0) return;
+    event.preventDefault();
+    const index = options.indexOf(document.activeElement as HTMLButtonElement);
+    const step = event.key === "ArrowDown" ? 1 : -1;
+    const next =
+        index === -1 ? (step === 1 ? 0 : options.length - 1) : (index + step + options.length) % options.length;
+    options[next].focus();
+}
+
 function onKeydown(event: KeyboardEvent): void {
     if (open.value && event.key === "Escape") close();
 }
@@ -185,20 +221,21 @@ onUnmounted(() => window.removeEventListener("keydown", onKeydown));
 
 .lists {
     min-height: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 0.15rem;
     overflow-y: auto;
 }
 
-.group {
-    margin-bottom: 0.9rem;
-
-    h3 {
-        margin: 0 0 0.3rem;
-        color: var(--muted);
-        font-size: 0.78rem;
-        font-weight: 600;
-        text-transform: uppercase;
-        letter-spacing: 0.04em;
-    }
+.icon {
+    width: 1rem;
+    height: 1rem;
+    flex-shrink: 0;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
 }
 
 .option {
@@ -215,9 +252,32 @@ onUnmounted(() => window.removeEventListener("keydown", onKeydown));
     font: inherit;
     text-align: left;
     cursor: pointer;
+    transition:
+        background 0.12s ease,
+        color 0.12s ease,
+        transform 0.12s ease;
+
+    .icon {
+        color: var(--muted);
+        transition: color 0.12s ease;
+    }
 
     &:hover:not(:disabled) {
         background: var(--hover);
+
+        .icon {
+            color: var(--accent);
+        }
+    }
+
+    // Press feedback: the row dips slightly while held
+    &:active:not(:disabled) {
+        transform: scale(0.985);
+    }
+
+    &:focus-visible {
+        outline: 2px solid var(--accent);
+        outline-offset: -2px;
     }
 
     &:disabled {
@@ -226,25 +286,49 @@ onUnmounted(() => window.removeEventListener("keydown", onKeydown));
     }
 
     .name {
+        flex: 1;
         min-width: 0;
         overflow: hidden;
         text-overflow: ellipsis;
         white-space: nowrap;
     }
 
-    .mark {
+    .badge {
         flex-shrink: 0;
+        display: inline-flex;
+        align-items: center;
+        gap: 0.25rem;
+        padding: 0.15rem 0.5rem;
+        border-radius: 999px;
+        background: color-mix(in oklab, var(--muted) 14%, transparent);
         color: var(--muted);
-        font-size: 0.78rem;
+        font-size: 0.68rem;
+        font-weight: 600;
+        letter-spacing: 0.03em;
+        text-transform: uppercase;
+
+        .icon {
+            width: 0.8rem;
+            height: 0.8rem;
+            color: var(--accent);
+        }
+
+        // The container the chat already sits in
+        &.accent {
+            border: 1px solid color-mix(in oklab, var(--accent) 30%, transparent);
+            background: color-mix(in oklab, var(--accent) 14%, transparent);
+            color: var(--accent);
+        }
     }
-}
 
-.clear {
-    border-top: 1px solid var(--border);
-    border-radius: 0;
+    // "No group or project": kept quiet so filed containers read first
+    &.dim {
+        color: var(--muted);
+        opacity: 0.85;
 
-    &.option {
-        margin-top: 0.2rem;
+        &:hover:not(:disabled) {
+            color: var(--text);
+        }
     }
 }
 
@@ -285,9 +369,19 @@ onUnmounted(() => window.removeEventListener("keydown", onKeydown));
     opacity: 0;
 }
 
+// The panel settles in from slightly below while the overlay fades
+.modal-enter-active .panel {
+    transition: transform 0.18s cubic-bezier(0.2, 0.7, 0.3, 1);
+}
+
+.modal-enter-from .panel {
+    transform: translateY(10px) scale(0.98);
+}
+
 @media (prefers-reduced-motion: reduce) {
     .modal-enter-active,
-    .modal-leave-active {
+    .modal-leave-active,
+    .modal-enter-active .panel {
         transition: none;
     }
 }
