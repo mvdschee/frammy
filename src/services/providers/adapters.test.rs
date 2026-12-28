@@ -567,7 +567,7 @@ async fn list_models_parses_the_standard_shape() {
 }
 
 #[tokio::test]
-async fn view_image_tool_result_serializes_as_content_parts() {
+async fn view_image_tool_result_images_move_to_a_following_user_message() {
 	let tool_message = p::ChatMessage {
 		role: p::ChatRole::Tool,
 		content: p::ChatContent::Multimodal(vec![
@@ -581,14 +581,57 @@ async fn view_image_tool_result_serializes_as_content_parts() {
 		tool_calls: Vec::new(),
 	};
 
-	let body = super::message_body(&tool_message).expect("tool message serializes");
-	assert_eq!(body["role"], "tool");
-	assert_eq!(body["tool_call_id"], "call_1");
-	let parts = body["content"].as_array().expect("part array");
+	let body = super::wire_messages(&[tool_message]).expect("messages serialize");
+	assert_eq!(body.len(), 2);
+	assert_eq!(body[0]["role"], "tool");
+	assert_eq!(body[0]["tool_call_id"], "call_1");
+	assert_eq!(body[0]["content"], "image loaded: attachments/x.jpg (image/jpeg)");
+	assert_eq!(body[1]["role"], "user");
+	let parts = body[1]["content"].as_array().expect("part array");
 	assert_eq!(parts[0]["type"], "text");
-	assert_eq!(parts[0]["text"], "image loaded: attachments/x.jpg (image/jpeg)");
+	assert_eq!(parts[0]["text"], "Image result of tool call call_1");
 	assert_eq!(parts[1]["type"], "image_url");
 	assert_eq!(parts[1]["image_url"]["url"], "data:image/jpeg;base64,aGVsbG8");
+}
+
+#[tokio::test]
+async fn consecutive_tool_result_images_share_one_user_message() {
+	let image = |data: &str| p::ChatPart::Image {
+		media_type: MediaType::Jpeg,
+		data: data.to_string(),
+	};
+	let tool_message = |id: &str| p::ChatMessage {
+		role: p::ChatRole::Tool,
+		content: p::ChatContent::Multimodal(vec![
+			p::ChatPart::Text(format!("image loaded: {id}")),
+			image("aGVsbG8"),
+		]),
+		tool_call_id: Some(id.to_string()),
+		tool_calls: Vec::new(),
+	};
+	let text_tool_message = p::ChatMessage {
+		role: p::ChatRole::Tool,
+		content: p::ChatContent::Text("plain result".to_string()),
+		tool_call_id: Some("call_2".to_string()),
+		tool_calls: Vec::new(),
+	};
+
+	let body = super::wire_messages(&[
+		tool_message("call_0"),
+		tool_message("call_1"),
+		text_tool_message,
+	])
+	.expect("messages serialize");
+	assert_eq!(body.len(), 4);
+	assert_eq!(body[0]["role"], "tool");
+	assert_eq!(body[1]["role"], "tool");
+	assert_eq!(body[2]["role"], "user");
+	let parts = body[2]["content"].as_array().expect("part array");
+	assert_eq!(parts.len(), 4);
+	assert_eq!(parts[0]["text"], "Image result of tool call call_0");
+	assert_eq!(parts[2]["text"], "Image result of tool call call_1");
+	assert_eq!(body[3]["role"], "tool");
+	assert_eq!(body[3]["content"], "plain result");
 }
 
 fn chunked_sse_response(chunks: &[&str]) -> String {

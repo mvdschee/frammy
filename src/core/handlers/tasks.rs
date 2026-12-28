@@ -4,7 +4,7 @@
 //! bad tick never stops the worker.
 
 use crate::{
-	Result,
+	Error, Result,
 	core::{
 		handlers::{
 			chat::{
@@ -22,10 +22,19 @@ use crate::{
 			tasks::{AdminTaskRuns, TaskDetail, TaskName, TaskRun, TaskTick},
 		},
 	},
-	repository::{cache::CacheRepository, db::Database, db::DbValue, schemas},
+	repository::{
+		cache::CacheRepository,
+		db::{Database, DbValue},
+		schemas,
+	},
 };
-use std::{future::Future, pin::Pin, sync::Arc, sync::Mutex, time::Duration};
-use tokio::time::sleep;
+use std::{
+	future::Future,
+	pin::Pin,
+	sync::{Arc, Mutex},
+	time::Duration,
+};
+use tokio::{sync::Notify, time::sleep};
 
 /// Longest error label a run row keeps (the same cap as memory runs).
 const TASK_ERROR_MAX_CHARS: usize = 500;
@@ -70,6 +79,27 @@ fn note_tick_finished(name: &'static str, error: Option<&str>) {
 		tick.last_finished_at = Some(chrono::Utc::now());
 		tick.last_error = error.map(str::to_string);
 	});
+}
+
+// --- Manual triggers ---
+
+/// One wake handle per spawned job, in spawn order. In memory only: before
+/// `spawn` has run there is nothing to wake, so a trigger names an unknown
+/// job and fails.
+static WAKERS: Mutex<Vec<(&'static str, Arc<Notify>)>> = Mutex::new(Vec::new());
+
+/// Wakes one job's loop so its next pass starts now. When a pass is already
+/// running, the wake is queued and fires right after it — the loop stays the
+/// only runner, so passes never overlap. A manual run is extra: it does not
+/// move the job's periodic timeline, which keeps sleeping out its full
+/// interval after the pass.
+pub fn trigger(name: &str) -> Result<()> {
+	let wakers = WAKERS.lock().map_err(|_| Error::LockPoisoned)?;
+	let Some((_, notify)) = wakers.iter().find(|(job_name, _)| *job_name == name) else {
+		return Err(Error::NotFound(format!("unknown task '{name}'")));
+	};
+	notify.notify_one();
+	Ok(())
 }
 
 // --- Run log ---
@@ -140,10 +170,19 @@ pub fn recent_runs(db: &Database, limit: i64) -> Result<Vec<TaskRun>> {
 /// point that runs one pass.
 type JobFuture = Pin<Box<dyn Future<Output = Result<()>> + Send>>;
 
+/// Why a pass runs: the loop's own schedule, or an admin trigger that woke
+/// it. A triggered pass may skip gates a scheduled one respects (memory
+/// extraction's due cadence); the closure decides what the difference means.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Wake {
+	Scheduled,
+	Triggered,
+}
+
 struct BackgroundJob {
 	name: &'static str,
 	interval: Duration,
-	run: Arc<dyn Fn(JobContext) -> JobFuture + Send + Sync>,
+	run: Arc<dyn Fn(JobContext, Wake) -> JobFuture + Send + Sync>,
 }
 
 /// Everything the jobs share. Cloned into each spawned worker.
@@ -165,7 +204,7 @@ fn jobs() -> Vec<BackgroundJob> {
 		BackgroundJob {
 			name: "compaction",
 			interval: Duration::from_secs(COMPACTION_TASK_INTERVAL_SECS),
-			run: Arc::new(|ctx| {
+			run: Arc::new(|ctx, _wake| {
 				Box::pin(async move {
 					tick(CompactionContext {
 						db: ctx.db.clone(),
@@ -178,13 +217,16 @@ fn jobs() -> Vec<BackgroundJob> {
 		BackgroundJob {
 			name: "memory_extraction",
 			interval: Duration::from_secs(MEMORY_TASK_INTERVAL_SECS),
-			run: Arc::new(|ctx| {
+			run: Arc::new(|ctx, wake| {
 				Box::pin(async move {
-					memory_tick(MemoryContext {
-						db: ctx.db.clone(),
-						data_dir: ctx.data_dir.clone(),
-						local_models_url: ctx.local_models_url.clone(),
-					})
+					memory_tick(
+						MemoryContext {
+							db: ctx.db.clone(),
+							data_dir: ctx.data_dir.clone(),
+							local_models_url: ctx.local_models_url.clone(),
+						},
+						wake,
+					)
 					.await
 				})
 			}),
@@ -192,7 +234,7 @@ fn jobs() -> Vec<BackgroundJob> {
 		BackgroundJob {
 			name: "purge",
 			interval: Duration::from_secs(PURGE_TASK_INTERVAL_SECS),
-			run: Arc::new(|ctx| {
+			run: Arc::new(|ctx, _wake| {
 				Box::pin(async move {
 					purge_tick(PurgeContext {
 						db: ctx.db.clone(),
@@ -206,7 +248,7 @@ fn jobs() -> Vec<BackgroundJob> {
 		BackgroundJob {
 			name: "stream_sweep",
 			interval: Duration::from_secs(STREAM_SWEEP_INTERVAL_SECS),
-			run: Arc::new(|ctx| {
+			run: Arc::new(|ctx, _wake| {
 				Box::pin(async move {
 					ctx.streams.sweep();
 					Ok(())
@@ -221,14 +263,28 @@ fn jobs() -> Vec<BackgroundJob> {
 pub fn spawn(ctx: JobContext) {
 	for job in jobs() {
 		let ctx = ctx.clone();
+		let notify = Arc::new(Notify::new());
+		if let Ok(mut wakers) = WAKERS.lock() {
+			wakers.push((job.name, notify.clone()));
+		}
 
 		tokio::spawn(async move {
 			tracing::info!("background task '{}' started", job.name);
 
+			// The wake future lives across iterations and is recreated only
+			// when consumed: a permit that lands while a pass runs or exactly
+			// as the interval expires is queued, never dropped.
+			let mut wake = std::pin::pin!(notify.notified());
 			loop {
-				sleep(job.interval).await;
+				let reason = tokio::select! {
+					_ = sleep(job.interval) => Wake::Scheduled,
+					_ = wake.as_mut() => {
+						Pin::set(&mut wake, notify.notified());
+						Wake::Triggered
+					},
+				};
 				note_tick_started(job.name);
-				let result = (job.run)(ctx.clone()).await;
+				let result = (job.run)(ctx.clone(), reason).await;
 				note_tick_finished(job.name, result.as_ref().err().map(|e| e.reason_or_label()));
 				if let Err(e) = result {
 					tracing::warn!(

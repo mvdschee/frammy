@@ -468,14 +468,6 @@
         "pricingSeeded": "Seeded",
         "pricingDelete": "Delete",
         "pricingNoModels": "Select models for this provider first.",
-        "memoriesAdminTitle": "Background memories",
-        "memoriesAdminHint": "Runs memory extraction for every account now, one at a time. The daily schedule is skipped. Accounts with the setting off are skipped, except your own.",
-        "memoriesRunNow": "Run now",
-        "memoriesRunning": "Running…",
-        "memoriesRunStarted": "Memory run started.",
-        "memoriesRunBusy": "A memory run is already in progress.",
-        "memoriesRunStartFailed": "Could not start the memory run. Try again.",
-        "memoriesLoadFailed": "Could not load memory run status.",
         "tasksTitle": "Background tasks",
         "tasksHint": "What each background job did and for which account. Runs are kept for 30 days. The job status resets when the server restarts.",
         "tasksRefresh": "Refresh",
@@ -495,7 +487,11 @@
         "tasksNameMemoryExtraction": "Memory extraction",
         "tasksNamePurge": "Purge",
         "tasksNameStreamSweep": "Stream sweep",
-        "tasksRunOk": "OK"
+        "tasksRunOk": "OK",
+        "tasksTriggerLabel": "Trigger a job",
+        "tasksRun": "Run now",
+        "tasksRunQueued": "The job will run now. If a pass is already running, it runs right after.",
+        "tasksRunFailed": "Could not wake the job. Try again."
     },
     "usage": {
         "title": "Usage",

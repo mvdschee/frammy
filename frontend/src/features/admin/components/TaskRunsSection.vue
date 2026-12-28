@@ -33,7 +33,11 @@
                         </tr>
                     </thead>
                     <tbody>
-                        <tr v-for="(run, index) in runs" :key="`${run.ran_at}-${index}`" :class="{ failed: Boolean(run.error) }">
+                        <tr
+                            v-for="(run, index) in runs"
+                            :key="`${run.ran_at}-${index}`"
+                            :class="{ failed: Boolean(run.error) }"
+                        >
                             <td class="time">{{ formatDateTime(run.ran_at, language) }}</td>
                             <td class="task">{{ taskLabel(run.task) }}</td>
                             <td class="account" :title="run.email">{{ run.email }}</td>
@@ -50,6 +54,22 @@
             </div>
         </div>
 
+        <div class="trigger">
+            <label for="task-trigger">{{ t("settings.tasksTriggerLabel") }}</label>
+            <span class="select-wrap">
+                <select id="task-trigger" v-model="selected" :disabled="triggering">
+                    <option v-for="name in jobNames" :key="name" :value="name">{{ taskLabel(name) }}</option>
+                </select>
+                <svg class="chevron" viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="m6 9 6 6 6-6" />
+                </svg>
+            </span>
+            <button class="btn btn-secondary" type="button" :disabled="triggering" @click="trigger">
+                {{ t("settings.tasksRun") }}
+            </button>
+        </div>
+        <StatusNote :message="triggerError ? t(triggerError) : null" />
+
         <ul class="ticks">
             <li v-for="tick in ticks" :key="tick.name">
                 <span class="name">{{ taskLabel(tick.name) }}</span>
@@ -65,6 +85,7 @@ import { onMounted, ref } from "vue";
 import { t, useLang } from "@/i18n";
 import { formatDateTime } from "@/shared/utils";
 import StatusNote from "@/shared/components/StatusNote.vue";
+import { toastSuccess } from "@/shared/composables/useToast";
 import * as adminApi from "@/features/admin/api/admin";
 import type { TaskRunDto, TaskTickDto } from "@/features/admin/api/admin";
 
@@ -86,6 +107,11 @@ const taskLabels: Record<string, string> = {
     stream_sweep: "settings.tasksNameStreamSweep",
 };
 
+const jobNames = Object.keys(taskLabels);
+const selected = ref<string>(jobNames[0]);
+const triggering = ref(false);
+const triggerError = ref<string | null>(null);
+
 onMounted(() => {
     void load();
 });
@@ -101,6 +127,23 @@ async function load(): Promise<void> {
         error.value = "settings.tasksLoadFailed";
     } finally {
         loading.value = false;
+    }
+}
+
+// Wakes the selected job's loop: its next pass starts now, or right after the
+// pass already running. The run log and tick list show it when it happens;
+// a pass can take a while, so the button does not wait for it.
+async function trigger(): Promise<void> {
+    triggering.value = true;
+    triggerError.value = null;
+    try {
+        await adminApi.runTask(selected.value);
+        toastSuccess("settings.tasksRunQueued");
+        void load();
+    } catch {
+        triggerError.value = "settings.tasksRunFailed";
+    } finally {
+        triggering.value = false;
     }
 }
 
@@ -202,6 +245,65 @@ function detailText(run: TaskRunDto): string {
         max-height: 33rem;
         overflow: auto;
     }
+}
+
+/* The trigger row: pick a job, wake its loop. */
+.trigger {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+    margin: 0.8rem 0 0.2rem;
+
+    label {
+        font-size: 0.8rem;
+        color: var(--muted);
+    }
+
+    select {
+        background: var(--bg);
+        border: 1px solid var(--border);
+        border-radius: 0.5rem;
+        color: var(--text);
+        /* Same vertical metrics as .btn, so the pair lines up. */
+        padding: 0.55rem 1.9rem 0.55rem 0.9rem;
+        font: inherit;
+        width: 12rem;
+        outline: none;
+        transition:
+            border-color 0.15s ease-out,
+            box-shadow 0.15s ease-out;
+
+        &:focus {
+            border-color: var(--accent);
+            box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 28%, transparent);
+        }
+
+        &:disabled {
+            opacity: 0.6;
+        }
+    }
+
+    /* The reset strips the native arrow; this one marks the dropdown. */
+    .chevron {
+        position: absolute;
+        right: 0.7rem;
+        top: 50%;
+        translate: 0 -50%;
+        width: 1rem;
+        height: 1rem;
+        pointer-events: none;
+        color: var(--muted);
+        fill: none;
+        stroke: currentColor;
+        stroke-width: 2;
+        stroke-linecap: round;
+        stroke-linejoin: round;
+    }
+}
+
+.select-wrap {
+    position: relative;
+    display: inline-flex;
 }
 
 @keyframes spin {

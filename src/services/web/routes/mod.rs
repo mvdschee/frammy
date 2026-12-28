@@ -203,8 +203,7 @@ pub fn admin_routes() -> Router<HttpServerState> {
 		get "/admin/pricing" => usage::list_pricing_handler,
 		put "/admin/pricing" => usage::set_pricing_handler,
 		delete "/admin/pricing/{provider}/{*model}" => usage::delete_pricing_handler,
-		post "/admin/memories/run" => memories::run_memories_handler,
-		get "/admin/memories/runs" => memories::admin_memory_runs_handler,
+		post "/admin/tasks/{name}/run" => tasks::run_task_handler,
 		get "/admin/tasks/runs" => tasks::admin_task_runs_handler,
 	)
 }

@@ -207,9 +207,6 @@ pub(crate) fn policy_for(method: &str, path: &str) -> Option<RoutePolicy> {
 		// Background memory extraction status: one local query per settings
 		// open.
 		("GET", "/user/memories/runs") => policy(Limit::Minimal, BodyLimit::Json),
-		// Admin memory run status list: one local query per admin panel open
-		// and while a triggered pass is running.
-		("GET", "/admin/memories/runs") => policy(Limit::Minimal, BodyLimit::Json),
 		// Admin background task run log: one local query per admin panel open.
 		("GET", "/admin/tasks/runs") => policy(Limit::Minimal, BodyLimit::Json),
 		// Admin model verification status list: one local read per panel open.
@@ -233,7 +230,9 @@ pub(crate) fn policy_for(method: &str, path: &str) -> Option<RoutePolicy> {
 		// Explicit admin model-list refresh (fetch + transactional price
 		// seeding): an occasional admin action like verification.
 		| ("POST", "/admin/providers/{provider}/models/refresh")
-		| ("POST", "/admin/memories/run")
+		// Admin task trigger: wakes one job's loop; an occasional admin
+		// action like verification.
+		| ("POST", "/admin/tasks/{name}/run")
 		| ("GET" | "PUT", "/admin/pricing") => policy(Limit::Medium, BodyLimit::Json),
 		// Admin pricing delete: a cleanup clears many rows one click at a
 		// time, so it gets the loosest cap instead of the occasional-write tier.

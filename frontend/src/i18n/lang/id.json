@@ -468,14 +468,6 @@
         "pricingSeeded": "Otomatis",
         "pricingDelete": "Hapus",
         "pricingNoModels": "Provider ini belum memiliki model yang dipilih.",
-        "memoriesAdminTitle": "Ingatan latar belakang",
-        "memoriesAdminHint": "Menjalankan ekstraksi ingatan untuk setiap akun sekarang, satu per satu. Jadwal harian dilewati; akun dengan sakelar mati dibiarkan, kecuali akun Anda.",
-        "memoriesRunNow": "Jalankan sekarang",
-        "memoriesRunning": "Berjalan…",
-        "memoriesRunStarted": "Pengumpulan ingatan dimulai.",
-        "memoriesRunBusy": "Pengumpulan ingatan sedang berjalan.",
-        "memoriesRunStartFailed": "Tidak dapat memulai pengumpulan ingatan. Coba lagi.",
-        "memoriesLoadFailed": "Tidak dapat memuat status pengumpulan ingatan.",
         "tasksTitle": "Tugas latar belakang",
         "tasksHint": "Apa yang setiap tugas latar belakang lakukan dan untuk akun mana. Riwayat disimpan 30 hari. Status tugas diatur ulang saat server dimulai ulang.",
         "tasksRefresh": "Muat ulang",
@@ -495,7 +487,11 @@
         "tasksNameMemoryExtraction": "Ekstraksi memori",
         "tasksNamePurge": "Pembersihan",
         "tasksNameStreamSweep": "Pembersihan stream",
-        "tasksRunOk": "Berhasil"
+        "tasksRunOk": "Berhasil",
+        "tasksTriggerLabel": "Picu tugas",
+        "tasksRun": "Jalankan sekarang",
+        "tasksRunQueued": "Tugas akan berjalan sekarang. Jika sudah ada proses berjalan, tugas ini berjalan setelahnya.",
+        "tasksRunFailed": "Tidak dapat memulai tugas. Coba lagi."
     },
     "usage": {
         "title": "Penggunaan",

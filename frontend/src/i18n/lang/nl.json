@@ -468,14 +468,6 @@
         "pricingSeeded": "Automatisch",
         "pricingDelete": "Verwijderen",
         "pricingNoModels": "Deze provider heeft geen geselecteerde modellen.",
-        "memoriesAdminTitle": "Herinneringen op de achtergrond",
-        "memoriesAdminHint": "Voert herinneringsextractie nu uit voor elk account, een voor een. Het dagschema wordt overgeslagen; accounts met de schakelaar uit blijven ongemoeid, behalve dat van jou.",
-        "memoriesRunNow": "Nu uitvoeren",
-        "memoriesRunning": "Bezig…",
-        "memoriesRunStarted": "Geheugenrun gestart.",
-        "memoriesRunBusy": "Er is al een geheugenrun bezig.",
-        "memoriesRunStartFailed": "Kon de geheugenrun niet starten. Probeer het opnieuw.",
-        "memoriesLoadFailed": "Kon de status van de geheugenrun niet laden.",
         "tasksTitle": "Achtergrondtaken",
         "tasksHint": "Wat elke achtergrondtaak heeft gedaan en voor welk account. Runs worden 30 dagen bewaard. De taakstatus begint opnieuw nadat de server herstart.",
         "tasksRefresh": "Vernieuwen",
@@ -495,7 +487,11 @@
         "tasksNameMemoryExtraction": "Geheugenextractie",
         "tasksNamePurge": "Opschonen",
         "tasksNameStreamSweep": "Stream opruimen",
-        "tasksRunOk": "Geslaagd"
+        "tasksRunOk": "Geslaagd",
+        "tasksTriggerLabel": "Taak starten",
+        "tasksRun": "Nu uitvoeren",
+        "tasksRunQueued": "De taak wordt nu uitgevoerd. Als er al een run bezig is, volgt deze daarna.",
+        "tasksRunFailed": "Kon de taak niet starten. Probeer het opnieuw."
     },
     "usage": {
         "title": "Gebruik",

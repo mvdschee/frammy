@@ -88,12 +88,10 @@ admin sees the form again.
 - Account totals (`GET /providers/{provider}/account-usage`) return the
   provider's own spend for the caller's key or `null` when unsupported; the
   usage panel does not require it.
-- Background memories (`POST /admin/memories/run`, `GET /admin/memories/runs`,
-  in `api/admin.ts`, rendered by `components/MemoryRunsSection.vue`): triggers
-  one sequential memory-extraction pass over every account (202; 409 while a
-  pass is running) and polls `{ running, accounts }` with every account's last
-  attempt/success/error. See docs/memories.md.
-- Background task run log (`GET /admin/tasks/runs`, in `api/admin.ts`, rendered
-  by `components/TaskRunsSection.vue`): `{ ticks, runs }` — one in-memory
-  status line per periodic job (last tick, last error) and the newest
-  per-account runs (compaction, memory extraction, purge), newest first.
+- Background task trigger + run log (`POST /admin/tasks/{name}/run`,
+  `GET /admin/tasks/runs`, in `api/admin.ts`, rendered by
+  `components/TaskRunsSection.vue`): the trigger wakes one periodic job's
+  loop so its next pass starts now (202; 404 for an unknown job). The run
+  log returns `{ ticks, runs }` — one in-memory status line per periodic job
+  (last tick, last error) and the newest per-account runs (compaction,
+  memory extraction, purge), newest first.

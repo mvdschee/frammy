@@ -136,20 +136,20 @@ compaction — it sends conversation content to a model).
 - **Status**: `GET /user/memories/runs` (rate limit `Minimal`) returns the
   last attempt/success/error; the settings Tasks section shows it as one
   line under the toggle.
-- **Concurrency**: one pass at a time per process (`RUN_LOCK` in
-  `memory_extract.rs`). A pass walks accounts sequentially, awaiting each
-  user's run before the next; inside a user, conversations run one after the
-  other. The daily tick and an admin trigger serialize on the same lock, so
-  two passes never overlap (a scheduled tick waits for a manual pass in
-  flight).
-- **Admin trigger**: `POST /api/v1/admin/memories/run` (rate limit `Medium`)
-  starts a manual pass over every account on its own task and returns 202;
-  409 while a pass is running. It skips the due cadence for all accounts and
-  ignores the `background_memories` toggle only on the triggering admin's
-  own account — other accounts keep their opt-in. `GET
-  /api/v1/admin/memories/runs` (rate limit `Minimal`) returns `{ running,
-  accounts }` with every account's email and run bookkeeping; the admin
-  tab's Background memories section triggers and polls it while running.
+- **Concurrency**: one pass at a time per process — the job's own loop in
+  `core/handlers/tasks.rs` is the only runner, so passes never overlap. A
+  pass walks accounts sequentially, awaiting each user's run before the
+  next; inside a user, conversations run one after the other.
+- **Admin trigger**: `POST /api/v1/admin/tasks/{name}/run` with
+  `memory_extraction` (rate limit `Medium`) wakes the job's loop so its next
+  pass starts now — or right after the pass in flight — and returns 202. A
+  triggered pass skips the due rule: every account with
+  `background_memories` on runs immediately, including accounts a scheduled
+  pass would have skipped as not-yet-due. The account opt-in still gates it.
+  After any pass the loop sleeps out its full interval again, so a manual
+  run shifts that job's next automatic pass by up to one interval.
+  Per-account runs show up in the admin task log
+  (`GET /api/v1/admin/tasks/runs`).
 
 ## Import and export
 

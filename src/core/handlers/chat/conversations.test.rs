@@ -1373,7 +1373,8 @@ fn history_inlines_images_only_for_the_current_message_within_budget() -> Result
 				})
 				.collect::<Vec<_>>()
 				.join("\n");
-			assert!(text.contains("not loaded from conversation history"));
+			assert!(text.contains("call view_image with the path"));
+			assert!(text.contains("not inlined in history"));
 		},
 		_ => return Err(Error::Chat("expected multimodal older message".to_string())),
 	}

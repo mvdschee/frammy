@@ -19,7 +19,9 @@ use crate::{
 				instance_settings, instruction::resolve_model, user_settings as user_settings_core,
 			},
 			storage::UserStorage,
-			tasks::{record_failure as record_run_failure, record_success as record_run_success},
+			tasks::{
+				Wake, record_failure as record_run_failure, record_success as record_run_success,
+			},
 			usage as usage_accounting,
 		},
 		models::{
@@ -29,10 +31,7 @@ use crate::{
 			filesystem::SafePath,
 			memory::{
 				memories::MemoryFile,
-				memory_extraction::{
-					AdminMemoryRun, AdminMemoryRuns, MemoryCompaction, MemoryProgress, MemoryRun,
-					MemoryRunStatus, RunActive,
-				},
+				memory_extraction::{MemoryCompaction, MemoryProgress, MemoryRun, MemoryRunStatus},
 			},
 			providers::keys::{LOCAL_PROVIDER_ID, ProviderId},
 			settings::AllowedModel,
@@ -53,7 +52,7 @@ use crate::{
 use chrono::{DateTime, Duration, Utc};
 use futures_util::StreamExt;
 use std::{collections::HashMap, sync::Arc};
-use tokio::{sync::Mutex, task::spawn_blocking};
+use tokio::task::spawn_blocking;
 
 // --- Constants ---
 
@@ -106,88 +105,30 @@ pub struct MemoryContext {
 
 // --- Scheduler job ---
 
-/// One extraction pass at a time per process: the daily tick and an admin
-/// trigger serialize here, so no account is extracted by two overlapping
-/// passes.
-static RUN_LOCK: Mutex<()> = Mutex::const_new(());
-
-/// Why a pass is running: the daily tick respects each account's toggle and
-/// due cadence; an admin trigger runs accounts now, ignoring the due cadence,
-/// and ignores the toggle on the triggering admin's own account.
-#[derive(Clone, Copy)]
-enum Pass {
-	Scheduled,
-	Manual {
-		admin: UserId,
-	},
-}
-
-impl Pass {
-	fn bypasses_toggle(self, user_id: UserId) -> bool {
-		matches!(self, Pass::Manual { admin } if admin == user_id)
-	}
-
-	fn ignores_due(self) -> bool {
-		matches!(self, Pass::Manual { .. })
-	}
-}
-
 /// One scheduler pass over every account. A single user's failure is logged
-/// and skipped, so one bad account never blocks the tick. Waits for a manual
-/// pass in flight before starting.
-pub async fn tick(ctx: MemoryContext) -> Result<()> {
-	let _guard = RUN_LOCK.lock().await;
-	pass(&ctx, Pass::Scheduled).await
-}
-
-/// Admin trigger: starts a manual pass over every account on its own task.
-/// Sequential like the daily tick; fails with [`Error::Conflict`] when a pass
-/// is already running.
-pub fn trigger_all(ctx: MemoryContext, admin: UserId) -> Result<()> {
-	let guard = RUN_LOCK
-		.try_lock()
-		.map_err(|_| Error::Conflict("memory extraction is already running".to_string()))?;
-	tokio::spawn(async move {
-		let _guard = guard;
-		tracing::info!("memory extraction (admin {admin}): manual pass over all accounts");
-		if let Err(e) = pass(
-			&ctx,
-			Pass::Manual {
-				admin,
-			},
-		)
-		.await
-		{
-			tracing::warn!("memory extraction manual pass: {}", e.reason_or_label());
-		}
-	});
-	Ok(())
-}
-
-/// Whether a pass is running right now (admin status response).
-pub fn is_running() -> bool {
-	RUN_LOCK.try_lock().is_err()
+/// and skipped, so one bad account never blocks the tick.
+pub async fn tick(ctx: MemoryContext, wake: Wake) -> Result<()> {
+	pass(&ctx, wake).await
 }
 
 /// One pass over every account, one after the other.
-async fn pass(ctx: &MemoryContext, mode: Pass) -> Result<()> {
+async fn pass(ctx: &MemoryContext, wake: Wake) -> Result<()> {
 	let users: Vec<UserRow> = ctx.db.get_records(schemas::USERS_LIST_IDS, vec![])?;
 	for user in users {
-		if let Err(e) = run_user(ctx, user.id, mode).await {
+		if let Err(e) = run_user(ctx, user.id, wake).await {
 			tracing::warn!("memory extraction (user {}): {}", user.id, e.reason_or_label());
 		}
 	}
 	Ok(())
 }
 
-/// Runs one account's extraction when the pass allows it. Off by default
-/// (`background_memories`); the model follows the account's
-/// run-tasks-locally setting (`resolve_task_model`), daily for the local
-/// model and every few days for a paid one.
-async fn run_user(ctx: &MemoryContext, user_id: UserId, mode: Pass) -> Result<()> {
-	if !mode.bypasses_toggle(user_id)
-		&& !user_settings_core::background_memories(&ctx.db, user_id)?.on()
-	{
+/// Runs one account's extraction. Off by default (`background_memories`);
+/// the model follows the account's run-tasks-locally setting
+/// (`resolve_task_model`), daily for the local model and every few days for
+/// a paid one. A scheduled pass also waits for the due rule; a triggered one
+/// (the admin task trigger) runs now — the account's opt-in still gates it.
+async fn run_user(ctx: &MemoryContext, user_id: UserId, wake: Wake) -> Result<()> {
+	if !user_settings_core::background_memories(&ctx.db, user_id)?.on() {
 		tracing::debug!("memory extraction (user {user_id}): not enabled");
 		return Ok(());
 	}
@@ -196,7 +137,7 @@ async fn run_user(ctx: &MemoryContext, user_id: UserId, mode: Pass) -> Result<()
 		ctx.db.get_record(schemas::MEMORY_RUNS_GET, vec![DbValue::Text(user_id.to_string())])?;
 	let (provider, model) = resolve_model(&ctx.db, user_id)?;
 
-	if !mode.ignores_due() && !is_due(Utc::now(), run.as_ref(), cadence_for(&provider)) {
+	if wake == Wake::Scheduled && !is_due(Utc::now(), run.as_ref(), cadence_for(&provider)) {
 		tracing::debug!("memory extraction (user {user_id}): not due yet");
 		return Ok(());
 	}
@@ -745,16 +686,6 @@ pub fn last_run(db: &Database, user_id: UserId) -> Result<MemoryRunStatus> {
 			last_error: run.last_error,
 		},
 	))
-}
-
-/// Admin: every account's run bookkeeping plus whether a pass is running.
-pub fn admin_runs(db: &Database) -> Result<AdminMemoryRuns> {
-	let accounts: Vec<AdminMemoryRun> = db.get_records(schemas::MEMORY_RUNS_LIST, vec![])?;
-
-	Ok(AdminMemoryRuns {
-		running: RunActive::new(is_running()),
-		accounts,
-	})
 }
 
 fn upsert_run(

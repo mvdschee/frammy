@@ -310,7 +310,7 @@ impl OpenAiAdapter {
 	}
 
 	fn build_body(&self, request: &p::ChatRequest) -> Result<Value> {
-		let messages: Result<Vec<Value>> = request.messages.iter().map(message_body).collect();
+		let messages = wire_messages(&request.messages);
 		let mut body = json!({
 			"model": request.model,
 			"messages": messages?,
@@ -388,17 +388,82 @@ fn message_body(m: &p::ChatMessage) -> Result<Value> {
 			"tool_call_id": m.tool_call_id.as_deref().ok_or(Error::Provider(
 				ProviderError::InvalidRequest
 			))?,
-			// text-only results stay a string (accepted everywhere); image
-			// results (view_image) become a part array, which routers map to
-			// the underlying provider's image-in-tool-result shape
-			"content": match &m.content {
-				p::ChatContent::Text(text) => json!(text),
-				p::ChatContent::Multimodal(parts) => {
-					json!(parts.iter().map(content_part_body).collect::<Vec<_>>())
-				},
-			},
+			// Image parts never ride on a tool result — `wire_messages`
+			// moves them onto a following user message before this runs.
+			"content": m.content.text()?,
 		}),
 	})
+}
+
+/// The message list on the wire. Tool results that carry images keep their
+/// text note on the `tool` message; the images go out as one `user`
+/// message after each run of consecutive image-bearing tool results.
+/// Image parts on `tool` messages are not portable: Mistral rejects them
+/// outright and LM Studio drops them silently, while every backend accepts
+/// images on a `user` message.
+fn wire_messages(messages: &[p::ChatMessage]) -> Result<Vec<Value>> {
+	let mut out: Vec<Value> = Vec::with_capacity(messages.len());
+	// Images from consecutive tool results, as (tool_call_id, wire parts).
+	let mut pending: Vec<(String, Vec<Value>)> = Vec::new();
+
+	for m in messages {
+		let images: Vec<Value> = match (&m.role, &m.content) {
+			(p::ChatRole::Tool, p::ChatContent::Multimodal(parts)) => parts
+				.iter()
+				.filter(|part| matches!(part, p::ChatPart::Image { .. }))
+				.map(content_part_body)
+				.collect(),
+			_ => Vec::new(),
+		};
+		if images.is_empty() {
+			flush_images(&mut out, &mut pending);
+			out.push(message_body(m)?);
+			continue;
+		}
+		let text = match &m.content {
+			p::ChatContent::Text(text) => text.clone(),
+			p::ChatContent::Multimodal(parts) => parts
+				.iter()
+				.filter_map(|part| match part {
+					p::ChatPart::Text(text) => Some(text.as_str()),
+					_ => None,
+				})
+				.collect::<Vec<_>>()
+				.join("\n"),
+		};
+		let call_id = m
+			.tool_call_id
+			.clone()
+			.ok_or(Error::Provider(ProviderError::InvalidRequest))?;
+		let note = p::ChatMessage {
+			role: p::ChatRole::Tool,
+			content: p::ChatContent::Text(text),
+			tool_call_id: m.tool_call_id.clone(),
+			tool_calls: Vec::new(),
+		};
+		out.push(message_body(&note)?);
+		pending.push((call_id, images));
+	}
+	flush_images(&mut out, &mut pending);
+	Ok(out)
+}
+
+/// Emits the images collected from consecutive image-bearing tool results
+/// as one user message: a text part naming each source tool call, then its
+/// images, so the model knows where each image came from.
+fn flush_images(out: &mut Vec<Value>, pending: &mut Vec<(String, Vec<Value>)>) {
+	if pending.is_empty() {
+		return;
+	}
+	let mut parts: Vec<Value> = Vec::new();
+	for (call_id, images) in pending.drain(..) {
+		parts.push(json!({
+			"type": "text",
+			"text": format!("Image result of tool call {call_id}"),
+		}));
+		parts.extend(images);
+	}
+	out.push(json!({ "role": "user", "content": parts }));
 }
 
 /// One multimodal content part on the wire.

@@ -122,8 +122,7 @@ fn every_registered_route_has_an_explicit_tier() {
 		("GET", "/admin/pricing"),
 		("PUT", "/admin/pricing"),
 		("DELETE", "/admin/pricing/{provider}/{*model}"),
-		("POST", "/admin/memories/run"),
-		("GET", "/admin/memories/runs"),
+		("POST", "/admin/tasks/{name}/run"),
 		("GET", "/admin/tasks/runs"),
 	];
 	for (method, path) in routes {

@@ -626,10 +626,19 @@ fn user_multimodal_parts(
 	let mut parts = vec![ChatPart::Text(m.content.clone())];
 	if !inline_images {
 		for attachment in &m.attachments {
-			parts.push(ChatPart::Text(attachments::attachment_reference(
-				attachment,
-				"contents are not loaded from conversation history",
-			)));
+			// Images are loadable on demand via `view_image` — the note
+			// must say that, or the model reads it as "you can never see
+			// this" and refuses even after it has loaded the image.
+			let reason = match attachment.media_type.image_type() {
+				Some(_) => format!(
+					"contents are not inlined in history; call view_image with the path \
+					 \"attachments/{}.{}\" to see it",
+					attachment.id,
+					attachment.media_type.ext()
+				),
+				None => "contents are not inlined in history".to_string(),
+			};
+			parts.push(ChatPart::Text(attachments::attachment_reference(attachment, &reason)));
 		}
 		return Ok(parts);
 	}
