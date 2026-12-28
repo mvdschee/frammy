@@ -96,24 +96,28 @@ import { getSettings, type SettingsDto } from "@/features/admin/api/settings";
 
 const EFFORTS = ["minimal", "low", "medium", "high", "xhigh", "max"] as const;
 
-// Without a conversation the picker edits the shared settings; with one, it
-// edits that conversation's settings and reports the change upward for
-// persistence. `inline` is for the settings modal: the panel opens downward
-// and effort picks expand inline, so nothing overflows the modal's clip.
+// Without a conversation the picker edits the shared settings (the account
+// default, saved on the server); with `selection` it shows that controlled
+// value and emits `change` without saving — the hero's pick for the upcoming
+// chat. With a conversation, it edits that conversation's settings and
+// reports the change upward for persistence. `inline` is for the settings
+// modal: the panel opens downward and effort picks expand inline, so nothing
+// overflows the modal's clip.
 const props = defineProps<{
     conversation?: { provider: string; model: string; effort: string | null } | null;
+    selection?: ModelSettings | null;
     inline?: boolean;
 }>();
 const emit = defineEmits<{ change: [next: ModelSettings] }>();
 
 const { provider: sharedProvider, model: sharedModel, effort: sharedEffort } = useSettings();
 
-const provider = computed(() => props.conversation?.provider ?? sharedProvider.value);
-const model = computed(() => props.conversation?.model ?? sharedModel.value);
-const effort = computed(() => props.conversation?.effort ?? sharedEffort.value);
+const provider = computed(() => props.conversation?.provider ?? props.selection?.provider ?? sharedProvider.value);
+const model = computed(() => props.conversation?.model ?? props.selection?.model ?? sharedModel.value);
+const effort = computed(() => props.conversation?.effort ?? props.selection?.effort ?? sharedEffort.value);
 
 function apply(next: ModelSettings): void {
-    if (props.conversation) {
+    if (props.conversation || props.selection) {
         emit("change", next);
         return;
     }

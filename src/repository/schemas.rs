@@ -106,8 +106,16 @@ pub const CONVERSATIONS_LIST_TRASHED_BY_USER: &str = "SELECT id, user_id, title,
 pub const CONVERSATIONS_RETURNS_INC: &str = "UPDATE conversations SET returns = returns + 1 WHERE id = ?1 AND user_id = ?2 AND deleted_at IS NULL";
 /// Background compaction candidates: stale (updated_at before ?1), last
 /// message is an assistant turn (nobody is mid-turn), the user has come
-/// back to it at least ?3 times (returns), oldest first, bounded by ?2.
-pub const CONVERSATIONS_LIST_COMPACTION_CANDIDATES: &str = "SELECT id, user_id, title, provider, model, effort, artifact_id, group_id, project_id, created_at, updated_at FROM conversations WHERE deleted_at IS NULL AND updated_at < ?1 AND (SELECT role FROM messages WHERE conversation_id = conversations.id ORDER BY rowid DESC LIMIT 1) = 'assistant' AND returns >= ?3 ORDER BY updated_at LIMIT ?2";
+/// back to it at least ?3 times (returns), no compaction at or after the
+/// last update (that state is already summarized), and not already checked
+/// by the scheduler in this state (compaction_checked_at — otherwise a chat
+/// with nothing to do is re-reported every tick and fills the batch limit),
+/// oldest first, bounded by ?2.
+pub const CONVERSATIONS_LIST_COMPACTION_CANDIDATES: &str = "SELECT id, user_id, title, provider, model, effort, artifact_id, group_id, project_id, created_at, updated_at FROM conversations WHERE deleted_at IS NULL AND updated_at < ?1 AND (SELECT role FROM messages WHERE conversation_id = conversations.id ORDER BY rowid DESC LIMIT 1) = 'assistant' AND returns >= ?3 AND (compaction_checked_at IS NULL OR compaction_checked_at < updated_at) AND NOT EXISTS (SELECT 1 FROM conversation_compactions k WHERE k.conversation_id = conversations.id AND k.created_at >= conversations.updated_at) ORDER BY updated_at LIMIT ?2";
+/// Marks the state the scheduler evaluated as checked. The `updated_at = ?3`
+/// guard keeps a message that arrived mid-check from being marked too: the
+/// chat stays a candidate for the next tick.
+pub const CONVERSATIONS_MARK_COMPACTION_CHECKED: &str = "UPDATE conversations SET compaction_checked_at = updated_at WHERE id = ?1 AND user_id = ?2 AND updated_at = ?3";
 /// Cross-chat search (`chat_search`): the account's live conversations whose
 /// title or last non-empty assistant response contains the query (LIKE
 /// pattern with escaped wildcards at ?2). Chats linked to the current

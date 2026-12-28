@@ -14,6 +14,7 @@ import type {
 import type { ArtifactListItem } from "@/features/artifacts/api/artifacts";
 import type { Group } from "@/features/groups/api/groups";
 import type { Project } from "@/features/projects/api/projects";
+import type { ModelSettings } from "@/features/settings/api/userSettings";
 import {
     compactConversation,
     createConversation,
@@ -134,6 +135,10 @@ const pendingArtifact = ref<ArtifactListItem | null>(null);
 // conversation exists. Group and project are exclusive.
 const pendingGroup = ref<Group | null>(null);
 const pendingProject = ref<Project | null>(null);
+// Model picked on the hero for the next new chat only: applied to the
+// conversation the first send creates, then cleared. Never the account
+// default — that lives in the settings document.
+const pendingModel = ref<ModelSettings | null>(null);
 // Compaction status of the active conversation: drives the "compact now"
 // button in the topbar. Refreshed on open and after every send; null when
 // the conversation is closed, not owned, or the fetch failed.
@@ -362,6 +367,7 @@ export function resetChatState(): void {
     pendingArtifact.value = null;
     pendingGroup.value = null;
     pendingProject.value = null;
+    pendingModel.value = null;
     clearPending();
 
     // The typewriter's queue and scheduled frame belong to the discarded
@@ -568,6 +574,7 @@ export function useChat() {
             pendingArtifact.value = null;
             pendingGroup.value = null;
             pendingProject.value = null;
+            pendingModel.value = null;
             return conversation;
         } catch {
             error.value = "chat.createFailed";
@@ -778,6 +785,7 @@ export function useChat() {
         pendingArtifact,
         pendingGroup,
         pendingProject,
+        pendingModel,
         compactionStatus,
         loadConversations,
         select,

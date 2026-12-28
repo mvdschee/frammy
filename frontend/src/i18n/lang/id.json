@@ -421,7 +421,6 @@
         "imageModel": "Model gambar",
         "imageModelHint": "Admin Anda belum menyediakan model gambar. Setelah tersedia, Anda dapat memilihnya di sini.",
         "imageModelUnavailable": "Belum tersedia",
-        "defaultForNewChats": "Bawaan untuk percakapan baru",
         "defaultForNewChatsHint": "Pilihan Anda di sini adalah model yang dipakai setiap percakapan baru, di semua perangkat Anda.",
         "freeModel": "Gratis",
         "test": "Uji",

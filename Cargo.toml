@@ -34,8 +34,6 @@ serde_json = "1.0.157"
 # Files
 zip = { version = "9.10.0", default-features = false, features = ["deflate"] }
 cap-std = "4.0.3"
-# Screenshot timeout cleanup kills the browser's whole process group
-nix = { version = "0.32.0", features = ["signal"] }
 
 # Logging
 tracing = "0.1.45"
@@ -49,13 +47,36 @@ tower-http = { version = "0.7.1", features = ["cors", "set-header"] }
 # cookie max_age via axum-extra's cookie::Duration
 time = "0.3.55"
 
-# Database
+# HTTP client (services/providers, services/search)
+# stream: bytes_stream() for hand-rolled SSE parsing; json: .json()
+reqwest = { version = "0.13.5", features = ["stream", "json"] }
+# Web search/fetch: URL parsing and validation (WebUrl)
+url = "2.5.9"
+
+# Database (repository/)
 rusqlite = { version = "0.44.0", features = [
    "bundled-sqlcipher-vendored-openssl",
 ] }
+# Key and token randomness (repository/cipher, auth)
 getrandom = { version = "0.4.4", features = ["sys_rng"] }
 
-# Stream combinators (providers/, SSE)
+# Auth
+argon2 = "0.6.0"
+sha2 = "0.11.3"
+hex = "0.4.3"
+jsonwebtoken = { version = "12.0.0", features = ["rust_crypto"] }
+
+# Images (services/image_processing, chat attachments)
+# Image data-URI encoding
+base64 = "0.23.1"
+# Attachment preprocessing: decode, EXIF orientation, resize, JPEG re-encode
+image = "0.25.10"
+
+# Screenshots (services/screenshot)
+# Screenshot timeout cleanup kills the browser's whole process group
+nix = { version = "0.32.0", features = ["signal"] }
+
+# Stream combinators (services/providers, SSE)
 futures-util = "0.3.34"
 # mpsc channel -> Stream wrapper (chat SSE bridge)
 tokio-stream = "0.1.19"
@@ -64,18 +85,3 @@ tokio-stream = "0.1.19"
 thiserror = "2.0.21"
 chrono = { version = "0.4.46", features = ["serde"] }
 uuid = { version = "1.29.3", features = ["v4", "serde"] }
-
-# Auth
-argon2 = "0.6.0"
-sha2 = "0.11.3"
-hex = "0.4.3"
-jsonwebtoken = { version = "12.0.0", features = ["rust_crypto"] }
-
-# stream: bytes_stream() for hand-rolled SSE parsing; json: .json()
-reqwest = { version = "0.13.5", features = ["stream", "json"] }
-# Web search/fetch: URL parsing and validation (WebUrl)
-url = "2.5.9"
-# Image data-URI encoding
-base64 = "0.23.1"
-# Attachment preprocessing: decode, EXIF orientation, resize, JPEG re-encode
-image = "0.25.10"

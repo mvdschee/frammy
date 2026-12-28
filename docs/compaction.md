@@ -318,7 +318,13 @@ is covered in [cross-chat-search.md](cross-chat-search.md).
   to at least `MIN_RETURNS` times are compacted. A return is a send
   arriving after the idle threshold, counted by `note_return` at the top
   of `send_message` (before the message insert touches `updated_at`) into
-  `conversations.returns`; the candidates query filters on it. A one-off
+  `conversations.returns`; the candidates query filters on it, excludes
+  conversations whose latest compaction is already at or after `updated_at`
+  (nothing new since the last run), and skips states the scheduler already
+  checked (`conversations.compaction_checked_at`, stamped after each check).
+  A chat with nothing to do (under the soft cap, no saved window, owner
+  toggle off) is therefore checked once per activity state, not every tick;
+  new messages advance `updated_at` and make it a candidate again. A one-off
   long session is never compacted — its durable content belongs to the
   memory flow instead. For those sessions the manual path exists:
 - **Manual "compact now"** (`compact_now`, owned via
@@ -375,7 +381,7 @@ is covered in [cross-chat-search.md](cross-chat-search.md).
   `src/core/handlers/chat/chat_tools.rs::registered_tools` /
   `execute_tool`; message rows via `schemas::MESSAGES_LIST_BY_CONVERSATION`.
 - Schema changes go through a new numbered file in `migrations/`
-  (the next free number is 0015).
+  (the next free number is 0017; `compaction_checked_at` came in 0016).
 
 ## Follow-ups
 

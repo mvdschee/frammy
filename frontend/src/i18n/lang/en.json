@@ -421,7 +421,6 @@
         "imageModel": "Image model",
         "imageModelHint": "Select an image model here once the admin provides one.",
         "imageModelUnavailable": "Not available yet",
-        "defaultForNewChats": "Default for new chats",
         "defaultForNewChatsHint": "The model selected here is used for every new chat on all your devices.",
         "freeModel": "Free",
         "test": "Test",

@@ -39,8 +39,8 @@ use crate::{
 		db::{Database, DbValue},
 		schemas::{
 			COMPACTIONS_INSERT, COMPACTIONS_LATEST_BY_CONVERSATION, COMPACTIONS_RECENT_FOR_USER,
-			CONVERSATIONS_LIST_COMPACTION_CANDIDATES, CONVERSATIONS_RETURNS_INC,
-			MESSAGES_LIST_BY_CONVERSATION,
+			CONVERSATIONS_LIST_COMPACTION_CANDIDATES, CONVERSATIONS_MARK_COMPACTION_CHECKED,
+			CONVERSATIONS_RETURNS_INC, MESSAGES_LIST_BY_CONVERSATION,
 		},
 	},
 	services::providers::{
@@ -185,20 +185,47 @@ pub async fn tick(ctx: CompactionContext) -> Result<()> {
 		return Ok(());
 	}
 	tracing::info!(
-		"compaction tick: {} stale candidate(s), processing up to {}",
+		"compaction tick: {} stale candidate(s) to check (max {} per tick)",
 		candidates.len(),
 		COMPACTION_CANDIDATES_PER_TICK
 	);
 
 	for conversation in candidates {
-		if let Err(e) = compact_if_eligible(&ctx, &conversation).await {
-			tracing::warn!(
-				"background compaction (conversation {}): {}",
-				conversation.id,
-				e.label()
-			);
+		match compact_if_eligible(&ctx, &conversation).await {
+			Ok(()) => {
+				if let Err(e) = mark_checked(&ctx.db, &conversation) {
+					tracing::warn!(
+						"background compaction (conversation {}): recording the check failed: {}",
+						conversation.id,
+						e.label()
+					);
+				}
+			},
+			Err(e) => {
+				tracing::warn!(
+					"background compaction (conversation {}): {}",
+					conversation.id,
+					e.label()
+				);
+			},
 		}
 	}
+	Ok(())
+}
+
+/// Records the conversation state (`updated_at`) this tick evaluated, so the
+/// next tick skips it until new activity. A failure (or a message arriving
+/// mid-check, where the guarded update matches no row) leaves the chat a
+/// candidate for the next tick.
+fn mark_checked(db: &Database, conversation: &Conversation) -> Result<()> {
+	db.execute(
+		CONVERSATIONS_MARK_COMPACTION_CHECKED,
+		vec![
+			DbValue::Text(conversation.id.to_string()),
+			DbValue::Text(conversation.user_id.to_string()),
+			DbValue::Text(conversation.updated_at.to_rfc3339()),
+		],
+	)?;
 	Ok(())
 }
 
@@ -209,7 +236,7 @@ async fn compact_if_eligible(ctx: &CompactionContext, conversation: &Conversatio
 	// ever made, whatever the token count says.
 	if !background_compaction(&ctx.db, conversation.user_id)?.on() {
 		tracing::debug!(
-			"background compaction (conversation {}): the owner has not enabled it",
+			"background compaction (conversation {}): skipped — the owner has not enabled it",
 			conversation.id
 		);
 		return Ok(());
@@ -222,7 +249,7 @@ async fn compact_if_eligible(ctx: &CompactionContext, conversation: &Conversatio
 	// Nothing new since the last run: already compacted in this state.
 	if latest.as_ref().is_some_and(|c| c.created_at >= conversation.updated_at) {
 		tracing::debug!(
-			"background compaction (conversation {}): nothing new since the last run",
+			"background compaction (conversation {}): skipped — nothing new since the last run",
 			conversation.id
 		);
 		return Ok(());
@@ -232,7 +259,7 @@ async fn compact_if_eligible(ctx: &CompactionContext, conversation: &Conversatio
 		Some(window) => window,
 		None => {
 			tracing::debug!(
-				"background compaction (conversation {}): {} has no saved context window; skipping",
+				"background compaction (conversation {}): skipped — {} has no saved context window",
 				conversation.id,
 				conversation.model
 			);
@@ -245,7 +272,7 @@ async fn compact_if_eligible(ctx: &CompactionContext, conversation: &Conversatio
 	let soft_cap = (window.value() as f64 * SOFT_CAP_RATIO) as u64;
 	if estimated.value() < soft_cap {
 		tracing::debug!(
-			"background compaction (conversation {}): ~{} tokens, under the soft cap of {}",
+			"background compaction (conversation {}): skipped — ~{} tokens is under the soft cap of {}, nothing to compact",
 			conversation.id,
 			estimated.value(),
 			soft_cap
@@ -261,7 +288,7 @@ async fn compact_if_eligible(ctx: &CompactionContext, conversation: &Conversatio
 		// Nothing older than the recency window: there is nothing to
 		// summarize that the tail does not already carry verbatim.
 		tracing::debug!(
-			"background compaction (conversation {}): nothing older than the recency window",
+			"background compaction (conversation {}): skipped — nothing older than the recency window",
 			conversation.id
 		);
 		return Ok(());
@@ -289,7 +316,7 @@ async fn compact_if_eligible(ctx: &CompactionContext, conversation: &Conversatio
 	.await?;
 
 	tracing::info!(
-		"background compaction (conversation {}): ~{} → ~{} tokens via {}",
+		"background compaction (conversation {}): compacted ~{} → ~{} tokens via {}",
 		conversation.id,
 		compaction.tokens_before.value(),
 		compaction.tokens_after.value(),

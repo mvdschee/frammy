@@ -4,9 +4,9 @@ use crate::{
 	core::{
 		handlers::{
 			chat::compaction::{
-				COMPACTION_IDLE_THRESHOLD_SECS, compact_conversation_now, context_window,
-				conversation_compaction_status, get_compacted_history, hard_cap_check,
-				recent_compactions,
+				COMPACTION_IDLE_THRESHOLD_SECS, CompactionContext, MIN_RETURNS,
+				compact_conversation_now, context_window, conversation_compaction_status,
+				get_compacted_history, hard_cap_check, recent_compactions, tick,
 			},
 			settings::{
 				instance_settings::{load_context_window, resolve_task_model, update_settings},
@@ -25,14 +25,15 @@ use crate::{
 			filesystem::SafePath,
 			providers::keys::{Effort, ProviderId},
 			settings::{AllowedModel, ContextWindow, InstanceSettings},
-			user_settings::{LocalTasks, UserSettings},
+			user_settings::{BackgroundCompaction, LocalTasks, UserSettings},
 		},
 		prompts,
 	},
 	repository::{
 		db::{Database, DbValue},
 		schemas::{
-			COMPACTIONS_INSERT, CONVERSATIONS_FIND_BY_ID, CONVERSATIONS_INSERT, MESSAGES_INSERT,
+			COMPACTIONS_INSERT, CONVERSATIONS_FIND_BY_ID, CONVERSATIONS_INSERT,
+			CONVERSATIONS_LIST_COMPACTION_CANDIDATES, CONVERSATIONS_TOUCH, MESSAGES_INSERT,
 		},
 	},
 	services::providers::{ChatContent, ChatMessage, ChatRole as ProviderChatRole},
@@ -379,6 +380,67 @@ fn a_send_after_the_idle_threshold_counts_a_return() -> Result<()> {
 	conversation.updated_at = Utc::now();
 	note_return(&db, &conversation)?;
 	assert_eq!(returns_of(&db, &returned)?, 1);
+	Ok(())
+}
+
+#[tokio::test]
+async fn tick_marks_evaluated_chats_so_the_next_tick_skips_them() -> Result<()> {
+	let (db, _dir) = open_db("frammy-compaction-test-tick-checked")?;
+	seed_window(&db, TEST_WINDOW)?;
+	let user = seed_user(&db, UserId::new());
+	let conversation_id = Uuid::new_v4().to_string();
+	seed_conversation(&db, &conversation_id, &user)?;
+	seed_message(&db, &conversation_id, "user", "hello")?;
+	seed_message(&db, &conversation_id, "assistant", "hi")?;
+	db.execute(
+		"UPDATE conversations SET returns = ?1 WHERE id = ?2",
+		vec![DbValue::Integer(MIN_RETURNS), DbValue::Text(conversation_id.clone())],
+	)?;
+	update_user_settings(
+		&db,
+		user,
+		&UserSettings {
+			background_compaction: BackgroundCompaction::new(true),
+			..UserSettings::default()
+		},
+	)?;
+
+	let db = Arc::new(db);
+	let candidates = |db: &Database| -> Result<Vec<Conversation>> {
+		db.get_records(
+			CONVERSATIONS_LIST_COMPACTION_CANDIDATES,
+			vec![
+				DbValue::Text(
+					(Utc::now() - Duration::seconds(COMPACTION_IDLE_THRESHOLD_SECS as i64 + 60))
+						.to_rfc3339(),
+				),
+				DbValue::Integer(10),
+				DbValue::Integer(MIN_RETURNS),
+			],
+		)
+	};
+	assert_eq!(candidates(&db)?.len(), 1);
+
+	// Under the soft cap: the tick does nothing and records the state it
+	// checked, so the next tick does not re-check it.
+	tick(CompactionContext {
+		db: db.clone(),
+		local_models_url: None,
+	})
+	.await?;
+	assert!(candidates(&db)?.is_empty());
+
+	// New activity advances updated_at past the checked state: a candidate
+	// again on the next stale pass.
+	db.execute(
+		CONVERSATIONS_TOUCH,
+		vec![
+			DbValue::Text(conversation_id.clone()),
+			DbValue::Text((Utc::now() - Duration::hours(2)).to_rfc3339()),
+			DbValue::Text(user.to_string()),
+		],
+	)?;
+	assert_eq!(candidates(&db)?.len(), 1);
 	Ok(())
 }
 

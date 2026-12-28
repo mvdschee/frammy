@@ -16,8 +16,9 @@ use crate::{
 	repository::schemas::{
 		ARTIFACTS_FIND_BY_ID, ARTIFACTS_INSERT, COMPACTIONS_INSERT,
 		COMPACTIONS_LATEST_BY_CONVERSATION, CONVERSATIONS_FIND_BY_ID, CONVERSATIONS_INSERT,
-		CONVERSATIONS_LIST_COMPACTION_CANDIDATES, MESSAGES_INSERT, USERS_COUNT, USERS_DELETE,
-		USERS_INSERT_FIRST_ADMIN, WHITELIST_INVITE_UPSERT, WHITELIST_LIST,
+		CONVERSATIONS_LIST_COMPACTION_CANDIDATES, CONVERSATIONS_MARK_COMPACTION_CHECKED,
+		MESSAGES_INSERT, USERS_COUNT, USERS_DELETE, USERS_INSERT_FIRST_ADMIN,
+		WHITELIST_INVITE_UPSERT, WHITELIST_LIST,
 	},
 	utils::{TestDir, seed_user},
 };
@@ -578,6 +579,79 @@ fn compaction_candidates_select_stale_assistant_last_conversations() -> Result<(
 	let limited: Vec<Conversation> =
 		db.get_records(CONVERSATIONS_LIST_COMPACTION_CANDIDATES, params(0))?;
 	assert!(limited.is_empty());
+
+	// A compaction older than the last update leaves the chat a candidate
+	// (new messages arrived after it); one at or after the last update means
+	// the state is already summarized, so the next tick must not re-select it.
+	let insert_compaction = |id: &str, created_at: &str| -> Result<()> {
+		db.execute(
+			COMPACTIONS_INSERT,
+			vec![
+				DbValue::Text(id.to_string()),
+				DbValue::Text("aaaaaaaa-0000-0000-0000-000000000001".to_string()),
+				DbValue::Text("GOAL: x".to_string()),
+				DbValue::Text("[]".to_string()),
+				DbValue::Integer(100),
+				DbValue::Integer(40),
+				DbValue::Text("openai/gpt-4o-mini".to_string()),
+				DbValue::Null,
+				DbValue::Text(created_at.to_string()),
+				DbValue::Text("11111111-1111-1111-1111-111111111111".to_string()),
+			],
+		)?;
+		Ok(())
+	};
+	insert_compaction("aaaaaaaa-2000-0000-0000-000000000001", "2026-05-29T00:00:00+00:00")?;
+	let candidates: Vec<Conversation> = query()?;
+	assert_eq!(candidates.len(), 1);
+
+	insert_compaction("aaaaaaaa-2000-0000-0000-000000000002", "2026-05-30T00:00:00+00:00")?;
+	assert!(query()?.is_empty());
+
+	// A stale chat the scheduler already evaluated in its current state
+	// (under the soft cap, say) is skipped; new activity moves updated_at
+	// past the checked mark and makes it a candidate again.
+	seed_conversation(
+		&db,
+		"aaaaaaaa-0000-0000-0000-000000000004",
+		"2026-05-29T00:00:00+00:00",
+		"2026-05-29T00:00:00+00:00",
+	)?;
+	seed_message(
+		&db,
+		"aaaaaaaa-1000-0000-0000-000000000006",
+		"aaaaaaaa-0000-0000-0000-000000000004",
+		"assistant",
+		"2026-05-29T00:00:00+00:00",
+	)?;
+	db.execute(
+		bump,
+		vec![
+			DbValue::Integer(2),
+			DbValue::Text("aaaaaaaa-0000-0000-0000-000000000004".to_string()),
+		],
+	)?;
+	let candidates: Vec<Conversation> = query()?;
+	assert_eq!(candidates.len(), 1);
+	db.execute(
+		CONVERSATIONS_MARK_COMPACTION_CHECKED,
+		vec![
+			DbValue::Text("aaaaaaaa-0000-0000-0000-000000000004".to_string()),
+			DbValue::Text("11111111-1111-1111-1111-111111111111".to_string()),
+			DbValue::Text("2026-05-29T00:00:00+00:00".to_string()),
+		],
+	)?;
+	assert!(query()?.is_empty());
+
+	db.execute(
+		"UPDATE conversations SET updated_at = ?1 WHERE id = ?2",
+		vec![
+			DbValue::Text("2026-05-31T00:00:00+00:00".to_string()),
+			DbValue::Text("aaaaaaaa-0000-0000-0000-000000000004".to_string()),
+		],
+	)?;
+	let candidates: Vec<Conversation> = query()?;
+	assert_eq!(candidates.len(), 1);
 	Ok(())
 }
 

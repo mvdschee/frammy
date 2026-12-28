@@ -31,6 +31,7 @@ const MIGRATIONS: &[&str] = &[
 	include_str!("../../migrations/0013_scrub_verification_details.sql"),
 	include_str!("../../migrations/0014_create_purge_jobs.sql"),
 	include_str!("../../migrations/0015_harden_auth_tokens.sql"),
+	include_str!("../../migrations/0016_add_compaction_checked.sql"),
 ];
 
 /// 1-based version of the migration that introduces the foreign keys. The

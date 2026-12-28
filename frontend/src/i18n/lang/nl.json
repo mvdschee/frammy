@@ -421,7 +421,6 @@
         "imageModel": "Beeldmodel",
         "imageModelHint": "Je admin heeft nog geen beeldmodel aangeboden. Zodra dat wel zo is, kies je het hier.",
         "imageModelUnavailable": "Nog niet beschikbaar",
-        "defaultForNewChats": "Standaard voor nieuwe gesprekken",
         "defaultForNewChatsHint": "Wat je hier kiest is het model waar elk nieuw gesprek op start, op al je apparaten.",
         "freeModel": "Gratis",
         "test": "Test",

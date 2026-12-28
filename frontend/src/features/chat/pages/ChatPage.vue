@@ -21,10 +21,7 @@
                     />
                     <div class="under-row">
                         <p class="disclaimer">{{ t("chat.disclaimer") }}</p>
-                        <span class="model-readout" :title="t('settings.defaultForNewChats')">
-                            <span class="model">{{ model || t("settings.modelPlaceholder") }}</span>
-                            <span v-if="model" class="effort">{{ effort || "—" }}</span>
-                        </span>
+                        <ModelPicker :selection="heroModel" @change="onHeroModelChange" />
                     </div>
                 </div>
             </Horizon>
@@ -199,7 +196,7 @@ import ModelPicker from "@/shared/components/ModelPicker.vue";
 import CompactButton from "@/features/chat/components/CompactButton.vue";
 import ArtifactPreview from "@/features/chat/components/ArtifactPreview.vue";
 import { getArtifact } from "@/features/artifacts/api/artifacts";
-import { useSettings } from "@/features/settings/api/userSettings";
+import { useSettings, type ModelSettings } from "@/features/settings/api/userSettings";
 import { useProjects } from "@/features/projects/composables/useProjects";
 import Composer from "../components/Composer.vue";
 import Lightbox from "../components/Lightbox.vue";
@@ -221,6 +218,7 @@ const {
     pendingArtifact,
     pendingGroup,
     pendingProject,
+    pendingModel,
     create,
     select,
     newChat,
@@ -520,15 +518,28 @@ const greeting = computed(() => {
     return name ? (base.endsWith("?") ? `${base} ${name}` : `${base}, ${name}`) : base;
 });
 
+// The model the next chat starts on: the hero pick while one is set, else the
+// account default. Picking here stays with this chat — it is never written to
+// the settings document.
+const heroModel = computed<ModelSettings>(() => {
+    if (pendingModel.value) return pendingModel.value;
+    return { provider: provider.value, model: model.value, effort: effort.value };
+});
+
+function onHeroModelChange(next: ModelSettings): void {
+    pendingModel.value = next;
+}
+
 // First message typed into the hero composer: create the conversation with
-// the shared settings (and the picked artifact, if any), then send the message
-// into it.
+// the hero pick (falling back to the account default) and the picked
+// artifact, if any, then send the message into it.
 async function startConversation(content: string): Promise<void> {
     lastContent.value = content;
+    const model = heroModel.value;
     await create(
-        provider.value,
-        model.value,
-        effort.value,
+        model.provider,
+        model.model,
+        model.effort,
         pendingArtifact.value?.id,
         pendingGroup.value?.id,
         pendingProject.value?.id,
@@ -937,34 +948,6 @@ async function onModelChange(next: { provider: string; model: string; effort: st
     margin: 0;
     min-width: 0;
     width: fit-content;
-}
-
-// The hero's default model, read-only: changing it lives in Settings > General.
-.model-readout {
-    display: flex;
-    align-items: baseline;
-    gap: 0.45rem;
-    max-width: 16rem;
-    padding: 0.4rem 0.6rem;
-
-    .model {
-        color: var(--text);
-        font-size: 0.9rem;
-        overflow: hidden;
-        text-overflow: ellipsis;
-        white-space: nowrap;
-    }
-
-    .effort {
-        color: var(--muted);
-        font-size: 0.9rem;
-        text-transform: capitalize;
-        flex-shrink: 0;
-    }
-
-    @media (pointer: coarse) {
-        padding: 0.55rem 0.7rem;
-    }
 }
 
 .reconnecting {
