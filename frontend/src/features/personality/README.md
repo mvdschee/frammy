@@ -20,8 +20,9 @@ the stored instruction.
 `components/MemorySection.vue` + `api/memories.ts`: a markdown tree the chat
 agent writes (the `save_memory` tool) and the account edits here. Import maps
 picked markdown files into the tree's taxonomy (people/projects/topics/areas)
-and reports skips; export downloads the tree as a zip. Memories are only
-written by the agent and imports — no hand authoring.
+and reports skips; export downloads the tree as a zip. Delete moves a file to
+the server-side trash and offers an undo toast; restore never replaces a live
+file. Memories are only written by the agent and imports — no hand authoring.
 
 The memory browser's list and edit views teleport into the settings modal's
 `#settings-layer` takeover (the modal lives in `features/settings/`), so they

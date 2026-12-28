@@ -76,7 +76,8 @@ capped).
 ## Shared folder and project files
 
 - The folder is provisioned on project create (`create_project`), before the
-  row is inserted, like an artifact folder.
+  row is inserted, like an artifact folder; a failed insert removes the
+  folder again.
 - Project files are written by the chats' file tools and uploaded from the
   project page. The project page lists them, uploads files, and downloads
   single files through:
@@ -86,8 +87,12 @@ capped).
     `MAX_UPLOAD_BYTES`, and replaces an existing file of the same name.
   - `GET /projects/{id}/files/{*path}` — confined read, same rules as the
     conversation workspace file route (`serve_file_under`).
-- Deleting a project unlinks its chats and deletes the row; the folder stays
-  on disk like an artifact folder.
+- Deleting a project unlinks its chats and deletes the row; the folder is
+  removed by the durable purge job after the 24-hour trash retention window
+  (the same lifecycle as deleted conversation workspaces and artifact
+  folders). A failed project-create insert compensates by removing the
+  freshly provisioned folder; the orphan scanner catches anything left
+  behind after a 24-hour grace period, without following symlinks.
 
 ## Project context documents (not built yet)
 

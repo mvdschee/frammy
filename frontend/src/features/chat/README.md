@@ -2,7 +2,7 @@
 
 The chat surface: hero (no conversation) → thread, the streaming client, and
 message rendering. Backend: `src/services/web/handlers/chat.rs` (conversations,
-messages, SSE) and `src/services/web/handlers/attachments.rs` (uploads).
+messages, SSE) and `src/core/handlers/chat/attachments.rs` (uploads).
 
 ## State: `useChat` is the whole model
 
@@ -43,7 +43,10 @@ Any file, ≤ 25 MB, ≤ 4 per message — the client mirrors
 other. Images are preprocessed and sent to the model as image parts; other
 files keep their upload name, append as file chips in the composer and
 message bubble, and reach the model as text (valid UTF-8, capped) or a
-metadata line (binary). Drag and drop anywhere on the chat page attaches the
+metadata line (binary). Only the current message's images are inlined, within
+a 5 MB per-image / 10 MB aggregate budget; older attachments become bounded
+metadata references. Retrieved web, chat and tool content reaches the model
+inside escaped `<untrusted_data>` blocks. Drag and drop anywhere on the chat page attaches the
 dropped files and lights up the composer's drop overlay.
 Workspace files the model creates are shared into the chat by the
 `share_file` tool (`core/handlers/chat_tools.rs`), whose void result the

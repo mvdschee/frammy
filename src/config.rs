@@ -36,8 +36,8 @@ const HOST_ENV: &str = "HOST";
 const HOST_DEFAULT: &str = "127.0.0.1";
 const PORT_ENV: &str = "PORT";
 const PORT_DEFAULT: &str = "8080";
-/// optional: overrides the `jwt.key` keyfile (multi-instance setups sharing
-/// one secret)
+/// optional: overrides the `jwt.key` keyfile (one process per data directory;
+/// do not share a secret across replicas)
 const JWT_SECRET_ENV: &str = "JWT_SECRET";
 /// CORS origins allowed to call the API, comma-separated; default is the dev SPA.
 /// Full origins only (scheme/host/effective port); mixed http/https and

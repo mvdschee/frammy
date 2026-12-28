@@ -42,7 +42,7 @@ stored and returned verbatim.
 Both sides:
 
 - **The agent**, during chats, through the `save_memory` tool
-  (`src/core/handlers/chat_tools.rs`): args `path` + `content`, confined to
+  (`src/core/handlers/chat/chat_tools.rs`): args `path` + `content`, confined to
   the memory root like every other path tool. The tool description states
   the format and tells the agent to update or correct an existing memory
   instead of duplicating it.
@@ -56,14 +56,17 @@ Both sides:
 
   - `GET /user/memories` — all files with content, one fetch.
   - `PUT /user/memories/{*path}` — create or update.
-  - `DELETE /user/memories/{*path}` — delete (empty parent directories are
-    pruned).
+  - `DELETE /user/memories/{*path}` — moves the file to the account's trash
+    (undoable for the retention window).
+  - `GET /user/memories/trashed` — the trash listing for the settings undo UI.
+  - `POST /user/memories/restore` — restores a trashed file without replacing
+    a live file; the trash copy is removed only after its bytes are verified.
   - `POST /user/memories/import` — bulk import (rate limit `Medium`).
   - `GET /user/memories/export` — the tree as a zip download (rate limit
     `Minimal`).
 
-Core logic is in `src/core/handlers/memories.rs`, shared by the HTTP layer,
-the gather flow and the chat prompt.
+Core logic is in `src/core/handlers/memory/memories.rs`, shared by the HTTP
+layer, the gather flow and the chat prompt.
 
 ## Where they surface
 
@@ -73,7 +76,8 @@ the gather flow and the chat prompt.
   `read_memory` tool when the conversation touches it, and keeps
   memories correct through `save_memory`. Files on disk under the data
   dir, 0600 permissions, only the owning account's tree is ever touched
-  (`safe_path` confinement, symlinks skipped). A missing `profile.md` is
+  (confined descriptor-relative helpers, symlinks and non-regular files
+  rejected). A missing `profile.md` is
   fine: paths-only prompt.
 - **Gather preferences**: the gather call sends the whole tree to the
   compacting model (`### path` sections, frontmatter stripped, no cap) so
@@ -85,7 +89,7 @@ the gather flow and the chat prompt.
 ## Background extraction (Path C)
 
 The task model can also write memories without anyone asking: the daily
-background job (`src/core/handlers/memory_extract.rs`, registered in
+background job (`src/core/handlers/memory/memory_extract.rs`, registered in
 `tasks.rs` as `memory_extraction`) reads each account's new chat messages and
 folds the lasting, non-sensitive parts into the tree. Off by default
 (`background_memories` on the user settings, opt-in like background
@@ -168,12 +172,14 @@ skips. The server (`import_memory_files`) maps each path into the taxonomy:
 Each file is skipped (reported, not fatal) when the mapped path would not
 validate (non-`.md`, dot segment, depth > 4) or breaks a cap. The batch
 aborts only on filesystem errors. Overwrites of existing paths are allowed
-(re-importing is idempotent); caps are checked against one snapshot of the
-tree plus what the batch already wrote, with overwrites charged their full
-size, a conservative byte check. Every write, single file or import, goes
-through `filesystem::write_file_under`: the path is validated, normalized
-and confined to the memories root via `safe_path`, and parent directories
-are created there.
+(re-importing is idempotent); caps are checked under the shared account
+storage lock against one snapshot of the tree plus what the batch already
+wrote, with overwrites charged their full size, a conservative byte check.
+Every write, single file or import, goes through the account storage guard
+(`StorageGuard`), which serializes mutations per account, checks the
+account storage quota and writes through the confined helpers: the path is
+validated, normalized and confined to the memories root, and parent
+directories are created there.
 
 **Export**: `GET /user/memories/export` returns
 `application/zip` (`memories.zip`) with one deflate entry per memory file,

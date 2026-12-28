@@ -14,7 +14,7 @@ each conversation's `title` plus its **last assistant response**, used as a
 small description:
 
 - `conversations.title` when set, else generated from the first message with
-  the compacting model (the title path in `src/core/handlers/chat.rs`).
+  the compacting model (the title path in `src/core/handlers/chat/conversations.rs`).
 - The description is the tail of the most recent assistant message,
   truncated to a fixed cap (a few hundred tokens is plenty; it is a label,
   not a summary). No extra model call: both pieces are already stored, so
@@ -42,7 +42,7 @@ tool gets its own prompt section in the system prompt with hard rules on
 
 The prompt lives in `src/core/prompts.rs` next to `TITLE`, and the tool
 registration follows the existing pattern in
-`src/core/handlers/chat_tools.rs` (`registered_tools` / `execute_tool`),
+`src/core/handlers/chat/chat_tools.rs` (`registered_tools` / `execute_tool`),
 scoped by `user_id` so one user's chats never leak into another.
 
 ## Open

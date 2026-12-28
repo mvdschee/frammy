@@ -28,6 +28,18 @@ actually offers:
 ZDR refusals surface as a typed provider error (`provider_zero_retention`);
 verification records them as `zdr` and stores no raw provider text.
 
+## Provider error reporting
+
+Provider and search failures are typed (`ProviderError`: authentication, rate
+limit, zero-retention unsupported, invalid request, invalid response,
+transport, timeout, response limit exceeded). REST and SSE surfaces expose
+only a stable machine code and a generic message; raw provider bodies,
+HTTP diagnostics, internal URLs and text that could echo prompts or user
+content are never returned, logged or stored. Non-success bodies are read to
+a bounded prefix solely to classify the failure (for example a documented
+zero-retention rejection wording), then discarded. Model verification stores
+the typed status and a generic detail, not provider text.
+
 ## Web fetch destination policy
 
 `web_search` and `web_fetch` go through the search provider (Tavily today).

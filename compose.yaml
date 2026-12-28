@@ -12,9 +12,13 @@ services:
       # trusted for the visitor's IP (rate limiting and logging):
       #   cf              trust CF-Connecting-IP
       #   x-forwarded-for trust the rightmost X-Forwarded-For entry (one proxy)
-      # Leave it unset when the port is reachable directly, otherwise clients
-      # could spoof their address by sending the header themselves.
+      # There is no peer address allowlist: the selected header is trusted
+      # from any caller, and a missing or malformed header fails closed. Leave
+      # it unset unless this port is reachable exclusively through the proxy,
+      # otherwise clients could spoof their address by sending the header.
       # - TRUST_PROXY=x-forwarded-for
+      # Run one frammy process per data directory: sessions, live streams and
+      # rate limits are process-local and not shared across replicas.
       # The image runs as nonroot uid/gid 10001. A new named volume inherits
       # that ownership from the image; for a bind mount instead, chown the host
       # directory to 10001:10001 before starting.

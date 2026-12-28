@@ -58,5 +58,6 @@ pub fn no_file_response() -> Response {
 }
 
 fn invalid_upload(error: &impl std::fmt::Display) -> Response {
-	(StatusCode::BAD_REQUEST, error_json(&format!("invalid upload: {error}"))).into_response()
+	tracing::debug!("invalid upload rejected: {error}");
+	(StatusCode::BAD_REQUEST, error_json("invalid upload")).into_response()
 }

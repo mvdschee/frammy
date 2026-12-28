@@ -11,7 +11,7 @@ The account settings document (`user_kv`, key `settings`) carries an
 additive `system_instruction` field; see
 [compaction.md](compaction.md) for the same document pattern on the
 instance side. When set, every chat run injects it after the workspace base
-prompt at send time (`src/core/handlers/chat.rs`, the `messages.insert(0,
+prompt at send time (`src/core/handlers/chat/conversations.rs`, the `messages.insert(0,
 ChatMessage::system(...))` in `send_message`):
 
 ```
@@ -51,7 +51,7 @@ The button in the personalisation editor runs one round trip:
    configured, else the default model itself; no default anywhere reads as
    an error.
 3. **Diff**: the backend computes a line diff between the stored
-   instruction and the proposal (`src/core/diff.rs`, hand-rolled LCS) and
+   instruction and the proposal (`src/core/handlers/chat/diff.rs`, hand-rolled LCS) and
    returns review rows (`same` / `added` / `removed` / `changed`), not raw
    text. One implementation, deterministic rows.
 4. **Review**: the client renders `LineDiff.vue`: every changed row gets

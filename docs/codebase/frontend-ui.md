@@ -22,7 +22,7 @@ frontend/src/
   App.vue                 # shell (<RouterView />)
   i18n/
     index.ts              # t(), useLang(), setLang() — hand-rolled, dot-path keys
-    lang/{en,nl}.json     # all UI strings
+    lang/{en,nl,id}.json  # all UI strings
   features/<name>/        # one slice per domain (auth, chat, admin)
     api/                  # typed fetch wrappers for this domain's endpoints
     components/           # components scoped to this feature
@@ -59,7 +59,7 @@ directly, no `@use` needed.
    small. Only introduce `utils/` / `constants/` folders when a file actually
    grows.
 4. **UI text never lives inline**: every user-facing string is a `t("x.y")`
-   key in `i18n/lang/{en,nl}.json` (both languages). A missing key renders the
+   key in `i18n/lang/{en,nl,id}.json` (all three languages). A missing key renders the
    key itself, so typos are visible; don't paper over them.
 
 ## Patterns
@@ -152,7 +152,10 @@ heading (login, chat hero, welcome), form rows as `--raised` inputs on
 - `GET /auth/me` → `{email, name, role: "admin" | "user"}`; 401 = guest.
   `PATCH /auth/me` updates the name.
 - `GET /auth/state` → `{first_run: bool}`, a public probe, true while no
-  account exists; drives the `/setup` flow (first login creates the admin).
+  account exists; drives the `/setup` flow, where the setup token printed in
+  the server log is required together with the new admin's email, name and
+  password. `/signup?token=...` carries the email-bound invite token; it is
+  never persisted to localStorage.
 - `GET/PUT /user/settings` — the account's settings document
   (`default_model`, `welcome_dismissed`, `system_instruction`, `language`),
   applied by the router guard.

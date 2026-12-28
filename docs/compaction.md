@@ -294,11 +294,11 @@ is covered in [cross-chat-search.md](cross-chat-search.md).
 
 ## Implementation pointers
 
-- Message and conversation shapes: `src/core/models/chat.rs`
+- Message and conversation shapes: `src/core/models/chat/conversations.rs`
   (`Conversation`, `Message`, `MessageAttachment`); compaction rows:
-  `src/core/models/compaction.rs` (table `conversation_compactions`,
+  `src/core/models/chat/compaction.rs` (table `conversation_compactions`,
   migration 0002).
-- Compaction model selection: `src/core/handlers/instance_settings.rs::
+- Compaction model selection: `src/core/handlers/settings/instance_settings.rs::
   resolve_task_model`, backed by `provider_settings.task_model` per
   provider; the account's `UserSettings.local_tasks` toggle forces the local
   provider's task model.
@@ -307,7 +307,7 @@ is covered in [cross-chat-search.md](cross-chat-search.md).
   models that publish none). `instance_settings::load_context_window` is the
   only source for `compaction::context_window`: no provider lookup, and a
   model without a saved window is skipped (compaction disabled).
-- Background path (A) lives in `src/core/handlers/compaction.rs`: the
+- Background path (A) lives in `src/core/handlers/chat/compaction.rs`: the
   scheduler job (`tick`, spawned by the multi-job runner
   `src/core/handlers/tasks.rs` from `HandleServer::run`), `compact_conversation`,
   and `get_compacted_history` (wired into `send_message`'s history build).
@@ -372,10 +372,10 @@ is covered in [cross-chat-search.md](cross-chat-search.md).
 - Prompts (titles, compaction): `src/core/prompts.rs`.
 - Provider-facing message shape: `services/providers::ChatMessage`.
 - Conversation tools (and where `search_messages` would register):
-  `src/core/handlers/chat_tools.rs::registered_tools` /
+  `src/core/handlers/chat/chat_tools.rs::registered_tools` /
   `execute_tool`; message rows via `schemas::MESSAGES_LIST_BY_CONVERSATION`.
 - Schema changes go through a new numbered file in `migrations/`
-  (the next free number is 0007).
+  (the next free number is 0015).
 
 ## Follow-ups
 
