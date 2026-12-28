@@ -19,8 +19,7 @@ use crate::{
 	},
 };
 use chrono::{DateTime, Utc};
-use std::collections::HashMap;
-use std::io::Write as _;
+use std::{collections::HashMap, io::Write as _};
 use zip::{CompressionMethod, ZipWriter, write::SimpleFileOptions};
 
 /// How much of `profile.md` one chat system prompt carries. The profile is

@@ -18,3 +18,6 @@ pub mod usage;
 #[cfg(test)]
 #[path = "guards.test.rs"]
 mod guards_test;
+#[cfg(test)]
+#[path = "ownership.test.rs"]
+mod ownership_test;

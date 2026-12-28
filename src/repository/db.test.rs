@@ -397,8 +397,13 @@ fn conversation_round_trips_its_artifact_id() -> Result<()> {
 		],
 	)?;
 
-	let conversation: Option<Conversation> =
-		db.get_record(CONVERSATIONS_FIND_BY_ID, vec![DbValue::Text(conversation_id.to_string())])?;
+	let conversation: Option<Conversation> = db.get_record(
+		CONVERSATIONS_FIND_BY_ID,
+		vec![
+			DbValue::Text(conversation_id.to_string()),
+			DbValue::Text("11111111-1111-1111-1111-111111111111".to_string()),
+		],
+	)?;
 	assert_eq!(conversation.expect("a conversation row").artifact_id, Some(artifact_id));
 	Ok(())
 }
@@ -411,8 +416,13 @@ fn artifact_round_trips_and_rejects_unknown_kinds() -> Result<()> {
 
 	let valid_id = "aaaaaaaa-0000-0000-0000-000000000001";
 	seed_artifact(&db, valid_id, "11111111-1111-1111-1111-111111111111", "design")?;
-	let artifact: Option<Artifact> =
-		db.get_record(ARTIFACTS_FIND_BY_ID, vec![DbValue::Text(valid_id.to_string())])?;
+	let artifact: Option<Artifact> = db.get_record(
+		ARTIFACTS_FIND_BY_ID,
+		vec![
+			DbValue::Text(valid_id.to_string()),
+			DbValue::Text("11111111-1111-1111-1111-111111111111".to_string()),
+		],
+	)?;
 	let artifact = artifact.expect("an artifact row");
 	assert_eq!(artifact.kind, ArtifactKind::Design);
 	assert_eq!(artifact.title.to_string(), "Landing page");
@@ -420,8 +430,13 @@ fn artifact_round_trips_and_rejects_unknown_kinds() -> Result<()> {
 	// A kind the type layer rejects does not decode.
 	let invalid_id = "aaaaaaaa-0000-0000-0000-000000000002";
 	seed_artifact(&db, invalid_id, "11111111-1111-1111-1111-111111111111", "writing")?;
-	let invalid: Result<Option<Artifact>> =
-		db.get_record(ARTIFACTS_FIND_BY_ID, vec![DbValue::Text(invalid_id.to_string())]);
+	let invalid: Result<Option<Artifact>> = db.get_record(
+		ARTIFACTS_FIND_BY_ID,
+		vec![
+			DbValue::Text(invalid_id.to_string()),
+			DbValue::Text("11111111-1111-1111-1111-111111111111".to_string()),
+		],
+	);
 	assert!(invalid.is_err());
 	Ok(())
 }
@@ -711,7 +726,10 @@ fn compaction_rows_round_trip_and_latest_wins() -> Result<()> {
 
 	let latest: Option<Compaction> = db.get_record(
 		COMPACTIONS_LATEST_BY_CONVERSATION,
-		vec![DbValue::Text(conversation_id.to_string())],
+		vec![
+			DbValue::Text(conversation_id.to_string()),
+			DbValue::Text("11111111-1111-1111-1111-111111111111".to_string()),
+		],
 	)?;
 	let latest = latest.expect("a compaction row");
 	assert_eq!(latest.id.to_string(), "aaaaaaaa-2000-0000-0000-000000000002");
@@ -726,8 +744,13 @@ fn compaction_rows_round_trip_and_latest_wins() -> Result<()> {
 	);
 
 	// Another conversation reads nothing.
-	let none: Option<Compaction> =
-		db.get_record(COMPACTIONS_LATEST_BY_CONVERSATION, vec![DbValue::Text("b".to_string())])?;
+	let none: Option<Compaction> = db.get_record(
+		COMPACTIONS_LATEST_BY_CONVERSATION,
+		vec![
+			DbValue::Text("b".to_string()),
+			DbValue::Text("11111111-1111-1111-1111-111111111111".to_string()),
+		],
+	)?;
 	assert!(none.is_none());
 	Ok(())
 }

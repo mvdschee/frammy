@@ -187,13 +187,10 @@ pub(crate) fn load_owned_conversation(
 ) -> Result<Conversation> {
 	let conversation: Option<Conversation> = db.get_record(
 		schemas::CONVERSATIONS_FIND_BY_ID,
-		vec![DbValue::Text(conversation_id.to_string())],
+		vec![DbValue::Text(conversation_id.to_string()), DbValue::Text(user_id.to_string())],
 	)?;
 
-	match conversation {
-		Some(c) if c.user_id == user_id => Ok(c),
-		_ => Err(Error::NotFound("conversation not found".to_string())),
-	}
+	conversation.ok_or_else(|| Error::NotFound("conversation not found".to_string()))
 }
 
 pub fn get_messages(
@@ -205,7 +202,7 @@ pub fn get_messages(
 
 	let mut messages: Vec<Message> = db.get_records(
 		schemas::MESSAGES_LIST_BY_CONVERSATION,
-		vec![DbValue::Text(conversation_id.to_string())],
+		vec![DbValue::Text(conversation_id.to_string()), DbValue::Text(user_id.to_string())],
 	)?;
 	attach_rows(db, user_id, conversation_id, &mut messages)?;
 	Ok(messages)

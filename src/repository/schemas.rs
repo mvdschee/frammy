@@ -64,7 +64,7 @@ pub const SESSIONS_DELETE_BY_REFRESH_HASH: &str = "DELETE FROM user_sessions WHE
 
 // --- CONVERSATIONS ---
 pub const CONVERSATIONS_INSERT: &str = "INSERT INTO conversations (id, user_id, title, provider, model, effort, artifact_id, group_id, project_id, created_at, updated_at) SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11 WHERE EXISTS (SELECT 1 FROM users u WHERE u.id = ?2) AND (?7 IS NULL OR EXISTS (SELECT 1 FROM artifacts a WHERE a.id = ?7 AND a.user_id = ?2 AND a.deleted_at IS NULL)) AND (?8 IS NULL OR EXISTS (SELECT 1 FROM chat_groups g WHERE g.id = ?8 AND g.user_id = ?2)) AND (?9 IS NULL OR EXISTS (SELECT 1 FROM projects p WHERE p.id = ?9 AND p.user_id = ?2))";
-pub const CONVERSATIONS_FIND_BY_ID: &str = "SELECT id, user_id, title, provider, model, effort, artifact_id, group_id, project_id, created_at, updated_at FROM conversations WHERE id = ?1 AND deleted_at IS NULL";
+pub const CONVERSATIONS_FIND_BY_ID: &str = "SELECT id, user_id, title, provider, model, effort, artifact_id, group_id, project_id, created_at, updated_at FROM conversations WHERE id = ?1 AND user_id = ?2 AND deleted_at IS NULL";
 pub const CONVERSATIONS_LIST_BY_USER: &str = "SELECT id, user_id, title, provider, model, effort, artifact_id, group_id, project_id, created_at, updated_at FROM conversations WHERE user_id = ?1 AND deleted_at IS NULL ORDER BY updated_at DESC";
 pub const CONVERSATIONS_UPDATE_SETTINGS: &str = "UPDATE conversations SET title = ?2, provider = ?3, model = ?4, effort = ?5, artifact_id = ?6, group_id = ?7, project_id = ?8, updated_at = ?9 WHERE id = ?1 AND user_id = ?10 AND deleted_at IS NULL AND (?6 IS NULL OR EXISTS (SELECT 1 FROM artifacts a WHERE a.id = ?6 AND a.user_id = ?10 AND a.deleted_at IS NULL)) AND (?7 IS NULL OR EXISTS (SELECT 1 FROM chat_groups g WHERE g.id = ?7 AND g.user_id = ?10)) AND (?8 IS NULL OR EXISTS (SELECT 1 FROM projects p WHERE p.id = ?8 AND p.user_id = ?10))";
 pub const CONVERSATIONS_UPDATE_TITLE: &str =
@@ -129,8 +129,7 @@ pub const CONVERSATIONS_SEARCH_BY_USER: &str = "SELECT s.id, s.title, s.artifact
 
 // --- CHAT GROUPS ---
 pub const CHAT_GROUPS_INSERT: &str = "INSERT INTO chat_groups (id, user_id, name, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5)";
-pub const CHAT_GROUPS_FIND_BY_ID: &str =
-	"SELECT id, user_id, name, created_at, updated_at FROM chat_groups WHERE id = ?1";
+pub const CHAT_GROUPS_FIND_BY_ID: &str = "SELECT id, user_id, name, created_at, updated_at FROM chat_groups WHERE id = ?1 AND user_id = ?2";
 /// The account's groups in creation order.
 pub const CHAT_GROUPS_LIST_BY_USER: &str = "SELECT id, user_id, name, created_at, updated_at FROM chat_groups WHERE user_id = ?1 ORDER BY created_at, rowid";
 pub const CHAT_GROUPS_UPDATE: &str =
@@ -142,7 +141,7 @@ pub const CONVERSATIONS_UNLINK_GROUP: &str =
 
 // --- PROJECTS ---
 pub const PROJECTS_INSERT: &str = "INSERT INTO projects (id, user_id, title, description, instruction, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)";
-pub const PROJECTS_FIND_BY_ID: &str = "SELECT id, user_id, title, description, instruction, created_at, updated_at FROM projects WHERE id = ?1";
+pub const PROJECTS_FIND_BY_ID: &str = "SELECT id, user_id, title, description, instruction, created_at, updated_at FROM projects WHERE id = ?1 AND user_id = ?2";
 /// The account's projects, newest activity first.
 pub const PROJECTS_LIST_BY_USER: &str = "SELECT id, user_id, title, description, instruction, created_at, updated_at FROM projects WHERE user_id = ?1 ORDER BY updated_at DESC, rowid DESC";
 pub const PROJECTS_UPDATE: &str = "UPDATE projects SET title = ?2, description = ?3, instruction = ?4, updated_at = ?5 WHERE id = ?1 AND user_id = ?6";
@@ -153,13 +152,13 @@ pub const CONVERSATIONS_UNLINK_PROJECT: &str =
 
 // --- ARTIFACTS ---
 pub const ARTIFACTS_INSERT: &str = "INSERT INTO artifacts (id, user_id, title, kind, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)";
-pub const ARTIFACTS_FIND_BY_ID: &str = "SELECT id, user_id, title, kind, created_at, updated_at FROM artifacts WHERE id = ?1 AND deleted_at IS NULL";
+pub const ARTIFACTS_FIND_BY_ID: &str = "SELECT id, user_id, title, kind, created_at, updated_at FROM artifacts WHERE id = ?1 AND user_id = ?2 AND deleted_at IS NULL";
 /// The account's live artifacts, newest activity first, each with the latest
 /// linked non-deleted conversation id (NULL when no live chat points at it).
 pub const ARTIFACTS_LIST_BY_USER: &str = "SELECT a.id, a.user_id, a.title, a.kind, a.created_at, a.updated_at, (SELECT c.id FROM conversations c WHERE c.artifact_id = a.id AND c.deleted_at IS NULL ORDER BY c.updated_at DESC, c.rowid DESC LIMIT 1) AS latest_conversation_id FROM artifacts a WHERE a.user_id = ?1 AND a.deleted_at IS NULL ORDER BY a.updated_at DESC";
 /// Number of the artifact's other live linked chats created before this one
 /// (rowid is insertion order).
-pub const CONVERSATIONS_LINKED_OLDER_COUNT: &str = "SELECT COUNT(*) FROM conversations WHERE artifact_id = ?1 AND deleted_at IS NULL AND rowid < (SELECT rowid FROM conversations WHERE id = ?2)";
+pub const CONVERSATIONS_LINKED_OLDER_COUNT: &str = "SELECT COUNT(*) FROM conversations WHERE artifact_id = ?1 AND user_id = ?3 AND deleted_at IS NULL AND rowid < (SELECT rowid FROM conversations WHERE id = ?2 AND user_id = ?3)";
 pub const ARTIFACTS_UPDATE_TITLE: &str = "UPDATE artifacts SET title = ?2, updated_at = ?3 WHERE id = ?1 AND user_id = ?4 AND deleted_at IS NULL";
 /// Soft delete: the row stays for the undo window; the folder stays on disk.
 pub const ARTIFACTS_SOFT_DELETE: &str =
@@ -172,12 +171,12 @@ pub const CONVERSATIONS_UNLINK_ARTIFACT: &str =
 // --- MESSAGES ---
 /// Ownership/live guard: the conversation must belong to `?13` and be live.
 pub const MESSAGES_INSERT: &str = "INSERT INTO messages (id, conversation_id, role, content, reasoning, tool_call_id, tool_calls_json, created_at, prompt_tokens, completion_tokens, cached_tokens, cost_usd) SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12 WHERE EXISTS (SELECT 1 FROM conversations WHERE id = ?2 AND user_id = ?13 AND deleted_at IS NULL)";
-pub const MESSAGES_LIST_BY_CONVERSATION: &str = "SELECT id, conversation_id, role, content, reasoning, tool_call_id, tool_calls_json, created_at, prompt_tokens, completion_tokens, cached_tokens, cost_usd FROM messages WHERE conversation_id = ?1 ORDER BY created_at, rowid";
+pub const MESSAGES_LIST_BY_CONVERSATION: &str = "SELECT m.id, m.conversation_id, m.role, m.content, m.reasoning, m.tool_call_id, m.tool_calls_json, m.created_at, m.prompt_tokens, m.completion_tokens, m.cached_tokens, m.cost_usd FROM messages m JOIN conversations c ON c.id = m.conversation_id WHERE m.conversation_id = ?1 AND c.user_id = ?2 ORDER BY m.created_at, m.rowid";
 
 // --- CONVERSATION COMPACTIONS ---
 /// Ownership/live guard: the conversation must belong to `?10` and be live.
 pub const COMPACTIONS_INSERT: &str = "INSERT INTO conversation_compactions (id, conversation_id, summary, key_moments, tokens_before, tokens_after, model, covered_through, created_at) SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9 WHERE EXISTS (SELECT 1 FROM conversations WHERE id = ?2 AND user_id = ?10 AND deleted_at IS NULL)";
-pub const COMPACTIONS_LATEST_BY_CONVERSATION: &str = "SELECT id, conversation_id, summary, key_moments, tokens_before, tokens_after, model, covered_through, created_at FROM conversation_compactions WHERE conversation_id = ?1 ORDER BY created_at DESC, rowid DESC LIMIT 1";
+pub const COMPACTIONS_LATEST_BY_CONVERSATION: &str = "SELECT k.id, k.conversation_id, k.summary, k.key_moments, k.tokens_before, k.tokens_after, k.model, k.covered_through, k.created_at FROM conversation_compactions k JOIN conversations c ON c.id = k.conversation_id WHERE k.conversation_id = ?1 AND c.user_id = ?2 ORDER BY k.created_at DESC, k.rowid DESC LIMIT 1";
 /// The account's most recent compaction runs, newest first, with the
 /// conversation's title for the settings status list. Bounded by ?2.
 pub const COMPACTIONS_RECENT_FOR_USER: &str = "SELECT k.id, k.conversation_id, c.title AS conversation_title, k.tokens_before, k.tokens_after, k.model, k.created_at FROM conversation_compactions k JOIN conversations c ON c.id = k.conversation_id WHERE c.user_id = ?1 AND c.deleted_at IS NULL ORDER BY k.created_at DESC, k.rowid DESC LIMIT ?2";
@@ -205,8 +204,7 @@ pub const USAGE_MONTHLY_BY_TASK: &str = "SELECT month, task_type, SUM(prompt_tok
 // extraction job. Messages load from the cursor's created_at inclusive; the
 // runner skips up to and including the cursor message id, so two messages
 // with the same created_at cannot skip one or replay one.
-pub const MESSAGES_LIST_FROM: &str = "SELECT id, conversation_id, role, content, reasoning, tool_call_id, tool_calls_json, created_at, prompt_tokens, completion_tokens, cached_tokens, cost_usd FROM messages WHERE conversation_id = ?1 AND created_at >= ?2 ORDER BY created_at, rowid";
-pub const MEMORY_PROGRESS_GET: &str = "SELECT conversation_id, user_id, last_message_id, last_message_created_at, updated_at FROM memory_progress WHERE conversation_id = ?1";
+pub const MESSAGES_LIST_FROM: &str = "SELECT m.id, m.conversation_id, m.role, m.content, m.reasoning, m.tool_call_id, m.tool_calls_json, m.created_at, m.prompt_tokens, m.completion_tokens, m.cached_tokens, m.cost_usd FROM messages m JOIN conversations c ON c.id = m.conversation_id WHERE m.conversation_id = ?1 AND m.created_at >= ?2 AND c.user_id = ?3 ORDER BY m.created_at, m.rowid";
 pub const MEMORY_PROGRESS_LIST_BY_USER: &str = "SELECT conversation_id, user_id, last_message_id, last_message_created_at, updated_at FROM memory_progress WHERE user_id = ?1";
 pub const MEMORY_PROGRESS_UPSERT: &str = "INSERT INTO memory_progress (conversation_id, user_id, last_message_id, last_message_created_at, updated_at) SELECT ?1, ?2, ?3, ?4, ?5 WHERE EXISTS (SELECT 1 FROM conversations WHERE id = ?1 AND user_id = ?2 AND deleted_at IS NULL) ON CONFLICT (conversation_id) DO UPDATE SET last_message_id = excluded.last_message_id, last_message_created_at = excluded.last_message_created_at, updated_at = excluded.updated_at WHERE memory_progress.user_id = excluded.user_id";
 /// Cursor rows whose conversation was deleted (foreign-key cascades already

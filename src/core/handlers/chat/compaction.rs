@@ -244,7 +244,10 @@ async fn compact_if_eligible(ctx: &CompactionContext, conversation: &Conversatio
 
 	let latest: Option<Compaction> = ctx.db.get_record(
 		COMPACTIONS_LATEST_BY_CONVERSATION,
-		vec![DbValue::Text(conversation.id.to_string())],
+		vec![
+			DbValue::Text(conversation.id.to_string()),
+			DbValue::Text(conversation.user_id.to_string()),
+		],
 	)?;
 	// Nothing new since the last run: already compacted in this state.
 	if latest.as_ref().is_some_and(|c| c.created_at >= conversation.updated_at) {
@@ -334,7 +337,10 @@ async fn compact_if_eligible(ctx: &CompactionContext, conversation: &Conversatio
 pub fn compaction_status(db: &Database, conversation: &Conversation) -> Result<CompactionStatus> {
 	let latest: Option<Compaction> = db.get_record(
 		COMPACTIONS_LATEST_BY_CONVERSATION,
-		vec![DbValue::Text(conversation.id.to_string())],
+		vec![
+			DbValue::Text(conversation.id.to_string()),
+			DbValue::Text(conversation.user_id.to_string()),
+		],
 	)?;
 	let history = load_history(db, conversation.user_id, conversation.id)?;
 	let estimated = would_send_estimate(&history, latest.as_ref());
@@ -371,7 +377,10 @@ pub async fn compact_now(
 ) -> Result<Compaction> {
 	let latest: Option<Compaction> = ctx.db.get_record(
 		COMPACTIONS_LATEST_BY_CONVERSATION,
-		vec![DbValue::Text(conversation.id.to_string())],
+		vec![
+			DbValue::Text(conversation.id.to_string()),
+			DbValue::Text(conversation.user_id.to_string()),
+		],
 	)?;
 	// Already compacted in this state: the button is idempotent.
 	if let Some(latest) = latest.as_ref().filter(|c| c.created_at >= conversation.updated_at) {
@@ -422,7 +431,10 @@ pub fn hard_cap_check(
 	};
 	let latest: Option<Compaction> = db.get_record(
 		COMPACTIONS_LATEST_BY_CONVERSATION,
-		vec![DbValue::Text(conversation.id.to_string())],
+		vec![
+			DbValue::Text(conversation.id.to_string()),
+			DbValue::Text(conversation.user_id.to_string()),
+		],
 	)?;
 	let history = load_history(db, conversation.user_id, conversation.id)?;
 	let estimated = would_send_estimate(&history, latest.as_ref()).value() + incoming.value();
@@ -625,12 +637,12 @@ pub fn get_compacted_history(
 ) -> Result<Vec<ChatMessage>> {
 	let compaction: Option<Compaction> = db.get_record(
 		COMPACTIONS_LATEST_BY_CONVERSATION,
-		vec![DbValue::Text(conversation_id.to_string())],
+		vec![DbValue::Text(conversation_id.to_string()), DbValue::Text(user_id.to_string())],
 	)?;
 
 	let mut history: Vec<Message> = db.get_records(
 		MESSAGES_LIST_BY_CONVERSATION,
-		vec![DbValue::Text(conversation_id.to_string())],
+		vec![DbValue::Text(conversation_id.to_string()), DbValue::Text(user_id.to_string())],
 	)?;
 	attach_rows(db, user_id, conversation_id, &mut history)?;
 
@@ -746,7 +758,7 @@ fn load_history(
 ) -> Result<Vec<Message>> {
 	let mut history: Vec<Message> = db.get_records(
 		MESSAGES_LIST_BY_CONVERSATION,
-		vec![DbValue::Text(conversation_id.to_string())],
+		vec![DbValue::Text(conversation_id.to_string()), DbValue::Text(user_id.to_string())],
 	)?;
 	attach_rows(db, user_id, conversation_id, &mut history)?;
 	Ok(history)

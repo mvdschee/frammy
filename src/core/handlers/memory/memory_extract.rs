@@ -26,10 +26,12 @@ use crate::{
 			chat::conversations::{Conversation, ConversationId, Message},
 			config::{DataDir, LocalModelsUrl},
 			filesystem::SafePath,
-			memory::memories::MemoryFile,
-			memory::memory_extraction::{
-				AdminMemoryRun, AdminMemoryRuns, MemoryCompaction, MemoryProgress, MemoryRun,
-				MemoryRunStatus, RunActive,
+			memory::{
+				memories::MemoryFile,
+				memory_extraction::{
+					AdminMemoryRun, AdminMemoryRuns, MemoryCompaction, MemoryProgress, MemoryRun,
+					MemoryRunStatus, RunActive,
+				},
 			},
 			providers::keys::{LOCAL_PROVIDER_ID, ProviderId},
 			settings::AllowedModel,
@@ -293,11 +295,15 @@ async fn extract(
 				vec![
 					DbValue::Text(conversation.id.to_string()),
 					DbValue::Text(cursor.last_message_created_at.to_rfc3339()),
+					DbValue::Text(user_id.to_string()),
 				],
 			)?,
 			None => ctx.db.get_records(
 				schemas::MESSAGES_LIST_BY_CONVERSATION,
-				vec![DbValue::Text(conversation.id.to_string())],
+				vec![
+					DbValue::Text(conversation.id.to_string()),
+					DbValue::Text(user_id.to_string()),
+				],
 			)?,
 		};
 		let new = messages_after_cursor(candidates, cursor);

@@ -340,10 +340,34 @@ impl TryFrom<&rusqlite::Row<'_>> for Returns {
 	}
 }
 
+/// The owner of a seeded conversation (fixture lookup by id).
+struct OwnerRow(UserId);
+
+impl TryFrom<&rusqlite::Row<'_>> for OwnerRow {
+	type Error = Error;
+
+	fn try_from(row: &rusqlite::Row<'_>) -> Result<Self> {
+		let raw: String = row.get(0)?;
+		UserId::parse(&raw).map(Self).map_err(|e| Error::Database(e.to_string()))
+	}
+}
+
+fn conversation_owner(db: &Database, id: &str) -> Result<UserId> {
+	let found: Option<OwnerRow> = db.get_record(
+		"SELECT user_id FROM conversations WHERE id = ?1",
+		vec![DbValue::Text(id.to_string())],
+	)?;
+	Ok(found.ok_or_else(|| Error::Chat("seeded conversation missing".to_string()))?.0)
+}
+
 /// Loads the conversation row (the test mutates `updated_at` on it).
 fn load_conversation(db: &Database, id: &str) -> Result<Conversation> {
-	db.get_record(CONVERSATIONS_FIND_BY_ID, vec![DbValue::Text(id.to_string())])?
-		.ok_or_else(|| Error::Chat("seeded conversation missing".to_string()))
+	let owner = conversation_owner(db, id)?;
+	db.get_record(
+		CONVERSATIONS_FIND_BY_ID,
+		vec![DbValue::Text(id.to_string()), DbValue::Text(owner.to_string())],
+	)?
+	.ok_or_else(|| Error::Chat("seeded conversation missing".to_string()))
 }
 
 fn returns_of(db: &Database, id: &str) -> Result<i64> {

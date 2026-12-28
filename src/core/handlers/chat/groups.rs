@@ -40,13 +40,12 @@ pub fn list_groups(db: &Database, user_id: UserId) -> Result<Vec<Group>> {
 /// as not found (no existence leak). Also used by the conversation handlers
 /// so a chat can only be filed in the caller's own group.
 pub(crate) fn load_owned_group(db: &Database, user_id: UserId, group_id: GroupId) -> Result<Group> {
-	let group: Option<Group> =
-		db.get_record(schemas::CHAT_GROUPS_FIND_BY_ID, vec![DbValue::Text(group_id.to_string())])?;
+	let group: Option<Group> = db.get_record(
+		schemas::CHAT_GROUPS_FIND_BY_ID,
+		vec![DbValue::Text(group_id.to_string()), DbValue::Text(user_id.to_string())],
+	)?;
 
-	match group {
-		Some(g) if g.user_id == user_id => Ok(g),
-		_ => Err(Error::NotFound("group not found".to_string())),
-	}
+	group.ok_or_else(|| Error::NotFound("group not found".to_string()))
 }
 
 /// Renames one owned group.

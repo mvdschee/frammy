@@ -34,8 +34,7 @@ use crate::{
 				Artifact, ArtifactId, ArtifactKind, ArtifactTitle, CreateArtifactPayload,
 				UpdateArtifactPayload,
 			},
-			auth::Caller,
-			auth::UserId,
+			auth::{Caller, UserId},
 			chat::{
 				conversations::{
 					AttachmentId, AttachmentInput, BulkConversationPayload, ChatMessageId,
@@ -212,9 +211,11 @@ fn seed_message(
 }
 
 /// True when the row still exists at all (live or soft-deleted).
-fn row_exists(db: &Database, id: &ConversationId) -> Result<bool> {
-	let found: Option<crate::core::models::chat::conversations::Conversation> =
-		db.get_record(CONVERSATIONS_FIND_BY_ID, vec![DbValue::Text(id.to_string())])?;
+fn row_exists(db: &Database, user_id: UserId, id: &ConversationId) -> Result<bool> {
+	let found: Option<crate::core::models::chat::conversations::Conversation> = db.get_record(
+		CONVERSATIONS_FIND_BY_ID,
+		vec![DbValue::Text(id.to_string()), DbValue::Text(user_id.to_string())],
+	)?;
 	Ok(found.is_some())
 }
 
@@ -229,7 +230,7 @@ fn a_deleted_conversation_hides_and_restores_with_its_messages() -> Result<()> {
 
 	// Delete hides it from the list and the ownership-checked read.
 	delete_conversation(&db, user, id)?;
-	assert!(!row_exists(&db, &id)?);
+	assert!(!row_exists(&db, user, &id)?);
 	assert!(list_conversations(&db, user)?.is_empty());
 
 	// Another user's delete reads as not found and deletes nothing.
@@ -237,7 +238,7 @@ fn a_deleted_conversation_hides_and_restores_with_its_messages() -> Result<()> {
 
 	// The undo restores the row; the message survived the soft delete.
 	restore_conversations_bulk(&db, user, &[id])?;
-	assert!(row_exists(&db, &id)?);
+	assert!(row_exists(&db, user, &id)?);
 	assert_eq!(list_conversations(&db, user)?.len(), 1);
 	Ok(())
 }
@@ -294,7 +295,7 @@ async fn a_purge_removes_only_expired_rows() -> Result<()> {
 
 	// The old set is fully gone (messages and workspace with it); the fresh
 	// one survives and can still be restored.
-	assert!(!row_exists(&db, &old)?);
+	assert!(!row_exists(&db, user, &old)?);
 	assert!(!Path::new(old_workspace.as_str()).exists());
 	assert!(Path::new(fresh_workspace.as_str()).join("notes.txt").exists());
 	let messages: Vec<crate::core::models::chat::conversations::Message> = db.get_records(
@@ -402,12 +403,12 @@ fn a_bulk_delete_only_touches_the_callers_own_chats() -> Result<()> {
 
 	let deleted = delete_conversations_bulk(&db, user, &[mine, foreign])?;
 	assert_eq!(deleted, 1);
-	assert!(!row_exists(&db, &mine)?);
+	assert!(!row_exists(&db, user, &mine)?);
 	assert!(list_conversations(&db, user)?.is_empty());
 
 	// The undo only counts what came back; the foreign id stayed deleted.
 	assert_eq!(restore_conversations_bulk(&db, user, &[mine, foreign])?, 1);
-	assert!(row_exists(&db, &mine)?);
+	assert!(row_exists(&db, user, &mine)?);
 	Ok(())
 }
 
@@ -426,7 +427,7 @@ fn the_trash_list_shows_only_the_callers_deleted_chats() -> Result<()> {
 	// a restore takes the row out of the trash again
 	restore_conversations_bulk(&db, user, &[gone])?;
 	assert!(list_trashed(&db, user)?.is_empty());
-	assert!(row_exists(&db, &live)?);
+	assert!(row_exists(&db, user, &live)?);
 
 	// another account's trash stays out
 	let other = seed_user(&db, UserId::new());
@@ -1119,7 +1120,7 @@ fn foreign_user_sql_mutations_match_no_rows() -> Result<()> {
 		)?,
 		0
 	);
-	assert!(row_exists(&db, &id)?);
+	assert!(row_exists(&db, owner, &id)?);
 
 	// Once the owner soft-deletes it, the deleted_at predicate blocks writes.
 	assert_eq!(

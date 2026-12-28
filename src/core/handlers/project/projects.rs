@@ -93,13 +93,12 @@ pub(crate) fn load_owned_project(
 	user_id: UserId,
 	project_id: ProjectId,
 ) -> Result<Project> {
-	let project: Option<Project> =
-		db.get_record(schemas::PROJECTS_FIND_BY_ID, vec![DbValue::Text(project_id.to_string())])?;
+	let project: Option<Project> = db.get_record(
+		schemas::PROJECTS_FIND_BY_ID,
+		vec![DbValue::Text(project_id.to_string()), DbValue::Text(user_id.to_string())],
+	)?;
 
-	match project {
-		Some(p) if p.user_id == user_id => Ok(p),
-		_ => Err(Error::NotFound("project not found".to_string())),
-	}
+	project.ok_or_else(|| Error::NotFound("project not found".to_string()))
 }
 
 /// Updates one owned project's title, description and instruction. Absent

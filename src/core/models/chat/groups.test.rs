@@ -1,6 +1,5 @@
 use super::GroupName;
-use crate::Result;
-use crate::{Error, core::models::auth::UserId};
+use crate::{Error, Result, core::models::auth::UserId};
 
 #[test]
 fn group_name_trims_and_bounds() -> Result<()> {

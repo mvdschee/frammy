@@ -80,11 +80,11 @@ pub fn read_conversation(
 	let conversation = load_owned_conversation(db, user_id, conversation_id)?;
 	let compaction: Option<Compaction> = db.get_record(
 		COMPACTIONS_LATEST_BY_CONVERSATION,
-		vec![DbValue::Text(conversation_id.to_string())],
+		vec![DbValue::Text(conversation_id.to_string()), DbValue::Text(user_id.to_string())],
 	)?;
 	let mut messages: Vec<Message> = db.get_records(
 		MESSAGES_LIST_BY_CONVERSATION,
-		vec![DbValue::Text(conversation_id.to_string())],
+		vec![DbValue::Text(conversation_id.to_string()), DbValue::Text(user_id.to_string())],
 	)?;
 	attach_rows(db, user_id, conversation_id, &mut messages)?;
 

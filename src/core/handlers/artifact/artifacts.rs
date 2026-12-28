@@ -87,13 +87,12 @@ pub(crate) fn load_owned_artifact(
 	user_id: UserId,
 	artifact_id: ArtifactId,
 ) -> Result<Artifact> {
-	let artifact: Option<Artifact> =
-		db.get_record(schemas::ARTIFACTS_FIND_BY_ID, vec![DbValue::Text(artifact_id.to_string())])?;
+	let artifact: Option<Artifact> = db.get_record(
+		schemas::ARTIFACTS_FIND_BY_ID,
+		vec![DbValue::Text(artifact_id.to_string()), DbValue::Text(user_id.to_string())],
+	)?;
 
-	match artifact {
-		Some(a) if a.user_id == user_id => Ok(a),
-		_ => Err(Error::NotFound("artifact not found".to_string())),
-	}
+	artifact.ok_or_else(|| Error::NotFound("artifact not found".to_string()))
 }
 
 /// Copies the first linked chat's generated title onto the artifact, so a
@@ -113,7 +112,11 @@ pub fn adopt_chat_title(
 	}
 	let older = db.count(
 		schemas::CONVERSATIONS_LINKED_OLDER_COUNT,
-		&[DbValue::Text(artifact_id.to_string()), DbValue::Text(conversation_id.to_string())],
+		&[
+			DbValue::Text(artifact_id.to_string()),
+			DbValue::Text(conversation_id.to_string()),
+			DbValue::Text(user_id.to_string()),
+		],
 	)?;
 	if older > 0 {
 		return Ok(());

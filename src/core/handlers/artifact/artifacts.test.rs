@@ -78,10 +78,10 @@ fn seed_conversation(
 	Ok(id)
 }
 
-fn load_conversation(db: &Database, id: ConversationId) -> Result<Conversation> {
+fn load_conversation(db: &Database, user: UserId, id: ConversationId) -> Result<Conversation> {
 	db.get_record::<Conversation>(
 		schemas::CONVERSATIONS_FIND_BY_ID,
-		vec![DbValue::Text(id.to_string())],
+		vec![DbValue::Text(id.to_string()), DbValue::Text(user.to_string())],
 	)?
 	.ok_or_else(|| Error::NotFound("conversation not found".to_string()))
 }
@@ -221,9 +221,9 @@ fn delete_unlinks_every_conversation_but_keeps_the_chats() -> Result<()> {
 
 	delete_artifact(&db, user, artifact.id)?;
 
-	assert_eq!(load_conversation(&db, first)?.artifact_id, None);
-	assert_eq!(load_conversation(&db, second)?.artifact_id, None);
-	assert_eq!(load_conversation(&db, unlinked)?.artifact_id, None);
+	assert_eq!(load_conversation(&db, user, first)?.artifact_id, None);
+	assert_eq!(load_conversation(&db, user, second)?.artifact_id, None);
+	assert_eq!(load_conversation(&db, user, unlinked)?.artifact_id, None);
 	// no row at all, including the trashed one, still points at the artifact
 	let linked_rows = db.count(
 		"SELECT count(*) FROM conversations WHERE artifact_id = ?1",
