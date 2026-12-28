@@ -3,35 +3,59 @@
         <h3 class="block-title">{{ t("settings.tasksTitle") }}</h3>
         <p class="hint">{{ t("settings.tasksHint") }}</p>
 
-        <ul class="tasks">
+        <div class="console">
+            <div class="console-top">
+                <span class="console-lang">{{ t("settings.tasksLogLabel") }}</span>
+                <button
+                    class="console-reload"
+                    :class="{ spinning: loading }"
+                    type="button"
+                    :disabled="loading"
+                    :aria-label="t('settings.tasksRefresh')"
+                    :title="t('settings.tasksRefresh')"
+                    @click="load"
+                >
+                    <svg viewBox="0 0 24 24" aria-hidden="true">
+                        <path d="M21 12a9 9 0 1 1-2.64-6.36" />
+                        <path d="M21 3v6h-6" />
+                    </svg>
+                </button>
+            </div>
+            <div class="console-scroll">
+                <table class="log">
+                    <thead>
+                        <tr>
+                            <th class="col-time">{{ t("settings.tasksColTime") }}</th>
+                            <th class="col-task">{{ t("settings.tasksColTask") }}</th>
+                            <th class="col-account">{{ t("settings.tasksColAccount") }}</th>
+                            <th class="col-detail">{{ t("settings.tasksColDetail") }}</th>
+                            <th class="col-result">{{ t("settings.tasksColResult") }}</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <tr v-for="(run, index) in runs" :key="`${run.ran_at}-${index}`" :class="{ failed: Boolean(run.error) }">
+                            <td class="time">{{ formatDateTime(run.ran_at, language) }}</td>
+                            <td class="task">{{ taskLabel(run.task) }}</td>
+                            <td class="account" :title="run.email">{{ run.email }}</td>
+                            <td class="detail" :title="detailText(run)">{{ detailText(run) }}</td>
+                            <td class="result">
+                                {{ run.error ? t("settings.tasksFailed") : t("settings.tasksRunOk") }}
+                            </td>
+                        </tr>
+                        <tr v-if="runs.length === 0">
+                            <td class="empty" colspan="5">{{ t("settings.tasksLogEmpty") }}</td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+
+        <ul class="ticks">
             <li v-for="tick in ticks" :key="tick.name">
                 <span class="name">{{ taskLabel(tick.name) }}</span>
-                <span class="status" :class="{ failed: Boolean(tick.last_error) }">
-                    {{ tickLine(tick) }}
-                </span>
+                <span class="status" :class="{ failed: Boolean(tick.last_error) }">{{ tickLine(tick) }}</span>
             </li>
         </ul>
-
-        <ol class="log">
-            <li
-                v-for="run in runs"
-                :key="`${run.ran_at}-${run.user_id}-${run.detail}`"
-                :class="{ failed: Boolean(run.error) }"
-            >
-                <time class="time">{{ formatDateTime(run.ran_at, language) }}</time>
-                <span class="name">{{ taskLabel(run.task) }}</span>
-                <span class="email">{{ run.email }}</span>
-                <span class="detail">{{ run.detail ?? "" }}</span>
-                <span class="result">
-                    {{
-                        run.error
-                            ? t("settings.tasksRunFailed").replace("{error}", run.error)
-                            : t("settings.tasksRunOk")
-                    }}
-                </span>
-            </li>
-            <li v-if="runs.length === 0" class="hint">{{ t("settings.tasksLogEmpty") }}</li>
-        </ol>
         <StatusNote :message="error ? t(error) : null" />
     </section>
 </template>
@@ -44,11 +68,13 @@ import StatusNote from "@/shared/components/StatusNote.vue";
 import * as adminApi from "@/features/admin/api/admin";
 import type { TaskRunDto, TaskTickDto } from "@/features/admin/api/admin";
 
-// Admin log of the background jobs: one status line per job (when it last
-// ticked and whether that tick failed) and the newest per-account runs,
-// newest first. Loaded once per panel open; the server keeps the history.
+// Admin log of the background jobs: every job's per-account runs in one
+// newest-first console, plus one line per job with its last tick (the only
+// signal for jobs that have no account, like the stream sweep). Loaded on
+// open and on reload; the server keeps the history.
 const ticks = ref<TaskTickDto[]>([]);
 const runs = ref<TaskRunDto[]>([]);
+const loading = ref(false);
 const error = ref<string | null>(null);
 
 const language = useLang();
@@ -60,15 +86,23 @@ const taskLabels: Record<string, string> = {
     stream_sweep: "settings.tasksNameStreamSweep",
 };
 
-onMounted(async () => {
+onMounted(() => {
+    void load();
+});
+
+async function load(): Promise<void> {
+    loading.value = true;
+    error.value = null;
     try {
         const status = await adminApi.taskRunsAdmin();
         ticks.value = status.ticks;
         runs.value = status.runs;
     } catch {
         error.value = "settings.tasksLoadFailed";
+    } finally {
+        loading.value = false;
     }
-});
+}
 
 function taskLabel(name: string): string {
     const key = taskLabels[name];
@@ -77,11 +111,17 @@ function taskLabel(name: string): string {
 
 function tickLine(tick: TaskTickDto): string {
     if (tick.last_error) {
-        const time = tick.last_finished_at ? formatDateTime(tick.last_finished_at, language) : "";
+        const time = tick.last_finished_at ? formatDateTime(tick.last_finished_at, language.value) : "";
         return t("settings.tasksTickFailed").replace("{time}", time).replace("{error}", tick.last_error);
     }
     if (!tick.last_finished_at) return t("settings.tasksNever");
-    return t("settings.tasksLastTick").replace("{time}", formatDateTime(tick.last_finished_at, language));
+    return t("settings.tasksLastTick").replace("{time}", formatDateTime(tick.last_finished_at, language.value));
+}
+
+// Console-style message: what ran, then why it failed when it did.
+function detailText(run: TaskRunDto): string {
+    const detail = run.detail ?? "";
+    return run.error ? `${detail} — ${run.error}` : detail;
 }
 </script>
 
@@ -96,75 +136,176 @@ function tickLine(tick: TaskTickDto): string {
 .hint {
     color: var(--muted);
     font-size: 0.8rem;
-    margin: 0;
+    margin: 0 0 0.6rem;
+    max-width: 62ch;
 }
 
-.tasks {
-    list-style: none;
-    margin: 0.5rem 0 0;
-    padding: 0;
+/* Same editor palette as the chat code blocks. */
+.console {
+    border: 1px solid var(--border, #383547);
+    border-radius: 0.6rem;
+    background: #1e1e1e;
+    overflow: hidden;
 
-    li {
+    .console-top {
         display: flex;
-        flex-wrap: wrap;
+        align-items: center;
         justify-content: space-between;
-        align-items: baseline;
-        gap: 0.5rem;
-        padding: 0.4rem 0.2rem;
-        border-bottom: 1px solid var(--border);
-        font-size: 0.9rem;
+        gap: 0.75rem;
+        padding: 0.45rem 0.6rem 0.3rem 0.9rem;
     }
 
-    .status {
-        color: var(--muted);
-        font-size: 0.8rem;
-        overflow-wrap: anywhere;
+    .console-lang {
+        font-family: var(--font-mono, ui-monospace, monospace);
+        font-size: 0.7rem;
+        letter-spacing: 0.05em;
+        text-transform: lowercase;
+        color: #858585;
+    }
 
-        &.failed {
-            color: var(--danger);
+    .console-reload {
+        display: flex;
+        color: #858585;
+        background: none;
+        border: none;
+        padding: 0.25rem;
+        border-radius: 0.25rem;
+        cursor: pointer;
+
+        svg {
+            display: block;
+            width: 1rem;
+            height: 1rem;
+            fill: none;
+            stroke: currentColor;
+            stroke-width: 2;
+            stroke-linecap: round;
+            stroke-linejoin: round;
         }
+
+        &:hover:not(:disabled) {
+            color: #cccccc;
+            background: #2a2d2e;
+        }
+
+        &:disabled {
+            cursor: default;
+        }
+
+        &.spinning svg {
+            animation: spin 0.8s linear infinite;
+        }
+    }
+
+    /* About twenty rows of room; the header stays put while the log moves. */
+    .console-scroll {
+        max-height: 33rem;
+        overflow: auto;
+    }
+}
+
+@keyframes spin {
+    to {
+        transform: rotate(360deg);
     }
 }
 
 .log {
+    width: 100%;
+    min-width: 46rem;
+    table-layout: fixed;
+    border-collapse: collapse;
+    font-family: var(--font-mono, ui-monospace, monospace);
+    font-size: 0.78rem;
+    color: #d4d4d4;
+
+    th {
+        position: sticky;
+        top: 0;
+        z-index: 1;
+        padding: 0.3rem 0.6rem 0.3rem 0;
+        background: #1e1e1e;
+        border-bottom: 1px solid #3a3a3a;
+        color: #858585;
+        font: inherit;
+        font-weight: 400;
+        text-align: left;
+    }
+
+    td {
+        padding: 0.35rem 0.6rem 0.35rem 0;
+        border-bottom: 1px solid #2a2a2a;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+
+    th:first-child,
+    td:first-child {
+        padding-left: 0.9rem;
+    }
+
+    .col-time {
+        width: 9.5rem;
+    }
+
+    .col-task {
+        width: 9.5rem;
+    }
+
+    .col-account {
+        width: 15rem;
+    }
+
+    .col-result {
+        width: 5rem;
+        padding-right: 0.9rem;
+        text-align: right;
+    }
+
+    .time,
+    .detail {
+        color: #858585;
+    }
+
+    .result {
+        color: #6a9955;
+        text-align: right;
+    }
+
+    tr.failed .result {
+        color: #d16969;
+    }
+
+    .empty {
+        color: #858585;
+    }
+}
+
+.ticks {
     list-style: none;
-    margin: 0.8rem 0 0;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.25rem 1.5rem;
+    margin: 0.5rem 0 0;
     padding: 0;
-    font-family: var(--font-mono);
     font-size: 0.78rem;
 
     li {
-        display: grid;
-        grid-template-columns: 9.5rem 8.5rem minmax(10rem, auto) 1fr auto;
-        gap: 0.75rem;
-        align-items: baseline;
-        padding: 0.35rem 0.2rem;
-        border-bottom: 1px solid var(--border);
-        overflow-wrap: anywhere;
-
-        .time,
-        .detail {
-            color: var(--muted);
-        }
-
-        .result {
-            color: var(--muted);
-            text-align: right;
-        }
-
-        &.failed .result {
-            color: var(--danger);
-        }
+        display: flex;
+        gap: 0.4rem;
     }
 
-    @media all and (max-width: variables.$s) {
-        li {
-            grid-template-columns: 1fr auto;
+    .name {
+        font-weight: 600;
+    }
 
-            .email,
-            .detail {
-                grid-column: 1 / -1;
-            }
+    .status {
+        color: var(--muted);
+        overflow-wrap: anywhere;
+
+        &.failed {
+            color: var(--danger);
         }
     }
 }
