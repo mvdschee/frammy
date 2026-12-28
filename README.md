@@ -56,7 +56,8 @@ Web search and page fetching use Tavily (`web_search`, `web_fetch`). Tavily is t
 Frammy is available as a multi-arch image on GHCR. The image serves both the API and the web UI on port 8080, so one container is all you need:
 
 ```sh
-docker run --rm -p 8080:8080 -v frammy-data:/app/data ghcr.io/mvdschee/frammy:latest
+curl -O https://raw.githubusercontent.com/mvdschee/frammy/main/seccomp-chromium.json
+docker run --rm --security-opt seccomp=./seccomp-chromium.json -p 8080:8080 -v frammy-data:/app/data ghcr.io/mvdschee/frammy:latest
 ```
 
 While no account exists, the server prints a one-time setup token in its log (`docker logs <container>` for Docker). Open http://localhost:8080, paste that token into the first-run setup form, and create the admin account. Restarting before setup completes prints a new token.
@@ -65,6 +66,7 @@ Or with compose (`docker compose up -d`, or `podman-compose up -d`), using the [
 
 ```sh
 curl -O https://raw.githubusercontent.com/mvdschee/frammy/main/compose.yaml
+curl -O https://raw.githubusercontent.com/mvdschee/frammy/main/seccomp-chromium.json
 docker compose up -d
 ```
 
@@ -102,7 +104,7 @@ For a production build, `make build` builds the frontend into `frontend/dist` an
 
 All settings have defaults, so no environment variables are required. Data and keys live in `.data/` in the project root.
 
-The design studio's `render_preview` tool needs `chrome-headless-shell` on the machine. The Docker image includes it; from source, install it or set `SCREENSHOT_BIN` or `CHROME_HEADLESS_SHELL_BIN`. Without a browser the tool returns a clear "no browser available" error and everything else keeps working. Chrome runs with its sandbox enabled as the nonroot container user, so the container runtime must allow unprivileged user namespaces; do not add `--no-sandbox`. Rendering is not a filesystem sandbox: a model-written page can still reference local `file://` paths (see the canary tests), so treat preview isolation as bounded by the future microVM rather than by Chrome flags.
+The design studio's `render_preview` tool needs `chrome-headless-shell` on the machine. The Docker image includes it; from source, install it or set `SCREENSHOT_BIN` or `CHROME_HEADLESS_SHELL_BIN`. Without a browser the tool returns a clear "no browser available" error and everything else keeps working. Chrome runs with its sandbox enabled as the nonroot container user. Docker's default seccomp profile blocks the user namespaces Chrome's sandbox creates, so pass the bundled `seccomp-chromium.json` profile (`--security-opt seccomp=./seccomp-chromium.json`; `compose.yaml` already does). On Ubuntu 23.10+ hosts that restrict unprivileged user namespaces with AppArmor, also allow them with `sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0` or an AppArmor profile. Do not add `--no-sandbox`. Rendering is not a filesystem sandbox: a model-written page can still reference local `file://` paths (see the canary tests), so treat preview isolation as bounded by the future microVM rather than by Chrome flags.
 
 ## Configuration
 

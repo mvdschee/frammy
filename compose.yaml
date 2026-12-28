@@ -23,5 +23,7 @@ services:
       # disable Chrome's sandbox to work around a restricted runtime.
     volumes:
       - frammy-data:/app/data
+    security_opt:
+      - seccomp=./seccomp-chromium.json
 volumes:
   frammy-data:

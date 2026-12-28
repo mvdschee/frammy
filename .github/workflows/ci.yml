@@ -94,10 +94,15 @@ jobs:
                  exit 1
               fi
 
+         - name: Enable unprivileged user namespaces
+           run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+
          - name: Render fixture with unprivileged Chrome
            run: |
               set -euo pipefail
-              if ! docker run --rm --entrypoint sh frammy:test -c '
+              if ! docker run --rm \
+                 --security-opt "seccomp=$PWD/seccomp-chromium.json" \
+                 --entrypoint sh frammy:test -c '
                  set -eu
                  printf "%s" "<!doctype html><h1>frammy render</h1>" > /tmp/fixture.html
                  chrome-headless-shell \
