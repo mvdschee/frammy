@@ -17,6 +17,7 @@ use crate::{
 				},
 				user_settings::background_compaction,
 			},
+			tasks::{record_failure, record_success},
 			usage as usage_accounting,
 		},
 		models::{
@@ -31,6 +32,7 @@ use crate::{
 			config::{DataDir, LocalModelsUrl},
 			providers::keys::Effort,
 			settings::ContextWindow,
+			tasks::{TaskDetail, TaskName},
 			usage::TaskType,
 		},
 		prompts,
@@ -207,6 +209,13 @@ pub async fn tick(ctx: CompactionContext) -> Result<()> {
 					conversation.id,
 					e.label()
 				);
+				record_failure(
+					&ctx.db,
+					TaskName::Compaction,
+					conversation.user_id,
+					TaskDetail::new(format!("conversation {}", conversation.id)),
+					e.label(),
+				);
 			},
 		}
 	}
@@ -324,6 +333,12 @@ async fn compact_if_eligible(ctx: &CompactionContext, conversation: &Conversatio
 		compaction.tokens_before.value(),
 		compaction.tokens_after.value(),
 		compaction.model
+	);
+	record_success(
+		&ctx.db,
+		TaskName::Compaction,
+		conversation.user_id,
+		TaskDetail::new(format!("conversation {}", conversation.id)),
 	);
 	Ok(())
 }

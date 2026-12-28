@@ -889,3 +889,29 @@ async fn cleanup_removes_stale_memory_bookkeeping_and_expired_session_rows() -> 
 	);
 	Ok(())
 }
+
+#[test]
+fn stale_job_cleanup_prunes_task_runs_past_retention() -> Result<()> {
+	let (db, _data_dir, _dir) = open_store("frammy-purge-test-run-prune")?;
+	let user = seed_user(&db, UserId::new());
+	let old = (Utc::now() - TASK_RUNS_RETENTION - Duration::hours(1)).to_rfc3339();
+	let fresh = Utc::now().to_rfc3339();
+	for ran_at in [old, fresh] {
+		db.execute(
+			schemas::TASK_RUNS_INSERT,
+			vec![
+				DbValue::Text("purge".to_string()),
+				DbValue::Text(user.to_string()),
+				DbValue::Text(ran_at),
+				DbValue::Text("memory trash".to_string()),
+				DbValue::Null,
+			],
+		)?;
+	}
+
+	cleanup_stale_jobs(&db)?;
+
+	let remaining: i64 = db.count("SELECT count(*) FROM task_runs", &[])?;
+	assert_eq!(remaining, 1);
+	Ok(())
+}

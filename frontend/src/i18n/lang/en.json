@@ -479,7 +479,20 @@
         "memoriesAdminEmpty": "No accounts yet.",
         "memoriesAccountNever": "Never ran",
         "memoriesAccountOk": "Last run: {time}",
-        "memoriesAccountFailed": "Failed on {time}: {error}"
+        "memoriesAccountFailed": "Failed on {time}: {error}",
+        "tasksTitle": "Background tasks",
+        "tasksHint": "What each background job did and for which account. Runs are kept for 30 days. The job status resets when the server restarts.",
+        "tasksNever": "Has not run since the server started",
+        "tasksLastTick": "Last run: {time}",
+        "tasksTickFailed": "Last run on {time} failed: {error}",
+        "tasksLogEmpty": "No runs recorded yet.",
+        "tasksLoadFailed": "Could not load the background task runs.",
+        "tasksNameCompaction": "Compaction",
+        "tasksNameMemoryExtraction": "Memory extraction",
+        "tasksNamePurge": "Purge",
+        "tasksNameStreamSweep": "Stream sweep",
+        "tasksRunOk": "OK",
+        "tasksRunFailed": "Failed: {error}"
     },
     "usage": {
         "title": "Usage",

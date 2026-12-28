@@ -218,6 +218,15 @@ pub const MEMORY_RUNS_LIST: &str = "SELECT u.id, u.email, r.last_success_at, r.l
 pub const MEMORY_COMPACTIONS_LIST_BY_USER: &str = "SELECT user_id, path, last_compacted_at, last_size, compact_count FROM memory_compactions WHERE user_id = ?1";
 pub const MEMORY_COMPACTIONS_UPSERT: &str = "INSERT INTO memory_compactions (user_id, path, last_compacted_at, last_size, compact_count) VALUES (?1, ?2, ?3, ?4, ?5) ON CONFLICT (user_id, path) DO UPDATE SET last_compacted_at = excluded.last_compacted_at, last_size = excluded.last_size, compact_count = excluded.compact_count";
 
+// --- TASK RUNS ---
+pub const TASK_RUNS_INSERT: &str =
+	"INSERT INTO task_runs (task, user_id, ran_at, detail, error) VALUES (?1, ?2, ?3, ?4, ?5)";
+/// Retention: the purge tick drops run rows older than the cutoff.
+pub const TASK_RUNS_PRUNE: &str = "DELETE FROM task_runs WHERE ran_at < ?1";
+/// Admin insight list: the newest runs with the account's email, capped by
+/// the caller.
+pub const TASK_RUNS_RECENT: &str = "SELECT r.id, r.task, r.user_id, u.email, r.ran_at, r.detail, r.error FROM task_runs r JOIN users u ON u.id = r.user_id ORDER BY r.id DESC LIMIT ?1";
+
 // --- MODEL PRICING ---
 pub const MODEL_PRICING_LIST: &str = "SELECT provider, model, prompt, completion, cache_read, cache_write, manual, updated_at FROM model_pricing ORDER BY provider, model";
 pub const MODEL_PRICING_FIND: &str = "SELECT provider, model, prompt, completion, cache_read, cache_write, manual, updated_at FROM model_pricing WHERE provider = ?1 AND model = ?2";

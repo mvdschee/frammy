@@ -93,3 +93,7 @@ admin sees the form again.
   one sequential memory-extraction pass over every account (202; 409 while a
   pass is running) and polls `{ running, accounts }` with every account's last
   attempt/success/error. See docs/memories.md.
+- Background task run log (`GET /admin/tasks/runs`, in `api/admin.ts`, rendered
+  by `components/TaskRunsSection.vue`): `{ ticks, runs }` — one in-memory
+  status line per periodic job (last tick, last error) and the newest
+  per-account runs (compaction, memory extraction, purge), newest first.

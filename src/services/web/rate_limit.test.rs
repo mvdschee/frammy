@@ -124,6 +124,7 @@ fn every_registered_route_has_an_explicit_tier() {
 		("DELETE", "/admin/pricing/{provider}/{*model}"),
 		("POST", "/admin/memories/run"),
 		("GET", "/admin/memories/runs"),
+		("GET", "/admin/tasks/runs"),
 	];
 	for (method, path) in routes {
 		let policy = policy_for(method, path)

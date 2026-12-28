@@ -479,7 +479,20 @@
         "memoriesAdminEmpty": "Nog geen accounts.",
         "memoriesAccountNever": "Nooit uitgevoerd",
         "memoriesAccountOk": "Laatste run: {time}",
-        "memoriesAccountFailed": "Mislukt op {time}: {error}"
+        "memoriesAccountFailed": "Mislukt op {time}: {error}",
+        "tasksTitle": "Achtergrondtaken",
+        "tasksHint": "Wat elke achtergrondtaak heeft gedaan en voor welk account. Runs worden 30 dagen bewaard. De taakstatus begint opnieuw nadat de server herstart.",
+        "tasksNever": "Niet uitgevoerd sinds de server startte",
+        "tasksLastTick": "Laatst uitgevoerd: {time}",
+        "tasksTickFailed": "Uitvoering op {time} mislukt: {error}",
+        "tasksLogEmpty": "Nog geen runs vastgelegd.",
+        "tasksLoadFailed": "Kon de runs van achtergrondtaken niet laden.",
+        "tasksNameCompaction": "Compactering",
+        "tasksNameMemoryExtraction": "Geheugenextractie",
+        "tasksNamePurge": "Opschonen",
+        "tasksNameStreamSweep": "Stream opruimen",
+        "tasksRunOk": "Geslaagd",
+        "tasksRunFailed": "Mislukt: {error}"
     },
     "usage": {
         "title": "Gebruik",

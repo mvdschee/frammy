@@ -19,6 +19,7 @@ use crate::{
 				instance_settings, instruction::resolve_model, user_settings as user_settings_core,
 			},
 			storage::UserStorage,
+			tasks::{record_failure as record_run_failure, record_success as record_run_success},
 			usage as usage_accounting,
 		},
 		models::{
@@ -35,6 +36,7 @@ use crate::{
 			},
 			providers::keys::{LOCAL_PROVIDER_ID, ProviderId},
 			settings::AllowedModel,
+			tasks::{TaskDetail, TaskName},
 			usage::TaskType,
 		},
 		prompts,
@@ -202,9 +204,17 @@ async fn run_user(ctx: &MemoryContext, user_id: UserId, mode: Pass) -> Result<()
 	tracing::info!("memory extraction (user {user_id}): starting via {}", provider);
 
 	if let Err(e) = extract(ctx, user_id, &provider, &model).await {
+		record_run_failure(
+			&ctx.db,
+			TaskName::MemoryExtraction,
+			user_id,
+			TaskDetail::new("extraction"),
+			e.label(),
+		);
 		record_failure(&ctx.db, user_id, run.as_ref(), e.label())?;
 		return Err(e);
 	}
+	record_run_success(&ctx.db, TaskName::MemoryExtraction, user_id, TaskDetail::new("extraction"));
 	// Best-effort: a failed compaction is logged, the run still succeeds.
 	if let Err(e) = compact(ctx, user_id, &provider, &model).await {
 		tracing::warn!("memory compaction (user {user_id}): {}", e.label());

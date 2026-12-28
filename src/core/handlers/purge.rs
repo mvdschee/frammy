@@ -11,6 +11,7 @@ use crate::{
 			memory::memories,
 			project::projects as project_handlers,
 			storage::UserStorage,
+			tasks::{record_failure, record_success},
 		},
 		models::{
 			artifact::artifacts::ArtifactId,
@@ -21,6 +22,7 @@ use crate::{
 			lifecycle::{PurgeGeneration, PurgeJob, PurgeState, PurgeTarget},
 			memory::memory_extraction::MemoryCompaction,
 			project::projects::ProjectId,
+			tasks::{TaskDetail, TaskName},
 		},
 	},
 	repository::{
@@ -38,6 +40,8 @@ use std::{collections::HashSet, sync::Arc};
 pub(crate) const TRASH_RETENTION: Duration = Duration::hours(24);
 /// One purge pass per hour; the retention is 24 hours, so the slack is fine.
 pub const PURGE_TASK_INTERVAL_SECS: u64 = 60 * 60;
+/// How long background task run rows stay in the admin's run log.
+pub const TASK_RUNS_RETENTION: Duration = Duration::days(30);
 /// Unknown folders younger than this are left alone; the scanner rechecks the
 /// store before removing older ones.
 const ORPHAN_GRACE: Duration = Duration::hours(24);
@@ -115,10 +119,24 @@ pub async fn tick_at(ctx: PurgeContext, now: DateTime<Utc>) -> Result<()> {
 			.and_then(|storage| memories::purge_expired_trash(&storage, cutoff))
 		{
 			tracing::warn!("memory trash purge (user {}): {}", user.id, e.label());
+			record_failure(
+				&ctx.db,
+				TaskName::Purge,
+				user.id,
+				TaskDetail::new("memory trash"),
+				e.label(),
+			);
 		}
 
 		if let Err(e) = cleanup_memory_bookkeeping(&ctx.db, &ctx.data_dir, user.id) {
 			tracing::warn!("memory bookkeeping cleanup (user {}): {}", user.id, e.label());
+			record_failure(
+				&ctx.db,
+				TaskName::Purge,
+				user.id,
+				TaskDetail::new("memory bookkeeping"),
+				e.label(),
+			);
 		}
 
 		let conversations: Vec<Conversation> = match ctx.db.get_records(
@@ -128,20 +146,46 @@ pub async fn tick_at(ctx: PurgeContext, now: DateTime<Utc>) -> Result<()> {
 			Ok(list) => list,
 			Err(e) => {
 				tracing::warn!("pending attachment sweep (user {}): {}", user.id, e.label());
+				record_failure(
+					&ctx.db,
+					TaskName::Purge,
+					user.id,
+					TaskDetail::new("pending attachments"),
+					e.label(),
+				);
 				continue;
 			},
 		};
 
+		let mut user_removed = 0usize;
 		for conversation in conversations {
 			match attachments::sweep_pending(&ctx.data_dir, user.id, conversation.id, cutoff) {
-				Ok(removed) => pending_removed += removed,
-				Err(e) => tracing::warn!(
-					"pending attachment sweep (conversation {}): {}",
-					conversation.id,
-					e.label()
-				),
+				Ok(removed) => user_removed += removed,
+				Err(e) => {
+					tracing::warn!(
+						"pending attachment sweep (conversation {}): {}",
+						conversation.id,
+						e.label()
+					);
+					record_failure(
+						&ctx.db,
+						TaskName::Purge,
+						user.id,
+						TaskDetail::new(format!("pending attachments {}", conversation.id)),
+						e.label(),
+					);
+				},
 			}
 		}
+		if user_removed > 0 {
+			record_success(
+				&ctx.db,
+				TaskName::Purge,
+				user.id,
+				TaskDetail::new(format!("removed {user_removed} pending attachment(s)")),
+			);
+		}
+		pending_removed += user_removed;
 	}
 	if pending_removed > 0 {
 		tracing::info!("purge: removed {pending_removed} unsent attachment(s)");
@@ -212,7 +256,9 @@ async fn purge_conversation_job(
 	if let Err(e) = finalize_conversation(&ctx.db, job, conversation_id) {
 		tracing::warn!("purge rows (conversation {}): {}", conversation_id, e.label());
 		fail_job(&ctx.db, job, e.label(), now)?;
+		return Ok(());
 	}
+	record_purge_success(&ctx.db, job);
 	Ok(())
 }
 
@@ -308,7 +354,9 @@ async fn purge_artifact_job(
 	if let Err(e) = finalize_artifact(&ctx.db, job, artifact_id) {
 		tracing::warn!("purge artifact rows {}: {}", artifact_id, e.label());
 		fail_job(&ctx.db, job, e.label(), now)?;
+		return Ok(());
 	}
+	record_purge_success(&ctx.db, job);
 	Ok(())
 }
 
@@ -399,7 +447,9 @@ async fn purge_project_job(
 	if let Err(e) = finalize_project(&ctx.db, job) {
 		tracing::warn!("purge project job {}: {}", project_id, e.label());
 		fail_job(&ctx.db, job, e.label(), now)?;
+		return Ok(());
 	}
+	record_purge_success(&ctx.db, job);
 	Ok(())
 }
 
@@ -483,7 +533,24 @@ fn fail_job(db: &Database, job: &PurgeJob, label: &'static str, now: DateTime<Ut
 			DbValue::Text(now.to_rfc3339()),
 		],
 	)?;
+	record_failure(
+		db,
+		TaskName::Purge,
+		job.user_id,
+		TaskDetail::new(format!("{} {}", job.target.kind(), job.target.id())),
+		label,
+	);
 	Ok(())
+}
+
+/// Logs a purge job that reached final deletion.
+fn record_purge_success(db: &Database, job: &PurgeJob) {
+	record_success(
+		db,
+		TaskName::Purge,
+		job.user_id,
+		TaskDetail::new(format!("{} {}", job.target.kind(), job.target.id())),
+	);
 }
 
 /// Removes one account-owned folder under the shared storage lock; a missing
@@ -537,6 +604,10 @@ fn cleanup_stale_jobs(db: &Database) -> Result<()> {
 	db.execute(schemas::PURGE_JOBS_DELETE_MISSING_ARTIFACTS, vec![])?;
 	db.execute(schemas::PURGE_JOBS_DELETE_CANCELLED, vec![])?;
 	db.execute(schemas::MEMORY_PROGRESS_DELETE_MISSING_ALL, vec![])?;
+	db.execute(
+		schemas::TASK_RUNS_PRUNE,
+		vec![DbValue::Text((Utc::now() - TASK_RUNS_RETENTION).to_rfc3339())],
+	)?;
 	Ok(())
 }
 

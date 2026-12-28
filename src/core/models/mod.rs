@@ -13,6 +13,7 @@ pub mod model_verification;
 pub mod project;
 pub mod providers;
 pub mod settings;
+pub mod tasks;
 pub mod usage;
 pub mod user_settings;
 

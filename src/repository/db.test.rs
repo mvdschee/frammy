@@ -253,7 +253,7 @@ fn fresh_store_lands_on_the_squashed_baseline() -> Result<()> {
 		[],
 		|r| r.get(0),
 	)?;
-	assert_eq!(tables, 23);
+	assert_eq!(tables, 24);
 
 	// already at the baseline: nothing to apply
 	super::migrate(&conn)?;

@@ -479,7 +479,20 @@
         "memoriesAdminEmpty": "Belum ada akun.",
         "memoriesAccountNever": "Belum pernah berjalan",
         "memoriesAccountOk": "Terakhir berjalan: {time}",
-        "memoriesAccountFailed": "Gagal pada {time}: {error}"
+        "memoriesAccountFailed": "Gagal pada {time}: {error}",
+        "tasksTitle": "Tugas latar belakang",
+        "tasksHint": "Apa yang setiap tugas latar belakang lakukan dan untuk akun mana. Riwayat disimpan 30 hari. Status tugas diatur ulang saat server dimulai ulang.",
+        "tasksNever": "Belum berjalan sejak server dimulai",
+        "tasksLastTick": "Terakhir berjalan: {time}",
+        "tasksTickFailed": "Eksekusi pada {time} gagal: {error}",
+        "tasksLogEmpty": "Belum ada eksekusi tercatat.",
+        "tasksLoadFailed": "Tidak dapat memuat riwayat tugas latar belakang.",
+        "tasksNameCompaction": "Pemadatan",
+        "tasksNameMemoryExtraction": "Ekstraksi memori",
+        "tasksNamePurge": "Pembersihan",
+        "tasksNameStreamSweep": "Pembersihan stream",
+        "tasksRunOk": "Berhasil",
+        "tasksRunFailed": "Gagal: {error}"
     },
     "usage": {
         "title": "Penggunaan",

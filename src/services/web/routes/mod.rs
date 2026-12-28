@@ -4,7 +4,7 @@ use crate::{
 		HttpServerState,
 		handlers::{
 			artifact, auth, chat, group, instance_settings, instruction, memories, project,
-			providers, static_assets, system, usage, user_settings,
+			providers, static_assets, system, tasks, usage, user_settings,
 		},
 		middleware::{admin_only, origin_required, preview_protected, protected},
 		rate_limit,
@@ -205,6 +205,7 @@ pub fn admin_routes() -> Router<HttpServerState> {
 		delete "/admin/pricing/{provider}/{*model}" => usage::delete_pricing_handler,
 		post "/admin/memories/run" => memories::run_memories_handler,
 		get "/admin/memories/runs" => memories::admin_memory_runs_handler,
+		get "/admin/tasks/runs" => tasks::admin_task_runs_handler,
 	)
 }
 

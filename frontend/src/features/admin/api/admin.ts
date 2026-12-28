@@ -68,3 +68,34 @@ export function memoryRunsAdmin(): Promise<AdminMemoryRunsDto> {
 export async function runMemories(): Promise<void> {
     await requestVoid("/admin/memories/run", { method: "POST" });
 }
+
+// --- Background task run log (admin) ---
+
+// One job's last tick, in memory since the server started. Backend:
+// src/core/models/tasks.rs TaskTick.
+export interface TaskTickDto {
+    name: string;
+    last_started_at: string | null;
+    last_finished_at: string | null;
+    last_error: string | null;
+}
+
+// One recorded run for one account: error is null on success. Backend:
+// src/core/models/tasks.rs TaskRun.
+export interface TaskRunDto {
+    task: string;
+    user_id: string;
+    email: string;
+    ran_at: string;
+    detail: string | null;
+    error: string | null;
+}
+
+export interface AdminTaskRunsDto {
+    ticks: TaskTickDto[];
+    runs: TaskRunDto[];
+}
+
+export function taskRunsAdmin(): Promise<AdminTaskRunsDto> {
+    return request("/admin/tasks/runs");
+}

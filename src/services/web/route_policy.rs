@@ -210,6 +210,8 @@ pub(crate) fn policy_for(method: &str, path: &str) -> Option<RoutePolicy> {
 		// Admin memory run status list: one local query per admin panel open
 		// and while a triggered pass is running.
 		("GET", "/admin/memories/runs") => policy(Limit::Minimal, BodyLimit::Json),
+		// Admin background task run log: one local query per admin panel open.
+		("GET", "/admin/tasks/runs") => policy(Limit::Minimal, BodyLimit::Json),
 		// Admin model verification status list: one local read per panel open.
 		("GET", "/admin/providers/{provider}/verify") => {
 			policy(Limit::Minimal, BodyLimit::Json)

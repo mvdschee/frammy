@@ -1,6 +1,7 @@
-//! Background tasks: the long-running periodic jobs spawned once at startup.
-//! One tokio task per job, each with its own interval; a job's failure is
-//! logged and the loop continues — a bad tick never stops the worker.
+//! Background tasks: the long-running periodic jobs spawned once at startup,
+//! and the run log the admin reads back. One tokio task per job, each with
+//! its own interval; a job's failure is logged and the loop continues — a
+//! bad tick never stops the worker.
 
 use crate::{
 	Result,
@@ -15,12 +16,125 @@ use crate::{
 			},
 			purge::{PURGE_TASK_INTERVAL_SECS, PurgeContext, tick as purge_tick},
 		},
-		models::config::{DataDir, LocalModelsUrl},
+		models::{
+			auth::UserId,
+			config::{DataDir, LocalModelsUrl},
+			tasks::{AdminTaskRuns, TaskDetail, TaskName, TaskRun, TaskTick},
+		},
 	},
-	repository::{cache::CacheRepository, db::Database},
+	repository::{cache::CacheRepository, db::Database, db::DbValue, schemas},
 };
-use std::{future::Future, pin::Pin, sync::Arc, time::Duration};
+use std::{future::Future, pin::Pin, sync::Arc, sync::Mutex, time::Duration};
 use tokio::time::sleep;
+
+/// Longest error label a run row keeps (the same cap as memory runs).
+const TASK_ERROR_MAX_CHARS: usize = 500;
+
+// --- Tick status ---
+
+/// Every job's last tick, in registration order. In memory only: a restart
+/// resets it, which is fine for "is this job alive" questions.
+static TICKS: Mutex<Vec<TaskTick>> = Mutex::new(Vec::new());
+
+/// The last tick of every registered job, for the admin response.
+pub fn tick_statuses() -> Vec<TaskTick> {
+	TICKS.lock().map(|ticks| ticks.clone()).unwrap_or_default()
+}
+
+fn update_tick(name: &'static str, change: impl FnOnce(&mut TaskTick)) {
+	let Ok(mut ticks) = TICKS.lock() else {
+		return;
+	};
+	match ticks.iter().position(|tick| tick.name == name) {
+		Some(index) => change(&mut ticks[index]),
+		None => {
+			let mut tick = TaskTick {
+				name,
+				..TaskTick::default()
+			};
+			change(&mut tick);
+			ticks.push(tick);
+		},
+	}
+}
+
+fn note_tick_started(name: &'static str) {
+	update_tick(name, |tick| {
+		tick.last_started_at = Some(chrono::Utc::now());
+		tick.last_error = None;
+	});
+}
+
+fn note_tick_finished(name: &'static str, error: Option<&str>) {
+	update_tick(name, |tick| {
+		tick.last_finished_at = Some(chrono::Utc::now());
+		tick.last_error = error.map(str::to_string);
+	});
+}
+
+// --- Run log ---
+
+/// Records a successful run for one account. Best-effort by design: the
+/// caller's work already happened, so a failed write is logged, not
+/// returned.
+pub fn record_success(db: &Database, task: TaskName, user_id: UserId, detail: TaskDetail) {
+	insert_run(db, task, user_id, detail, None);
+}
+
+/// Records a failed run. `label` is an `Error::label`-style machine word or
+/// a fixed phrase — never the error's inner text.
+pub fn record_failure(
+	db: &Database,
+	task: TaskName,
+	user_id: UserId,
+	detail: TaskDetail,
+	label: &str,
+) {
+	insert_run(db, task, user_id, detail, Some(label));
+}
+
+fn insert_run(
+	db: &Database,
+	task: TaskName,
+	user_id: UserId,
+	detail: TaskDetail,
+	error: Option<&str>,
+) {
+	let result = db.execute(
+		schemas::TASK_RUNS_INSERT,
+		vec![
+			DbValue::Text(task.as_str().to_string()),
+			DbValue::Text(user_id.to_string()),
+			DbValue::Text(chrono::Utc::now().to_rfc3339()),
+			DbValue::Text(detail.to_string()),
+			DbValue::from_option_text(
+				error.map(|label| label.chars().take(TASK_ERROR_MAX_CHARS).collect()),
+			),
+		],
+	);
+	if let Err(e) = result {
+		tracing::warn!("task run log (task '{}', user {}): {}", task.as_str(), user_id, e.label());
+	}
+}
+
+/// Most runs the admin list ever returns, whatever the caller asks for.
+pub const RECENT_RUNS_MAX: i64 = 200;
+
+/// Admin: every job's last tick plus the newest runs.
+pub fn admin_runs(db: &Database) -> Result<AdminTaskRuns> {
+	Ok(AdminTaskRuns {
+		ticks: tick_statuses(),
+		runs: recent_runs(db, RECENT_RUNS_MAX)?,
+	})
+}
+
+/// The newest runs, newest first, capped at [`RECENT_RUNS_MAX`].
+pub fn recent_runs(db: &Database, limit: i64) -> Result<Vec<TaskRun>> {
+	db.get_records(
+		schemas::TASK_RUNS_RECENT,
+		vec![DbValue::Integer(limit.clamp(1, RECENT_RUNS_MAX))],
+	)
+}
 
 /// One periodic job: a name for the logs, its interval, and the async entry
 /// point that runs one pass.
@@ -113,10 +227,17 @@ pub fn spawn(ctx: JobContext) {
 
 			loop {
 				sleep(job.interval).await;
-				if let Err(e) = (job.run)(ctx.clone()).await {
+				note_tick_started(job.name);
+				let result = (job.run)(ctx.clone()).await;
+				note_tick_finished(job.name, result.as_ref().err().map(|e| e.label()));
+				if let Err(e) = result {
 					tracing::warn!("background task '{}' failed: {}", job.name, e.label());
 				}
 			}
 		});
 	}
 }
+
+#[cfg(test)]
+#[path = "tasks.test.rs"]
+mod tests;
