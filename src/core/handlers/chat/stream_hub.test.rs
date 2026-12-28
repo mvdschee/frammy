@@ -178,3 +178,86 @@ fn sweep_drops_expired_and_over_budget_completed_runs_oldest_first() {
 	assert!(runs.contains_key(&active_id));
 	assert!(!runs.contains_key(&recent_id));
 }
+
+#[test]
+fn active_run_budgets_cap_per_user_and_total() {
+	let registry = StreamRegistry::new(StreamLimits {
+		active_runs_total: 2,
+		active_runs_per_user: 1,
+		..StreamLimits::default()
+	});
+	let first_id = ConversationId::new();
+	let user_a = UserId::new();
+	let second_id = ConversationId::new();
+	let user_b = UserId::new();
+	let third_id = ConversationId::new();
+	let user_c = UserId::new();
+
+	let first = registry.start(first_id, user_a, 1).expect("first run");
+	// Over the per-user cap; the refused start inserts nothing.
+	assert!(matches!(registry.start(second_id, user_a, 1), Err(Error::RateLimited)));
+	assert!(!registry.has_active(second_id));
+
+	registry.start(second_id, user_b, 1).expect("second user run");
+	// Over the global cap.
+	assert!(matches!(registry.start(third_id, user_c, 1), Err(Error::RateLimited)));
+	assert!(!registry.has_active(third_id));
+	assert!(matches!(registry.ensure_startable(third_id, user_c), Err(Error::RateLimited)));
+
+	// Finishing frees the per-user and total slots.
+	first.finish_one();
+	registry.ensure_startable(third_id, user_c).expect("capacity freed");
+	registry.start(third_id, user_c, 1).expect("third user run");
+	assert!(!registry.has_active(first_id));
+	assert!(registry.has_active(second_id));
+	assert!(registry.has_active(third_id));
+
+	// The conversation conflict still comes before the budget check.
+	assert!(matches!(registry.start(second_id, user_b, 1), Err(Error::Conflict(_))));
+}
+
+#[test]
+fn subscriber_budgets_cap_per_conversation_and_release_on_drop() {
+	let registry = StreamRegistry::new(StreamLimits {
+		subscribers_per_conversation: 1,
+		..StreamLimits::default()
+	});
+	let conversation = ConversationId::new();
+	let user = UserId::new();
+	let hub = registry.start(conversation, user, 1).expect("run");
+
+	let first = registry.subscribe(conversation, &hub, None).expect("first subscriber");
+	assert!(matches!(registry.subscribe(conversation, &hub, None), Err(Error::RateLimited)));
+	drop(first);
+	let _second = registry.subscribe(conversation, &hub, None).expect("slot released");
+}
+
+#[test]
+fn subscriber_budgets_cap_per_user_and_total() {
+	let registry = StreamRegistry::new(StreamLimits {
+		active_runs_total: 10,
+		active_runs_per_user: 10,
+		subscribers_per_conversation: 10,
+		subscribers_per_user: 1,
+		subscribers_total: 2,
+	});
+	let user_a = UserId::new();
+	let user_b = UserId::new();
+	let user_c = UserId::new();
+	let conv_a = ConversationId::new();
+	let conv_a2 = ConversationId::new();
+	let conv_b = ConversationId::new();
+	let conv_c = ConversationId::new();
+	let hub_a = registry.start(conv_a, user_a, 1).expect("a run");
+	let hub_a2 = registry.start(conv_a2, user_a, 1).expect("a second run");
+	let hub_b = registry.start(conv_b, user_b, 1).expect("b run");
+	let hub_c = registry.start(conv_c, user_c, 1).expect("c run");
+
+	let a_view = registry.subscribe(conv_a, &hub_a, None).expect("a subscriber");
+	assert!(matches!(registry.subscribe(conv_a2, &hub_a2, None), Err(Error::RateLimited)));
+	let b_view = registry.subscribe(conv_b, &hub_b, None).expect("b subscriber");
+	assert!(matches!(registry.subscribe(conv_c, &hub_c, None), Err(Error::RateLimited)));
+	drop(a_view);
+	let c_view = registry.subscribe(conv_c, &hub_c, None).expect("slot released");
+	drop((b_view, c_view));
+}

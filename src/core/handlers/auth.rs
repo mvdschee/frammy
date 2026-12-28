@@ -10,6 +10,7 @@ use crate::{
 		db::{Database, DbValue},
 		schemas,
 	},
+	services::limits::AsyncGate,
 };
 use argon2::{Argon2, PasswordHasher, PasswordVerifier};
 use chrono::{DateTime, Duration as ChronoDuration, Utc};
@@ -17,6 +18,7 @@ use jsonwebtoken::{Algorithm, DecodingKey, EncodingKey, Header, Validation, deco
 use rusqlite::{Connection, OptionalExtension, params_from_iter};
 use sha2::{Digest, Sha256};
 use std::sync::OnceLock;
+use tokio::task::spawn_blocking;
 use uuid::Uuid;
 
 // --- Constants ---
@@ -75,28 +77,65 @@ fn find_reset_token_in_tx(
 // cached and the next call recomputes.
 static DUMMY_HASH: OnceLock<PasswordHash> = OnceLock::new();
 
-fn get_dummy_hash() -> Result<PasswordHash> {
+/// Concurrent Argon2 jobs allowed across the process.
+const MAX_CONCURRENT_PASSWORD_HASHES: usize = 4;
+static PASSWORD_GATE: OnceLock<AsyncGate> = OnceLock::new();
+
+fn password_gate() -> &'static AsyncGate {
+	PASSWORD_GATE.get_or_init(|| AsyncGate::new(MAX_CONCURRENT_PASSWORD_HASHES))
+}
+
+/// Runs one Argon2 job on the blocking pool, bounded by the password work
+/// gate so concurrent logins cannot exhaust every runtime worker.
+async fn run_password_work<T: Send + 'static>(
+	job: impl FnOnce() -> T + Send + 'static,
+) -> Result<T> {
+	let permit = password_gate().acquire().await?;
+	spawn_blocking(move || {
+		let _permit = permit;
+		job()
+	})
+	.await
+	.map_err(|e| {
+		tracing::error!("password hashing task failed: {e}");
+		Error::Unknown
+	})
+}
+
+async fn get_dummy_hash() -> Result<PasswordHash> {
 	if let Some(hash) = DUMMY_HASH.get() {
 		return Ok(hash.clone());
 	}
 
-	let hash = Argon2::default()
-		.hash_password(b"frammy-dummy-constant-work")
-		.map(|h| PasswordHash::new(h.to_string()))
-		.map_err(|e| Error::Auth(e.to_string()))?;
+	let hash = run_password_work(|| {
+		Argon2::default()
+			.hash_password(b"frammy-dummy-constant-work")
+			.map(|h| PasswordHash::new(h.to_string()))
+			.map_err(|e| Error::Auth(e.to_string()))
+	})
+	.await??;
 
 	Ok(DUMMY_HASH.get_or_init(|| hash).clone())
 }
 
-fn hash_password(password: &Password) -> Result<PasswordHash> {
-	Argon2::default()
-		.hash_password(password.as_bytes())
-		.map(|h| PasswordHash::new(h.to_string()))
-		.map_err(|e| Error::Auth(e.to_string()))
+async fn hash_password(password: &Password) -> Result<PasswordHash> {
+	let password = password.clone();
+	run_password_work(move || {
+		Argon2::default()
+			.hash_password(password.as_bytes())
+			.map(|h| PasswordHash::new(h.to_string()))
+			.map_err(|e| Error::Auth(e.to_string()))
+	})
+	.await?
 }
 
-fn verify_password(password: &Password, hash: &PasswordHash) -> bool {
-	Argon2::default().verify_password(password.as_bytes(), hash.expose()).is_ok()
+async fn verify_password(password: &Password, hash: &PasswordHash) -> Result<bool> {
+	let password = password.clone();
+	let hash = hash.clone();
+	run_password_work(move || {
+		Argon2::default().verify_password(password.as_bytes(), hash.expose()).is_ok()
+	})
+	.await
 }
 
 fn token_hash(token: &str) -> TokenHash {
@@ -442,7 +481,7 @@ pub async fn login(
 		};
 		if !token_matches {
 			// Keep the response-latency shape of a normal login attempt.
-			let _ = verify_password(&password, &get_dummy_hash()?);
+			let _ = verify_password(&password, &get_dummy_hash().await?).await?;
 			return Err(Error::InvalidToken);
 		}
 
@@ -450,7 +489,7 @@ pub async fn login(
 			id: UserId::new(),
 			email: email.clone(),
 			name,
-			password_hash: hash_password(&password)?,
+			password_hash: hash_password(&password).await?,
 			role: Role::Admin,
 			session_version: SessionVersion::initial(),
 			created_at: Utc::now(),
@@ -474,13 +513,13 @@ pub async fn login(
 
 		// Lost the race: another first login became admin between the count
 		// and the conditional insert. Reload and log in as that account.
-		return login_existing(db, jwt_secret, client_ip, &email, &password);
+		return login_existing(db, jwt_secret, client_ip, &email, &password).await;
 	}
 
-	login_existing(db, jwt_secret, client_ip, &email, &password)
+	login_existing(db, jwt_secret, client_ip, &email, &password).await
 }
 
-fn login_existing(
+async fn login_existing(
 	db: &Database,
 	jwt_secret: &JwtSecret,
 	client_ip: &ClientIp,
@@ -492,8 +531,8 @@ fn login_existing(
 	let stored_user =
 		db.get_record::<User>(schemas::USERS_FIND_BY_EMAIL, vec![email_param(email)])?;
 	let password_matches = match &stored_user {
-		Some(user) => verify_password(password, &user.password_hash),
-		None => verify_password(password, &get_dummy_hash()?),
+		Some(user) => verify_password(password, &user.password_hash).await?,
+		None => verify_password(password, &get_dummy_hash().await?).await?,
 	};
 	let user = stored_user.filter(|_| password_matches).ok_or(Error::InvalidCredentials)?;
 
@@ -526,7 +565,7 @@ pub async fn register(
 		id: UserId::new(),
 		email,
 		name,
-		password_hash: hash_password(&password)?,
+		password_hash: hash_password(&password).await?,
 		role: Role::User,
 		session_version: SessionVersion::initial(),
 		created_at: Utc::now(),
@@ -722,7 +761,7 @@ pub async fn reset_password(
 	let provided_hash = token_hash(token.expose());
 
 	// Argon2 is CPU work: hash before taking the connection mutex.
-	let password_hash = hash_password(new_password)?;
+	let password_hash = hash_password(new_password).await?;
 
 	let user_id = db.with_immediate_transaction(|tx| -> Result<UserId> {
 		let Some(record) = find_reset_token_in_tx(tx, &provided_hash)? else {

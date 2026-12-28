@@ -262,7 +262,10 @@ pub async fn send_message_handler(
 	{
 		// The run starts at sequence 0 for the sending client: the hub has
 		// buffered anything the reply loop emitted meanwhile.
-		Ok(hub) => as_sse(hub.stream_from(None)).into_response(),
+		Ok(hub) => match state.streams.subscribe(conversation_id, &hub, None) {
+			Ok(stream) => as_sse(stream).into_response(),
+			Err(e) => map_error(e),
+		},
 		Err(e) => map_error(e),
 	}
 }
@@ -356,7 +359,10 @@ pub async fn stream_handler(
 	if hub.is_completed() && query.after.is_none() {
 		return map_error(Error::NotFound("no active stream".to_string()));
 	}
-	as_sse(hub.stream_from(query.after)).into_response()
+	match state.streams.subscribe(conversation_id, &hub, query.after) {
+		Ok(stream) => as_sse(stream).into_response(),
+		Err(e) => map_error(e),
+	}
 }
 
 /// Asks the current run to stop generating; partial output is persisted like

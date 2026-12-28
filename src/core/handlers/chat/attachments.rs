@@ -21,9 +21,11 @@ use crate::{
 		db::{Database, DbValue},
 		schemas,
 	},
-	services::image_processing,
+	services::{image_processing, limits::AsyncGate},
 };
 use chrono::{DateTime, Utc};
+use std::sync::OnceLock;
+use tokio::task::spawn_blocking;
 
 /// Most bytes of a text attachment inlined into the model message. Files
 /// larger than this are truncated; binary files are never inlined.
@@ -35,6 +37,14 @@ pub use crate::core::models::chat::conversations::{
 
 /// Most pending-attachment files one conversation may hold at once.
 pub const MAX_PENDING_ATTACHMENTS: usize = 64;
+
+/// Concurrent image decodes allowed across the process.
+const MAX_CONCURRENT_IMAGE_DECODES: usize = 2;
+static IMAGE_DECODE_GATE: OnceLock<AsyncGate> = OnceLock::new();
+
+fn image_decode_gate() -> &'static AsyncGate {
+	IMAGE_DECODE_GATE.get_or_init(|| AsyncGate::new(MAX_CONCURRENT_IMAGE_DECODES))
+}
 /// One paginated cleanup pass inspects this many directory entries at a time.
 const PENDING_SWEEP_PAGE: usize = 1000;
 /// Bytes read from a pending upload to sniff its media type at send time.
@@ -112,11 +122,16 @@ pub async fn upload_attachment(
 
 	let sniffed = image_processing::sniff(&raw);
 	let (bytes, media_type) = if sniffed.is_some() {
-		// CPU-bound decode/encode: keep it off the async runtime's workers.
-		let processed = tokio::task::spawn_blocking(move || image_processing::process_image(&raw))
-			.await
-			.map_err(|e| Error::Image(format!("attachment preprocessing: {e}")))?
-			.ok_or_else(|| Error::Chat("unsupported image format".to_string()))?;
+		// CPU-bound decode/encode: keep it off the async runtime's workers,
+		// gated so concurrent uploads cannot exhaust memory or CPU.
+		let permit = image_decode_gate().acquire().await?;
+		let processed = spawn_blocking(move || {
+			let _permit = permit;
+			image_processing::process_image(&raw)
+		})
+		.await
+		.map_err(|e| Error::Image(format!("attachment preprocessing: {e}")))?
+		.ok_or_else(|| Error::Chat("unsupported image format".to_string()))?;
 		(processed.bytes, ServeMediaType::from(processed.media_type))
 	} else {
 		// HEIC (iPhone photos) gets its own named rejection: the image crate

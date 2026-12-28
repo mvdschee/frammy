@@ -1,6 +1,7 @@
 //! Services: the web server, providers, and image processing.
 
 pub mod image_processing;
+pub mod limits;
 pub mod providers;
 pub mod screenshot;
 pub mod search;

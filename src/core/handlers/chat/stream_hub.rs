@@ -42,6 +42,36 @@ const COMPLETED_RETENTION: Duration = Duration::from_secs(5 * 60);
 /// own buffer limits).
 const COMPLETED_TOTAL_MAX_BYTES: usize = 64 * 1024 * 1024;
 
+/// Default ceilings for concurrent active reply runs and live subscribers.
+const ACTIVE_RUNS_TOTAL: usize = 16;
+const ACTIVE_RUNS_PER_USER: usize = 4;
+const SUBSCRIBERS_PER_CONVERSATION: usize = 8;
+const SUBSCRIBERS_PER_USER: usize = 16;
+const SUBSCRIBERS_TOTAL: usize = 64;
+
+/// Configurable ceilings for active reply runs and live SSE subscribers; the
+/// defaults are the process-wide budgets.
+#[derive(Clone, Copy)]
+pub struct StreamLimits {
+	pub active_runs_total: usize,
+	pub active_runs_per_user: usize,
+	pub subscribers_per_conversation: usize,
+	pub subscribers_per_user: usize,
+	pub subscribers_total: usize,
+}
+
+impl Default for StreamLimits {
+	fn default() -> Self {
+		Self {
+			active_runs_total: ACTIVE_RUNS_TOTAL,
+			active_runs_per_user: ACTIVE_RUNS_PER_USER,
+			subscribers_per_conversation: SUBSCRIBERS_PER_CONVERSATION,
+			subscribers_per_user: SUBSCRIBERS_PER_USER,
+			subscribers_total: SUBSCRIBERS_TOTAL,
+		}
+	}
+}
+
 /// How often the background sweep drops expired completed hubs.
 pub const STREAM_SWEEP_INTERVAL_SECS: u64 = 60;
 
@@ -60,8 +90,9 @@ pub(crate) const REPLY_LOOP_AND_TITLE_FINISHERS: usize = 2;
 /// disconnect: the reply loop keeps emitting into the hub, and any client
 /// re-attaches with the last seen sequence number (`GET
 /// /conversations/{id}/stream?after=seq`).
-#[derive(Default)]
 pub struct StreamRegistry {
+	limits: StreamLimits,
+	subscribers: Arc<SubscriberTracker>,
 	runs: Mutex<HashMap<ConversationId, Arc<HubStream>>>,
 	/// Per-conversation serialization for send/delete/stop/purge. Weak
 	/// entries disappear when no guard is held or awaited, so the map does
@@ -69,7 +100,22 @@ pub struct StreamRegistry {
 	conversation_locks: Mutex<HashMap<ConversationId, Weak<TokioMutex<()>>>>,
 }
 
+impl Default for StreamRegistry {
+	fn default() -> Self {
+		Self::new(StreamLimits::default())
+	}
+}
+
 impl StreamRegistry {
+	pub fn new(limits: StreamLimits) -> Self {
+		Self {
+			limits,
+			subscribers: Arc::new(SubscriberTracker::new(limits)),
+			runs: Mutex::new(HashMap::new()),
+			conversation_locks: Mutex::new(HashMap::new()),
+		}
+	}
+
 	/// Serializes lifecycle operations on one conversation: send setup,
 	/// delete, stop, restore, and purge. The lock is held only around setup
 	/// and coordination, never for the reply stream's whole lifetime.
@@ -102,14 +148,56 @@ impl StreamRegistry {
 	) -> Result<Arc<HubStream>> {
 		let mut runs = lock_recovered(&self.runs);
 		Self::sweep_locked(&mut runs);
+		Self::check_start(&runs, self.limits, conversation_id, user_id)?;
+		let hub = Arc::new(HubStream::new(user_id, finishers));
+		runs.insert(conversation_id, Arc::clone(&hub));
+		Ok(hub)
+	}
+
+	/// Preflight for `send_message` before it persists the user message: the
+	/// same checks `start` applies, without inserting a run.
+	pub fn ensure_startable(&self, conversation_id: ConversationId, user_id: UserId) -> Result<()> {
+		let mut runs = lock_recovered(&self.runs);
+		Self::sweep_locked(&mut runs);
+		Self::check_start(&runs, self.limits, conversation_id, user_id)
+	}
+
+	fn check_start(
+		runs: &HashMap<ConversationId, Arc<HubStream>>,
+		limits: StreamLimits,
+		conversation_id: ConversationId,
+		user_id: UserId,
+	) -> Result<()> {
 		if runs.get(&conversation_id).is_some_and(|hub| !hub.is_completed()) {
 			return Err(Error::Conflict(
 				"a reply is already running for this conversation".to_string(),
 			));
 		}
-		let hub = Arc::new(HubStream::new(user_id, finishers));
-		runs.insert(conversation_id, Arc::clone(&hub));
-		Ok(hub)
+		let active_total = runs.values().filter(|hub| !hub.is_completed()).count();
+		if active_total >= limits.active_runs_total {
+			return Err(Error::RateLimited);
+		}
+		let active_for_user =
+			runs.values().filter(|hub| !hub.is_completed() && hub.user_id == user_id).count();
+		if active_for_user >= limits.active_runs_per_user {
+			return Err(Error::RateLimited);
+		}
+		Ok(())
+	}
+
+	/// Registers a live subscriber to `hub` for `conversation_id`. The
+	/// subscriber slot is released when the returned stream drops.
+	pub fn subscribe(
+		&self,
+		conversation_id: ConversationId,
+		hub: &Arc<HubStream>,
+		after: Option<u64>,
+	) -> Result<impl Stream<Item = (u64, Arc<ReplyEvent>)> + Send + 'static> {
+		let permit = self.subscribers.try_acquire(conversation_id, hub.user_id)?;
+		Ok(hub.stream_from(after).map(move |item| {
+			let _hold = &permit;
+			item
+		}))
 	}
 
 	/// Whether the conversation has a run that has not completed yet.
@@ -237,6 +325,81 @@ fn event_bytes(event: &ReplyEvent) -> usize {
 		ReplyEvent::Failed(error) => error.message().len(),
 		ReplyEvent::Title(title) => title.len(),
 		ReplyEvent::Reset => 0,
+	}
+}
+
+struct SubscriberCounts {
+	total: usize,
+	per_user: HashMap<UserId, usize>,
+	per_conversation: HashMap<ConversationId, usize>,
+}
+
+struct SubscriberTracker {
+	limits: StreamLimits,
+	counts: Mutex<SubscriberCounts>,
+}
+
+impl SubscriberTracker {
+	fn new(limits: StreamLimits) -> Self {
+		Self {
+			limits,
+			counts: Mutex::new(SubscriberCounts {
+				total: 0,
+				per_user: HashMap::new(),
+				per_conversation: HashMap::new(),
+			}),
+		}
+	}
+
+	fn try_acquire(
+		self: &Arc<Self>,
+		conversation_id: ConversationId,
+		user_id: UserId,
+	) -> Result<SubscriberPermit> {
+		let mut counts = lock_recovered(&self.counts);
+		let user_count = counts.per_user.get(&user_id).copied().unwrap_or(0);
+		let conversation_count =
+			counts.per_conversation.get(&conversation_id).copied().unwrap_or(0);
+		if counts.total >= self.limits.subscribers_total
+			|| user_count >= self.limits.subscribers_per_user
+			|| conversation_count >= self.limits.subscribers_per_conversation
+		{
+			return Err(Error::RateLimited);
+		}
+		counts.total += 1;
+		*counts.per_user.entry(user_id).or_insert(0) += 1;
+		*counts.per_conversation.entry(conversation_id).or_insert(0) += 1;
+		Ok(SubscriberPermit {
+			tracker: Arc::clone(self),
+			conversation_id,
+			user_id,
+		})
+	}
+}
+
+/// Releases a subscriber slot when its stream drops.
+struct SubscriberPermit {
+	tracker: Arc<SubscriberTracker>,
+	conversation_id: ConversationId,
+	user_id: UserId,
+}
+
+impl Drop for SubscriberPermit {
+	fn drop(&mut self) {
+		let mut counts = lock_recovered(&self.tracker.counts);
+		counts.total = counts.total.saturating_sub(1);
+		if let Some(remaining) = counts.per_user.get_mut(&self.user_id) {
+			*remaining = remaining.saturating_sub(1);
+			if *remaining == 0 {
+				counts.per_user.remove(&self.user_id);
+			}
+		}
+		if let Some(remaining) = counts.per_conversation.get_mut(&self.conversation_id) {
+			*remaining = remaining.saturating_sub(1);
+			if *remaining == 0 {
+				counts.per_conversation.remove(&self.conversation_id);
+			}
+		}
 	}
 }
 

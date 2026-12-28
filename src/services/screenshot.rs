@@ -13,7 +13,7 @@ use crate::{
 		},
 	},
 	newtype,
-	services::image_processing,
+	services::{image_processing, limits::BlockingGate},
 };
 use nix::{
 	sys::signal::{Signal, killpg},
@@ -24,6 +24,7 @@ use std::{
 	os::unix::process::CommandExt,
 	path::{Path, PathBuf},
 	process::{Child, Command, ExitStatus, Stdio},
+	sync::{Arc, OnceLock},
 	thread,
 	time::{Duration, Instant},
 };
@@ -37,6 +38,14 @@ pub const DEFAULT_HEIGHT: u32 = 800;
 const MAX_DIMENSION: u32 = 2560;
 /// Longest one screenshot may run before the browser process is killed.
 const TIMEOUT: Duration = Duration::from_secs(30);
+
+/// Concurrent headless-browser captures allowed across the process.
+const MAX_CONCURRENT_CAPTURES: usize = 2;
+static CAPTURE_GATE: OnceLock<Arc<BlockingGate>> = OnceLock::new();
+
+fn capture_gate() -> &'static Arc<BlockingGate> {
+	CAPTURE_GATE.get_or_init(|| BlockingGate::new(MAX_CONCURRENT_CAPTURES))
+}
 /// Cap on the PNG bytes handed to the model, same as `view_image`.
 const MAX_PNG_BYTES: u64 = 5 * 1024 * 1024;
 /// Standard install locations checked after `PATH`.
@@ -111,6 +120,7 @@ pub fn capture(
 	height: ScreenshotHeight,
 ) -> Result<Screenshot> {
 	let browser = discover()?;
+	let _permit = capture_gate().acquire();
 	capture_with(&browser, page, width, height)
 }
 

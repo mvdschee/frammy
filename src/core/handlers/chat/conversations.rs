@@ -830,6 +830,9 @@ pub async fn send_message(
 			"a reply is already running for this conversation".to_string(),
 		));
 	}
+	// Refuse over budget before writing anything; `start` re-checks under its
+	// lock once the hub is needed.
+	registry.ensure_startable(conversation_id, user_id)?;
 	instance_settings::ensure_provider_allowed(&db, &conversation.provider, &conversation.model)?;
 
 	// A send after the idle threshold is a return (the user came back to
