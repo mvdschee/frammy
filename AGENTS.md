@@ -1,4 +1,4 @@
-When finishing a task or when asked to review code, first read `docs/codebase/review-rules.md`. It contains project rules and known mistakes to avoid. Note that the file is not exhaustive; treat it as a starting point, not the complete rulebook, and don't
+When planning (or asked to plan), read `docs/codebase/plan-rules.md` first — it governs how plans are written and executed. When finishing a task or when asked to review code, read `docs/codebase/review-rules.md`. It contains project rules and known mistakes to avoid. Note that the file is not exhaustive; treat it as a starting point, not the complete rulebook, and don't
 follow only what's in it.
 
 When the user gives feedback on the code or on your way of working, add it to
