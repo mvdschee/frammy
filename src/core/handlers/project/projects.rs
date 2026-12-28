@@ -4,12 +4,17 @@
 use crate::{
 	Error, Result,
 	core::{
-		handlers::{filesystem, storage::UserStorage},
+		handlers::{
+			filesystem,
+			purge::{compensate_folder, enqueue_purge_job},
+			storage::UserStorage,
+		},
 		models::{
 			auth::UserId,
 			chat::conversations::StoredBytes,
 			config::DataDir,
 			filesystem::ProjectPath,
+			lifecycle::{PurgeGeneration, PurgeTarget},
 			project::projects::{
 				CreateProjectPayload, Project, ProjectFileEntry, ProjectFileName, ProjectId,
 				UpdateProjectPayload,
@@ -46,7 +51,7 @@ pub fn create_project(
 	let folder_rel = storage.relative_to(folder.as_ref())?;
 	storage.with_lock(|guard| guard.create_dir(&folder_rel))?;
 
-	db.execute(
+	match db.execute(
 		schemas::PROJECTS_INSERT,
 		vec![
 			DbValue::Text(project.id.to_string()),
@@ -57,8 +62,17 @@ pub fn create_project(
 			DbValue::Text(project.created_at.to_rfc3339()),
 			DbValue::Text(project.updated_at.to_rfc3339()),
 		],
-	)?;
-	Ok(project)
+	) {
+		Ok(1) => Ok(project),
+		Ok(_) => {
+			compensate_folder(&storage, &folder_rel);
+			Err(Error::Project("project could not be created".to_string()))
+		},
+		Err(e) => {
+			compensate_folder(&storage, &folder_rel);
+			Err(e)
+		},
+	}
 }
 
 /// The account's projects, newest activity first.
@@ -126,11 +140,12 @@ pub fn update_project(
 	Ok(project)
 }
 
-/// Deletes one owned project and unlinks its chats (they stay, unfiled) in
-/// one transaction. The shared folder stays on disk like an artifact folder.
+/// Deletes one owned project, unlinks its chats (they stay, unfiled) and
+/// enqueues the shared folder's durable purge job in one transaction. The
+/// folder is removed after the trash retention window.
 pub fn delete_project(db: &Database, user_id: UserId, project_id: ProjectId) -> Result<()> {
 	load_owned_project(db, user_id, project_id)?;
-
+	let now = Utc::now();
 	db.with_immediate_transaction(|tx| {
 		tx.execute(
 			schemas::CONVERSATIONS_UNLINK_PROJECT,
@@ -149,7 +164,13 @@ pub fn delete_project(db: &Database, user_id: UserId, project_id: ProjectId) -> 
 		if deleted != 1 {
 			return Err(Error::NotFound("project not found".to_string()));
 		}
-		Ok(())
+		enqueue_purge_job(
+			tx,
+			PurgeTarget::Project(project_id),
+			user_id,
+			PurgeGeneration::new(),
+			now,
+		)
 	})
 }
 

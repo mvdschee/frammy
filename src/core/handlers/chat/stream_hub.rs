@@ -1,5 +1,6 @@
 use super::conversations::{ReplyError, ReplyEvent};
 use crate::{
+	Error, Result,
 	core::models::{auth::UserId, chat::conversations::ConversationId},
 	services::providers::ProviderEvent,
 };
@@ -7,12 +8,15 @@ use futures_util::{Stream, StreamExt, stream};
 use std::{
 	collections::{HashMap, VecDeque},
 	sync::{
-		Arc, Mutex, MutexGuard, PoisonError,
+		Arc, Mutex, MutexGuard, PoisonError, Weak,
 		atomic::{AtomicBool, AtomicU64, Ordering},
 	},
 	time::{Duration, Instant},
 };
-use tokio::sync::broadcast;
+use tokio::sync::{
+	Mutex as TokioMutex, OwnedMutexGuard, broadcast,
+	watch::{self, Sender as WatchSender},
+};
 
 /// Buffered events per run, so a reconnecting client can replay everything
 /// past its last seen sequence number. Deltas are tiny; this is a few MB at
@@ -33,6 +37,18 @@ const BROADCAST_CAPACITY: usize = 256;
 /// terminal event, later ones read as "no active stream".
 const COMPLETED_RETENTION: Duration = Duration::from_secs(5 * 60);
 
+/// Aggregate replay-buffer budget across all runs. Once exceeded, completed
+/// runs are dropped oldest-first; active runs stay (each is bounded by its
+/// own buffer limits).
+const COMPLETED_TOTAL_MAX_BYTES: usize = 64 * 1024 * 1024;
+
+/// How often the background sweep drops expired completed hubs.
+pub const STREAM_SWEEP_INTERVAL_SECS: u64 = 60;
+
+/// Upper bound on waiting for a cancelled run to wind down before the
+/// caller (stop/delete/purge) moves on.
+pub const STREAM_CANCEL_WAIT: Duration = Duration::from_secs(5);
+
 /// How many tasks must call [`HubStream::finish_one`] before the run counts
 /// as completed: the reply loop, plus the title generation when one was
 /// spawned. Completion only once both are done keeps the stream open until
@@ -47,38 +63,121 @@ pub(crate) const REPLY_LOOP_AND_TITLE_FINISHERS: usize = 2;
 #[derive(Default)]
 pub struct StreamRegistry {
 	runs: Mutex<HashMap<ConversationId, Arc<HubStream>>>,
+	/// Per-conversation serialization for send/delete/stop/purge. Weak
+	/// entries disappear when no guard is held or awaited, so the map does
+	/// not grow with conversations that finished long ago.
+	conversation_locks: Mutex<HashMap<ConversationId, Weak<TokioMutex<()>>>>,
 }
 
 impl StreamRegistry {
-	/// Starts a fresh run for the conversation, replacing any previous one.
-	/// `finishers` is how many tasks will report completion (reply loop plus
-	/// optional title generation).
+	/// Serializes lifecycle operations on one conversation: send setup,
+	/// delete, stop, restore, and purge. The lock is held only around setup
+	/// and coordination, never for the reply stream's whole lifetime.
+	pub async fn lock_conversation(&self, conversation_id: ConversationId) -> OwnedMutexGuard<()> {
+		let lock = {
+			let mut locks = lock_recovered(&self.conversation_locks);
+			match locks.get(&conversation_id).and_then(Weak::upgrade) {
+				Some(existing) => existing,
+				None => {
+					locks.retain(|_, weak| weak.upgrade().is_some());
+					let lock = Arc::new(TokioMutex::new(()));
+					locks.insert(conversation_id, Arc::downgrade(&lock));
+					lock
+				},
+			}
+		};
+		lock.lock_owned().await
+	}
+
+	/// Starts a fresh run for the conversation. An active (not yet completed)
+	/// run refuses a second start with a conflict instead of silently
+	/// replacing it and creating two writers; a completed run awaiting its
+	/// reconnect window is replaced. `finishers` is how many tasks report
+	/// completion (reply loop plus optional title generation).
 	pub fn start(
 		&self,
 		conversation_id: ConversationId,
 		user_id: UserId,
 		finishers: usize,
-	) -> Arc<HubStream> {
+	) -> Result<Arc<HubStream>> {
 		let mut runs = lock_recovered(&self.runs);
-		Self::sweep(&mut runs);
+		Self::sweep_locked(&mut runs);
+		if runs.get(&conversation_id).is_some_and(|hub| !hub.is_completed()) {
+			return Err(Error::Conflict(
+				"a reply is already running for this conversation".to_string(),
+			));
+		}
 		let hub = Arc::new(HubStream::new(user_id, finishers));
 		runs.insert(conversation_id, Arc::clone(&hub));
-		hub
+		Ok(hub)
 	}
 
-	/// The conversation's current run, if one is still replayable.
-	pub fn get(&self, conversation_id: ConversationId) -> Option<Arc<HubStream>> {
+	/// Whether the conversation has a run that has not completed yet.
+	pub fn has_active(&self, conversation_id: ConversationId) -> bool {
+		let runs = lock_recovered(&self.runs);
+		runs.get(&conversation_id).is_some_and(|hub| !hub.is_completed())
+	}
+
+	/// The conversation's current run for its owner, if one is still
+	/// replayable. A run owned by another user is never exposed.
+	pub fn get(&self, conversation_id: ConversationId, user_id: UserId) -> Option<Arc<HubStream>> {
 		let mut runs = lock_recovered(&self.runs);
-		Self::sweep(&mut runs);
-		runs.get(&conversation_id).cloned()
+		Self::sweep_locked(&mut runs);
+		runs.get(&conversation_id).filter(|hub| hub.user_id == user_id).cloned()
 	}
 
-	/// Drops completed runs past their retention window. Runs on every
-	/// access, so there is no janitor task.
-	fn sweep(runs: &mut HashMap<ConversationId, Arc<HubStream>>) {
-		runs.retain(|_, hub| {
-			!(hub.is_completed() && hub.age_since_completed() >= COMPLETED_RETENTION)
-		});
+	/// Cancels the owner's active run for the conversation and waits up to
+	/// `wait` for its tasks to finish. Returns `true` when nothing is active
+	/// any more (including when no run exists).
+	pub async fn cancel_and_wait(
+		&self,
+		conversation_id: ConversationId,
+		user_id: UserId,
+		wait: Duration,
+	) -> bool {
+		let Some(hub) = self.get(conversation_id, user_id) else {
+			return true;
+		};
+		hub.cancel();
+		hub.wait_completed(wait).await
+	}
+
+	/// Drops completed runs past their retention window and trims completed
+	/// runs oldest-first when their aggregate buffers exceed the byte budget.
+	/// Safe to call from the periodic background job.
+	pub fn sweep(&self) {
+		let mut runs = lock_recovered(&self.runs);
+		Self::sweep_locked(&mut runs);
+	}
+
+	fn sweep_locked(runs: &mut HashMap<ConversationId, Arc<HubStream>>) {
+		Self::sweep_with(runs, COMPLETED_RETENTION, COMPLETED_TOTAL_MAX_BYTES);
+	}
+
+	fn sweep_with(
+		runs: &mut HashMap<ConversationId, Arc<HubStream>>,
+		retention: Duration,
+		max_bytes: usize,
+	) {
+		runs.retain(|_, hub| !(hub.is_completed() && hub.age_since_completed() >= retention));
+		let mut total = runs.values().map(|hub| hub.buffered_bytes()).sum::<usize>();
+		if total <= max_bytes {
+			return;
+		}
+		let mut completed: Vec<(Duration, ConversationId)> = runs
+			.iter()
+			.filter(|(_, hub)| hub.is_completed())
+			.map(|(id, hub)| (hub.age_since_completed(), *id))
+			.collect();
+		completed.sort_by_key(|entry| std::cmp::Reverse(entry.0));
+		for (_, id) in completed {
+			if total <= max_bytes {
+				break;
+			}
+			if let Some(hub) = runs.remove(&id) {
+				total = total.saturating_sub(hub.buffered_bytes());
+			}
+		}
 	}
 }
 
@@ -156,11 +255,13 @@ pub struct HubStream {
 	completed: AtomicBool,
 	cancelled: AtomicBool,
 	completed_at: Mutex<Option<Instant>>,
+	completed_tx: WatchSender<bool>,
 }
 
 impl HubStream {
 	fn new(user_id: UserId, finishers: usize) -> Self {
 		let (sender, _) = broadcast::channel(BROADCAST_CAPACITY);
+		let (completed_tx, _) = watch::channel(false);
 		Self {
 			user_id,
 			max_seq: AtomicU64::new(0),
@@ -170,6 +271,7 @@ impl HubStream {
 			completed: AtomicBool::new(false),
 			cancelled: AtomicBool::new(false),
 			completed_at: Mutex::new(None),
+			completed_tx,
 		}
 	}
 
@@ -199,7 +301,29 @@ impl HubStream {
 		if *pending == 0 {
 			self.completed.store(true, Ordering::Release);
 			*lock_recovered(&self.completed_at) = Some(Instant::now());
+			let _ = self.completed_tx.send(true);
 		}
+	}
+
+	/// Waits up to `timeout` for every contributing task to finish. Returns
+	/// `true` once the run is completed (including when it already was).
+	pub async fn wait_completed(&self, timeout: Duration) -> bool {
+		if self.is_completed() {
+			return true;
+		}
+		let mut rx = self.completed_tx.subscribe();
+		if *rx.borrow_and_update() {
+			return true;
+		}
+		match tokio::time::timeout(timeout, rx.wait_for(|done| *done)).await {
+			Ok(Ok(_)) => true,
+			_ => self.is_completed(),
+		}
+	}
+
+	/// Approximate serialized bytes currently held by the replay buffer.
+	pub fn buffered_bytes(&self) -> usize {
+		lock_recovered(&self.buffer).bytes
 	}
 
 	/// Requests generation stop; the reply loop persists what it has and

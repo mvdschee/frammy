@@ -7,6 +7,7 @@ pub mod auth;
 pub mod chat;
 pub mod config;
 pub mod filesystem;
+pub mod lifecycle;
 pub mod memory;
 pub mod model_verification;
 pub mod project;

@@ -58,3 +58,123 @@ async fn evicted_events_reset_a_reconnecting_subscriber() {
 	assert_eq!(events.len(), 1);
 	assert_eq!(*events[0].1, ReplyEvent::Reset);
 }
+
+#[test]
+fn registry_lookup_is_owner_scoped() {
+	let registry = StreamRegistry::default();
+	let conversation = ConversationId::new();
+	let owner = UserId::new();
+	let other = UserId::new();
+	let hub = registry.start(conversation, owner, 1).expect("start run");
+
+	assert!(registry.has_active(conversation));
+	assert!(registry.get(conversation, owner).is_some());
+	assert!(registry.get(conversation, other).is_none());
+	hub.finish_one();
+	assert!(!registry.has_active(conversation));
+	assert!(registry.get(conversation, other).is_none());
+}
+
+#[test]
+fn start_refuses_to_replace_an_active_run_but_replaces_a_completed_one() {
+	let registry = StreamRegistry::default();
+	let conversation = ConversationId::new();
+	let user = UserId::new();
+	let first = registry.start(conversation, user, 1).expect("first run");
+
+	let second = registry.start(conversation, user, 1);
+	assert!(matches!(second, Err(Error::Conflict(_))));
+	assert!(Arc::ptr_eq(&first, &registry.get(conversation, user).expect("original run")));
+
+	first.finish_one();
+	let replacement = registry.start(conversation, user, 1).expect("replacement run");
+	assert!(!Arc::ptr_eq(&first, &replacement));
+	assert!(Arc::ptr_eq(&replacement, &registry.get(conversation, user).expect("new run")));
+}
+
+#[tokio::test]
+async fn conversation_locks_serialize_access() {
+	use std::sync::atomic::AtomicBool;
+
+	let registry = Arc::new(StreamRegistry::default());
+	let conversation = ConversationId::new();
+	let guard = registry.lock_conversation(conversation).await;
+	let entered = Arc::new(AtomicBool::new(false));
+	let spawned = {
+		let registry = Arc::clone(&registry);
+		let entered = Arc::clone(&entered);
+		tokio::spawn(async move {
+			let _guard = registry.lock_conversation(conversation).await;
+			entered.store(true, Ordering::SeqCst);
+		})
+	};
+	tokio::time::sleep(Duration::from_millis(20)).await;
+	assert!(!entered.load(Ordering::SeqCst));
+	drop(guard);
+	spawned.await.expect("lock task");
+	assert!(entered.load(Ordering::SeqCst));
+}
+
+#[tokio::test]
+async fn wait_completed_resolves_on_completion_and_times_out_otherwise() {
+	let hub = Arc::new(HubStream::new(UserId::new(), 1));
+	let waiter = Arc::clone(&hub);
+	let finisher = tokio::spawn(async move {
+		tokio::time::sleep(Duration::from_millis(10)).await;
+		waiter.finish_one();
+	});
+	assert!(hub.wait_completed(Duration::from_secs(1)).await);
+	finisher.await.expect("finisher task");
+
+	let stuck = HubStream::new(UserId::new(), 2);
+	assert!(!stuck.wait_completed(Duration::from_millis(10)).await);
+}
+
+#[test]
+fn sweep_drops_expired_and_over_budget_completed_runs_oldest_first() {
+	let mut runs = HashMap::new();
+	let old_id = ConversationId::new();
+	let recent_id = ConversationId::new();
+	let active_id = ConversationId::new();
+
+	let old = HubStream::new(UserId::new(), 1);
+	old.emit(delta(&"x".repeat(100)));
+	old.finish_one();
+	*lock_recovered(&old.completed_at) = Some(Instant::now() - Duration::from_secs(600));
+	runs.insert(old_id, Arc::new(old));
+
+	let recent = HubStream::new(UserId::new(), 1);
+	recent.emit(delta(&"y".repeat(100)));
+	recent.finish_one();
+	runs.insert(recent_id, Arc::new(recent));
+
+	let active = HubStream::new(UserId::new(), 2);
+	active.emit(delta(&"z".repeat(100)));
+	runs.insert(active_id, Arc::new(active));
+
+	// Retention drops the expired completed run; the recent completed and
+	// active runs stay.
+	StreamRegistry::sweep_with(&mut runs, Duration::from_secs(300), usize::MAX);
+	assert!(!runs.contains_key(&old_id));
+	assert!(runs.contains_key(&recent_id));
+	assert!(runs.contains_key(&active_id));
+
+	// Over the byte budget, the oldest completed run is dropped while the
+	// active run is never swept.
+	let older_completed = ConversationId::new();
+	let older = HubStream::new(UserId::new(), 1);
+	older.emit(delta(&"a".repeat(100)));
+	older.finish_one();
+	*lock_recovered(&older.completed_at) = Some(Instant::now() - Duration::from_secs(60));
+	runs.insert(older_completed, Arc::new(older));
+	StreamRegistry::sweep_with(&mut runs, Duration::from_secs(300), 200);
+	assert!(!runs.contains_key(&older_completed));
+	assert!(runs.contains_key(&recent_id));
+	assert!(runs.contains_key(&active_id));
+
+	// Even a budget below the active run's bytes never drops an active run;
+	// every completed run is dropped first.
+	StreamRegistry::sweep_with(&mut runs, Duration::from_secs(300), 50);
+	assert!(runs.contains_key(&active_id));
+	assert!(!runs.contains_key(&recent_id));
+}

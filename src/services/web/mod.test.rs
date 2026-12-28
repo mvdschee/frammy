@@ -6,7 +6,8 @@ use crate::{
 	core::{
 		handlers::{chat::stream_hub::StreamRegistry, settings::instance_settings, usage},
 		models::{
-			auth::{JwtSecret, TokenHash, User},
+			auth::{JwtSecret, TokenHash, User, UserId},
+			chat::conversations::ConversationId,
 			config::{AllowedOrigins, AssetsDir, DataDir, LocalModelsUrl, TrustProxy},
 			filesystem::SafePath,
 			providers::keys::ProviderId,
@@ -39,6 +40,7 @@ use std::{
 	io::{BufRead, BufReader, Write},
 	net::TcpListener,
 	sync::Arc,
+	time::Duration,
 };
 use tower::ServiceExt;
 use uuid::Uuid;
@@ -1116,6 +1118,218 @@ async fn provider_errors_on_rest_redact_raw_body_and_carry_a_stable_code() {
 	let value: Value = serde_json::from_str(&response).expect("error JSON");
 	assert_eq!(value["code"], "provider_authentication");
 	assert_eq!(value["error"], "provider authentication failed");
+}
+
+async fn create_conversation_for(app: &Router, cookie: &str) -> String {
+	let (status, _, body) = call(
+		app,
+		request(
+			"POST",
+			"/api/v1/conversations",
+			Some(r#"{"provider":"openrouter","model":"openai/gpt-4o-mini"}"#),
+			Some(cookie),
+		),
+	)
+	.await;
+	assert_eq!(status, StatusCode::CREATED, "{body}");
+	let value: Value = serde_json::from_str(&body).expect("conversation JSON");
+	value["id"].as_str().expect("conversation id").to_owned()
+}
+
+fn user_id_for(state: &HttpServerState, email: &str) -> UserId {
+	state
+		.db
+		.get_record::<User>(schemas::USERS_FIND_BY_EMAIL, vec![DbValue::Text(email.to_string())])
+		.expect("lookup user")
+		.expect("user row")
+		.id
+}
+
+#[tokio::test]
+async fn stream_attach_and_stop_check_ownership_before_the_registry() {
+	let (state, _dir) = test_state(false);
+	seed_openrouter_settings(&state.db).unwrap();
+	let app = app(&state);
+	let admin = create_admin(&app).await;
+	let other = create_regular_user(&app, &admin, "other@example.com").await;
+	let conversation = create_conversation_for(&app, &admin).await;
+	let unknown = ConversationId::new().to_string();
+	let admin_id = user_id_for(&state, "admin@example.com");
+
+	// No run yet: unknown and foreign conversation reads match exactly, and
+	// an owned conversation with no active run reads as no active stream.
+	let (unknown_status, _, unknown_body) = call(
+		&app,
+		request("GET", &format!("/api/v1/conversations/{unknown}/stream"), None, Some(&admin)),
+	)
+	.await;
+	let (foreign_status, _, foreign_body) = call(
+		&app,
+		request("GET", &format!("/api/v1/conversations/{conversation}/stream"), None, Some(&other)),
+	)
+	.await;
+	assert_eq!(unknown_status, StatusCode::NOT_FOUND);
+	assert_eq!(foreign_status, StatusCode::NOT_FOUND);
+	assert_eq!(unknown_body, foreign_body);
+	let (owned_status, _, _) = call(
+		&app,
+		request("GET", &format!("/api/v1/conversations/{conversation}/stream"), None, Some(&admin)),
+	)
+	.await;
+	assert_eq!(owned_status, StatusCode::NOT_FOUND);
+
+	let (owned_stop, _, _) = call(
+		&app,
+		request(
+			"POST",
+			&format!("/api/v1/conversations/{conversation}/stream/stop"),
+			None,
+			Some(&admin),
+		),
+	)
+	.await;
+	assert_eq!(owned_stop, StatusCode::ACCEPTED);
+
+	let (unknown_stop_status, _, unknown_stop_body) = call(
+		&app,
+		request(
+			"POST",
+			&format!("/api/v1/conversations/{unknown}/stream/stop"),
+			None,
+			Some(&admin),
+		),
+	)
+	.await;
+	let (foreign_stop_status, _, foreign_stop_body) = call(
+		&app,
+		request(
+			"POST",
+			&format!("/api/v1/conversations/{conversation}/stream/stop"),
+			None,
+			Some(&other),
+		),
+	)
+	.await;
+	assert_eq!(unknown_stop_status, StatusCode::NOT_FOUND);
+	assert_eq!(foreign_stop_status, StatusCode::NOT_FOUND);
+	assert_eq!(unknown_stop_body, foreign_stop_body);
+
+	// With an active run, a foreign stop still reads as not found, never
+	// cancels, and a foreign attach reads the same not-found response.
+	let conversation_id = ConversationId::parse(&conversation).expect("conversation id");
+	let hub = state.streams.start(conversation_id, admin_id, 1).expect("start hub");
+	let watcher = Arc::clone(&hub);
+	let stopper = tokio::spawn(async move {
+		while !watcher.is_cancelled() {
+			tokio::time::sleep(Duration::from_millis(1)).await;
+		}
+		watcher.finish_one();
+	});
+
+	let (foreign_attach_status, _, foreign_attach_body) = call(
+		&app,
+		request("GET", &format!("/api/v1/conversations/{conversation}/stream"), None, Some(&other)),
+	)
+	.await;
+	assert_eq!(foreign_attach_status, StatusCode::NOT_FOUND);
+	assert_eq!(foreign_attach_body, unknown_body);
+
+	let (foreign_active_stop_status, _, foreign_active_stop_body) = call(
+		&app,
+		request(
+			"POST",
+			&format!("/api/v1/conversations/{conversation}/stream/stop"),
+			None,
+			Some(&other),
+		),
+	)
+	.await;
+	assert_eq!(foreign_active_stop_status, StatusCode::NOT_FOUND);
+	assert_eq!(foreign_active_stop_body, unknown_stop_body);
+	assert!(!hub.is_cancelled());
+
+	// The owner can stop the active run.
+	let (status, _, _) = call(
+		&app,
+		request(
+			"POST",
+			&format!("/api/v1/conversations/{conversation}/stream/stop"),
+			None,
+			Some(&admin),
+		),
+	)
+	.await;
+	assert_eq!(status, StatusCode::ACCEPTED);
+	stopper.await.expect("stream stopper task");
+	assert!(hub.is_cancelled());
+	assert!(hub.is_completed());
+}
+
+#[tokio::test]
+async fn delete_cancels_the_active_run_and_a_second_send_conflicts() {
+	let (state, _dir) = test_state(false);
+	seed_openrouter_settings(&state.db).unwrap();
+	let app = app(&state);
+	let admin = create_admin(&app).await;
+	let conversation = create_conversation_for(&app, &admin).await;
+	let conversation_id = ConversationId::parse(&conversation).expect("conversation id");
+	let admin_id = user_id_for(&state, "admin@example.com");
+
+	let hub = state.streams.start(conversation_id, admin_id, 1).expect("start hub");
+	let watcher = Arc::clone(&hub);
+	let stopper = tokio::spawn(async move {
+		while !watcher.is_cancelled() {
+			tokio::time::sleep(Duration::from_millis(1)).await;
+		}
+		watcher.finish_one();
+	});
+
+	// A second send while the run is active is refused and writes nothing.
+	let (status, _, body) = call(
+		&app,
+		request(
+			"POST",
+			&format!("/api/v1/conversations/{conversation}/messages"),
+			Some(r#"{"content":"hello"}"#),
+			Some(&admin),
+		),
+	)
+	.await;
+	assert_eq!(status, StatusCode::CONFLICT, "{body}");
+	assert_eq!(
+		state
+			.db
+			.count(
+				"SELECT count(*) FROM messages WHERE conversation_id = ?1",
+				&[DbValue::Text(conversation.clone())],
+			)
+			.unwrap(),
+		0
+	);
+	let current = state.streams.get(conversation_id, admin_id).expect("active hub");
+	assert!(Arc::ptr_eq(&hub, &current), "the active run must not be replaced");
+
+	// Delete cancels the active run and soft-deletes the conversation.
+	let (status, _, body) = call(
+		&app,
+		request("DELETE", &format!("/api/v1/conversations/{conversation}"), None, Some(&admin)),
+	)
+	.await;
+	assert_eq!(status, StatusCode::OK, "{body}");
+	stopper.await.expect("stream stopper task");
+	assert!(hub.is_cancelled());
+	assert!(hub.is_completed());
+	assert_eq!(
+		state
+			.db
+			.count(
+				"SELECT count(*) FROM conversations WHERE id = ?1 AND deleted_at IS NOT NULL",
+				&[DbValue::Text(conversation.clone())],
+			)
+			.unwrap(),
+		1
+	);
+	assert!(!state.streams.has_active(conversation_id));
 }
 
 #[tokio::test]

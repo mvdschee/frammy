@@ -241,7 +241,7 @@ fn fresh_store_lands_on_the_squashed_baseline() -> Result<()> {
 		[],
 		|r| r.get(0),
 	)?;
-	assert_eq!(tables, 21);
+	assert_eq!(tables, 22);
 
 	// already at the baseline: nothing to apply
 	super::migrate(&conn)?;
@@ -896,6 +896,52 @@ fn session_allowlist_migration_preserves_existing_store_data() -> Result<()> {
 	let foreign_keys: i64 = conn.pragma_query_value(None, "foreign_keys", |row| row.get(0))?;
 	assert_eq!(foreign_keys, 1);
 	assert!(super::check_foreign_keys(&conn).is_ok());
+	Ok(())
+}
+
+#[test]
+fn purge_job_migration_backfills_existing_deleted_targets() -> Result<()> {
+	let conn = rusqlite::Connection::open_in_memory()?;
+	for (index, sql) in super::MIGRATIONS.iter().take(13).enumerate() {
+		conn.execute_batch(&format!("BEGIN; {sql} PRAGMA user_version = {}; COMMIT;", index + 1))?;
+	}
+	conn.execute_batch(
+		"INSERT INTO users (id, email, name, password_hash, role, created_at)
+			VALUES ('u1', 'u1@example.com', NULL, 'hash', 'user', '2026-01-01T00:00:00+00:00');
+		 INSERT INTO conversations (id, user_id, title, provider, model, effort, created_at, updated_at, deleted_at)
+			VALUES ('c-deleted', 'u1', '', 'openrouter', 'm', NULL, '2026-01-01T00:00:00+00:00', '2026-01-01T00:00:00+00:00', '2026-01-02T00:00:00+00:00');
+		 INSERT INTO conversations (id, user_id, title, provider, model, effort, created_at, updated_at)
+			VALUES ('c-live', 'u1', '', 'openrouter', 'm', NULL, '2026-01-01T00:00:00+00:00', '2026-01-01T00:00:00+00:00');
+		 INSERT INTO artifacts (id, user_id, title, kind, created_at, updated_at, deleted_at)
+			VALUES ('a-deleted', 'u1', 'Design', 'design', '2026-01-01T00:00:00+00:00', '2026-01-01T00:00:00+00:00', '2026-01-03T00:00:00+00:00');",
+	)?;
+
+	super::migrate(&conn)?;
+
+	assert_eq!(user_version(&conn)?, super::MIGRATIONS.len() as u32);
+	let conversation_job: (String, String, String) = conn.query_row(
+		"SELECT target_id, state, created_at FROM purge_jobs WHERE kind = 'conversation'",
+		[],
+		|row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+	)?;
+	assert_eq!(conversation_job.0, "c-deleted");
+	assert_eq!(conversation_job.1, "pending");
+	assert_eq!(conversation_job.2, "2026-01-02T00:00:00+00:00");
+	let artifact_job: (String, String, String) = conn.query_row(
+		"SELECT target_id, state, created_at FROM purge_jobs WHERE kind = 'artifact'",
+		[],
+		|row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+	)?;
+	assert_eq!(artifact_job.0, "a-deleted");
+	assert_eq!(artifact_job.1, "pending");
+	assert_eq!(artifact_job.2, "2026-01-03T00:00:00+00:00");
+	let jobs: i64 = conn.query_row("SELECT count(*) FROM purge_jobs", [], |row| row.get(0))?;
+	assert_eq!(jobs, 2);
+	let empty_generation: i64 =
+		conn.query_row("SELECT count(*) FROM purge_jobs WHERE generation = ''", [], |row| {
+			row.get(0)
+		})?;
+	assert_eq!(empty_generation, 0);
 	Ok(())
 }
 

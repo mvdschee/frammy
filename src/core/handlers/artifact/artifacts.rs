@@ -1,7 +1,11 @@
 use crate::{
 	Error, Result,
 	core::{
-		handlers::{filesystem, storage::UserStorage},
+		handlers::{
+			filesystem,
+			purge::{compensate_folder, enqueue_purge_job},
+			storage::UserStorage,
+		},
 		models::{
 			artifact::artifacts::{
 				Artifact, ArtifactId, ArtifactListItem, ArtifactTitle, CreateArtifactPayload,
@@ -12,6 +16,7 @@ use crate::{
 			chat::conversations::{ConversationId, Title},
 			config::DataDir,
 			filesystem::ArtifactPath,
+			lifecycle::{PurgeGeneration, PurgeTarget},
 		},
 	},
 	repository::{
@@ -39,7 +44,7 @@ pub fn create_artifact(
 	let folder_rel = storage.relative_to(folder.as_ref())?;
 	storage.with_lock(|guard| guard.create_dir(&folder_rel))?;
 
-	db.execute(
+	match db.execute(
 		schemas::ARTIFACTS_INSERT,
 		vec![
 			DbValue::Text(artifact.id.to_string()),
@@ -49,8 +54,17 @@ pub fn create_artifact(
 			DbValue::Text(artifact.created_at.to_rfc3339()),
 			DbValue::Text(artifact.updated_at.to_rfc3339()),
 		],
-	)?;
-	Ok(artifact)
+	) {
+		Ok(1) => Ok(artifact),
+		Ok(_) => {
+			compensate_folder(&storage, &folder_rel);
+			Err(Error::Artifact("artifact could not be created".to_string()))
+		},
+		Err(e) => {
+			compensate_folder(&storage, &folder_rel);
+			Err(e)
+		},
+	}
 }
 
 /// The account's live artifacts, newest activity first, each carrying the
@@ -146,11 +160,12 @@ pub fn update_artifact(
 	Ok(artifact)
 }
 
-/// Soft deletes an artifact and unlinks every conversation pointing at it in
-/// one transaction. Not owned, unknown or already deleted reads as not found.
+/// Soft deletes an artifact, unlinks every conversation pointing at it, and
+/// enqueues the folder's durable purge job in one transaction. Not owned,
+/// unknown or already deleted reads as not found.
 pub fn delete_artifact(db: &Database, user_id: UserId, artifact_id: ArtifactId) -> Result<()> {
 	load_owned_artifact(db, user_id, artifact_id)?;
-
+	let now = Utc::now();
 	db.with_immediate_transaction(|tx| {
 		tx.execute(
 			schemas::CONVERSATIONS_UNLINK_ARTIFACT,
@@ -163,14 +178,20 @@ pub fn delete_artifact(db: &Database, user_id: UserId, artifact_id: ArtifactId) 
 			schemas::ARTIFACTS_SOFT_DELETE,
 			params_from_iter(vec![
 				DbValue::Text(artifact_id.to_string()),
-				DbValue::Text(Utc::now().to_rfc3339()),
+				DbValue::Text(now.to_rfc3339()),
 				DbValue::Text(user_id.to_string()),
 			]),
 		)?;
 		if updated != 1 {
 			return Err(Error::NotFound("artifact not found".to_string()));
 		}
-		Ok(())
+		enqueue_purge_job(
+			tx,
+			PurgeTarget::Artifact(artifact_id),
+			user_id,
+			PurgeGeneration::new(),
+			now,
+		)
 	})
 }
 

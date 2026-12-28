@@ -6,7 +6,10 @@ use crate::{
 	Result,
 	core::{
 		handlers::{
-			chat::compaction::{COMPACTION_TASK_INTERVAL_SECS, CompactionContext, tick},
+			chat::{
+				compaction::{COMPACTION_TASK_INTERVAL_SECS, CompactionContext, tick},
+				stream_hub::{STREAM_SWEEP_INTERVAL_SECS, StreamRegistry},
+			},
 			memory::memory_extract::{
 				MEMORY_TASK_INTERVAL_SECS, MemoryContext, tick as memory_tick,
 			},
@@ -36,6 +39,9 @@ pub struct JobContext {
 	pub cache: Arc<CacheRepository>,
 	pub data_dir: Arc<DataDir>,
 	pub local_models_url: Option<LocalModelsUrl>,
+	/// Live reply runs: purge cancels active work before workspace removal
+	/// and the sweep job drops expired completed hubs.
+	pub streams: Arc<StreamRegistry>,
 }
 
 /// The registered jobs. A new periodic job is one more entry here plus its
@@ -77,8 +83,19 @@ fn jobs() -> Vec<BackgroundJob> {
 					purge_tick(PurgeContext {
 						db: ctx.db.clone(),
 						data_dir: ctx.data_dir.clone(),
+						streams: ctx.streams.clone(),
 					})
 					.await
+				})
+			}),
+		},
+		BackgroundJob {
+			name: "stream_sweep",
+			interval: Duration::from_secs(STREAM_SWEEP_INTERVAL_SECS),
+			run: Arc::new(|ctx| {
+				Box::pin(async move {
+					ctx.streams.sweep();
+					Ok(())
 				})
 			}),
 		},

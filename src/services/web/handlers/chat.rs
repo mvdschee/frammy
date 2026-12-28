@@ -7,6 +7,7 @@ use crate::{
 			chat::{
 				attachments, compaction as core_compaction, conversations as core_chat,
 				conversations::ReplyEvent,
+				stream_hub::{STREAM_CANCEL_WAIT, StreamRegistry},
 			},
 			filesystem,
 		},
@@ -36,7 +37,8 @@ use axum::{
 use futures_util::StreamExt;
 use serde::Serialize;
 use serde_json::{Value, json};
-use std::{convert::Infallible, sync::Arc, time::Duration};
+use std::{convert::Infallible, sync::Arc};
+use tokio::sync::OwnedMutexGuard;
 
 // --- Conversation handlers ---
 
@@ -113,10 +115,36 @@ pub async fn delete_conversation_handler(
 ) -> Response {
 	tracing::trace!("DELETE /api/v1/conversations/{conversation_id}");
 
-	match core_chat::delete_conversation(&state.db, claims.sub, conversation_id) {
+	let _lock = state.streams.lock_conversation(conversation_id).await;
+	let result = async {
+		core_chat::load_owned_conversation(&state.db, claims.sub, conversation_id)?;
+		// Cancel active work under the same coordination purge uses; late
+		// persistence writes are already blocked by the deleted_at guard.
+		let _ =
+			state.streams.cancel_and_wait(conversation_id, claims.sub, STREAM_CANCEL_WAIT).await;
+		core_chat::delete_conversation(&state.db, claims.sub, conversation_id)
+	}
+	.await;
+	match result {
 		Ok(()) => StatusCode::OK.into_response(),
 		Err(e) => map_error(e),
 	}
+}
+
+/// Acquires per-conversation locks in a deterministic order (deduplicated),
+/// so concurrent bulk operations cannot deadlock.
+async fn lock_conversations(
+	streams: &StreamRegistry,
+	ids: &[ConversationId],
+) -> Vec<OwnedMutexGuard<()>> {
+	let mut unique: Vec<ConversationId> = ids.to_vec();
+	unique.sort_by_key(|id| id.to_string());
+	unique.dedup();
+	let mut guards = Vec::with_capacity(unique.len());
+	for id in unique {
+		guards.push(streams.lock_conversation(id).await);
+	}
+	guards
 }
 
 /// POST /api/v1/conversations/bulk-delete — soft deletes a batch; the ids
@@ -129,6 +157,12 @@ pub async fn delete_conversations_bulk_handler(
 	tracing::trace!("POST /api/v1/conversations/bulk-delete ({} ids)", payload.ids().len());
 
 	let ids = payload.into_ids();
+	let _guards = lock_conversations(&state.streams, &ids).await;
+	for id in &ids {
+		if core_chat::load_owned_conversation(&state.db, claims.sub, *id).is_ok() {
+			let _ = state.streams.cancel_and_wait(*id, claims.sub, STREAM_CANCEL_WAIT).await;
+		}
+	}
 	match core_chat::delete_conversations_bulk(&state.db, claims.sub, &ids) {
 		Ok(count) => (StatusCode::OK, Json(json!({ "count": count }))).into_response(),
 		Err(e) => map_error(e),
@@ -145,6 +179,7 @@ pub async fn restore_conversations_handler(
 	tracing::trace!("POST /api/v1/conversations/restore ({} ids)", payload.ids().len());
 
 	let ids = payload.into_ids();
+	let _guards = lock_conversations(&state.streams, &ids).await;
 	match core_chat::restore_conversations_bulk(&state.db, claims.sub, &ids) {
 		Ok(count) if count == ids.len() => {
 			(StatusCode::OK, Json(json!({ "count": count }))).into_response()
@@ -304,13 +339,15 @@ pub async fn stream_handler(
 ) -> Response {
 	tracing::trace!("GET /api/v1/conversations/{conversation_id}/stream");
 
-	let Some(hub) = state.streams.get(conversation_id) else {
+	// Ownership and liveness are checked before the registry: unknown and
+	// foreign conversations get the same not-found response, and a foreign
+	// run is never looked up.
+	if let Err(e) = core_chat::load_owned_conversation(&state.db, claims.sub, conversation_id) {
+		return map_error(e);
+	}
+	let Some(hub) = state.streams.get(conversation_id, claims.sub) else {
 		return map_error(Error::NotFound("no active stream".to_string()));
 	};
-	// Another user's run reads as no run at all (no existence leak).
-	if hub.user_id != claims.sub {
-		return map_error(Error::NotFound("no active stream".to_string()));
-	}
 	// A client with no state has nothing to gain from a completed run: the
 	// persisted history already holds it. Without this, a refresh after the
 	// reply finished would replay the whole reply again (runs stay
@@ -332,28 +369,20 @@ pub async fn stop_stream_handler(
 ) -> Response {
 	tracing::trace!("POST /api/v1/conversations/{conversation_id}/stream/stop");
 
-	let Some(hub) = state.streams.get(conversation_id) else {
+	let _lock = state.streams.lock_conversation(conversation_id).await;
+	// Unknown and foreign conversations get the same response and never
+	// reach the registry (no timing or existence distinction).
+	if let Err(e) = core_chat::load_owned_conversation(&state.db, claims.sub, conversation_id) {
+		return map_error(e);
+	}
+	let Some(hub) = state.streams.get(conversation_id, claims.sub) else {
 		// Nothing running: stopping is idempotent.
 		return StatusCode::ACCEPTED.into_response();
 	};
-	if hub.user_id != claims.sub {
-		return map_error(Error::NotFound("no active stream".to_string()));
-	}
 	hub.cancel();
-	for _ in 0..STOP_SETTLE_CHECKS {
-		if hub.is_completed() {
-			break;
-		}
-		tokio::time::sleep(STOP_SETTLE_INTERVAL).await;
-	}
+	let _ = hub.wait_completed(STREAM_CANCEL_WAIT).await;
 	StatusCode::ACCEPTED.into_response()
 }
-
-/// How long [`stop_stream_handler`] waits for the cancelled run to persist
-/// its partial output before giving up on the wait (the response is 202
-/// either way; the run still winds down).
-const STOP_SETTLE_CHECKS: usize = 50;
-const STOP_SETTLE_INTERVAL: Duration = Duration::from_millis(100);
 
 // --- Attachment handlers ---
 

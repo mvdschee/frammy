@@ -18,6 +18,7 @@ use crate::{
 			memory::memories,
 			project::projects as project_handlers,
 			providers::keys as provider_keys,
+			purge::enqueue_purge_job,
 			settings::{instance_settings, user_settings as user_settings_core},
 			storage::{StorageGuard, UserStorage},
 			usage as usage_accounting,
@@ -30,14 +31,15 @@ use crate::{
 				compaction::EstimatedTokens,
 				conversations::{
 					AttachmentId, AttachmentInput, ChatMessageId, ChatRole, Container,
-					Conversation, ConversationId, CreateConversationPayload, ExpiredConversation,
-					MAX_ATTACHMENTS, MAX_BULK_CONVERSATIONS, Message, MessageAttachment,
-					SendMessagePayload, ServeMediaType, StoredBytes, Title, ToolCallId,
-					TrashedConversation, UpdateConversationPayload,
+					Conversation, ConversationId, CreateConversationPayload, MAX_ATTACHMENTS,
+					MAX_BULK_CONVERSATIONS, Message, MessageAttachment, SendMessagePayload,
+					ServeMediaType, StoredBytes, Title, ToolCallId, TrashedConversation,
+					UpdateConversationPayload,
 				},
 			},
 			config::{DataDir, LocalModelsUrl},
 			filesystem::{ConversationPath, RelativePath, SafePath, ToolWorkspace},
+			lifecycle::{PurgeGeneration, PurgeTarget},
 			settings::ZeroRetention,
 			usage::TaskType,
 		},
@@ -296,32 +298,43 @@ fn validate_optional_artifact(
 	}
 }
 
-/// Soft deletes one conversation: the row and its messages stay until the
-/// background purge (the 15-second undo window's server-side safety margin).
-/// Not owned or unknown reads as not found, unchanged.
+/// Soft deletes one conversation and enqueues its durable purge job in the
+/// same transaction: the row and its messages stay until the purge grace
+/// period (the 15-second undo window's server-side safety margin). Not owned,
+/// unknown or already deleted reads as not found.
 pub fn delete_conversation(
 	db: &Database,
 	user_id: UserId,
 	conversation_id: ConversationId,
 ) -> Result<()> {
 	load_owned_conversation(db, user_id, conversation_id)?;
-
-	let deleted = db.execute(
-		schemas::CONVERSATIONS_SOFT_DELETE,
-		vec![
-			DbValue::Text(conversation_id.to_string()),
-			DbValue::Text(Utc::now().to_rfc3339()),
-			DbValue::Text(user_id.to_string()),
-		],
-	)?;
-	if deleted != 1 {
-		return Err(Error::NotFound("conversation not found".to_string()));
-	}
-	Ok(())
+	let now = Utc::now();
+	db.with_immediate_transaction(|tx| {
+		let deleted = tx.execute(
+			schemas::CONVERSATIONS_SOFT_DELETE,
+			params_from_iter(vec![
+				DbValue::Text(conversation_id.to_string()),
+				DbValue::Text(now.to_rfc3339()),
+				DbValue::Text(user_id.to_string()),
+			]),
+		)?;
+		if deleted != 1 {
+			return Err(Error::NotFound("conversation not found".to_string()));
+		}
+		enqueue_purge_job(
+			tx,
+			PurgeTarget::Conversation(conversation_id),
+			user_id,
+			PurgeGeneration::new(),
+			now,
+		)
+	})
 }
 
-/// Soft deletes a batch in one UPDATE; ids not owned by the caller are
-/// silently not matched (the affected count reflects only their own rows).
+/// Soft deletes a batch in one UPDATE and enqueues a purge job for every row
+/// newly deleted in the same transaction; ids not owned by the caller or
+/// already deleted are silently not matched (the affected count reflects only
+/// their own newly deleted rows).
 pub fn delete_conversations_bulk(
 	db: &Database,
 	user_id: UserId,
@@ -335,20 +348,40 @@ pub fn delete_conversations_bulk(
 			"at most {MAX_BULK_CONVERSATIONS} conversations per request"
 		)));
 	}
-	db.execute(
-		&schemas::conversations_bulk_sql(
+	let now = Utc::now().to_rfc3339();
+	db.with_immediate_transaction(|tx| {
+		let sql = schemas::conversations_bulk_sql(
 			schemas::CONVERSATIONS_BULK_SOFT_DELETE_PREFIX,
 			schemas::BULK_SOFT_DELETE_FIRST_ID,
 			conversation_ids.len(),
-		),
-		std::iter::once(DbValue::Text(user_id.to_string()))
-			.chain(std::iter::once(DbValue::Text(Utc::now().to_rfc3339())))
-			.chain(conversation_ids.iter().map(|id| DbValue::Text(id.to_string())))
-			.collect(),
-	)
+		);
+		let deleted = tx.execute(
+			&sql,
+			params_from_iter(
+				std::iter::once(DbValue::Text(user_id.to_string()))
+					.chain(std::iter::once(DbValue::Text(now.clone())))
+					.chain(conversation_ids.iter().map(|id| DbValue::Text(id.to_string())))
+					.collect::<Vec<_>>(),
+			),
+		)?;
+		for id in conversation_ids {
+			tx.execute(
+				schemas::PURGE_JOB_ENQUEUE_CONVERSATION_DELETED_AT,
+				params_from_iter(vec![
+					DbValue::Text(id.to_string()),
+					DbValue::Text(user_id.to_string()),
+					DbValue::Text(PurgeGeneration::new().to_string()),
+					DbValue::Text(now.clone()),
+				]),
+			)?;
+		}
+		Ok(deleted)
+	})
 }
 
-/// Undoes a batch soft delete; ids the caller does not own are not matched.
+/// Undoes a batch soft delete and cancels each restored conversation's
+/// pending purge job in the same transaction; ids the caller does not own, or
+/// whose purge already claimed into `purging`, are not matched.
 pub fn restore_conversations_bulk(
 	db: &Database,
 	user_id: UserId,
@@ -362,52 +395,40 @@ pub fn restore_conversations_bulk(
 			"at most {MAX_BULK_CONVERSATIONS} conversations per request"
 		)));
 	}
-	db.execute(
-		&schemas::conversations_bulk_sql(
+	let now = Utc::now().to_rfc3339();
+	db.with_immediate_transaction(|tx| {
+		let prefix = schemas::conversations_bulk_sql(
 			schemas::CONVERSATIONS_BULK_RESTORE_PREFIX,
 			schemas::BULK_RESTORE_FIRST_ID,
 			conversation_ids.len(),
-		),
-		std::iter::once(DbValue::Text(user_id.to_string()))
-			.chain(conversation_ids.iter().map(|id| DbValue::Text(id.to_string())))
-			.collect(),
-	)
-}
-
-/// Removes conversations soft-deleted before `cutoff`: their workspaces on
-/// disk first, then messages and attachment rows, then the conversation rows.
-/// Workspace removal runs before the row deletes, but a removal failure
-/// (e.g. permissions) is only logged and the purge still proceeds — an
-/// unremovable directory is left for manual cleanup. The statements run in
-/// that order without a transaction on purpose: a crash between them only
-/// leaves rows of still-soft-deleted conversations, which the next run
-/// re-attempts; the conversation row is deleted last, so partially-purged
-/// data is never visible.
-pub fn purge_expired(db: &Database, data_dir: &DataDir, cutoff: DateTime<Utc>) -> Result<()> {
-	let expired: Vec<ExpiredConversation> =
-		db.get_records(schemas::CONVERSATIONS_EXPIRED, vec![DbValue::Text(cutoff.to_rfc3339())])?;
-	for conversation in expired {
-		if let Err(e) = remove_workspace(data_dir, conversation.user_id, conversation.id) {
-			tracing::warn!(
-				"purge workspace (conversation {}, user {}): {}",
-				conversation.id,
-				conversation.user_id,
-				e.label()
-			);
+		);
+		let sql = format!("{prefix}{}", schemas::CONVERSATIONS_RESTORE_REFUSE_PURGING);
+		let restored = tx.execute(
+			&sql,
+			params_from_iter(
+				std::iter::once(DbValue::Text(user_id.to_string()))
+					.chain(conversation_ids.iter().map(|id| DbValue::Text(id.to_string())))
+					.collect::<Vec<_>>(),
+			),
+		)?;
+		for id in conversation_ids {
+			tx.execute(
+				schemas::PURGE_JOB_CANCEL_CONVERSATION_RESTORED,
+				params_from_iter(vec![
+					DbValue::Text(id.to_string()),
+					DbValue::Text(user_id.to_string()),
+					DbValue::Text(now.clone()),
+				]),
+			)?;
 		}
-	}
-
-	let cutoff = cutoff.to_rfc3339();
-	db.execute(schemas::CONVERSATIONS_PURGE_MESSAGES, vec![DbValue::Text(cutoff.clone())])?;
-	db.execute(schemas::CONVERSATIONS_PURGE_ATTACHMENTS, vec![DbValue::Text(cutoff.clone())])?;
-	db.execute(schemas::CONVERSATIONS_PURGE, vec![DbValue::Text(cutoff)])?;
-	Ok(())
+		Ok(restored)
+	})
 }
 
 /// Removes one conversation's on-disk workspace (tool files, attachments and
-/// pending uploads) when its conversation is purged. A missing directory is
-/// already the goal; the removal runs under the account's storage lock.
-fn remove_workspace(
+/// pending uploads) during purge. A missing directory is already the goal;
+/// the removal runs under the account's storage lock.
+pub(crate) fn remove_workspace(
 	data_dir: &DataDir,
 	user_id: UserId,
 	conversation_id: ConversationId,
@@ -800,6 +821,15 @@ pub async fn send_message(
 ) -> Result<Arc<HubStream>> {
 	let user_id = caller.id;
 	let conversation = load_owned_conversation(&db, user_id, conversation_id)?;
+	// Serializes send setup with delete/stop/restore/purge for this
+	// conversation, so a second send cannot start beside an active run.
+	let _conversation_lock = registry.lock_conversation(conversation_id).await;
+
+	if registry.has_active(conversation_id) {
+		return Err(Error::Conflict(
+			"a reply is already running for this conversation".to_string(),
+		));
+	}
 	instance_settings::ensure_provider_allowed(&db, &conversation.provider, &conversation.model)?;
 
 	// A send after the idle threshold is a return (the user came back to
@@ -825,6 +855,9 @@ pub async fn send_message(
 		&api_key,
 		local_models_url.as_ref(),
 	)?;
+	// Resolved before the run starts: a settings failure after `registry.start`
+	// would otherwise leave an active hub no task ever finishes.
+	let zero_retention = instance_settings::provider_zero_retention(&db, &conversation.provider)?;
 
 	// The user message and its attachment rows are written after pending
 	// attachment validation, in one transaction; history building reads files
@@ -864,7 +897,7 @@ pub async fn send_message(
 		} else {
 			REPLY_LOOP_FINISHERS
 		},
-	);
+	)?;
 	// One identity-bearing line per run: which account is using which
 	// provider, and how much context it pushes. Content never appears here;
 	// the email is redacted by `Email::redacted`.
@@ -878,7 +911,7 @@ pub async fn send_message(
 	);
 
 	let ctx = ReplyContext {
-		zero_retention: instance_settings::provider_zero_retention(&db, &conversation.provider)?,
+		zero_retention,
 		db,
 		user_id,
 		actor,

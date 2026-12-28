@@ -16,7 +16,7 @@ use crate::{
 				conversations::{
 					create_conversation, delete_conversation, delete_conversations_bulk,
 					get_messages, list_conversations, list_trashed, load_owned_conversation,
-					load_workspace_file, purge_expired, restore_conversations_bulk, tool_roots,
+					load_workspace_file, restore_conversations_bulk, tool_roots,
 					update_conversation, workspace_dir,
 				},
 				groups as group_handlers,
@@ -25,6 +25,7 @@ use crate::{
 			filesystem as fs_handlers,
 			memory::memories,
 			project::projects as project_handlers,
+			purge::{PurgeContext, tick_at},
 			settings::{instance_settings, user_settings as user_settings_core},
 			storage::UserStorage,
 		},
@@ -253,10 +254,11 @@ fn a_stale_restore_fails_instead_of_succeeding_silently() -> Result<()> {
 	Ok(())
 }
 
-#[test]
-fn a_purge_removes_only_expired_rows() -> Result<()> {
+#[tokio::test]
+async fn a_purge_removes_only_expired_rows() -> Result<()> {
 	let (db, dir) = open_db("frammy-conversations-test-purge")?;
 	let data_dir = data_dir_for(&dir)?;
+	let db = Arc::new(db);
 	let user = seed_user(&db, UserId::new());
 	let old = seed_conversation(&db, &user)?;
 	seed_message(&db, &user, &old, "to be purged")?;
@@ -273,7 +275,6 @@ fn a_purge_removes_only_expired_rows() -> Result<()> {
 	// one stays at now.
 	delete_conversation(&db, user, old)?;
 	delete_conversation(&db, user, fresh)?;
-	let cutoff = Utc::now() - chrono::Duration::hours(24);
 	db.execute(
 		"UPDATE conversations SET deleted_at = ?2 WHERE id = ?1",
 		vec![
@@ -281,7 +282,15 @@ fn a_purge_removes_only_expired_rows() -> Result<()> {
 			DbValue::Text((Utc::now() - chrono::Duration::hours(48)).to_rfc3339()),
 		],
 	)?;
-	purge_expired(&db, &data_dir, cutoff)?;
+	tick_at(
+		PurgeContext {
+			db: Arc::clone(&db),
+			data_dir: Arc::new(data_dir.clone()),
+			streams: Arc::new(StreamRegistry::default()),
+		},
+		Utc::now(),
+	)
+	.await?;
 
 	// The old set is fully gone (messages and workspace with it); the fresh
 	// one survives and can still be restored.
@@ -884,10 +893,11 @@ fn tool_roots_prefer_artifact_then_project_then_chat_workspace() -> Result<()> {
 	Ok(())
 }
 
-#[test]
-fn late_writes_after_delete_and_purge_create_no_rows() -> Result<()> {
+#[tokio::test]
+async fn late_writes_after_delete_and_purge_create_no_rows() -> Result<()> {
 	let (db, dir) = open_db("frammy-conversations-test-late-writes")?;
 	let data_dir = data_dir_for(&dir)?;
+	let db = Arc::new(db);
 	let user = seed_user(&db, UserId::new());
 	let conversation = create_conversation(&db, user, create_conversation_payload(None)?)?;
 	let id = conversation.id;
@@ -956,7 +966,15 @@ fn late_writes_after_delete_and_purge_create_no_rows() -> Result<()> {
 		"UPDATE conversations SET deleted_at = ?2 WHERE id = ?1",
 		vec![DbValue::Text(id.to_string()), DbValue::Text(old)],
 	)?;
-	purge_expired(&db, &data_dir, Utc::now())?;
+	tick_at(
+		PurgeContext {
+			db: Arc::clone(&db),
+			data_dir: Arc::new(data_dir.clone()),
+			streams: Arc::new(StreamRegistry::default()),
+		},
+		Utc::now(),
+	)
+	.await?;
 
 	assert!(matches!(insert_message(&db, user, &message), Err(Error::NotFound(_))));
 	assert_eq!(late_compaction()?, 0);

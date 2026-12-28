@@ -169,6 +169,7 @@ impl HandleServer {
 			None
 		};
 
+		let streams = Arc::new(StreamRegistry::default());
 		let server_state = HttpServerState {
 			db: Arc::clone(&db),
 			cache: Arc::new(self.cache),
@@ -181,16 +182,18 @@ impl HandleServer {
 			rate_limits: Arc::new(RateLimitStore::new()),
 			assets_dir: self.config.assets_dir.clone(),
 			local_models_url: self.config.local_models_url.clone(),
-			streams: Arc::new(StreamRegistry::default()),
+			streams: Arc::clone(&streams),
 		};
 
-		// Periodic workers start with the server: compaction and future
-		// maintenance jobs run for the process's lifetime.
+		// Periodic workers start with the server: compaction, memory
+		// extraction, purge, and stream sweeping run for the process's
+		// lifetime.
 		spawn_tasks(JobContext {
 			db,
 			cache: Arc::clone(&server_state.cache),
 			data_dir: Arc::clone(&server_state.data_dir),
 			local_models_url: self.config.local_models_url.clone(),
+			streams,
 		});
 
 		let server = HttpServer::new(
