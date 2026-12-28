@@ -2,12 +2,11 @@ use crate::{
 	Error, Result,
 	core::models::auth::{
 		AccessToken, Claims, ClientIp, Email, InviteToken, JwtSecret, LoginPayload, Name, Password,
-		PasswordHash, RefreshToken, RefreshTokenId, RefreshTokenRecord, ResetToken, Role,
-		SessionId, SessionVersion, SetupToken, SuccessAuthResponse, TokenHash, UnixSeconds, User,
-		UserId, UserPayload, UserSession, Whitelist,
+		PasswordHash, PasswordResetTokenRecord, RefreshToken, RefreshTokenId, RefreshTokenRecord,
+		ResetToken, Role, SessionId, SessionVersion, SetupToken, SuccessAuthResponse, TokenHash,
+		UnixSeconds, User, UserId, UserPayload, UserSession, Whitelist,
 	},
 	repository::{
-		cache::CacheRepository,
 		db::{Database, DbValue},
 		schemas,
 	},
@@ -25,35 +24,47 @@ use uuid::Uuid;
 // tokens they carry.
 pub const ACCESS_TOKEN_TTL_SECS: usize = 15 * 60;
 pub const REFRESH_TOKEN_TTL_DAYS: i64 = 7;
+const SESSION_ABSOLUTE_TTL_DAYS: i64 = 30;
 const RESET_TOKEN_TTL_SECS: u64 = 60 * 60;
 
 // --- In-memory state ---
 //
-// Single-binary deployment: short-lived reset tokens live in the
-// CacheRepository (process memory, no Redis). See repository/cache.rs:
-// `set`/`get` + `delete` are the one-time-use token store. Rate limiting is
-// web-layer policy (services/web/rate_limit.rs), not domain logic.
+// Single-binary deployment; rate limiting is web-layer policy
+// (services/web/rate_limit.rs), not domain logic.
 
-// --- Reset tokens in the cache ---
+// --- Password reset tokens (SQLite) ---
 //
-// Key: `reset:<sha256(token)>`, value: the user id, TTL = token lifetime.
-// The stored user id is the only field read downstream; the token itself is
-// never stored, only its hash.
+// One row per account keyed by user_id: issuing a new reset token replaces
+// the previous one. Only the SHA-256 hash is stored, bound to the session
+// generation it was issued under.
 
-fn insert_reset_token(cache: &CacheRepository, user_id: UserId) -> Result<ResetToken> {
+fn issue_reset_token(db: &Database, user: &User) -> Result<ResetToken> {
 	let token = ResetToken::new(Uuid::new_v4().to_string());
-	cache.set(
-		&reset_token_key(&token_hash(token.expose())),
-		&user_id.to_string(),
-		RESET_TOKEN_TTL_SECS,
+	let now = Utc::now();
+	let expires_at = now + ChronoDuration::seconds(RESET_TOKEN_TTL_SECS as i64);
+	db.execute(
+		schemas::PASSWORD_RESET_TOKENS_UPSERT,
+		vec![
+			DbValue::Text(user.id.to_string()),
+			DbValue::Text(token_hash(token.expose()).expose().to_string()),
+			DbValue::Integer(user.session_version.value() as i64),
+			DbValue::Text(expires_at.to_rfc3339()),
+			DbValue::Text(now.to_rfc3339()),
+		],
 	)?;
 	Ok(token)
 }
 
-/// One-time use: the token is consumed whether or not it is still valid.
-fn take_reset_token(cache: &CacheRepository, token: &ResetToken) -> Result<Option<UserId>> {
-	let taken = cache.take(&reset_token_key(&token_hash(token.expose())))?;
-	Ok(taken.as_deref().and_then(|v| UserId::parse(v).ok()))
+fn find_reset_token_in_tx(
+	conn: &Connection,
+	hash: &TokenHash,
+) -> Result<Option<PasswordResetTokenRecord>> {
+	let mut stmt = conn.prepare(schemas::PASSWORD_RESET_TOKENS_FIND_BY_HASH)?;
+	let mut rows = stmt.query(params_from_iter(vec![DbValue::Text(hash.expose().to_string())]))?;
+	match rows.next()? {
+		Some(row) => Ok(Some(PasswordResetTokenRecord::try_from(row)?)),
+		None => Ok(None),
+	}
 }
 
 // --- Helpers ---
@@ -129,11 +140,6 @@ pub fn generate_setup_token() -> Result<(SetupToken, TokenHash)> {
 fn generate_invite_token() -> Result<(InviteToken, TokenHash)> {
 	let (token, hash) = generate_hashed_token()?;
 	Ok((InviteToken::new(token), hash))
-}
-
-// Cache key: the hash of the token, so the raw token never appears in a key.
-fn reset_token_key(token_hash: &TokenHash) -> String {
-	format!("reset:{}", token_hash.expose())
 }
 
 // --- Store parameters ---
@@ -249,8 +255,10 @@ pub async fn first_run(db: &Database) -> Result<bool> {
 // --- Sessions (allowlist) and refresh tokens (opaque UUID, hashed, one-time-use) ---
 
 fn create_session(user: &User) -> UserSession {
-	let expires_at = Utc::now() + ChronoDuration::days(REFRESH_TOKEN_TTL_DAYS);
-	UserSession::new(user.id, user.session_version, expires_at)
+	let now = Utc::now();
+	let expires_at = now + ChronoDuration::days(REFRESH_TOKEN_TTL_DAYS);
+	let absolute_expires_at = now + ChronoDuration::days(SESSION_ABSOLUTE_TTL_DAYS);
+	UserSession::new(user.id, user.session_version, expires_at, absolute_expires_at)
 }
 
 fn insert_session(conn: &Connection, session: &UserSession) -> Result<()> {
@@ -261,6 +269,7 @@ fn insert_session(conn: &Connection, session: &UserSession) -> Result<()> {
 			DbValue::Text(session.user_id.to_string()),
 			DbValue::Integer(session.session_version.value() as i64),
 			DbValue::Text(session.expires_at.to_rfc3339()),
+			DbValue::Text(session.absolute_expires_at.to_rfc3339()),
 			DbValue::Text(session.created_at.to_rfc3339()),
 		]),
 	)?;
@@ -313,6 +322,7 @@ fn build_refresh_token(
 		created_at: now,
 		session_version: user.session_version,
 		session_id,
+		consumed_at: None,
 	};
 	(RefreshToken::new(token), record)
 }
@@ -336,19 +346,46 @@ fn insert_refresh_token(conn: &Connection, record: &RefreshTokenRecord) -> Resul
 	Ok(())
 }
 
-fn take_refresh_token(conn: &Connection, hash: &TokenHash) -> Result<Option<RefreshTokenRecord>> {
-	let mut stmt = conn.prepare(schemas::REFRESH_TOKENS_TAKE_BY_HASH)?;
+fn find_refresh_token_in_tx(
+	conn: &Connection,
+	hash: &TokenHash,
+) -> Result<Option<RefreshTokenRecord>> {
+	let mut stmt = conn.prepare(schemas::REFRESH_TOKENS_FIND_BY_HASH)?;
 	let mut rows = stmt.query(params_from_iter(vec![DbValue::Text(hash.expose().to_string())]))?;
 	match rows.next()? {
 		Some(row) => match RefreshTokenRecord::try_from(row) {
 			Ok(record) => Ok(Some(record)),
-			// A legacy row without a session version or session id is consumed
-			// like any other use and reported as an invalid token.
-			Err(Error::InvalidToken) => Ok(None),
+			// A legacy row without a session version or session id is deleted
+			// and reported as an invalid token.
+			Err(Error::InvalidToken) => {
+				conn.execute(
+					schemas::REFRESH_TOKENS_DELETE,
+					params_from_iter(vec![DbValue::Text(hash.expose().to_string())]),
+				)?;
+				Ok(None)
+			},
 			Err(e) => Err(e),
 		},
 		None => Ok(None),
 	}
+}
+
+fn mark_refresh_token_consumed_in_tx(
+	conn: &Connection,
+	record: &RefreshTokenRecord,
+	now: DateTime<Utc>,
+) -> Result<()> {
+	let updated = conn.execute(
+		schemas::REFRESH_TOKENS_MARK_CONSUMED,
+		params_from_iter(vec![
+			DbValue::Text(record.id.to_string()),
+			DbValue::Text(now.to_rfc3339()),
+		]),
+	)?;
+	if updated != 1 {
+		return Err(Error::InvalidToken);
+	}
+	Ok(())
 }
 
 fn find_user_in_tx(conn: &Connection, user_id: UserId) -> Result<Option<User>> {
@@ -586,9 +623,10 @@ pub async fn logout(
 }
 
 /// Refresh: rotate the refresh token inside its allowlisted session. The
-/// token is consumed on use, whether or not it is still valid; a consumed
-/// token whose session is gone/expired, whose user is missing, or whose session
-/// version is stale yields the generic invalid-token error.
+/// token is marked consumed on use, whether or not it is still valid. A
+/// consumed token presented again while unexpired is replay: its whole session
+/// is revoked (cascading the remaining refresh chain). Expired, retired, or
+/// stale-generation tokens yield the generic invalid-token error.
 pub async fn refresh(
 	db: &Database,
 	jwt_secret: &JwtSecret,
@@ -596,10 +634,28 @@ pub async fn refresh(
 ) -> Result<SuccessAuthResponse> {
 	let provided_hash = token_hash(refresh_token.expose());
 	let issued = db.with_immediate_transaction(|tx| {
-		let Some(old) = take_refresh_token(tx, &provided_hash)? else {
+		let Some(old) = find_refresh_token_in_tx(tx, &provided_hash)? else {
 			return Ok(None);
 		};
 		let now = Utc::now();
+		if old.consumed_at.is_some() {
+			if old.expires_at > now {
+				tx.execute(
+					schemas::SESSIONS_DELETE,
+					params_from_iter(vec![
+						DbValue::Text(old.session_id.to_string()),
+						DbValue::Text(old.user_id.to_string()),
+					]),
+				)?;
+				tracing::warn!(
+					user_id = %old.user_id,
+					session_id = %old.session_id,
+					"refresh token replay detected; session revoked"
+				);
+			}
+			return Ok(None);
+		}
+		mark_refresh_token_consumed_in_tx(tx, &old, now)?;
 		if old.expires_at <= now {
 			return Ok(None);
 		}
@@ -619,7 +675,8 @@ pub async fn refresh(
 			return Ok(None);
 		}
 
-		let expires_at = now + ChronoDuration::days(REFRESH_TOKEN_TTL_DAYS);
+		let sliding = now + ChronoDuration::days(REFRESH_TOKEN_TTL_DAYS);
+		let expires_at = sliding.min(session.absolute_expires_at);
 		extend_session_in_tx(tx, &session, expires_at)?;
 		let access_token = create_access_token(&user, session.id, jwt_secret)?;
 		let (refresh_token, record) = build_refresh_token(&user, session.id, expires_at);
@@ -634,13 +691,13 @@ pub async fn refresh(
 }
 
 /// Forgot password: always returns Ok, never reveals whether the email exists.
-/// v1 has no email delivery (spec open question): the reset token is created
-/// in the in-memory cache only. TODO: send the token by email.
-pub async fn forgot_password(db: &Database, cache: &CacheRepository, email: &Email) -> Result<()> {
+/// v1 has no email delivery (spec open question): the reset token is stored
+/// hashed in the database only. TODO: send the token by email.
+pub async fn forgot_password(db: &Database, email: &Email) -> Result<()> {
 	if let Some(user) =
 		db.get_record::<User>(schemas::USERS_FIND_BY_EMAIL, vec![email_param(email)])?
 	{
-		let token = insert_reset_token(cache, user.id)?;
+		let token = issue_reset_token(db, &user)?;
 		// No email delivery in v1 — logged locally so a self-hosted admin can
 		// hand the token to the user. Logs live on the host machine only.
 		// The one plaintext escape: `expose`, so `grep expose` finds it.
@@ -654,27 +711,37 @@ pub async fn forgot_password(db: &Database, cache: &CacheRepository, email: &Ema
 }
 
 /// Reset password: validate token, apply the password change, bump the
-/// session version and delete refresh tokens in one transaction. The reset
-/// token cache flow is unchanged: the token is consumed whether or not the
-/// update succeeds.
+/// session version and delete sessions, refresh tokens, and reset tokens in
+/// one transaction. The token is hash-only and bound to the session
+/// generation it was issued under; a version bump invalidates leftovers.
 pub async fn reset_password(
 	db: &Database,
-	cache: &CacheRepository,
 	token: &ResetToken,
 	new_password: &Password,
 ) -> Result<()> {
-	// One-time use: consumed whether or not the reset succeeds.
-	let user_id = take_reset_token(cache, token)?.ok_or(Error::InvalidToken)?;
+	let provided_hash = token_hash(token.expose());
 
 	// Argon2 is CPU work: hash before taking the connection mutex.
 	let password_hash = hash_password(new_password)?;
 
-	db.with_immediate_transaction(|tx| {
+	let user_id = db.with_immediate_transaction(|tx| -> Result<UserId> {
+		let Some(record) = find_reset_token_in_tx(tx, &provided_hash)? else {
+			return Err(Error::InvalidToken);
+		};
+		if record.expires_at <= Utc::now() {
+			return Err(Error::InvalidToken);
+		}
+		let Some(user) = find_user_in_tx(tx, record.user_id)? else {
+			return Err(Error::InvalidToken);
+		};
+		if user.session_version != record.session_version {
+			return Err(Error::InvalidToken);
+		}
 		let updated = tx.execute(
 			schemas::USERS_UPDATE_PASSWORD,
 			params_from_iter(vec![
 				DbValue::Text(password_hash.expose().to_string()),
-				DbValue::Text(user_id.to_string()),
+				DbValue::Text(user.id.to_string()),
 			]),
 		)?;
 		if updated != 1 {
@@ -682,13 +749,17 @@ pub async fn reset_password(
 		}
 		tx.execute(
 			schemas::SESSIONS_DELETE_BY_USER,
-			params_from_iter(vec![DbValue::Text(user_id.to_string())]),
+			params_from_iter(vec![DbValue::Text(user.id.to_string())]),
 		)?;
 		tx.execute(
 			schemas::REFRESH_TOKENS_DELETE_BY_USER,
-			params_from_iter(vec![DbValue::Text(user_id.to_string())]),
+			params_from_iter(vec![DbValue::Text(user.id.to_string())]),
 		)?;
-		Ok(())
+		tx.execute(
+			schemas::PASSWORD_RESET_TOKENS_DELETE_BY_USER,
+			params_from_iter(vec![DbValue::Text(user.id.to_string())]),
+		)?;
+		Ok(user.id)
 	})?;
 
 	tracing::info!(user_id = %user_id, "password reset");

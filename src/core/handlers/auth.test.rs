@@ -2,20 +2,20 @@ use super::*;
 use crate::{
 	config::{STORE_DB_FILE, STORE_KEY_FILE},
 	core::models::filesystem::SafePath,
-	repository::{cache::CacheRepository, db::Database},
+	repository::db::Database,
 	utils::{TestDir, seed_user},
 };
 use jsonwebtoken::{EncodingKey, Header, encode};
 use uuid::Uuid;
 
-fn open_store(name: &str) -> Result<(Database, CacheRepository, JwtSecret, TestDir)> {
+fn open_store(name: &str) -> Result<(Database, JwtSecret, TestDir)> {
 	let dir = TestDir::named(name)?;
 	let db = Database::open(
 		&SafePath::new(&format!("{}/{STORE_DB_FILE}", dir.path_str()))?,
 		&SafePath::new(&format!("{}/{STORE_KEY_FILE}", dir.path_str()))?,
 	)?;
 	let secret = JwtSecret::try_new("s".repeat(64))?;
-	Ok((db, CacheRepository::new(), secret, dir))
+	Ok((db, secret, dir))
 }
 
 fn load_user(db: &Database, id: UserId) -> Result<User> {
@@ -33,7 +33,7 @@ fn bump_session_version(db: &Database, id: UserId) -> Result<()> {
 
 #[test]
 fn access_tokens_require_a_live_allowlisted_session() -> Result<()> {
-	let (db, _cache, secret, _dir) = open_store("frammy-auth-test-session-allowlist")?;
+	let (db, secret, _dir) = open_store("frammy-auth-test-session-allowlist")?;
 	let user_id = seed_user(&db, UserId::new());
 	let user = load_user(&db, user_id)?;
 
@@ -125,7 +125,7 @@ fn access_tokens_require_a_live_allowlisted_session() -> Result<()> {
 
 #[tokio::test]
 async fn logout_deletes_the_session_and_rejects_every_token_in_its_chain() -> Result<()> {
-	let (db, _cache, secret, _dir) = open_store("frammy-auth-test-logout")?;
+	let (db, secret, _dir) = open_store("frammy-auth-test-logout")?;
 	let user_id = seed_user(&db, UserId::new());
 	let user = load_user(&db, user_id)?;
 
@@ -172,7 +172,7 @@ async fn logout_deletes_the_session_and_rejects_every_token_in_its_chain() -> Re
 
 #[tokio::test]
 async fn refresh_rotates_within_the_same_session_and_enforces_the_session_version() -> Result<()> {
-	let (db, _cache, secret, _dir) = open_store("frammy-auth-test-refresh")?;
+	let (db, secret, _dir) = open_store("frammy-auth-test-refresh")?;
 	let user_id = seed_user(&db, UserId::new());
 	let user = load_user(&db, user_id)?;
 
@@ -184,25 +184,32 @@ async fn refresh_rotates_within_the_same_session_and_enforces_the_session_versio
 	assert_eq!(rotated_claims.sub, user_id);
 	assert!(verify_session(&db, &rotated.access_token, &secret).is_ok());
 
-	// One-time-use: replaying the consumed token fails.
-	assert!(matches!(
-		refresh(&db, &secret, &session.refresh_token).await,
-		Err(Error::InvalidToken)
-	));
 	// The rotated token rotates onward under the same session.
 	let next = refresh(&db, &secret, &rotated.refresh_token).await?;
 	assert_eq!(verify_access_token(&next.access_token, &secret)?.sid, rotated_claims.sid);
 
-	// A stale session generation is refused and consumed.
-	bump_session_version(&db, user_id)?;
-	let stale_hash = token_hash(next.refresh_token.expose());
+	// One-time-use: replaying a consumed token fails and revokes the session,
+	// so the rest of its chain is dead too.
+	assert!(matches!(
+		refresh(&db, &secret, &session.refresh_token).await,
+		Err(Error::InvalidToken)
+	));
 	assert!(matches!(refresh(&db, &secret, &next.refresh_token).await, Err(Error::InvalidToken)));
+
+	// A stale session generation is refused and marked consumed.
+	let stale_session = issue_tokens(&db, &user, &secret)?;
+	bump_session_version(&db, user_id)?;
+	let stale_hash = token_hash(stale_session.refresh_token.expose());
+	assert!(matches!(
+		refresh(&db, &secret, &stale_session.refresh_token).await,
+		Err(Error::InvalidToken)
+	));
 	assert_eq!(
 		db.count(
-			"SELECT count(*) FROM refresh_tokens WHERE token_hash = ?1",
+			"SELECT count(*) FROM refresh_tokens WHERE token_hash = ?1 AND consumed_at IS NOT NULL",
 			&[DbValue::Text(stale_hash.expose().to_string())],
 		)?,
-		0
+		1
 	);
 
 	// A legacy row without a session id is consumed and refused too.
@@ -237,17 +244,17 @@ async fn refresh_rotates_within_the_same_session_and_enforces_the_session_versio
 
 #[tokio::test]
 async fn password_reset_updates_password_bumps_session_and_revokes_sessions() -> Result<()> {
-	let (db, cache, secret, _dir) = open_store("frammy-auth-test-reset")?;
+	let (db, secret, _dir) = open_store("frammy-auth-test-reset")?;
 	let user_id = seed_user(&db, UserId::new());
 	let user = load_user(&db, user_id)?;
 	let old_hash = user.password_hash.clone();
 	assert_eq!(user.session_version, SessionVersion::initial());
 
 	let session = issue_tokens(&db, &user, &secret)?;
-	let reset_token = insert_reset_token(&cache, user_id)?;
+	let reset_token = issue_reset_token(&db, &user)?;
 	let new_password = Password::try_new("new-password-123")?;
 
-	reset_password(&db, &cache, &reset_token, &new_password).await?;
+	reset_password(&db, &reset_token, &new_password).await?;
 
 	let updated = load_user(&db, user_id)?;
 	assert_ne!(updated.password_hash.expose(), old_hash.expose());
@@ -274,9 +281,16 @@ async fn password_reset_updates_password_bumps_session_and_revokes_sessions() ->
 		)?,
 		0
 	);
-	// The reset token is one-time-use.
+	// The reset token is consumed and no reset row remains.
+	assert_eq!(
+		db.count(
+			"SELECT count(*) FROM password_reset_tokens WHERE user_id = ?1",
+			&[DbValue::Text(user_id.to_string())],
+		)?,
+		0
+	);
 	assert!(matches!(
-		reset_password(&db, &cache, &reset_token, &new_password).await,
+		reset_password(&db, &reset_token, &new_password).await,
 		Err(Error::InvalidToken)
 	));
 
@@ -318,5 +332,180 @@ async fn password_reset_updates_password_bumps_session_and_revokes_sessions() ->
 	)
 	.await;
 	assert!(matches!(wrong, Err(Error::InvalidCredentials)));
+	Ok(())
+}
+
+#[tokio::test]
+async fn refresh_replay_of_a_rotated_token_revokes_its_session_only() -> Result<()> {
+	let (db, secret, _dir) = open_store("frammy-auth-test-replay")?;
+	let user_id = seed_user(&db, UserId::new());
+	let user = load_user(&db, user_id)?;
+
+	let session = issue_tokens(&db, &user, &secret)?;
+	let session_claims = verify_access_token(&session.access_token, &secret)?;
+	let rotated = refresh(&db, &secret, &session.refresh_token).await?;
+	let rotated_claims = verify_access_token(&rotated.access_token, &secret)?;
+	assert_eq!(session_claims.sid, rotated_claims.sid);
+
+	let other = issue_tokens(&db, &user, &secret)?;
+
+	// Replaying the consumed token fails and revokes the session it came from.
+	assert!(matches!(
+		refresh(&db, &secret, &session.refresh_token).await,
+		Err(Error::InvalidToken)
+	));
+	assert!(matches!(
+		verify_session(&db, &session.access_token, &secret),
+		Err(Error::InvalidToken)
+	));
+	assert!(matches!(
+		verify_session(&db, &rotated.access_token, &secret),
+		Err(Error::InvalidToken)
+	));
+	assert!(matches!(
+		refresh(&db, &secret, &rotated.refresh_token).await,
+		Err(Error::InvalidToken)
+	));
+	assert_eq!(
+		db.count(
+			"SELECT count(*) FROM user_sessions WHERE id = ?1",
+			&[DbValue::Text(session_claims.sid.to_string())],
+		)?,
+		0
+	);
+	assert_eq!(
+		db.count(
+			"SELECT count(*) FROM refresh_tokens WHERE session_id = ?1",
+			&[DbValue::Text(session_claims.sid.to_string())],
+		)?,
+		0
+	);
+
+	// The other session is untouched.
+	assert!(verify_session(&db, &other.access_token, &secret).is_ok());
+	Ok(())
+}
+
+#[tokio::test]
+async fn refresh_replay_of_an_expired_consumed_token_does_not_revoke() -> Result<()> {
+	let (db, secret, _dir) = open_store("frammy-auth-test-replay-expired")?;
+	let user_id = seed_user(&db, UserId::new());
+	let user = load_user(&db, user_id)?;
+
+	let session = issue_tokens(&db, &user, &secret)?;
+	let claims = verify_access_token(&session.access_token, &secret)?;
+	let rotated = refresh(&db, &secret, &session.refresh_token).await?;
+
+	// Backdate the consumed row's expiry; replaying it is inert.
+	let old_hash = token_hash(session.refresh_token.expose());
+	let past = (Utc::now() - ChronoDuration::hours(1)).to_rfc3339();
+	db.execute(
+		"UPDATE refresh_tokens SET expires_at = ?2 WHERE token_hash = ?1",
+		vec![DbValue::Text(old_hash.expose().to_string()), DbValue::Text(past)],
+	)?;
+	assert!(matches!(
+		refresh(&db, &secret, &session.refresh_token).await,
+		Err(Error::InvalidToken)
+	));
+
+	// The session and rotated chain are still live.
+	assert!(verify_session(&db, &rotated.access_token, &secret).is_ok());
+	assert_eq!(
+		db.count(
+			"SELECT count(*) FROM user_sessions WHERE id = ?1",
+			&[DbValue::Text(claims.sid.to_string())],
+		)?,
+		1
+	);
+	let next = refresh(&db, &secret, &rotated.refresh_token).await?;
+	assert!(verify_session(&db, &next.access_token, &secret).is_ok());
+	Ok(())
+}
+
+#[tokio::test]
+async fn session_refresh_stops_at_the_absolute_lifetime() -> Result<()> {
+	let (db, secret, _dir) = open_store("frammy-auth-test-absolute")?;
+	let user_id = seed_user(&db, UserId::new());
+	let user = load_user(&db, user_id)?;
+
+	let session = issue_tokens(&db, &user, &secret)?;
+	let claims = verify_access_token(&session.access_token, &secret)?;
+
+	// Near the cap the sliding window clamps to absolute_expires_at.
+	let cap = Utc::now() + ChronoDuration::hours(1);
+	db.execute(
+		"UPDATE user_sessions SET absolute_expires_at = ?2 WHERE id = ?1",
+		vec![DbValue::Text(claims.sid.to_string()), DbValue::Text(cap.to_rfc3339())],
+	)?;
+	let rotated = refresh(&db, &secret, &session.refresh_token).await?;
+	let rotated_claims = verify_access_token(&rotated.access_token, &secret)?;
+	assert_eq!(rotated_claims.sid, claims.sid);
+	let stored = db
+		.get_record::<UserSession>(
+			schemas::SESSIONS_FIND_BY_ID,
+			vec![DbValue::Text(claims.sid.to_string())],
+		)?
+		.ok_or_else(|| Error::Auth("missing session".to_string()))?;
+	assert_eq!(stored.expires_at, cap);
+	assert_eq!(stored.absolute_expires_at, cap);
+
+	// Once the absolute cap passes, refresh fails and the access token is
+	// rejected even though expires_at is unchanged.
+	let past = (Utc::now() - ChronoDuration::minutes(1)).to_rfc3339();
+	db.execute(
+		"UPDATE user_sessions SET absolute_expires_at = ?2 WHERE id = ?1",
+		vec![DbValue::Text(claims.sid.to_string()), DbValue::Text(past)],
+	)?;
+	assert!(matches!(
+		refresh(&db, &secret, &rotated.refresh_token).await,
+		Err(Error::InvalidToken)
+	));
+	assert!(matches!(
+		verify_session(&db, &rotated.access_token, &secret),
+		Err(Error::InvalidToken)
+	));
+	Ok(())
+}
+
+#[tokio::test]
+async fn forgot_password_replaces_the_previous_reset_token() -> Result<()> {
+	let (db, _secret, _dir) = open_store("frammy-auth-test-forgot-replace")?;
+	let user_id = seed_user(&db, UserId::new());
+	let user = load_user(&db, user_id)?;
+
+	// Unknown email: silent and writes nothing.
+	let unknown: Email = "nobody@example.com".parse()?;
+	forgot_password(&db, &unknown).await?;
+	assert_eq!(db.count("SELECT count(*) FROM password_reset_tokens", &[])?, 0);
+
+	// A second forgot for the same account replaces the first token: one row
+	// remains and the stale token no longer resets.
+	let stale = issue_reset_token(&db, &user)?;
+	forgot_password(&db, &user.email).await?;
+	assert_eq!(
+		db.count(
+			"SELECT count(*) FROM password_reset_tokens WHERE user_id = ?1",
+			&[DbValue::Text(user_id.to_string())],
+		)?,
+		1
+	);
+	let new_password = Password::try_new("new-password-123")?;
+	assert!(matches!(reset_password(&db, &stale, &new_password).await, Err(Error::InvalidToken)));
+	Ok(())
+}
+
+#[tokio::test]
+async fn reset_token_is_bound_to_the_session_generation() -> Result<()> {
+	let (db, _secret, _dir) = open_store("frammy-auth-test-reset-generation")?;
+	let user_id = seed_user(&db, UserId::new());
+	let user = load_user(&db, user_id)?;
+	let old_hash = user.password_hash.clone();
+
+	let token = issue_reset_token(&db, &user)?;
+	bump_session_version(&db, user_id)?;
+	let new_password = Password::try_new("new-password-123")?;
+	assert!(matches!(reset_password(&db, &token, &new_password).await, Err(Error::InvalidToken)));
+	let unchanged = load_user(&db, user_id)?;
+	assert_eq!(unchanged.password_hash.expose(), old_hash.expose());
 	Ok(())
 }

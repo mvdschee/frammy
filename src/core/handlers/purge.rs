@@ -513,7 +513,8 @@ fn cleanup_memory_bookkeeping(db: &Database, data_dir: &DataDir, user_id: UserId
 fn cleanup_expired_sessions(db: &Database, now: DateTime<Utc>) -> Result<()> {
 	let now = now.to_rfc3339();
 	db.execute(schemas::SESSIONS_PURGE_EXPIRED, vec![DbValue::Text(now.clone())])?;
-	db.execute(schemas::REFRESH_TOKENS_PURGE_EXPIRED, vec![DbValue::Text(now)])?;
+	db.execute(schemas::REFRESH_TOKENS_PURGE_EXPIRED, vec![DbValue::Text(now.clone())])?;
+	db.execute(schemas::PASSWORD_RESET_TOKENS_PURGE_EXPIRED, vec![DbValue::Text(now)])?;
 	Ok(())
 }
 

@@ -684,6 +684,7 @@ async fn cleanup_removes_stale_memory_bookkeeping_and_expired_session_rows() -> 
 			DbValue::Text(user.to_string()),
 			DbValue::Integer(0),
 			DbValue::Text(expired.to_rfc3339()),
+			DbValue::Text(expired.to_rfc3339()),
 			DbValue::Text(now_text.clone()),
 		],
 	)?;
@@ -694,6 +695,7 @@ async fn cleanup_removes_stale_memory_bookkeeping_and_expired_session_rows() -> 
 			DbValue::Text(live_session.clone()),
 			DbValue::Text(user.to_string()),
 			DbValue::Integer(0),
+			DbValue::Text(future.to_rfc3339()),
 			DbValue::Text(future.to_rfc3339()),
 			DbValue::Text(now_text.clone()),
 		],

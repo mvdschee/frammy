@@ -4,7 +4,7 @@ use crate::{
 	Error, Result,
 	config::{JWT_SECRET_MIN_LEN, PASSWORD_MIN_LEN},
 	id_newtype, newtype,
-	repository::row::{row_datetime, row_uuid, row_uuid_opt},
+	repository::row::{row_datetime, row_datetime_opt, row_uuid, row_uuid_opt},
 	safe_newtype,
 };
 use chrono::{DateTime, Utc};
@@ -373,6 +373,7 @@ pub struct UserSession {
 	pub user_id: UserId,
 	pub session_version: SessionVersion,
 	pub expires_at: DateTime<Utc>,
+	pub absolute_expires_at: DateTime<Utc>,
 	pub created_at: DateTime<Utc>,
 }
 
@@ -381,18 +382,20 @@ impl UserSession {
 		user_id: UserId,
 		session_version: SessionVersion,
 		expires_at: DateTime<Utc>,
+		absolute_expires_at: DateTime<Utc>,
 	) -> Self {
 		Self {
 			id: SessionId::new(),
 			user_id,
 			session_version,
 			expires_at,
+			absolute_expires_at,
 			created_at: Utc::now(),
 		}
 	}
 
 	pub fn is_live(&self, now: DateTime<Utc>) -> bool {
-		self.expires_at > now
+		self.expires_at > now && self.absolute_expires_at > now
 	}
 }
 
@@ -405,6 +408,17 @@ pub struct RefreshTokenRecord {
 	pub created_at: DateTime<Utc>,
 	pub session_version: SessionVersion,
 	pub session_id: SessionId,
+	pub consumed_at: Option<DateTime<Utc>>,
+}
+
+/// One stored password reset token row (internal; never serialized to the wire).
+#[derive(Clone)]
+pub struct PasswordResetTokenRecord {
+	pub user_id: UserId,
+	pub token_hash: TokenHash,
+	pub session_version: SessionVersion,
+	pub expires_at: DateTime<Utc>,
+	pub created_at: DateTime<Utc>,
 }
 
 // --- Row decoding ---
@@ -450,6 +464,22 @@ impl TryFrom<&rusqlite::Row<'_>> for RefreshTokenRecord {
 				.ok_or(Error::InvalidToken)
 				.and_then(|raw| SessionVersion::try_new(raw).map_err(|_| Error::InvalidToken))?,
 			session_id: session_id.ok_or(Error::InvalidToken)?,
+			consumed_at: row_datetime_opt(row, "consumed_at")?,
+		})
+	}
+}
+
+impl TryFrom<&rusqlite::Row<'_>> for PasswordResetTokenRecord {
+	type Error = Error;
+
+	fn try_from(row: &rusqlite::Row<'_>) -> Result<Self> {
+		Ok(PasswordResetTokenRecord {
+			user_id: row_uuid(row, "user_id")?.into(),
+			token_hash: TokenHash::new(row.get("token_hash")?),
+			session_version: SessionVersion::try_new(row.get::<_, i64>("session_version")?)
+				.map_err(|_| Error::InvalidToken)?,
+			expires_at: row_datetime(row, "expires_at")?,
+			created_at: row_datetime(row, "created_at")?,
 		})
 	}
 }
@@ -463,6 +493,7 @@ impl TryFrom<&rusqlite::Row<'_>> for UserSession {
 			user_id: row_uuid(row, "user_id")?.into(),
 			session_version: SessionVersion::try_new(row.get::<_, i64>("session_version")?)?,
 			expires_at: row_datetime(row, "expires_at")?,
+			absolute_expires_at: row_datetime(row, "absolute_expires_at")?,
 			created_at: row_datetime(row, "created_at")?,
 		})
 	}

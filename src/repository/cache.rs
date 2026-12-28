@@ -1,6 +1,6 @@
 // In-memory cache, generic key-value shape (CacheRepository surface,
 // no Redis backend). Entries die with the process; nothing here must survive a
-// restart (reset tokens, live preview token ids).
+// restart (live preview token ids).
 use crate::{Error, Result};
 use std::{
 	collections::HashMap,
@@ -8,10 +8,18 @@ use std::{
 	time::{Duration, Instant},
 };
 
+/// Upper bound on live entries; expired entries are swept before the cap is
+/// checked, so only unexpired entries count.
+const MAX_ENTRIES: usize = 10_000;
+
 struct Entry {
 	value: String,
 	expires_at: Instant,
 }
+
+#[cfg(test)]
+#[path = "cache.test.rs"]
+mod tests;
 
 pub struct CacheRepository {
 	inner: Mutex<HashMap<String, Entry>>,
@@ -32,6 +40,10 @@ impl CacheRepository {
 
 	pub fn set(&self, key: &str, value: &str, expiry_secs: u64) -> Result<()> {
 		let mut inner = self.inner.lock().map_err(|_| Error::LockPoisoned)?;
+		self.sweep(&mut inner);
+		if !inner.contains_key(key) && inner.len() >= MAX_ENTRIES {
+			return Err(Error::Cache("cache entry limit reached".to_string()));
+		}
 		inner.insert(
 			key.to_string(),
 			Entry {

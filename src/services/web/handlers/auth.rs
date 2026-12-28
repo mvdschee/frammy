@@ -216,7 +216,7 @@ pub async fn forgot_password_handler(
 ) -> Response {
 	tracing::debug!("POST /api/v1/auth/forgot-password");
 
-	match core_auth::forgot_password(&state.db, &state.cache, &payload.email).await {
+	match core_auth::forgot_password(&state.db, &payload.email).await {
 		Ok(()) => StatusCode::OK.into_response(),
 		Err(e) => map_error(e),
 	}
@@ -228,13 +228,8 @@ pub async fn reset_password_handler(
 ) -> Response {
 	tracing::debug!("POST /api/v1/auth/reset-password");
 
-	match core_auth::reset_password(
-		&state.db,
-		&state.cache,
-		&ResetToken::new(payload.token),
-		&payload.password,
-	)
-	.await
+	match core_auth::reset_password(&state.db, &ResetToken::new(payload.token), &payload.password)
+		.await
 	{
 		Ok(()) => StatusCode::OK.into_response(),
 		Err(e) => map_error(e),

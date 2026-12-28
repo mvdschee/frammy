@@ -32,18 +32,27 @@ pub const WHITELIST_LIST: &str = "SELECT email FROM whitelist";
 
 // --- REFRESH TOKENS ---
 pub const REFRESH_TOKENS_INSERT: &str = "INSERT INTO refresh_tokens (id, user_id, token_hash, expires_at, created_at, session_version, session_id) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)";
-pub const REFRESH_TOKENS_FIND_BY_HASH: &str = "SELECT id, user_id, token_hash, expires_at, created_at, session_version, session_id FROM refresh_tokens WHERE token_hash = ?1";
-/// Consumes a token: one call returns it and removes it, so it can't be used twice.
-pub const REFRESH_TOKENS_TAKE_BY_HASH: &str = "DELETE FROM refresh_tokens WHERE token_hash = ?1 RETURNING id, user_id, token_hash, expires_at, created_at, session_version, session_id";
+pub const REFRESH_TOKENS_FIND_BY_HASH: &str = "SELECT id, user_id, token_hash, expires_at, created_at, session_version, session_id, consumed_at FROM refresh_tokens WHERE token_hash = ?1";
+/// Marks a live token rotated: the row stays until expiry so replay is detectable.
+pub const REFRESH_TOKENS_MARK_CONSUMED: &str =
+	"UPDATE refresh_tokens SET consumed_at = ?2 WHERE id = ?1 AND consumed_at IS NULL";
 pub const REFRESH_TOKENS_DELETE: &str = "DELETE FROM refresh_tokens WHERE token_hash = ?1";
 pub const REFRESH_TOKENS_DELETE_BY_USER: &str = "DELETE FROM refresh_tokens WHERE user_id = ?1";
+
+// --- PASSWORD RESET TOKENS ---
+/// One active reset token per account: issuing a new one replaces the old.
+pub const PASSWORD_RESET_TOKENS_UPSERT: &str = "INSERT INTO password_reset_tokens (user_id, token_hash, session_version, expires_at, created_at) VALUES (?1, ?2, ?3, ?4, ?5) ON CONFLICT (user_id) DO UPDATE SET token_hash = excluded.token_hash, session_version = excluded.session_version, expires_at = excluded.expires_at, created_at = excluded.created_at";
+pub const PASSWORD_RESET_TOKENS_FIND_BY_HASH: &str = "SELECT user_id, token_hash, session_version, expires_at, created_at FROM password_reset_tokens WHERE token_hash = ?1";
+pub const PASSWORD_RESET_TOKENS_DELETE_BY_USER: &str =
+	"DELETE FROM password_reset_tokens WHERE user_id = ?1";
+pub const PASSWORD_RESET_TOKENS_PURGE_EXPIRED: &str =
+	"DELETE FROM password_reset_tokens WHERE expires_at < ?1";
 
 // --- USER SESSIONS ---
 /// The session allowlist: one row per login, keyed by the access token's
 /// `sid` claim. Logout deletes the row and cascades its refresh tokens.
-pub const SESSIONS_INSERT: &str = "INSERT INTO user_sessions (id, user_id, session_version, expires_at, created_at) VALUES (?1, ?2, ?3, ?4, ?5)";
-pub const SESSIONS_FIND_BY_ID: &str =
-	"SELECT id, user_id, session_version, expires_at, created_at FROM user_sessions WHERE id = ?1";
+pub const SESSIONS_INSERT: &str = "INSERT INTO user_sessions (id, user_id, session_version, expires_at, absolute_expires_at, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)";
+pub const SESSIONS_FIND_BY_ID: &str = "SELECT id, user_id, session_version, expires_at, absolute_expires_at, created_at FROM user_sessions WHERE id = ?1";
 pub const SESSIONS_EXTEND: &str =
 	"UPDATE user_sessions SET expires_at = ?2 WHERE id = ?1 AND user_id = ?3";
 pub const SESSIONS_DELETE: &str = "DELETE FROM user_sessions WHERE id = ?1 AND user_id = ?2";
