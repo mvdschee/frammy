@@ -429,6 +429,45 @@ fn edit_file_enforces_the_write_size_cap() -> Result<()> {
 }
 
 #[test]
+fn edit_file_replace_all_rejects_oversized_result_without_writing() -> Result<()> {
+	let dir = TestDir::named("frammy-chat-tools-test-edit-all-size")?;
+	let ctx = context(&dir, true)?;
+
+	let content = "a".repeat(1024);
+	execute_tool(
+		&call(
+			"write_file",
+			json!({
+				"path": "index.html",
+				"content": content.clone()
+			}),
+		),
+		&ctx,
+	)?;
+
+	// 1024 matches replaced by 1024 bytes would be 1 MiB, over the 256 KiB cap
+	let replacement = "x".repeat(1024);
+	let message = tool_error(execute_tool(
+		&call(
+			"edit_file",
+			json!({
+				"path": "index.html",
+				"old_string": "a",
+				"new_string": replacement,
+				"replace_all": true
+			}),
+		),
+		&ctx,
+	))?;
+	assert!(message.contains("write limit"));
+	assert!(message.contains("1048576 bytes"));
+
+	let read = text(execute_tool(&call("read_file", json!({"path": "index.html"})), &ctx)?)?;
+	assert_eq!(read, content);
+	Ok(())
+}
+
+#[test]
 fn render_preview_validates_its_page_before_touching_a_browser() -> Result<()> {
 	let dir = TestDir::named("frammy-chat-tools-test-render-errors")?;
 	let ctx = context(&dir, true)?;

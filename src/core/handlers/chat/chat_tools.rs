@@ -898,18 +898,36 @@ fn edit_file(
 				)));
 			}
 
+			let updated_len = if replace_all.value() {
+				matches.checked_mul(new_string.len()).and_then(|grown| {
+					content
+						.len()
+						.checked_sub(matches.checked_mul(old_string.len())?)
+						.and_then(|base| base.checked_add(grown))
+				})
+			} else {
+				content
+					.len()
+					.checked_sub(old_string.len())
+					.and_then(|base| base.checked_add(new_string.len()))
+			}
+			.ok_or_else(|| {
+				Error::Chat(format!(
+					"edited content is too large, over the {WRITE_MAX_BYTES}-byte write limit"
+				))
+			})?;
+
+			if updated_len > WRITE_MAX_BYTES {
+				return Err(Error::Chat(format!(
+					"edited content is {updated_len} bytes, over the {WRITE_MAX_BYTES}-byte write limit"
+				)));
+			}
+
 			let updated = if replace_all.value() {
 				content.replace(old_string, new_string)
 			} else {
 				content.replacen(old_string, new_string, 1)
 			};
-
-			if updated.len() > WRITE_MAX_BYTES {
-				return Err(Error::Chat(format!(
-					"edited content is {} bytes, over the {WRITE_MAX_BYTES}-byte write limit",
-					updated.len()
-				)));
-			}
 
 			guard
 				.write_file(&target, updated.as_bytes())

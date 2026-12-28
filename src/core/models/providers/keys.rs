@@ -12,6 +12,10 @@ use serde::{Deserialize, Serialize};
 
 /// Longest provider id accepted from configuration or a request.
 pub const PROVIDER_ID_MAX_CHARS: usize = 64;
+/// Longest provider API key accepted from a request.
+pub const PROVIDER_API_KEY_MAX_CHARS: usize = 512;
+/// Most provider keys one account may store.
+pub const MAX_PROVIDER_KEYS_PER_USER: usize = 32;
 /// The provider id of the locally served models (the `LOCAL_MODELS_URL`
 /// endpoint, OpenAI-compatible; no api key required). The manual local-only
 /// compaction always picks this provider.
@@ -25,12 +29,17 @@ safe_newtype! {
 
 impl ProviderApiKey {
 	/// Construction is the validation for a user-supplied key: trimmed,
-	/// non-empty. The unchecked [`ProviderApiKey::new`] stays for the
-	/// internal no-key sentinel (providers that need no key, like `local`).
+	/// non-empty, bounded. The unchecked [`ProviderApiKey::new`] stays for
+	/// the internal no-key sentinel (providers that need no key, like `local`).
 	pub fn try_new(raw: &str) -> Result<Self> {
 		let key = raw.trim();
 		if key.is_empty() {
 			return Err(Error::Chat("api key must not be empty".to_string()));
+		}
+		if key.chars().count() > PROVIDER_API_KEY_MAX_CHARS {
+			return Err(Error::Chat(format!(
+				"api key must not exceed {PROVIDER_API_KEY_MAX_CHARS} characters"
+			)));
 		}
 		Ok(Self(key.to_string()))
 	}

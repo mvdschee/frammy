@@ -3,8 +3,8 @@ use crate::{
 	core::models::{
 		auth::UserId,
 		providers::keys::{
-			ConfiguredProviders, KeySet, ProviderApiKey, ProviderId, ProviderKeyRecord,
-			ProviderKeyStatus,
+			ConfiguredProviders, KeySet, MAX_PROVIDER_KEYS_PER_USER, ProviderApiKey, ProviderId,
+			ProviderKeyRecord, ProviderKeyStatus,
 		},
 	},
 	repository::{
@@ -13,6 +13,7 @@ use crate::{
 	},
 };
 use chrono::Utc;
+use rusqlite::params_from_iter;
 
 #[cfg(test)]
 #[path = "keys.test.rs"]
@@ -20,22 +21,39 @@ mod tests;
 
 /// Stores (or replaces) the key for `provider`. The key arrives validated
 /// (`ProviderApiKey::try_new`); `new` is the internal no-key sentinel only.
+/// Replacing a provider's existing key always fits; adding a new provider
+/// past the per-account cap fails without touching the store.
 pub fn set_key(
 	db: &Database,
 	user_id: UserId,
 	provider: &ProviderId,
 	api_key: &ProviderApiKey,
 ) -> Result<()> {
-	db.execute(
-		schemas::PROVIDER_KEYS_UPSERT,
-		vec![
-			DbValue::Text(user_id.to_string()),
-			DbValue::Text(provider.to_string()),
-			DbValue::Text(api_key.expose().to_string()),
-			DbValue::Text(Utc::now().to_rfc3339()),
-		],
-	)?;
-	Ok(())
+	db.with_immediate_transaction(|tx| {
+		let other_keys: i64 = tx.query_row(
+			schemas::PROVIDER_KEYS_COUNT_OTHER,
+			params_from_iter(vec![
+				DbValue::Text(user_id.to_string()),
+				DbValue::Text(provider.to_string()),
+			]),
+			|row| row.get(0),
+		)?;
+		if other_keys >= MAX_PROVIDER_KEYS_PER_USER as i64 {
+			return Err(Error::Conflict(format!(
+				"at most {MAX_PROVIDER_KEYS_PER_USER} provider keys per account"
+			)));
+		}
+		tx.execute(
+			schemas::PROVIDER_KEYS_UPSERT,
+			params_from_iter(vec![
+				DbValue::Text(user_id.to_string()),
+				DbValue::Text(provider.to_string()),
+				DbValue::Text(api_key.expose().to_string()),
+				DbValue::Text(Utc::now().to_rfc3339()),
+			]),
+		)?;
+		Ok(())
+	})
 }
 
 /// Presence-only status: `[{"provider": "openrouter", "set": true}, ...]`.

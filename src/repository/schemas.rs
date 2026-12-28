@@ -283,6 +283,8 @@ pub const PROVIDER_KEYS_DELETE: &str =
 	"DELETE FROM provider_keys WHERE user_id = ?1 AND provider = ?2";
 pub const PROVIDER_KEYS_LIST_PROVIDERS: &str =
 	"SELECT provider FROM provider_keys WHERE user_id = ?1";
+pub const PROVIDER_KEYS_COUNT_OTHER: &str =
+	"SELECT COUNT(*) FROM provider_keys WHERE user_id = ?1 AND provider <> ?2";
 
 // --- MODEL VERIFICATIONS ---
 // Result of the admin's per-model verification request.
