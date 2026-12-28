@@ -181,6 +181,13 @@ pub enum Error {
 	#[error("conflict: {0}")]
 	Conflict(String),
 
+	/// A background job's own failure reason. The text is app-owned and
+	/// content-free (counts, fixed phrases), so it is safe to log and to show
+	/// admins through [`Error::reason`]; never put provider text, file
+	/// contents or user input in it. Client: generic 500.
+	#[error("background task error: {0}")]
+	Task(String),
+
 	/// Internal mutex poisoned after a panic elsewhere. Client: generic 500.
 	#[error("internal lock poisoned")]
 	LockPoisoned,
@@ -223,7 +230,26 @@ impl Error {
 			Self::NotFound(_) => "not found",
 			Self::Provider(_) => "provider",
 			Self::Conflict(_) => "conflict",
+			Self::Task(_) => "task",
 			Self::LockPoisoned => "lock poisoned",
 		}
+	}
+
+	/// Text that is safe to log and show to admins: only variants whose
+	/// payload is app-owned and content-free carry one (a provider failure's
+	/// machine code, a background job's reason). `None` everywhere else —
+	/// use [`label`] there, never the Display text.
+	pub fn reason(&self) -> Option<&str> {
+		match self {
+			Self::Provider(error) => Some(error.code()),
+			Self::Task(reason) => Some(reason),
+			_ => None,
+		}
+	}
+
+	/// [`reason`] when the error has one, otherwise [`label`]. The one call
+	/// for log lines and the admin run log.
+	pub fn reason_or_label(&self) -> &str {
+		self.reason().unwrap_or_else(|| self.label())
 	}
 }

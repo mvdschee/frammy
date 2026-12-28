@@ -158,7 +158,7 @@ pub fn trigger_all(ctx: MemoryContext, admin: UserId) -> Result<()> {
 		)
 		.await
 		{
-			tracing::warn!("memory extraction manual pass: {}", e.label());
+			tracing::warn!("memory extraction manual pass: {}", e.reason_or_label());
 		}
 	});
 	Ok(())
@@ -174,7 +174,7 @@ async fn pass(ctx: &MemoryContext, mode: Pass) -> Result<()> {
 	let users: Vec<UserRow> = ctx.db.get_records(schemas::USERS_LIST_IDS, vec![])?;
 	for user in users {
 		if let Err(e) = run_user(ctx, user.id, mode).await {
-			tracing::warn!("memory extraction (user {}): {}", user.id, e.label());
+			tracing::warn!("memory extraction (user {}): {}", user.id, e.reason_or_label());
 		}
 	}
 	Ok(())
@@ -209,15 +209,15 @@ async fn run_user(ctx: &MemoryContext, user_id: UserId, mode: Pass) -> Result<()
 			TaskName::MemoryExtraction,
 			user_id,
 			TaskDetail::new("extraction"),
-			e.label(),
+			e.reason_or_label(),
 		);
-		record_failure(&ctx.db, user_id, run.as_ref(), e.label())?;
+		record_failure(&ctx.db, user_id, run.as_ref(), e.reason_or_label())?;
 		return Err(e);
 	}
 	record_run_success(&ctx.db, TaskName::MemoryExtraction, user_id, TaskDetail::new("extraction"));
 	// Best-effort: a failed compaction is logged, the run still succeeds.
 	if let Err(e) = compact(ctx, user_id, &provider, &model).await {
-		tracing::warn!("memory compaction (user {user_id}): {}", e.label());
+		tracing::warn!("memory compaction (user {user_id}): {}", e.reason_or_label());
 	}
 	record_success(&ctx.db, user_id)
 }
@@ -376,7 +376,7 @@ async fn extract(
 			tracing::warn!(
 				"memory extraction (user {user_id}, conversation {}): {}",
 				conversation.id,
-				e.label()
+				e.reason_or_label()
 			);
 			failed += 1;
 			continue;
@@ -406,7 +406,7 @@ async fn extract(
 	// The conversations that succeeded keep their progress; the run counts
 	// as failed so the skipped ones are retried on the next due day.
 	if failed > 0 {
-		return Err(Error::Chat(format!(
+		return Err(Error::Task(format!(
 			"{failed} of {total} conversations failed; they wait for the next run",
 		)));
 	}
@@ -513,7 +513,7 @@ async fn run_memory_rounds(rounds: MemoryRounds, writes: &mut usize) -> Result<(
 							TaskType::Memories,
 							&usage,
 						) {
-						tracing::warn!("record memory task usage: {}", e.label());
+						tracing::warn!("record memory task usage: {}", e.reason_or_label());
 					}
 					break;
 				},
@@ -522,7 +522,7 @@ async fn run_memory_rounds(rounds: MemoryRounds, writes: &mut usize) -> Result<(
 			}
 		}
 		if !finished {
-			return Err(Error::Chat("provider stream ended without a result".to_string()));
+			return Err(Error::Task("provider stream ended without a result".to_string()));
 		}
 		// A reply without tool calls ends the round.
 		if calls.is_empty() {
@@ -576,12 +576,12 @@ async fn run_memory_tool(
 	let owned = call.clone();
 	let executed = spawn_blocking(move || chat_tools::execute_memory_tool(&owned, &root, &storage))
 		.await
-		.unwrap_or_else(|e| Err(Error::Chat(format!("tool task failed: {e}"))));
+		.unwrap_or_else(|e| Err(Error::Task(format!("tool task failed: {e}"))));
 	let text = match executed {
 		Ok(chat_tools::ToolOutput::Text(text)) => text,
 		Ok(chat_tools::ToolOutput::Image(image)) => image.note().to_string(),
 		Err(e) => {
-			tracing::warn!("memory extraction: {} failed: {}", call.name, e.label());
+			tracing::warn!("memory extraction: {} failed: {}", call.name, e.reason_or_label());
 			format!("tool error: {e}")
 		},
 	};

@@ -22,9 +22,12 @@ use tokio_stream::wrappers::ReceiverStream;
 /// Upper bound on connecting to a provider.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 /// Upper bound on waiting for response headers before a stream starts.
-const RESPONSE_HEADER_TIMEOUT: Duration = Duration::from_secs(120);
-/// Idle bound on one stream: no bytes for this long ends it.
-const STREAM_IDLE_TIMEOUT: Duration = Duration::from_secs(120);
+/// Generous for background jobs: a local model prefilling a memory or
+/// compaction prompt can take minutes before it answers.
+const RESPONSE_HEADER_TIMEOUT: Duration = Duration::from_secs(300);
+/// Idle bound on one stream: no bytes for this long ends it. Same margin as
+/// the header wait, for servers that answer headers before thinking.
+const STREAM_IDLE_TIMEOUT: Duration = Duration::from_secs(300);
 /// Hard wall-clock bound on one stream.
 const STREAM_TOTAL_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 /// Total time bound for one non-stream JSON request/response.

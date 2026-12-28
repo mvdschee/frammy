@@ -207,14 +207,14 @@ pub async fn tick(ctx: CompactionContext) -> Result<()> {
 				tracing::warn!(
 					"background compaction (conversation {}): {}",
 					conversation.id,
-					e.label()
+					e.reason_or_label()
 				);
 				record_failure(
 					&ctx.db,
 					TaskName::Compaction,
 					conversation.user_id,
 					TaskDetail::new(format!("conversation {}", conversation.id)),
-					e.label(),
+					e.reason_or_label(),
 				);
 			},
 		}

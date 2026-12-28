@@ -107,6 +107,7 @@ pub fn map_error(error: Error) -> Response {
 		| Error::Image(_)
 		| Error::Env(_)
 		| Error::MainLoopClosed
+		| Error::Task(_)
 		| Error::LockPoisoned => {
 			return internal_error("unmapped error", &error);
 		},

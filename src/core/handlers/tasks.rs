@@ -229,9 +229,13 @@ pub fn spawn(ctx: JobContext) {
 				sleep(job.interval).await;
 				note_tick_started(job.name);
 				let result = (job.run)(ctx.clone()).await;
-				note_tick_finished(job.name, result.as_ref().err().map(|e| e.label()));
+				note_tick_finished(job.name, result.as_ref().err().map(|e| e.reason_or_label()));
 				if let Err(e) = result {
-					tracing::warn!("background task '{}' failed: {}", job.name, e.label());
+					tracing::warn!(
+						"background task '{}' failed: {}",
+						job.name,
+						e.reason_or_label()
+					);
 				}
 			}
 		});

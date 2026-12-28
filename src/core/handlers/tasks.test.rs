@@ -1,5 +1,6 @@
 use super::*;
 use crate::{
+	Error, ProviderError,
 	config::{STORE_DB_FILE, STORE_KEY_FILE},
 	core::models::{filesystem::SafePath, tasks::TASK_DETAIL_MAX_CHARS},
 	repository::db::DbValue,
@@ -73,6 +74,21 @@ fn task_name_round_trips_and_rejects_unknown() {
 fn detail_is_capped() {
 	let detail = TaskDetail::new("x".repeat(TASK_DETAIL_MAX_CHARS + 50));
 	assert_eq!(detail.to_string().chars().count(), TASK_DETAIL_MAX_CHARS);
+}
+
+#[test]
+fn reason_exposes_only_content_free_text() {
+	assert_eq!(
+		Error::Task("1 of 2 conversations failed".to_string()).reason_or_label(),
+		"1 of 2 conversations failed"
+	);
+	assert_eq!(
+		Error::Provider(ProviderError::Timeout).reason(),
+		Some(ProviderError::Timeout.code())
+	);
+	// Arbitrary text stays behind the label.
+	assert_eq!(Error::Chat("anything".to_string()).reason(), None);
+	assert_eq!(Error::Chat("anything".to_string()).reason_or_label(), "chat");
 }
 
 #[test]
