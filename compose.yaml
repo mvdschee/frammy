@@ -15,6 +15,12 @@ services:
       # Leave it unset when the port is reachable directly, otherwise clients
       # could spoof their address by sending the header themselves.
       # - TRUST_PROXY=x-forwarded-for
+      # The image runs as nonroot uid/gid 10001. A new named volume inherits
+      # that ownership from the image; for a bind mount instead, chown the host
+      # directory to 10001:10001 before starting.
+      # render_preview runs chrome-headless-shell with its sandbox enabled, so
+      # the container runtime must allow unprivileged user namespaces. Do not
+      # disable Chrome's sandbox to work around a restricted runtime.
     volumes:
       - frammy-data:/app/data
 volumes:

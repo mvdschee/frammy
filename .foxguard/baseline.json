@@ -200,10 +200,10 @@
       "line": 71
     },
     {
-      "fingerprint": "4a354228622cf6002629981517ce348bd2ec98d65f4e06d55934545d522a7d12",
+      "fingerprint": "8aa423e3d26df09c464583fcdeeece2dac7bf3657e7f100433d0be323874d39a",
       "rule_id": "rs/no-path-traversal",
       "file": "src/services/screenshot.test.rs",
-      "line": 304
+      "line": 345
     },
     {
       "fingerprint": "3fa98d7f308d6fe2cd95434da27dc1bdced60f487ab379ccd5b96048ea2d0fd0",

@@ -150,6 +150,31 @@ fn production_code_does_not_bypass_the_confined_storage_guard() {
 }
 
 #[test]
+fn production_code_is_chrome_only_and_keeps_the_browser_sandbox() {
+	let mut files = Vec::new();
+	source_files(&manifest_root().join("src"), &mut files);
+
+	let mut hits = Vec::new();
+	for path in &files {
+		let relative = relative_path(path);
+		if relative == SELF_PATH || relative.ends_with(".test.rs") {
+			continue;
+		}
+		let contents = fs::read_to_string(path).expect("read source file");
+		for (index, line) in contents.lines().enumerate() {
+			if line.to_ascii_lowercase().contains("ladybird") || line.contains("--no-sandbox") {
+				hits.push((relative.clone(), index + 1, line.trim().to_string()));
+			}
+		}
+	}
+	assert!(
+		hits.is_empty(),
+		"{}",
+		format_hits("render_preview stays Chrome-only and never disables Chrome's sandbox:", &hits)
+	);
+}
+
+#[test]
 fn tools_only_emit_images_through_the_validated_tool_image_constructor() {
 	let mut files = Vec::new();
 	source_files(&manifest_root().join("src"), &mut files);

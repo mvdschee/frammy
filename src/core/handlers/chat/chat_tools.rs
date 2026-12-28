@@ -978,7 +978,7 @@ fn view_image(ctx: &ToolContext, relative: RelativePath) -> Result<ToolOutput> {
 }
 
 /// Renders a workspace page to a PNG the model can see, using the local
-/// headless browser (`chrome-headless-shell`, Ladybird fallback). The page
+/// `chrome-headless-shell`. The page
 /// must be an existing regular file; the default is `index.html`. In an
 /// artifact chat the tool workspace is the artifact folder, so this renders
 /// the design preview.

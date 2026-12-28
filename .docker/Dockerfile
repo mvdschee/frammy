@@ -47,10 +47,13 @@ FROM debian:trixie-slim
 
 # Chrome for Testing stable, used by the design studio screenshot tool.
 ARG CHROME_HEADLESS_SHELL_VERSION=159.0.8154.112
+# Fixed nonroot account; container data must be owned by this uid/gid.
+ARG FRAMMY_UID=10001
+ARG FRAMMY_GID=10001
 
 RUN apt-get update \
   && apt-get install -y --no-install-recommends \
-    ca-certificates curl unzip \
+    ca-certificates curl unzip passwd \
     fonts-dejavu-core fonts-liberation \
     libasound2t64 libatk-bridge2.0-0t64 libatk1.0-0t64 libcairo2 libcups2t64 \
     libdbus-1-3 libdrm2 libexpat1 libgbm1 libglib2.0-0t64 libnspr4 libnss3 \
@@ -64,6 +67,9 @@ RUN apt-get update \
   && unzip -q /tmp/chrome-headless-shell.zip -d /opt \
   && ln -s "/opt/chrome-headless-shell-${platform}/chrome-headless-shell" /usr/local/bin/chrome-headless-shell \
   && rm /tmp/chrome-headless-shell.zip \
+  && groupadd --gid "${FRAMMY_GID}" frammy \
+  && useradd --uid "${FRAMMY_UID}" --gid "${FRAMMY_GID}" --create-home \
+       --home-dir /home/frammy --shell /usr/sbin/nologin frammy \
   && apt-get remove -y unzip \
   && rm -rf /var/lib/apt/lists/*
 
@@ -72,14 +78,23 @@ WORKDIR /app
 COPY --from=builder /build/target/release/frammy /usr/local/bin/frammy
 COPY --from=frontend /build/dist ./assets
 
-# Relative paths on purpose: safe_path() normalizes absolute inputs against
-# the working directory, so everything lives under /app.
+RUN mkdir -p /app/data \
+  && chown "${FRAMMY_UID}:${FRAMMY_GID}" /app/data \
+  && chmod 0700 /app/data \
+  && chmod -R a+rX /app/assets
+
+# Absolute paths on purpose: the data and asset roots are explicit operator
+# paths under /app, independent of the working directory.
 ENV HOST=0.0.0.0 \
     PORT=8080 \
-    DATA_DIR=./data \
-    ASSETS_DIR=./assets
+    DATA_DIR=/app/data \
+    ASSETS_DIR=/app/assets \
+    HOME=/home/frammy
 VOLUME /app/data
 EXPOSE 8080
+# render_preview runs chrome-headless-shell as this nonroot user with Chrome's
+# sandbox enabled; the runtime must allow unprivileged user namespaces.
+USER ${FRAMMY_UID}:${FRAMMY_GID}
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
   CMD curl -fsS "http://127.0.0.1:${PORT:-8080}/healthcheck" || exit 1

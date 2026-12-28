@@ -68,7 +68,7 @@ curl -O https://raw.githubusercontent.com/mvdschee/frammy/main/compose.yaml
 docker compose up -d
 ```
 
-Everything (the encrypted database, its keyfile and the JWT key) is stored in the mounted volume, so upgrades keep your data. In production, put the app behind TLS and set `ALLOWED_ORIGINS` to the https origin you browse Frammy on; auth cookies are then marked `Secure` and responses include HSTS. Http origins are accepted only for loopback development hosts, and mixed http/https lists are rejected at startup. Behind a reverse proxy, set `TRUST_PROXY` to the header that names the visitor: `cf` trusts `CF-Connecting-IP` and `x-forwarded-for` trusts the rightmost `X-Forwarded-For` entry. Leave it at the default `off` when Frammy is reachable directly, because otherwise anyone could fake their address by sending the header themselves.
+Everything (the encrypted database, its keyfile and the JWT key) is stored in the mounted volume, so upgrades keep your data. The container runs as nonroot uid/gid `10001`. A new named volume inherits that ownership from the image; if you use a bind mount instead (or an existing volume created by an older image), `chown -R 10001:10001` the host directory before starting. In production, put the app behind TLS and set `ALLOWED_ORIGINS` to the https origin you browse Frammy on; auth cookies are then marked `Secure` and responses include HSTS. Http origins are accepted only for loopback development hosts, and mixed http/https lists are rejected at startup. Behind a reverse proxy, set `TRUST_PROXY` to the header that names the visitor: `cf` trusts `CF-Connecting-IP` and `x-forwarded-for` trusts the rightmost `X-Forwarded-For` entry. Leave it at the default `off` when Frammy is reachable directly, because otherwise anyone could fake their address by sending the header themselves.
 
 ### From source
 
@@ -102,7 +102,7 @@ For a production build, `make build` builds the frontend into `frontend/dist` an
 
 All settings have defaults, so no environment variables are required. Data and keys live in `.data/` in the project root.
 
-The design studio's `render_preview` tool needs a headless browser on the machine: `chrome-headless-shell` (preferred) or Ladybird. The Docker image includes `chrome-headless-shell`; from source, install one of them or set `SCREENSHOT_BIN` / `CHROME_HEADLESS_SHELL_BIN` / `LADYBIRD_BIN`. Without a browser the tool returns a clear "no browser available" error and everything else keeps working.
+The design studio's `render_preview` tool needs `chrome-headless-shell` on the machine. The Docker image includes it; from source, install it or set `SCREENSHOT_BIN` or `CHROME_HEADLESS_SHELL_BIN`. Without a browser the tool returns a clear "no browser available" error and everything else keeps working. Chrome runs with its sandbox enabled as the nonroot container user, so the container runtime must allow unprivileged user namespaces; do not add `--no-sandbox`. Rendering is not a filesystem sandbox: a model-written page can still reference local `file://` paths (see the canary tests), so treat preview isolation as bounded by the future microVM rather than by Chrome flags.
 
 ## Configuration
 
@@ -110,15 +110,14 @@ The design studio's `render_preview` tool needs a headless browser on the machin
 | ------------------ | ------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------- |
 | `HOST`             | `127.0.0.1`                          | Address the HTTP server binds to.                                                                                                               |
 | `PORT`             | `8080`                               | Port the HTTP server listens on.                                                                                                                |
-| `DATA_DIR`         | `.data/` (`./data` in the container) | Encrypted database, keyfiles, memories, workspaces.                                                                                             |
-| `ASSETS_DIR`       | `./frontend/dist`                    | Built SPA. When missing, the server stays API-only.                                                                                             |
+| `DATA_DIR`         | `.data/` (`/app/data` in the container) | Encrypted database, keyfiles, memories, workspaces.                                                                                          |
+| `ASSETS_DIR`       | `./frontend/dist` (`/app/assets` in the container) | Built SPA. When missing, the server stays API-only.                                                                              |
 | `ALLOWED_ORIGINS`  | `http://localhost:3000`              | Comma-separated origins allowed to call the API and send unsafe requests. Must be all https for non-loopback deployments; http is only allowed for loopback development hosts. |
 | `TRUST_PROXY`      | `off`                                | Which visitor-IP header to trust behind a proxy: `off`, `cf` (`CF-Connecting-IP`), or `x-forwarded-for` (rightmost `X-Forwarded-For`). Leave `off` when directly reachable. |
 | `JWT_SECRET`       | generated `jwt.key` in `DATA_DIR`    | Optional HS256 override, at least 32 bytes. Useful when several instances share a secret.                                                       |
 | `LOCAL_MODELS_URL` | unset                                | OpenAI-compatible endpoint for the `local` provider. Unset disables the provider.                                                               |
-| `SCREENSHOT_BIN`   | unset                                | Path to the headless browser for `render_preview`; the engine is picked from the file name (`ladybird` → Ladybird, else `chrome-headless-shell`). |
+| `SCREENSHOT_BIN`   | unset                                | Path to the headless browser executable (normally `chrome-headless-shell`) for `render_preview`, overriding PATH and standard install paths.    |
 | `CHROME_HEADLESS_SHELL_BIN` | unset                       | Path to `chrome-headless-shell` for `render_preview`, overriding PATH and standard install paths.                                               |
-| `LADYBIRD_BIN`     | unset                                | Path to Ladybird for `render_preview`; taken before PATH and standard install paths.                                                            |
 | `RUST_LOG`         | `frammy=info,tower_http=info`        | Log filter.                                                                                                                                     |
 
 ## Local models (Ollama, LM Studio)

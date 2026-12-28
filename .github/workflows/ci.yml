@@ -69,6 +69,12 @@ jobs:
 
          - name: Smoke test image
            run: |
+              set -euo pipefail
+              uid="$(docker run --rm --entrypoint id frammy:test -u)"
+              if [ "$uid" = "0" ]; then
+                 echo "::error::container runs as root; expected the fixed nonroot uid"
+                 exit 1
+              fi
               docker run -d --rm --name frammy-test -p 8080:8080 frammy:test
               for i in $(seq 1 30); do
                  if curl -sf http://localhost:8080/healthcheck > /dev/null; then break; fi
@@ -76,4 +82,43 @@ jobs:
               done
               curl -sf http://localhost:8080/healthcheck > /dev/null
               curl -sf http://localhost:8080/ | grep -qi '<!doctype html>'
+              docker logs frammy-test 2>&1 | grep -q "first-run setup token"
+              docker exec frammy-test sh -c 'test -w /app/data && test -w /tmp'
               docker stop frammy-test
+
+         - name: Check Chrome-only render_preview source
+           run: |
+              set -euo pipefail
+              if grep -rniE 'ladybird|--no-sandbox' src --exclude='*.test.rs'; then
+                 echo "::error::render_preview must stay Chrome-only and never pass --no-sandbox"
+                 exit 1
+              fi
+
+         - name: Render fixture with unprivileged Chrome
+           run: |
+              set -euo pipefail
+              if ! docker run --rm --entrypoint sh frammy:test -c '
+                 set -eu
+                 printf "%s" "<!doctype html><h1>frammy render</h1>" > /tmp/fixture.html
+                 chrome-headless-shell \
+                   --screenshot=/tmp/shot.png \
+                   --window-size=320,200 \
+                   --hide-scrollbars \
+                   --user-data-dir=/tmp/profile \
+                   --host-resolver-rules="MAP * ~NOTFOUND" \
+                   --proxy-server=http://127.0.0.1:9 \
+                   --proxy-bypass-list="<-loopback>" \
+                   --disable-background-networking \
+                   --disable-component-update \
+                   --disable-default-apps \
+                   --disable-extensions \
+                   --disable-sync \
+                   --disable-translate \
+                   --disable-dev-shm-usage \
+                   --no-first-run \
+                   file:///tmp/fixture.html
+                 test -s /tmp/shot.png
+              '; then
+                 echo "::error::chrome-headless-shell could not render as nonroot without --no-sandbox. Enable unprivileged user namespaces for containers on this runner; never disable Chrome's sandbox."
+                 exit 1
+              fi

@@ -34,6 +34,8 @@ serde_json = "1.0.157"
 # Files
 zip = { version = "9.10.0", default-features = false, features = ["deflate"] }
 cap-std = "4.0.3"
+# Screenshot timeout cleanup kills the browser's whole process group
+nix = { version = "0.32.0", features = ["signal"] }
 
 # Logging
 tracing = "0.1.45"
