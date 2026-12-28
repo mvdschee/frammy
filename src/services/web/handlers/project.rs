@@ -117,7 +117,7 @@ pub async fn upload_project_file_handler(
 ) -> Response {
 	tracing::trace!("POST /api/v1/projects/{project_id}/files");
 
-	let field = match upload::next_upload_field(&mut multipart).await {
+	let field = match upload::single_upload_field(&mut multipart).await {
 		Ok(Some(field)) => field,
 		Ok(None) => return upload::no_file_response(),
 		Err(response) => return response,

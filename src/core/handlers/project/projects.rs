@@ -4,7 +4,7 @@
 use crate::{
 	Error, Result,
 	core::{
-		handlers::filesystem,
+		handlers::{filesystem, storage::UserStorage},
 		models::{
 			auth::UserId,
 			chat::conversations::StoredBytes,
@@ -42,7 +42,9 @@ pub fn create_project(
 	let project =
 		Project::try_new(user_id, payload.title, payload.description, payload.instruction)?;
 	let folder = project_dir(data_dir, user_id, project.id)?;
-	filesystem::create_root_dir(folder.as_ref())?;
+	let storage = UserStorage::for_user(data_dir, user_id)?;
+	let folder_rel = storage.relative_to(folder.as_ref())?;
+	storage.with_lock(|guard| guard.create_dir(&folder_rel))?;
 
 	db.execute(
 		schemas::PROJECTS_INSERT,
@@ -209,10 +211,12 @@ pub fn upload_project_file(
 ) -> Result<ProjectFileEntry> {
 	filesystem::check_upload_size(content)?;
 	let project = load_owned_project(db, user_id, project_id)?;
-	filesystem::check_user_storage(data_dir, user_id, StoredBytes::new(content.len() as u64))?;
 	let folder = project_dir(data_dir, project.user_id, project.id)?;
 	let relative = filesystem::validate_relative(file_name.as_str())?;
-	filesystem::write_file_under(folder.as_ref(), &relative, content)?;
+	let storage = UserStorage::for_user(data_dir, project.user_id)?;
+	let folder_rel = storage.relative_to(folder.as_ref())?;
+	let target = folder_rel.join(&relative)?;
+	storage.with_lock(|guard| guard.write_file(&target, content))?;
 
 	Ok(ProjectFileEntry {
 		path: relative,

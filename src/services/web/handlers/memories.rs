@@ -2,7 +2,10 @@
 
 use crate::{
 	core::{
-		handlers::memory::{memories as core_memories, memory_extract},
+		handlers::{
+			memory::{memories as core_memories, memory_extract},
+			storage::UserStorage,
+		},
 		models::{
 			auth::Claims,
 			memory::memories::{ImportMemoriesPayload, MemoryFile, MemoryPath, SaveMemoryPayload},
@@ -42,9 +45,9 @@ pub async fn save_memory_handler(
 ) -> Response {
 	tracing::trace!("PUT /api/v1/user/memories/{path}");
 
-	match core_memories::memories_dir(&state.data_dir, claims.sub).and_then(|root| {
+	match UserStorage::for_user(&state.data_dir, claims.sub).and_then(|storage| {
 		MemoryPath::try_new(&path)
-			.and_then(|path| core_memories::write_memory_file(&root, path, payload.content))
+			.and_then(|path| core_memories::write_memory_file(&storage, path, payload.content))
 	}) {
 		Ok(file) => Json(file).into_response(),
 		Err(e) => map_error(e),
@@ -60,8 +63,9 @@ pub async fn delete_memory_handler(
 ) -> Response {
 	tracing::trace!("DELETE /api/v1/user/memories/{path}");
 
-	match core_memories::memories_dir(&state.data_dir, claims.sub).and_then(|root| {
-		MemoryPath::try_new(&path).and_then(|path| core_memories::delete_memory_file(&root, path))
+	match UserStorage::for_user(&state.data_dir, claims.sub).and_then(|storage| {
+		MemoryPath::try_new(&path)
+			.and_then(|path| core_memories::delete_memory_file(&storage, path))
 	}) {
 		Ok(()) => StatusCode::OK.into_response(),
 		Err(e) => map_error(e),
@@ -98,9 +102,9 @@ pub async fn restore_memory_handler(
 ) -> Response {
 	tracing::trace!("POST /api/v1/user/memories/restore");
 
-	match core_memories::memories_dir(&state.data_dir, claims.sub).and_then(|root| {
+	match UserStorage::for_user(&state.data_dir, claims.sub).and_then(|storage| {
 		MemoryPath::try_new(&payload.path)
-			.and_then(|path| core_memories::restore_memory_file(&root, path))
+			.and_then(|path| core_memories::restore_memory_file(&storage, path))
 	}) {
 		Ok(()) => StatusCode::OK.into_response(),
 		Err(e) => map_error(e),
@@ -115,10 +119,11 @@ pub async fn import_memories_handler(
 	Extension(claims): Extension<Claims>,
 	AppJson(payload): AppJson<ImportMemoriesPayload>,
 ) -> Response {
-	tracing::trace!("POST /api/v1/user/memories/import ({} files)", payload.files.len());
+	tracing::trace!("POST /api/v1/user/memories/import ({} files)", payload.files().len());
 
-	match core_memories::memories_dir(&state.data_dir, claims.sub)
-		.and_then(|root| core_memories::import_memory_files(&root, &payload.files))
+	let files = payload.files();
+	match UserStorage::for_user(&state.data_dir, claims.sub)
+		.and_then(|storage| core_memories::import_memory_files(&storage, files))
 	{
 		Ok(report) => Json(report).into_response(),
 		Err(e) => map_error(e),

@@ -10,6 +10,13 @@ use crate::{
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
+/// Longest provider id accepted from configuration or a request.
+pub const PROVIDER_ID_MAX_CHARS: usize = 64;
+/// The provider id of the locally served models (the `LOCAL_MODELS_URL`
+/// endpoint, OpenAI-compatible; no api key required). The manual local-only
+/// compaction always picks this provider.
+pub const LOCAL_PROVIDER_ID: &str = "local";
+
 /// Stored provider API key. Never logged, never returned by the API.
 safe_newtype! {
 	/// OpenRouter (or other provider) API key. Never logged or displayed.
@@ -90,7 +97,7 @@ impl TryFrom<&rusqlite::Row<'_>> for ProviderKeyRecord {
 }
 
 /// Normalised provider id (`"openrouter"`-style): trimmed, lowercased,
-/// non-empty. Construction is the validation.
+/// non-empty, bounded. Construction is the validation.
 newtype!(
 	/// Normalized provider id, e.g. `"openrouter"`.
 	ProviderId(String),
@@ -102,6 +109,11 @@ impl ProviderId {
 		let id = s.trim().to_lowercase();
 		if id.is_empty() {
 			return Err(Error::Chat("provider id must not be empty".to_string()));
+		}
+		if id.chars().count() > PROVIDER_ID_MAX_CHARS {
+			return Err(Error::Chat(format!(
+				"provider id must not exceed {PROVIDER_ID_MAX_CHARS} characters"
+			)));
 		}
 		Ok(Self(id))
 	}
@@ -115,11 +127,6 @@ impl ProviderId {
 		matches!(self.as_str(), "openrouter" | "runware")
 	}
 }
-
-/// The provider id of the locally served models (the `LOCAL_MODELS_URL`
-/// endpoint, OpenAI-compatible; no api key required). The manual local-only
-/// compaction always picks this provider.
-pub const LOCAL_PROVIDER_ID: &str = "local";
 
 impl std::str::FromStr for ProviderId {
 	type Err = Error;

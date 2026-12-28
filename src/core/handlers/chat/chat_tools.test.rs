@@ -82,9 +82,7 @@ fn write_under(dir: &TestDir, relative: &str, bytes: &[u8]) -> Result<SafePath> 
 fn text(output: ToolOutput) -> Result<String> {
 	match output {
 		ToolOutput::Text(text) => Ok(text),
-		ToolOutput::Image {
-			..
-		} => Err(Error::Chat("expected text output".to_string())),
+		ToolOutput::Image(_) => Err(Error::Chat("expected text output".to_string())),
 	}
 }
 
@@ -190,14 +188,10 @@ fn view_image_resolves_workspace_images_and_falls_back_to_attachments() -> Resul
 	write_under(&dir, "user/artifacts/design/logo.png", &bytes)?;
 	let image = execute_tool(&call("view_image", json!({"path": "logo.png"})), &ctx)?;
 	match image {
-		ToolOutput::Image {
-			media_type,
-			data,
-			note,
-		} => {
-			assert_eq!(media_type, MediaType::Png);
-			assert_eq!(data, bytes);
-			assert!(note.contains("logo.png"));
+		ToolOutput::Image(image) => {
+			assert_eq!(image.media_type(), MediaType::Png);
+			assert_eq!(image.data(), bytes.as_slice());
+			assert!(image.note().contains("logo.png"));
 		},
 		ToolOutput::Text(_) => return Err(Error::Chat("expected an image output".to_string())),
 	}
@@ -206,14 +200,10 @@ fn view_image_resolves_workspace_images_and_falls_back_to_attachments() -> Resul
 	write_under(&dir, "user/workspaces/chat/attachments/photo.png", &bytes)?;
 	let image = execute_tool(&call("view_image", json!({"path": "attachments/photo.png"})), &ctx)?;
 	match image {
-		ToolOutput::Image {
-			media_type,
-			data,
-			note,
-		} => {
-			assert_eq!(media_type, MediaType::Png);
-			assert_eq!(data, bytes);
-			assert!(note.contains("attachments/photo.png"));
+		ToolOutput::Image(image) => {
+			assert_eq!(image.media_type(), MediaType::Png);
+			assert_eq!(image.data(), bytes.as_slice());
+			assert!(image.note().contains("attachments/photo.png"));
 		},
 		ToolOutput::Text(_) => return Err(Error::Chat("expected an image output".to_string())),
 	}
@@ -222,6 +212,18 @@ fn view_image_resolves_workspace_images_and_falls_back_to_attachments() -> Resul
 	let missing = execute_tool(&call("view_image", json!({"path": "missing.png"})), &ctx);
 	assert!(matches!(missing, Err(Error::Chat(_))));
 	Ok(())
+}
+
+#[test]
+fn tool_image_constructor_enforces_the_per_image_budget() {
+	use crate::core::models::chat::conversations::{INLINE_IMAGE_MAX_BYTES, ToolImage};
+	let too_big = vec![0u8; INLINE_IMAGE_MAX_BYTES as usize + 1];
+	assert!(ToolImage::try_new(MediaType::Png, too_big, "note".to_string()).is_err());
+	assert!(ToolImage::try_new(MediaType::Png, vec![1], "   ".to_string()).is_err());
+	let valid = ToolImage::try_new(MediaType::Png, vec![1, 2, 3], "note".to_string())
+		.expect("small image with a note");
+	assert_eq!(valid.data(), &[1, 2, 3]);
+	assert_eq!(valid.note(), "note");
 }
 
 #[test]
@@ -509,15 +511,12 @@ fn render_preview_returns_a_png_when_a_browser_is_available() -> Result<()> {
 		};
 
 	match output {
-		ToolOutput::Image {
-			media_type,
-			data,
-			note,
-		} => {
-			assert_eq!(media_type, MediaType::Png);
-			assert!(note.contains("index.html"));
-			let image = image::load_from_memory(&data).map_err(|e| Error::Image(e.to_string()))?;
-			assert_eq!(image.dimensions(), (320, 200));
+		ToolOutput::Image(image) => {
+			assert_eq!(image.media_type(), MediaType::Png);
+			assert!(image.note().contains("index.html"));
+			let decoded =
+				image::load_from_memory(image.data()).map_err(|e| Error::Image(e.to_string()))?;
+			assert_eq!(decoded.dimensions(), (320, 200));
 		},
 		ToolOutput::Text(_) => return Err(Error::Chat("expected an image output".to_string())),
 	}
@@ -736,5 +735,100 @@ fn cross_chat_tools_validate_arguments_and_need_the_store() -> Result<()> {
 		&ctx,
 	))?;
 	assert!(message.contains("greater than zero"));
+	Ok(())
+}
+
+fn assert_tool_metadata(
+	tool: &crate::services::providers::ToolDef,
+	names: &mut std::collections::HashSet<String>,
+) -> Result<()> {
+	let name = tool.name.trim();
+	assert!(!name.is_empty(), "tool name must not be empty");
+	assert_eq!(name, tool.name, "tool name must not carry surrounding whitespace");
+	assert!(
+		name.chars().all(|ch| ch.is_ascii_lowercase() || ch.is_ascii_digit() || ch == '_'),
+		"tool name must be snake_case: {name}"
+	);
+	assert_eq!(
+		tool.description,
+		tool.description.trim(),
+		"tool description must not carry surrounding whitespace: {name}"
+	);
+	assert!(!tool.description.is_empty(), "tool description must not be empty: {name}");
+
+	let schema = tool
+		.parameters
+		.as_object()
+		.unwrap_or_else(|| panic!("tool parameters must be a JSON object: {name}"));
+	assert_eq!(
+		schema.get("type").and_then(serde_json::Value::as_str),
+		Some("object"),
+		"tool schema must be an object schema: {name}"
+	);
+	assert_eq!(
+		schema.get("additionalProperties").and_then(serde_json::Value::as_bool),
+		Some(false),
+		"tool schema must reject extra properties: {name}"
+	);
+	let properties = schema
+		.get("properties")
+		.and_then(serde_json::Value::as_object)
+		.unwrap_or_else(|| panic!("tool schema must declare properties: {name}"));
+	for (property, definition) in properties {
+		assert!(
+			definition
+				.as_object()
+				.and_then(|object| object.get("type"))
+				.and_then(serde_json::Value::as_str)
+				.is_some(),
+			"tool property {name}.{property} must declare a type"
+		);
+	}
+	if let Some(required) = schema.get("required") {
+		for entry in
+			required.as_array().unwrap_or_else(|| panic!("required must be an array: {name}"))
+		{
+			let required_name = entry
+				.as_str()
+				.unwrap_or_else(|| panic!("required entries must be strings: {name}"));
+			assert!(
+				properties.contains_key(required_name),
+				"required property {name}.{required_name} is not declared"
+			);
+		}
+	}
+	assert!(names.insert(name.to_string()), "duplicate tool name: {name}");
+	Ok(())
+}
+
+#[test]
+fn tool_registry_has_required_metadata() -> Result<()> {
+	let dir = TestDir::named("frammy-chat-tools-test-registry")?;
+	let ctx = context(&dir, true)?;
+
+	let groups = vec![
+		super::workspace_tools(),
+		super::memory_tools(),
+		super::read_project_file_tool(),
+		super::web_tools(),
+		super::cross_chat_tools(),
+	];
+	let mut all_names = std::collections::HashSet::new();
+	for group in &groups {
+		for tool in group {
+			assert_tool_metadata(tool, &mut all_names)?;
+		}
+	}
+
+	// The default context registers the workspace and memory groups; every
+	// offered tool still has to pass the same metadata checks and stay unique.
+	let registered = registered_tools(&ctx);
+	let mut registered_names = std::collections::HashSet::new();
+	for tool in &registered {
+		assert_tool_metadata(tool, &mut registered_names)?;
+	}
+	assert!(registered_names.contains("write_file"));
+	assert!(registered_names.contains("save_memory"));
+	assert_eq!(registered.len(), super::workspace_tools().len() + super::memory_tools().len());
 	Ok(())
 }

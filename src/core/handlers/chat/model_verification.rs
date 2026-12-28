@@ -1,5 +1,5 @@
 use crate::{
-	Result,
+	Error, Result,
 	core::{
 		handlers::{
 			providers::keys as provider_keys, settings::instance_settings,
@@ -10,7 +10,7 @@ use crate::{
 			config::LocalModelsUrl,
 			model_verification::{ModelVerification, VerificationStatus},
 			providers::keys::ProviderId,
-			settings::{AllowedModel, ZeroRetention},
+			settings::{AllowedModel, MAX_VERIFY_MODELS, ZeroRetention},
 			usage::TaskType,
 		},
 	},
@@ -39,6 +39,11 @@ pub async fn verify_models(
 	let mut results = Vec::new();
 	if models.is_empty() {
 		return Ok(results);
+	}
+	if models.len() > MAX_VERIFY_MODELS {
+		return Err(Error::Chat(format!(
+			"at most {MAX_VERIFY_MODELS} models may be verified per request"
+		)));
 	}
 
 	let zero_retention = instance_settings::provider_zero_retention(&db, provider)?;

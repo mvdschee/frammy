@@ -5,7 +5,8 @@ use crate::{
 	core::{
 		handlers::{
 			chat::conversations,
-			filesystem::{self, ConfinedDir},
+			filesystem::{self, ConfinedDir, EntryKind},
+			storage::{StorageGuard, UserStorage},
 		},
 		models::{
 			auth::UserId,
@@ -28,10 +29,52 @@ use chrono::{DateTime, Utc};
 /// larger than this are truncated; binary files are never inlined.
 pub const ATTACHMENT_TEXT_MAX_BYTES: usize = 64 * 1024;
 
-/// Most pending-attachment files one sweep pass inspects per conversation.
-const PENDING_SWEEP_MAX_ENTRIES: usize = 1000;
+pub use crate::core::models::chat::conversations::{
+	INLINE_IMAGE_MAX_BYTES, INLINE_IMAGE_TOTAL_MAX_BYTES,
+};
+
+/// Most pending-attachment files one conversation may hold at once.
+pub const MAX_PENDING_ATTACHMENTS: usize = 64;
+/// One paginated cleanup pass inspects this many directory entries at a time.
+const PENDING_SWEEP_PAGE: usize = 1000;
 /// Bytes read from a pending upload to sniff its media type at send time.
 const SNIFF_PREFIX_BYTES: usize = 4096;
+
+/// Tracks the aggregate inline-image byte budget for one message or live tool
+/// run. Construction is the validation; reserve succeeds only while the
+/// per-image and remaining aggregate budgets both allow the bytes.
+pub struct InlineImageBudget {
+	remaining: u64,
+}
+
+impl InlineImageBudget {
+	pub fn new() -> Self {
+		Self {
+			remaining: INLINE_IMAGE_TOTAL_MAX_BYTES,
+		}
+	}
+
+	pub fn try_reserve(&mut self, bytes: StoredBytes) -> bool {
+		let len = bytes.value();
+		if len > INLINE_IMAGE_MAX_BYTES || len > self.remaining {
+			return false;
+		}
+		self.remaining -= len;
+		true
+	}
+
+	/// The largest image the next reservation can take right now: the
+	/// smaller of the per-image cap and the remaining aggregate budget.
+	pub fn allowance(&self) -> u64 {
+		self.remaining.min(INLINE_IMAGE_MAX_BYTES)
+	}
+}
+
+impl Default for InlineImageBudget {
+	fn default() -> Self {
+		Self::new()
+	}
+}
 
 /// One uploaded attachment, stored on disk in the conversation's workspace.
 pub struct SavedAttachment {
@@ -66,7 +109,6 @@ pub async fn upload_attachment(
 	filesystem::check_upload_size(&raw)?;
 
 	conversations::load_owned_conversation(db, user_id, conversation_id)?;
-	filesystem::check_user_storage(data_dir, user_id, StoredBytes::new(raw.len() as u64))?;
 
 	let sniffed = image_processing::sniff(&raw);
 	let (bytes, media_type) = if sniffed.is_some() {
@@ -90,16 +132,22 @@ pub async fn upload_attachment(
 		let media_type = filesystem::sniff_media_type(&raw, name.as_str());
 		(raw, media_type)
 	};
+	// The stored bytes are what count against the upload and storage caps:
+	// image preprocessing can shrink or re-encode the original upload.
+	filesystem::check_upload_size(&bytes)?;
 
 	let id = AttachmentId::new();
-	let path = pending_relative(user_id, conversation_id, id)?;
-	let data_root = ConfinedDir::open_trusted(data_dir.as_ref())?;
-	// the workspace may not exist yet on the first message: create the whole
-	// attachments dir
-	if let Some(parent) = path.parent() {
-		data_root.create_dir_all(&parent)?;
-	}
-	data_root.write_atomic(&path, &bytes)?;
+	let path = pending_relative(conversation_id, id)?;
+	let storage = UserStorage::for_user(data_dir, user_id)?;
+	storage.with_lock(|guard| {
+		if pending_count(guard, conversation_id)? >= MAX_PENDING_ATTACHMENTS {
+			return Err(Error::Upload(format!(
+				"at most {MAX_PENDING_ATTACHMENTS} pending attachments per conversation"
+			)));
+		}
+		guard.write_file(&path, &bytes)?;
+		Ok(())
+	})?;
 
 	Ok(SavedAttachment {
 		id,
@@ -107,6 +155,30 @@ pub async fn upload_attachment(
 		file_name,
 		media_type,
 	})
+}
+
+/// Counts extension-less pending upload files in one conversation's
+/// attachments directory.
+fn pending_count(guard: &StorageGuard, conversation_id: ConversationId) -> Result<usize> {
+	let dir_rel = attachments_dir_relative(conversation_id)?;
+	if !guard.dir().exists(&dir_rel)? {
+		return Ok(0);
+	}
+	let attachments = guard.dir().open_dir(&dir_rel)?;
+	let mut count = 0usize;
+	for entry in attachments.entries()? {
+		let name = entry.name.as_str();
+		if entry.kind == EntryKind::File && !name.contains('.') && AttachmentId::parse(name).is_ok()
+		{
+			count += 1;
+		}
+	}
+	Ok(count)
+}
+
+fn user_root_dir(data_dir: &DataDir, user_id: UserId) -> Result<ConfinedDir> {
+	let root = filesystem::user_root(data_dir, user_id)?;
+	ConfinedDir::open_trusted(&root)
 }
 
 /// Loads a stored attachment for its owner through the owned, live
@@ -137,13 +209,9 @@ pub fn read_stored(
 	data_dir: &DataDir,
 	attachment: &MessageAttachment,
 ) -> Result<AttachmentContent> {
-	let data_root = ConfinedDir::open_trusted(data_dir.as_ref())?;
-	let path = attachment_relative(
-		attachment.user_id,
-		attachment.conversation_id,
-		attachment.id,
-		attachment.media_type,
-	)?;
+	let data_root = user_root_dir(data_dir, attachment.user_id)?;
+	let path =
+		attachment_relative(attachment.conversation_id, attachment.id, attachment.media_type)?;
 	let bytes = data_root.read_bounded(&path, filesystem::MAX_UPLOAD_BYTES as u64)?;
 
 	Ok(AttachmentContent {
@@ -151,6 +219,27 @@ pub fn read_stored(
 		media_type: attachment.media_type,
 		file_name: attachment.file_name.clone(),
 	})
+}
+
+/// Reads a stored attachment only when its opened-handle metadata and a
+/// post-open growth check both fit `max_bytes`; `None` means the file is
+/// larger and its bytes are not read. Used for budgeted inline images.
+pub fn read_stored_if_fits(
+	data_dir: &DataDir,
+	attachment: &MessageAttachment,
+	max_bytes: u64,
+) -> Result<Option<AttachmentContent>> {
+	let data_root = user_root_dir(data_dir, attachment.user_id)?;
+	let path =
+		attachment_relative(attachment.conversation_id, attachment.id, attachment.media_type)?;
+	let Some(bytes) = data_root.read_bounded_if_fits(&path, max_bytes)? else {
+		return Ok(None);
+	};
+	Ok(Some(AttachmentContent {
+		bytes,
+		media_type: attachment.media_type,
+		file_name: attachment.file_name.clone(),
+	}))
 }
 
 /// Send-time step between upload and the message's attachment row: confirms
@@ -164,14 +253,30 @@ pub(crate) fn finalize_pending(
 	id: AttachmentId,
 	file_name: Option<&UploadFileName>,
 ) -> Result<(StoredBytes, ServeMediaType)> {
-	let data_root = ConfinedDir::open_trusted(data_dir.as_ref())?;
-	let pending = pending_relative(user_id, conversation_id, id)?;
-	if !data_root.exists(&pending)? {
+	let storage = UserStorage::for_user(data_dir, user_id)?;
+	storage.with_lock(|guard| finalize_pending_in(guard, conversation_id, id, file_name))
+}
+
+/// [`finalize_pending`] inside a caller-held account storage lock.
+pub(crate) fn finalize_pending_in(
+	guard: &mut StorageGuard,
+	conversation_id: ConversationId,
+	id: AttachmentId,
+	file_name: Option<&UploadFileName>,
+) -> Result<(StoredBytes, ServeMediaType)> {
+	let pending = pending_relative(conversation_id, id)?;
+	if !guard.dir().exists(&pending)? {
 		return Err(Error::NotFound("attachment not uploaded".to_string()));
 	}
 
-	let size = data_root.regular_metadata(&pending)?.len();
-	let prefix = data_root.read_prefix(&pending, SNIFF_PREFIX_BYTES)?;
+	let (metadata, prefix) = guard.dir().metadata_and_prefix(&pending, SNIFF_PREFIX_BYTES)?;
+	let size = metadata.len();
+	if size > filesystem::MAX_UPLOAD_BYTES as u64 {
+		return Err(Error::Upload(format!(
+			"file exceeds the {}-byte limit",
+			filesystem::MAX_UPLOAD_BYTES
+		)));
+	}
 	let media_type = if let Some(image) = image_processing::sniff(&prefix) {
 		ServeMediaType::from(image)
 	} else {
@@ -180,10 +285,30 @@ pub(crate) fn finalize_pending(
 		})?;
 		filesystem::sniff_media_type(&prefix, name.as_str())
 	};
-	let finalized = attachment_relative(user_id, conversation_id, id, media_type)?;
-	data_root.rename(&pending, &finalized)?;
+	let finalized = attachment_relative(conversation_id, id, media_type)?;
+	guard.move_file(&pending, &finalized)?;
 
 	Ok((StoredBytes::new(size), media_type))
+}
+
+/// A bounded metadata/text reference for one attachment, used instead of
+/// reading bytes for older history entries or over-budget images.
+pub fn attachment_reference(attachment: &MessageAttachment, reason: &str) -> String {
+	let name = attachment
+		.file_name
+		.as_ref()
+		.map(|name| name.as_str().to_string())
+		.unwrap_or_else(|| format!("attachment.{}", attachment.media_type.ext()));
+	let kind = if attachment.media_type.image_type().is_some() {
+		"image"
+	} else {
+		"file"
+	};
+	format!(
+		"Attached {kind}: {name} ({}, {} bytes); {reason}",
+		attachment.media_type.as_str(),
+		attachment.size.value()
+	)
 }
 
 /// Prompt text for a non-image attachment: text-like files (valid UTF-8,
@@ -208,13 +333,9 @@ pub fn file_prompt(data_dir: &DataDir, attachment: &MessageAttachment) -> Result
 		return Ok(format!("{header}. Binary file contents are not included."));
 	}
 
-	let data_root = ConfinedDir::open_trusted(data_dir.as_ref())?;
-	let path = attachment_relative(
-		attachment.user_id,
-		attachment.conversation_id,
-		attachment.id,
-		attachment.media_type,
-	)?;
+	let data_root = user_root_dir(data_dir, attachment.user_id)?;
+	let path =
+		attachment_relative(attachment.conversation_id, attachment.id, attachment.media_type)?;
 	let bytes = data_root.read_prefix(&path, ATTACHMENT_TEXT_MAX_BYTES + 4)?;
 	let Some(text) = decode_text_prefix(&bytes) else {
 		return Ok(format!("{header}. Binary file contents are not included."));
@@ -258,71 +379,75 @@ fn truncate_at_char_boundary(text: &str, max_bytes: usize) -> &str {
 	&text[..end]
 }
 
-/// `{user}/workspaces/{conversation}/attachments/{id}.{ext}` — relative to the
-/// data dir, inside the model's tool workspace and with an extension so the
-/// model can tell the type.
+/// `workspaces/{conversation}/attachments/{id}.{ext}` — relative to the
+/// account's storage root, inside the model's tool workspace and with an
+/// extension so the model can tell the type.
 pub(crate) fn attachment_relative(
-	user_id: UserId,
 	conversation_id: ConversationId,
 	id: AttachmentId,
 	media_type: ServeMediaType,
 ) -> Result<RelativePath> {
 	RelativePath::try_new(&format!(
-		"{user_id}/workspaces/{conversation_id}/attachments/{id}.{}",
+		"workspaces/{conversation_id}/attachments/{id}.{}",
 		media_type.ext()
 	))
 }
 
 /// The uploaded-but-not-yet-sent file: extension-less, since the media type
 /// is only stamped on at send time (see [`finalize_pending`]).
-fn pending_relative(
-	user_id: UserId,
+pub(crate) fn pending_relative(
 	conversation_id: ConversationId,
 	id: AttachmentId,
 ) -> Result<RelativePath> {
-	RelativePath::try_new(&format!("{user_id}/workspaces/{conversation_id}/attachments/{id}"))
+	RelativePath::try_new(&format!("workspaces/{conversation_id}/attachments/{id}"))
 }
 
 /// The attachments folder inside a conversation's workspace, relative to the
-/// data dir.
-fn attachments_dir_relative(
-	user_id: UserId,
-	conversation_id: ConversationId,
-) -> Result<RelativePath> {
-	RelativePath::try_new(&format!("{user_id}/workspaces/{conversation_id}/attachments"))
+/// account's storage root.
+fn attachments_dir_relative(conversation_id: ConversationId) -> Result<RelativePath> {
+	RelativePath::try_new(&format!("workspaces/{conversation_id}/attachments"))
 }
 
 /// Removes uploads that were stored but never sent, once they are older than
 /// `cutoff`. Pending files are stored extension-less under their attachment
 /// id, while a finalized file always carries its media-type extension, so only
-/// bare attachment-id names are candidates. Returns how many files were
-/// removed.
+/// bare attachment-id names are candidates. The directory is processed in
+/// pages so cleanup continues past the first page of kept entries. Returns how
+/// many files were removed.
 pub fn sweep_pending(
 	data_dir: &DataDir,
 	user_id: UserId,
 	conversation_id: ConversationId,
 	cutoff: DateTime<Utc>,
 ) -> Result<usize> {
-	let data_root = ConfinedDir::open_trusted(data_dir.as_ref())?;
-	let attachments_rel = attachments_dir_relative(user_id, conversation_id)?;
-	if !data_root.exists(&attachments_rel)? {
-		return Ok(0);
-	}
-	let attachments = data_root.open_dir(&attachments_rel)?;
-	let entries = filesystem::list_regular_files_from(&attachments, PENDING_SWEEP_MAX_ENTRIES)?;
-	let mut removed = 0;
-	for (relative, _) in entries {
-		let name = relative.as_str();
-		if name.contains('.') || AttachmentId::parse(name).is_err() {
-			continue;
+	let storage = UserStorage::for_user(data_dir, user_id)?;
+	storage.with_lock(|guard| {
+		let attachments_rel = attachments_dir_relative(conversation_id)?;
+		if !guard.dir().exists(&attachments_rel)? {
+			return Ok(0);
 		}
-		if attachments.modified(&relative)? >= cutoff {
-			continue;
+		let attachments = guard.dir().open_dir(&attachments_rel)?;
+		let entries = attachments.entries()?;
+		let mut removed = 0usize;
+		for page in entries.chunks(PENDING_SWEEP_PAGE) {
+			for entry in page {
+				if entry.kind != EntryKind::File {
+					continue;
+				}
+				let name = entry.name.as_str();
+				if name.contains('.') || AttachmentId::parse(name).is_err() {
+					continue;
+				}
+				if attachments.modified(&entry.name)? >= cutoff {
+					continue;
+				}
+				let full = attachments_rel.join(&entry.name)?;
+				guard.delete_file(&full)?;
+				removed += 1;
+			}
 		}
-		attachments.remove_file(&relative)?;
-		removed += 1;
-	}
-	Ok(removed)
+		Ok(removed)
+	})
 }
 
 #[cfg(test)]

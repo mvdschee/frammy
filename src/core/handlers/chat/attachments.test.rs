@@ -1,6 +1,7 @@
 use super::{
-	decode_text_prefix, file_prompt, finalize_pending, load_attachment, sweep_pending,
-	upload_attachment,
+	INLINE_IMAGE_MAX_BYTES, INLINE_IMAGE_TOTAL_MAX_BYTES, InlineImageBudget,
+	MAX_PENDING_ATTACHMENTS, decode_text_prefix, file_prompt, finalize_pending, load_attachment,
+	read_stored_if_fits, sweep_pending, upload_attachment,
 };
 use crate::{
 	Error, Result,
@@ -13,8 +14,8 @@ use crate::{
 		models::{
 			auth::UserId,
 			chat::conversations::{
-				ChatMessageId, Container, CreateConversationPayload, MessageAttachment,
-				ServeMediaType,
+				ChatMessageId, Container, ConversationId, CreateConversationPayload,
+				MessageAttachment, ServeMediaType,
 			},
 			config::DataDir,
 			filesystem::{SafePath, UploadFileName},
@@ -138,6 +139,11 @@ async fn image_attachments_still_use_the_image_pipeline() -> Result<()> {
 	let name = UploadFileName::try_new("pixel.png")?;
 	let saved = upload_attachment(&db, &data_dir, user, conversation.id, Some(name), png).await?;
 	assert_eq!(saved.media_type, ServeMediaType::Jpeg);
+	// the stored size is the post-processing (re-encoded) size, which is what
+	// the quota accounted for and what the file on disk holds
+	let pending_path = attachment_path_for_test(&data_dir, user, conversation.id, saved.id)?;
+	let pending = std::fs::metadata(pending_path.as_str())?;
+	assert_eq!(saved.size.value(), pending.len());
 
 	let (_, media_type) =
 		finalize_pending(&data_dir, user, conversation.id, saved.id, saved.file_name.as_ref())?;
@@ -242,6 +248,150 @@ fn decode_text_prefix_rejects_binary_and_trims_split_characters() {
 	let mut split = b"ok".to_vec();
 	split.push(0xc3);
 	assert_eq!(decode_text_prefix(&split), Some("ok"));
+}
+
+#[test]
+fn inline_image_budget_enforces_per_image_and_aggregate_caps() {
+	let mut budget = InlineImageBudget::new();
+	assert_eq!(budget.allowance(), INLINE_IMAGE_MAX_BYTES);
+
+	// one image over the per-image cap is refused without consuming budget
+	assert!(!budget.try_reserve(crate::core::models::chat::conversations::StoredBytes::new(
+		INLINE_IMAGE_MAX_BYTES + 1
+	)));
+	assert!(budget.try_reserve(crate::core::models::chat::conversations::StoredBytes::new(
+		INLINE_IMAGE_MAX_BYTES
+	)));
+	assert!(budget.try_reserve(crate::core::models::chat::conversations::StoredBytes::new(
+		INLINE_IMAGE_MAX_BYTES
+	)));
+	assert_eq!(budget.allowance(), 0);
+	assert!(!budget.try_reserve(crate::core::models::chat::conversations::StoredBytes::new(1)));
+	const {
+		assert!(INLINE_IMAGE_TOTAL_MAX_BYTES >= INLINE_IMAGE_MAX_BYTES);
+	}
+}
+
+#[tokio::test]
+async fn pending_attachment_count_is_bounded() -> Result<()> {
+	let (db, data_dir, _dir) = open_store("frammy-attachments-test-pending-cap")?;
+	let user = seed_user(&db, UserId::new());
+	let conversation = create_chat(&db, user)?;
+	let name = UploadFileName::try_new("notes.md")?;
+
+	let mut uploaded = Vec::new();
+	for _ in 0..MAX_PENDING_ATTACHMENTS {
+		let saved = upload_attachment(
+			&db,
+			&data_dir,
+			user,
+			conversation.id,
+			Some(name.clone()),
+			b"note".to_vec(),
+		)
+		.await?;
+		uploaded.push(saved);
+	}
+	let over = upload_attachment(
+		&db,
+		&data_dir,
+		user,
+		conversation.id,
+		Some(name.clone()),
+		b"note".to_vec(),
+	)
+	.await;
+	assert!(matches!(over, Err(Error::Upload(_))));
+
+	// finalizing one frees a pending slot
+	finalize_pending(&data_dir, user, conversation.id, uploaded[0].id, Some(&name))?;
+	upload_attachment(&db, &data_dir, user, conversation.id, Some(name), b"note".to_vec()).await?;
+	Ok(())
+}
+
+#[tokio::test]
+async fn sweep_pending_continues_past_the_first_page() -> Result<()> {
+	let (db, data_dir, _dir) = open_store("frammy-attachments-test-sweep-pages")?;
+	let user = seed_user(&db, UserId::new());
+	let conversation = create_chat(&db, user)?;
+	let name = UploadFileName::try_new("notes.md")?;
+
+	// 1100 kept entries sort before the pending upload's UUID name; an
+	// early-stopping 1000-entry sweep would never reach the pending file.
+	let folder = filesystem::safe_path(
+		data_dir.as_str(),
+		&format!("{user}/workspaces/{}/attachments", conversation.id),
+	)?;
+	std::fs::create_dir_all(folder.as_str())?;
+	for i in 0..1100 {
+		std::fs::write(format!("{}/!keep-{i:04}.txt", folder.as_str()), b"keep")?;
+	}
+	let pending =
+		upload_attachment(&db, &data_dir, user, conversation.id, Some(name), b"old".to_vec())
+			.await?;
+
+	let future = chrono::Utc::now() + chrono::Duration::minutes(1);
+	assert_eq!(sweep_pending(&data_dir, user, conversation.id, future)?, 1);
+	let pending_path = attachment_path_for_test(&data_dir, user, conversation.id, pending.id)?;
+	assert!(!std::path::Path::new(pending_path.as_str()).exists());
+	Ok(())
+}
+
+#[tokio::test]
+async fn stored_reads_are_bounded_by_metadata_and_finalize_reads_only_a_prefix() -> Result<()> {
+	let (db, data_dir, _dir) = open_store("frammy-attachments-test-bounded")?;
+	let user = seed_user(&db, UserId::new());
+	let conversation = create_chat(&db, user)?;
+	let name = UploadFileName::try_new("photo.png")?;
+
+	let saved =
+		upload_attachment(&db, &data_dir, user, conversation.id, Some(name), vec![0u8; 4]).await?;
+	let folder = filesystem::safe_path(
+		data_dir.as_str(),
+		&format!("{user}/workspaces/{}/attachments", conversation.id),
+	)?;
+	std::fs::create_dir_all(folder.as_str())?;
+	let pending_path = format!("{}/{}", folder.as_str(), saved.id);
+	let file = std::fs::File::create(&pending_path)?;
+	file.set_len(filesystem::MAX_UPLOAD_BYTES as u64 + 1)?;
+
+	// finalization rejects the oversized sparse pending file from metadata,
+	// without reading it in full
+	let rejected = finalize_pending(&data_dir, user, conversation.id, saved.id, None);
+	assert!(matches!(rejected, Err(Error::Upload(_))));
+	assert!(std::path::Path::new(&pending_path).exists());
+
+	// the bounded stored read also refuses from metadata alone
+	let stored_path = format!("{}/{}.png", folder.as_str(), saved.id);
+	let stored_file = std::fs::File::create(&stored_path)?;
+	stored_file.set_len(filesystem::MAX_UPLOAD_BYTES as u64 + 1)?;
+	let attachment = MessageAttachment::try_new(
+		ChatMessageId::new(),
+		saved.id,
+		user,
+		conversation.id,
+		None,
+		size_from_u64(filesystem::MAX_UPLOAD_BYTES as u64 + 1),
+		ServeMediaType::Png,
+	)?;
+	assert!(read_stored_if_fits(&data_dir, &attachment, INLINE_IMAGE_MAX_BYTES)?.is_none());
+	Ok(())
+}
+
+fn size_from_u64(value: u64) -> crate::core::models::chat::conversations::StoredBytes {
+	crate::core::models::chat::conversations::StoredBytes::new(value)
+}
+
+fn attachment_path_for_test(
+	data_dir: &DataDir,
+	user: UserId,
+	conversation: ConversationId,
+	id: crate::core::models::chat::conversations::AttachmentId,
+) -> Result<SafePath> {
+	filesystem::safe_path(
+		data_dir.as_str(),
+		&format!("{user}/workspaces/{conversation}/attachments/{id}"),
+	)
 }
 
 #[tokio::test]

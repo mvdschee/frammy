@@ -19,6 +19,7 @@ use crate::{
 			project::projects as project_handlers,
 			providers::keys as provider_keys,
 			settings::{instance_settings, user_settings as user_settings_core},
+			storage::{StorageGuard, UserStorage},
 			usage as usage_accounting,
 		},
 		models::{
@@ -28,10 +29,11 @@ use crate::{
 			chat::{
 				compaction::EstimatedTokens,
 				conversations::{
-					AttachmentInput, ChatMessageId, ChatRole, Container, Conversation,
-					ConversationId, CreateConversationPayload, ExpiredConversation, Message,
-					MessageAttachment, SendMessagePayload, ServeMediaType, StoredBytes, Title,
-					ToolCallId, TrashedConversation, UpdateConversationPayload,
+					AttachmentId, AttachmentInput, ChatMessageId, ChatRole, Container,
+					Conversation, ConversationId, CreateConversationPayload, ExpiredConversation,
+					MAX_ATTACHMENTS, MAX_BULK_CONVERSATIONS, Message, MessageAttachment,
+					SendMessagePayload, ServeMediaType, StoredBytes, Title, ToolCallId,
+					TrashedConversation, UpdateConversationPayload,
 				},
 			},
 			config::{DataDir, LocalModelsUrl},
@@ -58,6 +60,7 @@ use crate::{
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use chrono::{DateTime, Utc};
 use futures_util::StreamExt;
+use rusqlite::{Connection, params_from_iter};
 use std::{collections::HashMap, sync::Arc};
 use tokio::{spawn, task::spawn_blocking};
 
@@ -288,6 +291,11 @@ pub fn delete_conversations_bulk(
 	if conversation_ids.is_empty() {
 		return Ok(0);
 	}
+	if conversation_ids.len() > MAX_BULK_CONVERSATIONS {
+		return Err(Error::Chat(format!(
+			"at most {MAX_BULK_CONVERSATIONS} conversations per request"
+		)));
+	}
 	db.execute(
 		&schemas::conversations_bulk_sql(
 			schemas::CONVERSATIONS_BULK_SOFT_DELETE_PREFIX,
@@ -309,6 +317,11 @@ pub fn restore_conversations_bulk(
 ) -> Result<usize> {
 	if conversation_ids.is_empty() {
 		return Ok(0);
+	}
+	if conversation_ids.len() > MAX_BULK_CONVERSATIONS {
+		return Err(Error::Chat(format!(
+			"at most {MAX_BULK_CONVERSATIONS} conversations per request"
+		)));
 	}
 	db.execute(
 		&schemas::conversations_bulk_sql(
@@ -354,24 +367,24 @@ pub fn purge_expired(db: &Database, data_dir: &DataDir, cutoff: DateTime<Utc>) -
 
 /// Removes one conversation's on-disk workspace (tool files, attachments and
 /// pending uploads) when its conversation is purged. A missing directory is
-/// already the goal.
+/// already the goal; the removal runs under the account's storage lock.
 fn remove_workspace(
 	data_dir: &DataDir,
 	user_id: UserId,
 	conversation_id: ConversationId,
 ) -> Result<()> {
-	filesystem::remove_dir_tree_under(
-		data_dir.as_ref(),
-		&workspace_relative(user_id, conversation_id)?,
-	)
+	let workspace = workspace_dir(data_dir, user_id, conversation_id)?;
+	let storage = UserStorage::for_user(data_dir, user_id)?;
+	let relative = storage.relative_to(workspace.as_ref())?;
+	storage.with_lock(|guard| guard.delete_dir_tree(&relative))
 }
 
 // --- Message storage helpers ---
 
-fn insert_message(db: &Database, user_id: UserId, message: &Message) -> Result<()> {
-	let inserted = db.execute(
+fn insert_message_tx(tx: &Connection, user_id: UserId, message: &Message) -> Result<()> {
+	let inserted = tx.execute(
 		schemas::MESSAGES_INSERT,
-		vec![
+		params_from_iter(vec![
 			DbValue::Text(message.id.to_string()),
 			DbValue::Text(message.conversation_id.to_string()),
 			DbValue::Text(message.role.as_str().to_string()),
@@ -385,18 +398,18 @@ fn insert_message(db: &Database, user_id: UserId, message: &Message) -> Result<(
 			DbValue::from_option_integer(message.cached_tokens.map(|v| v.value() as i64)),
 			DbValue::from_option_real(message.cost_usd.map(|cost| cost.value())),
 			DbValue::Text(user_id.to_string()),
-		],
+		]),
 	)?;
 	if inserted != 1 {
 		return Err(Error::NotFound("conversation not found".to_string()));
 	}
-	let touched = db.execute(
+	let touched = tx.execute(
 		schemas::CONVERSATIONS_TOUCH,
-		vec![
+		params_from_iter(vec![
 			DbValue::Text(message.conversation_id.to_string()),
 			DbValue::Text(Utc::now().to_rfc3339()),
 			DbValue::Text(user_id.to_string()),
-		],
+		]),
 	)?;
 	if touched != 1 {
 		return Err(Error::NotFound("conversation not found".to_string()));
@@ -404,11 +417,121 @@ fn insert_message(db: &Database, user_id: UserId, message: &Message) -> Result<(
 	Ok(())
 }
 
+fn insert_message(db: &Database, user_id: UserId, message: &Message) -> Result<()> {
+	db.with_immediate_transaction(|tx| insert_message_tx(tx, user_id, message))
+}
+
+/// Links the payload's uploaded files to the just-inserted message: validates
+/// the attachment count and pending files, finalizes their stored names under
+/// the account storage lock, then inserts the user message, attachment rows
+/// and conversation touch in one transaction. A failed transaction reverts
+/// the finalized names back to pending so the upload can be retried.
+fn insert_user_message_with_attachments(
+	db: &Database,
+	storage: &UserStorage,
+	user_id: UserId,
+	message: &Message,
+	inputs: Option<Vec<AttachmentInput>>,
+) -> Result<()> {
+	let inputs = inputs.unwrap_or_default();
+	if inputs.len() > MAX_ATTACHMENTS {
+		return Err(Error::Chat(format!("at most {MAX_ATTACHMENTS} attachments per message")));
+	}
+	let mut seen = std::collections::HashSet::new();
+	for input in &inputs {
+		if !seen.insert(input.id) {
+			return Err(Error::Chat(format!("attachment {} is listed twice", input.id)));
+		}
+	}
+	if inputs.is_empty() {
+		return db.with_immediate_transaction(|tx| insert_message_tx(tx, user_id, message));
+	}
+
+	storage.with_lock(|guard| {
+		let revert =
+			|guard: &mut StorageGuard,
+			 finalized: &[(&AttachmentInput, StoredBytes, ServeMediaType)]| {
+				for (input, _, media_type) in finalized {
+					let pending = attachments::pending_relative(message.conversation_id, input.id);
+					let finalized_path = attachments::attachment_relative(
+						message.conversation_id,
+						input.id,
+						*media_type,
+					);
+					if let (Ok(pending), Ok(finalized_path)) = (pending, finalized_path) {
+						let _ = guard.move_file(&finalized_path, &pending);
+					}
+				}
+			};
+
+		let mut finalized = Vec::with_capacity(inputs.len());
+		for input in &inputs {
+			match attachments::finalize_pending_in(
+				guard,
+				message.conversation_id,
+				input.id,
+				input.file_name.as_ref(),
+			) {
+				Ok((size, media_type)) => finalized.push((input, size, media_type)),
+				Err(e) => {
+					revert(guard, &finalized);
+					return Err(match e {
+						Error::NotFound(_) => {
+							// a missing file means the client sent a fabricated or stale id
+							Error::Chat(format!("attachment {} is not uploaded", input.id))
+						},
+						other => other,
+					});
+				},
+			}
+		}
+
+		let inserted = db.with_immediate_transaction(|tx| -> Result<()> {
+			insert_message_tx(tx, user_id, message)?;
+			for (input, size, media_type) in &finalized {
+				let linked = tx.execute(
+					schemas::ATTACHMENTS_INSERT,
+					params_from_iter(vec![
+						DbValue::Text(message.id.to_string()),
+						DbValue::Text(input.id.to_string()),
+						DbValue::Text(user_id.to_string()),
+						DbValue::Text(message.conversation_id.to_string()),
+						DbValue::Integer(size.value() as i64),
+						DbValue::Text(message.created_at.to_rfc3339()),
+						DbValue::Text(media_type.as_str().to_string()),
+						DbValue::Text(
+							input
+								.file_name
+								.as_ref()
+								.map(|n| n.as_str().to_string())
+								.unwrap_or_default(),
+						),
+					]),
+				)?;
+				if linked != 1 {
+					return Err(Error::NotFound("attachment could not be linked".to_string()));
+				}
+			}
+			Ok(())
+		});
+
+		if inserted.is_err() {
+			revert(guard, &finalized);
+		}
+		inserted
+	})
+}
+
 /// Storage row → provider-facing message. Tool calls stay the raw JSON string
-/// the model produced. Attached images are read off disk and base64'd here, at
-/// send time — message content itself stays text; file attachments become
-/// text parts (inlined text or metadata).
-pub fn to_chat_message(m: &Message, data_dir: &DataDir, user_id: UserId) -> Result<ChatMessage> {
+/// the model produced. Only the current user message inlines image bytes,
+/// within the inline-image budget; older user messages become bounded
+/// metadata/text references and never read attachment files from disk.
+pub fn to_chat_message(
+	m: &Message,
+	data_dir: &DataDir,
+	user_id: UserId,
+	inline_images: bool,
+) -> Result<ChatMessage> {
 	let tool_calls = match m.tool_calls_json.as_deref() {
 		None => Vec::new(),
 		Some(json) => serde_json::from_str::<Vec<ToolCall>>(json).map_err(|e| {
@@ -421,7 +544,7 @@ pub fn to_chat_message(m: &Message, data_dir: &DataDir, user_id: UserId) -> Resu
 	};
 
 	let content = if m.role == ChatRole::User && !m.attachments.is_empty() {
-		ChatContent::Multimodal(user_multimodal_parts(m, data_dir)?)
+		ChatContent::Multimodal(user_multimodal_parts(m, data_dir, inline_images)?)
 	} else {
 		ChatContent::Text(m.content.clone())
 	};
@@ -434,19 +557,45 @@ pub fn to_chat_message(m: &Message, data_dir: &DataDir, user_id: UserId) -> Resu
 	})
 }
 
-/// Text part first, then one part per attachment: base64 image parts for
-/// images, text parts for files.
-fn user_multimodal_parts(m: &Message, data_dir: &DataDir) -> Result<Vec<ChatPart>> {
+/// Text part first, then one part per attachment. The current message reads
+/// current file attachments with bounded text prompts and inlines images only
+/// while the per-image and aggregate budgets allow; older messages contribute
+/// metadata references only, with no disk read.
+fn user_multimodal_parts(
+	m: &Message,
+	data_dir: &DataDir,
+	inline_images: bool,
+) -> Result<Vec<ChatPart>> {
 	let mut parts = vec![ChatPart::Text(m.content.clone())];
+	if !inline_images {
+		for attachment in &m.attachments {
+			parts.push(ChatPart::Text(attachments::attachment_reference(
+				attachment,
+				"contents are not loaded from conversation history",
+			)));
+		}
+		return Ok(parts);
+	}
 
+	let mut budget = attachments::InlineImageBudget::new();
 	for attachment in &m.attachments {
 		if let Some(image) = attachment.media_type.image_type() {
-			let content = attachments::read_stored(data_dir, attachment)
+			let loaded = attachments::read_stored_if_fits(data_dir, attachment, budget.allowance())
 				.map_err(|e| Error::Database(format!("load attachment {}: {e}", attachment.id)))?;
-			parts.push(ChatPart::Image {
-				media_type: image,
-				data: BASE64.encode(&content.bytes),
-			});
+			match loaded {
+				Some(content)
+					if budget.try_reserve(StoredBytes::new(content.bytes.len() as u64)) =>
+				{
+					parts.push(ChatPart::Image {
+						media_type: image,
+						data: BASE64.encode(&content.bytes),
+					});
+				},
+				_ => parts.push(ChatPart::Text(attachments::attachment_reference(
+					attachment,
+					"image omitted: over the inline image budget",
+				))),
+			}
 		} else {
 			let text = attachments::file_prompt(data_dir, attachment)
 				.map_err(|e| Error::Database(format!("load attachment {}: {e}", attachment.id)))?;
@@ -476,65 +625,6 @@ pub(crate) fn attach_rows(
 	}
 	for message in messages {
 		message.attachments = by_message.remove(&message.id).unwrap_or_default();
-	}
-	Ok(())
-}
-
-/// Links the payload's uploaded files to the just-inserted message: verifies
-/// each upload exists on disk, then records a row per attachment.
-fn insert_attachment_rows(
-	db: &Database,
-	data_dir: &DataDir,
-	message: &Message,
-	user_id: UserId,
-	conversation_id: ConversationId,
-	inputs: Option<Vec<AttachmentInput>>,
-) -> Result<()> {
-	let inputs = match inputs {
-		Some(inputs) if !inputs.is_empty() => inputs,
-		_ => return Ok(()),
-	};
-
-	for input in inputs {
-		let id = input.id;
-
-		// Uploaded earlier via POST .../attachments: this confirms it exists,
-		// learns its media type and gives the file its final name.
-		let (size, media_type) = attachments::finalize_pending(
-			data_dir,
-			user_id,
-			conversation_id,
-			id,
-			input.file_name.as_ref(),
-		)
-		.map_err(|e| {
-			match e {
-				Error::NotFound(_) => {
-					// a missing file means the client sent a fabricated or stale id
-					Error::Chat(format!("attachment {} is not uploaded", id))
-				},
-				other => other,
-			}
-		})?;
-
-		let inserted = db.execute(
-			schemas::ATTACHMENTS_INSERT,
-			vec![
-				DbValue::Text(message.id.to_string()),
-				DbValue::Text(id.to_string()),
-				DbValue::Text(user_id.to_string()),
-				DbValue::Text(conversation_id.to_string()),
-				DbValue::Integer(size.value() as i64),
-				DbValue::Text(Utc::now().to_rfc3339()),
-				DbValue::Text(media_type.as_str().to_string()),
-				DbValue::Text(
-					input.file_name.as_ref().map(|n| n.as_str().to_string()).unwrap_or_default(),
-				),
-			],
-		)?;
-		if inserted != 1 {
-			return Err(Error::NotFound("attachment could not be linked".to_string()));
-		}
 	}
 	Ok(())
 }
@@ -679,10 +769,12 @@ pub async fn send_message(
 	// turn never reaches the provider un-compacted. Runs before the insert so
 	// a rejected send persists nothing and "try again" after compacting is a
 	// clean resend.
+	let (content, inputs) = payload.into_parts();
+	let content_chars = content.chars().count();
 	hard_cap_check(
 		&db,
 		&conversation,
-		EstimatedTokens::new(payload.content.chars().count() as u64 / EST_CHARS_PER_TOKEN),
+		EstimatedTokens::new(content_chars as u64 / EST_CHARS_PER_TOKEN),
 	)?;
 
 	let api_key = provider_keys::load_key_or_empty(&db, user_id, &conversation.provider)?;
@@ -692,32 +784,28 @@ pub async fn send_message(
 		local_models_url.as_ref(),
 	)?;
 
-	// store the user message before anything streams
-	let user_message =
-		Message::try_new_text(conversation.id, ChatRole::User, payload.content.clone())?;
-	insert_message(&db, user_id, &user_message)?;
-
-	// Attachment linking and history building read files off disk: keep it
-	// off the async workers.
+	// The user message and its attachment rows are written after pending
+	// attachment validation, in one transaction; history building reads files
+	// off disk, so both stay off the async workers.
+	let user_message = Message::try_new_text(conversation.id, ChatRole::User, content.clone())?;
 	let db_io = Arc::clone(&db);
 	let data_dir_io = data_dir.clone();
 	let user_message_io = user_message.clone();
 	let conversation_id = conversation.id;
-	let inputs = payload.attachments;
 
 	let mut messages: Vec<ChatMessage> = spawn_blocking(move || -> Result<Vec<ChatMessage>> {
-		insert_attachment_rows(
-			&db_io,
-			&data_dir_io,
-			&user_message_io,
-			user_id,
-			conversation_id,
-			inputs,
-		)?;
+		let storage = UserStorage::for_user(&data_dir_io, user_id)?;
+		insert_user_message_with_attachments(&db_io, &storage, user_id, &user_message_io, inputs)?;
 		// Compacted conversations send the summary system message plus the
 		// recency window verbatim; without a compaction this is the full
 		// history, unchanged.
-		get_compacted_history(&db_io, &data_dir_io, user_id, conversation_id)
+		get_compacted_history(
+			&db_io,
+			&data_dir_io,
+			user_id,
+			conversation_id,
+			Some(user_message_io.id),
+		)
 	})
 	.await
 	.map_err(|e| Error::Chat(format!("prepare chat history: {e}")))??;
@@ -761,7 +849,7 @@ pub async fn send_message(
 	// No title yet: generate one from the first message with the compacting
 	// model, falling back to a truncated message. Fire-and-forget.
 	if untitled {
-		spawn_title_generation(ctx, payload.content, Arc::clone(&hub));
+		spawn_title_generation(ctx, content, Arc::clone(&hub));
 	}
 
 	Ok(hub)
@@ -791,27 +879,11 @@ fn spawn_reply_loop(
 		} = ctx;
 		let conversation_id = conversation.id;
 
-		let (workspace, attachments) = match tool_roots(&db, &data_dir, user_id, &conversation) {
+		let (workspace, attachments_root) = match tool_roots(&db, &data_dir, user_id, &conversation)
+		{
 			Ok(roots) => roots,
 			Err(e) => {
 				tracing::error!("workspace path for conversation {conversation_id}: {}", e.label());
-				hub.emit(reply_error("workspace could not be prepared"));
-				hub.finish_one();
-				return;
-			},
-		};
-
-		if let Err(e) = ensure_workspace(workspace.as_ref()) {
-			tracing::error!("workspace setup for conversation {conversation_id}: {}", e.label());
-			hub.emit(reply_error("workspace could not be prepared"));
-			hub.finish_one();
-			return;
-		}
-
-		let memories_root = match memories::memories_dir(&data_dir, user_id) {
-			Ok(root) => root,
-			Err(e) => {
-				tracing::error!("memories path for user {user_id}: {}", e.label());
 				hub.emit(reply_error("workspace could not be prepared"));
 				hub.finish_one();
 				return;
@@ -822,6 +894,23 @@ fn spawn_reply_loop(
 			Ok(root) => root,
 			Err(e) => {
 				tracing::error!("storage root for user {user_id}: {}", e.label());
+				hub.emit(reply_error("workspace could not be prepared"));
+				hub.finish_one();
+				return;
+			},
+		};
+		let storage = UserStorage::from_root(user_id, storage_root.clone());
+		if let Err(e) = ensure_workspace(&storage, workspace.as_ref()) {
+			tracing::error!("workspace setup for conversation {conversation_id}: {}", e.label());
+			hub.emit(reply_error("workspace could not be prepared"));
+			hub.finish_one();
+			return;
+		}
+
+		let memories_root = match memories::memories_dir(&data_dir, user_id) {
+			Ok(root) => root,
+			Err(e) => {
+				tracing::error!("memories path for user {user_id}: {}", e.label());
 				hub.emit(reply_error("workspace could not be prepared"));
 				hub.finish_one();
 				return;
@@ -853,7 +942,7 @@ fn spawn_reply_loop(
 
 		let tool_ctx = chat_tools::ToolContext {
 			workspace,
-			attachments,
+			attachments: attachments_root,
 			memories: memories_root,
 			storage_root,
 			search: build_search_provider(&db, user_id),
@@ -867,6 +956,7 @@ fn spawn_reply_loop(
 		let tools = chat_tools::registered_tools(&tool_ctx);
 		let mut accumulated = String::new();
 		let mut accumulated_reasoning = String::new();
+		let mut inline_images = attachments::InlineImageBudget::new();
 
 		for round in 0..MAX_TOOL_ROUNDS {
 			// A stop request ends the run between rounds: what the model
@@ -1067,25 +1157,33 @@ fn spawn_reply_loop(
 				};
 				// The stored text: image results persist their note, not the
 				// bytes — the model re-views the file through the tool when
-				// it needs the image again.
+				// it needs the image again. Live images obey the same
+				// per-image and aggregate inline budget as user attachments.
 				let (stored, content) = match &output {
 					chat_tools::ToolOutput::Text(text) => {
 						(text.clone(), ChatContent::Text(text.clone()))
 					},
-					chat_tools::ToolOutput::Image {
-						media_type,
-						data,
-						note,
-					} => (
-						note.clone(),
-						ChatContent::Multimodal(vec![
-							ChatPart::Text(note.clone()),
-							ChatPart::Image {
-								media_type: *media_type,
-								data: BASE64.encode(data),
-							},
-						]),
-					),
+					chat_tools::ToolOutput::Image(image) => {
+						let reservation = StoredBytes::new(image.data().len() as u64);
+						if inline_images.try_reserve(reservation) {
+							(
+								image.note().to_string(),
+								ChatContent::Multimodal(vec![
+									ChatPart::Text(image.note().to_string()),
+									ChatPart::Image {
+										media_type: image.media_type(),
+										data: BASE64.encode(image.data()),
+									},
+								]),
+							)
+						} else {
+							let omitted = format!(
+								"{}; image omitted: over the inline image budget",
+								image.note()
+							);
+							(omitted.clone(), ChatContent::Text(omitted))
+						}
+					},
 				};
 				if let Err(e) = ToolCallId::try_new(&call.id)
 					.and_then(|call_id| {
@@ -1360,8 +1458,9 @@ pub fn load_workspace_file(
 		.map_err(|_| not_found())
 }
 
-fn ensure_workspace(path: &SafePath) -> Result<()> {
-	filesystem::create_root_dir(path)
+fn ensure_workspace(storage: &UserStorage, path: &SafePath) -> Result<()> {
+	let relative = storage.relative_to(path)?;
+	storage.with_lock(|guard| guard.create_dir(&relative))
 }
 
 fn persist_assistant_reply(

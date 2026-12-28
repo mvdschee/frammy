@@ -26,16 +26,46 @@
       "line": 185
     },
     {
-      "fingerprint": "f4a25fdada7da6225d2e9f4473d0af2fc7381d643d7ae84359ae1986ae2222f5",
+      "fingerprint": "06ca2d763ed4eb25cc737448a600c6045a980d353d5558d811e909432fe54a29",
       "rule_id": "rs/no-unwrap-in-lib",
-      "file": "src/core/handlers/memory/memories.test.rs",
-      "line": 19
+      "file": "src/core/handlers/guards.test.rs",
+      "line": 76
     },
     {
-      "fingerprint": "fd9393bd02ca438a14404bf4d7a5ceefd43ba798f580eeca900379b4b7c5929b",
+      "fingerprint": "e1fb8165064393a5659301cf1998a5f8ca314ecb313b574bda7d6b3677cef2aa",
+      "rule_id": "rs/no-unwrap-in-lib",
+      "file": "src/core/handlers/guards.test.rs",
+      "line": 78
+    },
+    {
+      "fingerprint": "695ce64ca1b20d73827821964e918b34aaa93c5394389d82b2b3eba5e8de3bea",
       "rule_id": "rs/no-unwrap-in-lib",
       "file": "src/core/handlers/memory/memories.test.rs",
-      "line": 20
+      "line": 22
+    },
+    {
+      "fingerprint": "e0ce838e83876c3fc60a01f0142baade49b63a40b51822a237e2696e83c7e538",
+      "rule_id": "rs/no-unwrap-in-lib",
+      "file": "src/core/handlers/memory/memories.test.rs",
+      "line": 23
+    },
+    {
+      "fingerprint": "c16e1f006eeaede846be127d0189c0b45722044e6a2c2c445d0c91f7e21087b8",
+      "rule_id": "rs/no-unwrap-in-lib",
+      "file": "src/core/handlers/memory/memories.test.rs",
+      "line": 33
+    },
+    {
+      "fingerprint": "5554ee29818cedbad214fe692f858aa11b7216fc1c19d67d48519e121bf6d887",
+      "rule_id": "rs/no-unwrap-in-lib",
+      "file": "src/core/handlers/memory/memories.test.rs",
+      "line": 204
+    },
+    {
+      "fingerprint": "8c6b4dc30277f686ad993e966e16551955afb3606ce25bbae685bd56532242c8",
+      "rule_id": "rs/no-unwrap-in-lib",
+      "file": "src/core/handlers/memory/memories.test.rs",
+      "line": 206
     },
     {
       "fingerprint": "6b9f12b41ae3ae92a855bd8ec2de5614815673903fbf60594c9057c243db3314",
@@ -66,6 +96,12 @@
       "rule_id": "rs/no-unwrap-in-lib",
       "file": "src/core/handlers/providers/keys.test.rs",
       "line": 35
+    },
+    {
+      "fingerprint": "d3be6a4337f683987314e66880d7c75827f1b6487299be5ba88cf233d1c5cd2c",
+      "rule_id": "rs/no-unwrap-in-lib",
+      "file": "src/core/handlers/storage.test.rs",
+      "line": 25
     },
     {
       "fingerprint": "a4a6b0f42481e787cccdc0d528739756a852b2916f0eb96138c503aff74176e5",
@@ -420,6 +456,12 @@
       "rule_id": "rs/no-unwrap-in-lib",
       "file": "src/services/web/mod.test.rs",
       "line": 822
+    },
+    {
+      "fingerprint": "137226b89fdfcabf48831fff8b00829fd4734532730453241fe7b233f3be7ac8",
+      "rule_id": "rs/no-unwrap-in-lib",
+      "file": "src/services/web/mod.test.rs",
+      "line": 898
     }
   ]
 }

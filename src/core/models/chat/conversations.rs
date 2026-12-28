@@ -20,6 +20,16 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+/// Most attachments one message may link. The composer mirrors this
+/// client-side.
+pub const MAX_ATTACHMENTS: usize = 4;
+
+/// Longest user message text accepted in one send.
+pub const MESSAGE_MAX_CHARS: usize = 64_000;
+
+/// Most conversation ids one bulk delete/restore request may carry.
+pub const MAX_BULK_CONVERSATIONS: usize = 500;
+
 // --- IDs ---
 // Distinct newtypes over Uuid (see `id_newtype!`): the compiler rejects an id
 // used where a different id kind is expected. They deref to Uuid and
@@ -163,6 +173,53 @@ impl StoredBytes {
 
 	pub const fn value(self) -> u64 {
 		self.0
+	}
+}
+
+/// Largest single image inlined into a model request (raw bytes).
+pub const INLINE_IMAGE_MAX_BYTES: u64 = 5 * 1024 * 1024;
+/// Aggregate raw image bytes inlined into one message or one live tool run.
+pub const INLINE_IMAGE_TOTAL_MAX_BYTES: u64 = 10 * 1024 * 1024;
+
+/// One validated image a tool hands to the model: raw bytes within the
+/// per-image inline budget plus the note persisted when the image is not
+/// replayed. Construction is the validation — tools cannot emit raw image
+/// bytes around this type.
+#[derive(Debug, Clone)]
+pub struct ToolImage {
+	media_type: MediaType,
+	data: Vec<u8>,
+	note: String,
+}
+
+impl ToolImage {
+	pub fn try_new(media_type: MediaType, data: Vec<u8>, note: String) -> Result<Self> {
+		if data.len() as u64 > INLINE_IMAGE_MAX_BYTES {
+			return Err(Error::Chat(format!(
+				"image is {} bytes, over the {INLINE_IMAGE_MAX_BYTES}-byte image limit",
+				data.len()
+			)));
+		}
+		if note.trim().is_empty() {
+			return Err(Error::Chat("tool image note must not be empty".to_string()));
+		}
+		Ok(Self {
+			media_type,
+			data,
+			note,
+		})
+	}
+
+	pub fn media_type(&self) -> MediaType {
+		self.media_type
+	}
+
+	pub fn data(&self) -> &[u8] {
+		&self.data
+	}
+
+	pub fn note(&self) -> &str {
+		&self.note
 	}
 }
 
@@ -740,20 +797,61 @@ mod artifact_opt {
 	}
 }
 
-/// Most attachments one message may link. The composer mirrors this
-/// client-side.
-pub const MAX_ATTACHMENTS: usize = 4;
-
 #[derive(Debug, Clone)]
 pub struct SendMessagePayload {
-	pub content: String,
+	content: String,
 	/// Uploaded files (by their upload id) riding along this message.
-	pub attachments: Option<Vec<AttachmentInput>>,
+	attachments: Option<Vec<AttachmentInput>>,
+}
+
+impl SendMessagePayload {
+	pub fn try_new(content: String, attachments: Option<Vec<AttachmentInput>>) -> Result<Self> {
+		validate_send_message(&content, attachments.as_deref()).map_err(Error::Chat)?;
+		Ok(Self {
+			content,
+			attachments,
+		})
+	}
+
+	pub fn content(&self) -> &str {
+		&self.content
+	}
+
+	pub fn attachments(&self) -> Option<&[AttachmentInput]> {
+		self.attachments.as_deref()
+	}
+
+	pub fn into_parts(self) -> (String, Option<Vec<AttachmentInput>>) {
+		(self.content, self.attachments)
+	}
+}
+
+fn validate_send_message(
+	content: &str,
+	attachments: Option<&[AttachmentInput]>,
+) -> std::result::Result<(), String> {
+	if content.trim().is_empty() && attachments.is_none_or(|inputs| inputs.is_empty()) {
+		return Err("message must not be empty".to_string());
+	}
+	if content.chars().count() > MESSAGE_MAX_CHARS {
+		return Err(format!("message must not exceed {MESSAGE_MAX_CHARS} characters"));
+	}
+	if attachments.is_some_and(|inputs| inputs.len() > MAX_ATTACHMENTS) {
+		return Err(format!("at most {MAX_ATTACHMENTS} attachments per message"));
+	}
+	if let Some(inputs) = attachments {
+		let mut seen = std::collections::HashSet::new();
+		if inputs.iter().any(|input| !seen.insert(input.id)) {
+			return Err("attachment ids must be unique".to_string());
+		}
+	}
+	Ok(())
 }
 
 impl<'de> Deserialize<'de> for SendMessagePayload {
 	/// Construction is the validation: a message must carry text or at least
-	/// one attachment, and no more than [`MAX_ATTACHMENTS`] of them.
+	/// one attachment, bounded text, and no more than [`MAX_ATTACHMENTS`]
+	/// distinct attachments.
 	fn deserialize<D: serde::Deserializer<'de>>(
 		deserializer: D,
 	) -> std::result::Result<Self, D::Error> {
@@ -764,19 +862,52 @@ impl<'de> Deserialize<'de> for SendMessagePayload {
 		}
 
 		let raw = Raw::deserialize(deserializer)?;
-		if raw.content.trim().is_empty() && raw.attachments.as_ref().is_none_or(Vec::is_empty) {
-			return Err(serde::de::Error::custom("message must not be empty"));
-		}
-		if raw.attachments.as_ref().is_some_and(|inputs| inputs.len() > MAX_ATTACHMENTS) {
-			return Err(serde::de::Error::custom(format!(
-				"at most {MAX_ATTACHMENTS} attachments per message"
-			)));
-		}
-
+		validate_send_message(&raw.content, raw.attachments.as_deref())
+			.map_err(serde::de::Error::custom)?;
 		Ok(Self {
 			content: raw.content,
 			attachments: raw.attachments,
 		})
+	}
+}
+
+/// Raw request shape for a bulk conversation soft delete or restore.
+#[derive(Debug)]
+pub struct BulkConversationPayload {
+	ids: Vec<ConversationId>,
+}
+
+impl BulkConversationPayload {
+	pub fn try_new(ids: Vec<ConversationId>) -> Result<Self> {
+		if ids.len() > MAX_BULK_CONVERSATIONS {
+			return Err(Error::Chat(format!(
+				"at most {MAX_BULK_CONVERSATIONS} conversations per request"
+			)));
+		}
+		Ok(Self {
+			ids,
+		})
+	}
+
+	pub fn ids(&self) -> &[ConversationId] {
+		&self.ids
+	}
+
+	pub fn into_ids(self) -> Vec<ConversationId> {
+		self.ids
+	}
+}
+
+impl<'de> Deserialize<'de> for BulkConversationPayload {
+	fn deserialize<D: serde::Deserializer<'de>>(
+		deserializer: D,
+	) -> std::result::Result<Self, D::Error> {
+		#[derive(Deserialize)]
+		struct Raw {
+			ids: Vec<ConversationId>,
+		}
+		let raw = Raw::deserialize(deserializer)?;
+		Self::try_new(raw.ids).map_err(serde::de::Error::custom)
 	}
 }
 

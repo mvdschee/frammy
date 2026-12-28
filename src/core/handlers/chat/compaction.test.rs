@@ -236,7 +236,7 @@ fn history_without_a_compaction_is_the_full_raw_list() -> Result<()> {
 	seed_message(&db, &conversation_id, "user", "third")?;
 
 	let conversation = ConversationId::parse(&conversation_id).expect("valid conversation id");
-	let history = get_compacted_history(&db, &data_dir, user, conversation)?;
+	let history = get_compacted_history(&db, &data_dir, user, conversation, None)?;
 	assert_eq!(history.len(), 3);
 	assert_eq!(text_of(&history[0]), "first");
 	assert_eq!(text_of(&history[2]), "third");
@@ -273,7 +273,7 @@ fn history_with_a_compaction_is_summary_then_recency_window() -> Result<()> {
 	)?;
 
 	let conversation = ConversationId::parse(&conversation_id).expect("valid conversation id");
-	let history = get_compacted_history(&db, &data_dir, user, conversation)?;
+	let history = get_compacted_history(&db, &data_dir, user, conversation, None)?;
 	// Summary system message first, verbatim recency window after.
 	assert_eq!(history.len(), 4);
 	assert_eq!(history[0].role, ProviderChatRole::System);
@@ -318,7 +318,7 @@ fn history_window_never_reaches_back_into_the_summarized_range() -> Result<()> {
 	)?;
 
 	let conversation = ConversationId::parse(&conversation_id).expect("valid conversation id");
-	let history = get_compacted_history(&db, &data_dir, user, conversation)?;
+	let history = get_compacted_history(&db, &data_dir, user, conversation, None)?;
 	// Summary plus the two messages after the covered one — "first" is
 	// inside the summary and must not be sent verbatim again.
 	assert_eq!(history.len(), 3);

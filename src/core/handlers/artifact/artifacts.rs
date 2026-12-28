@@ -1,7 +1,7 @@
 use crate::{
 	Error, Result,
 	core::{
-		handlers::filesystem,
+		handlers::{filesystem, storage::UserStorage},
 		models::{
 			artifact::artifacts::{
 				Artifact, ArtifactId, ArtifactListItem, ArtifactTitle, CreateArtifactPayload,
@@ -35,7 +35,9 @@ pub fn create_artifact(
 ) -> Result<Artifact> {
 	let artifact = Artifact::try_new(user_id, payload.title, payload.kind)?;
 	let folder = artifact_dir(data_dir, user_id, artifact.id)?;
-	filesystem::create_root_dir(folder.as_ref())?;
+	let storage = UserStorage::for_user(data_dir, user_id)?;
+	let folder_rel = storage.relative_to(folder.as_ref())?;
+	storage.with_lock(|guard| guard.create_dir(&folder_rel))?;
 
 	db.execute(
 		schemas::ARTIFACTS_INSERT,

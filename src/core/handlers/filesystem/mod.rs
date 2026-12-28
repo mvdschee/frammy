@@ -6,7 +6,7 @@ use crate::{
 	Error, Result,
 	core::models::{
 		auth::UserId,
-		chat::conversations::{ServeMediaType, StoredBytes},
+		chat::conversations::ServeMediaType,
 		config::DataDir,
 		filesystem::{RelativePath, SafePath},
 	},
@@ -23,6 +23,9 @@ pub const UPLOAD_BODY_LIMIT: usize = MAX_UPLOAD_BYTES + 5 * 1024 * 1024;
 /// Most bytes one account's data directory may hold across uploads,
 /// workspaces, project folders, artifacts and memories.
 pub const USER_STORAGE_MAX_BYTES: u64 = 5 * 1024 * 1024 * 1024;
+/// Most filesystem entries (files plus directories) one account's data
+/// directory may hold. Bounds zero-byte file storms the byte cap cannot see.
+pub const USER_STORAGE_MAX_ENTRIES: u64 = 50_000;
 
 /// Rejects content over [`MAX_UPLOAD_BYTES`]; the message is client-safe.
 pub fn check_upload_size(content: &[u8]) -> Result<()> {
@@ -62,74 +65,33 @@ pub fn open_parent_of(file_path: &SafePath) -> Result<(ConfinedDir, RelativePath
 	Ok((dir, RelativePath::try_new(name)?))
 }
 
-/// Total bytes of regular files under `base`, stopping once the sum passes
-/// `limit`. Symlinks are skipped; a missing base directory is 0 bytes.
-pub fn dir_size_bytes(base: &SafePath, limit: u64) -> Result<u64> {
-	let Some(root) = ConfinedDir::try_open_trusted(base)? else {
-		return Ok(0);
-	};
-	let mut total = 0u64;
-	let mut stack = vec![root];
-	while let Some(dir) = stack.pop() {
-		if total > limit {
-			break;
-		}
-		for entry in dir.entries()? {
-			match entry.kind {
-				EntryKind::Dir => {
-					let child = dir.open_dir(&entry.name)?;
-					stack.push(child);
-				},
-				EntryKind::File => {
-					total = total.saturating_add(entry.len);
-					if total > limit {
-						return Ok(total);
-					}
-				},
-				EntryKind::Symlink | EntryKind::Other => {},
-			}
-		}
-	}
-	Ok(total)
-}
-
-/// Rejects a write of `incoming` bytes that would push the account past
-/// [`USER_STORAGE_MAX_BYTES`]; the message is client-safe.
-pub fn check_storage_quota(root: &SafePath, incoming: StoredBytes) -> Result<()> {
-	let used = dir_size_bytes(root, USER_STORAGE_MAX_BYTES)?;
-	if used.saturating_add(incoming.value()) > USER_STORAGE_MAX_BYTES {
-		return Err(Error::Upload(format!(
-			"account storage limit of {USER_STORAGE_MAX_BYTES} bytes reached"
-		)));
-	}
-	Ok(())
-}
-
-/// [`check_storage_quota`] for the account's root directory.
-pub fn check_user_storage(
-	data_dir: &DataDir,
-	user_id: UserId,
-	incoming: StoredBytes,
-) -> Result<()> {
-	check_storage_quota(&user_root(data_dir, user_id)?, incoming)
-}
-
-/// Creates a trusted root directory if missing, with private `0700`
 /// permissions. This is a bootstrap operation for roots derived from ids or
 /// operator config, never for untrusted paths.
 pub fn create_root_dir(path: &SafePath) -> Result<()> {
 	ConfinedDir::open_or_create_trusted(path).map(|_| ())
 }
 
-/// Creates `path` under a trusted root, with private `0700` permissions.
-pub fn create_dir_under(root: &SafePath, path: &RelativePath) -> Result<()> {
-	let dir = ConfinedDir::open_or_create_trusted(root)?;
-	dir.create_dir_all(path)
+/// Creates one new owner-only file directly under a trusted bootstrap handle;
+/// store and keyfile setup only, never per-account storage.
+pub fn create_new_bootstrap_file(
+	parent: &ConfinedDir,
+	name: &RelativePath,
+	content: &[u8],
+) -> Result<()> {
+	parent.create_new(name, content)
+}
+
+/// Tightens one bootstrap file to owner-only (0600); store and keyfile setup
+/// only, never per-account storage.
+pub fn secure_bootstrap_file(parent: &ConfinedDir, name: &RelativePath) -> Result<()> {
+	parent.set_file_permissions(name, crate::config::FILE_PERMISSION)
 }
 
 /// Replaces a file under `root` at a validated relative path: missing parent
 /// directories are created with `0700` and the content is written atomically
-/// with private `0600` permissions.
+/// with private `0600` permissions. Test fixtures only; production account
+/// storage writes go through [`crate::core::handlers::storage::UserStorage`].
+#[cfg(test)]
 pub fn write_file_under(root: &SafePath, path: &RelativePath, content: &[u8]) -> Result<()> {
 	let dir = ConfinedDir::open_or_create_trusted(root)?;
 	if let Some(parent) = path.parent() {
@@ -174,37 +136,30 @@ pub fn read_prefix_under(
 	dir.read_prefix(path, max_bytes)
 }
 
+/// A validated child path relative to a trusted ancestor root. Both inputs
+/// are normalized absolute paths; component-wise containment is required.
+pub fn relative_to(root: &SafePath, child: &SafePath) -> Result<RelativePath> {
+	// foxguard: ignore[rs/no-path-traversal]
+	// both values are normalized SafePath inputs; strip_prefix is the
+	// component-aware containment check, not a path traversal
+	let root_path = Path::new(root.as_str());
+	// foxguard: ignore[rs/no-path-traversal]
+	// `child` is a normalized SafePath; containment is checked next
+	let child_path = Path::new(child.as_str());
+	let stripped = child_path
+		.strip_prefix(root_path)
+		.map_err(|_| Error::FileSystem("path is outside the trusted root".to_string()))?;
+	let raw = stripped
+		.to_str()
+		.ok_or_else(|| Error::FileSystem("relative path is not valid UTF-8".to_string()))?;
+	RelativePath::try_new(raw)
+}
+
 /// UTF-8 content of a regular file under `root`, bounded by `max_bytes`.
 pub fn read_utf8_under(root: &SafePath, path: &RelativePath, max_bytes: u64) -> Result<String> {
 	let bytes = read_regular_under(root, path, max_bytes)?;
 	String::from_utf8(bytes)
 		.map_err(|_| Error::FileSystem(format!("{} is not UTF-8", path.as_str())))
-}
-
-/// Renames one regular file inside the same trusted root, atomically
-/// replacing a regular destination when present.
-pub fn rename_under(root: &SafePath, from: &RelativePath, to: &RelativePath) -> Result<()> {
-	let dir = ConfinedDir::open_trusted(root)?;
-	dir.rename(from, to)
-}
-
-/// Removes one regular file under `root` if it exists (idempotent sweep).
-pub fn remove_file_under(root: &SafePath, path: &RelativePath) -> Result<()> {
-	let dir = ConfinedDir::open_trusted(root)?;
-	dir.remove_file(path)
-}
-
-/// Removes a directory tree under `root` without following symlinks. Missing
-/// trees are already the goal (idempotent purge).
-pub fn remove_dir_tree_under(root: &SafePath, path: &RelativePath) -> Result<()> {
-	let dir = ConfinedDir::open_trusted(root)?;
-	dir.remove_dir_all(path)
-}
-
-/// Removes an empty directory under `root` if it exists.
-pub fn remove_empty_dir_under(root: &SafePath, path: &RelativePath) -> Result<()> {
-	let dir = ConfinedDir::open_trusted(root)?;
-	dir.remove_empty_dir(path)
 }
 
 /// Recursively lists regular files under `base`, each as a validated path

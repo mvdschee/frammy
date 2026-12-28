@@ -831,3 +831,125 @@ fn router_rejects_an_asset_root_overlapping_the_data_dir() {
 	state.assets_dir = AssetsDir::try_new(state.data_dir.as_ref().as_str()).unwrap();
 	assert!(routes::router(&state).is_err());
 }
+
+#[tokio::test]
+async fn oversized_json_bodies_are_rejected_by_the_explicit_limit() {
+	let (state, _dir) = test_state(false);
+	let app = app(&state);
+	let huge = "x".repeat(routes::JSON_BODY_LIMIT + 1);
+	let body = format!(r#"{{"email":"{huge}","password":"hunter2hunter2"}}"#);
+	let (status, _, response) = call(&app, login(&body, Some("application/json"))).await;
+	assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
+	assert_eq!(response, GENERIC_BODY);
+}
+
+#[tokio::test]
+async fn memory_import_has_its_own_body_limit_and_rejects_oversized_batches() {
+	let (state, _dir) = test_state(false);
+	let app = app(&state);
+	let admin = create_admin(&app).await;
+
+	let huge = "x".repeat(routes::MEMORY_IMPORT_BODY_LIMIT + 1);
+	let body = json!({ "files": [{ "path": "a.md", "content": huge }] }).to_string();
+	let (status, _, response) =
+		call(&app, request("POST", "/api/v1/user/memories/import", Some(&body), Some(&admin)))
+			.await;
+	assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
+	assert_eq!(response, GENERIC_BODY);
+
+	// under the body cap but over the aggregate memory-tree byte cap: the
+	// typed payload rejects it before any file is written.
+	let chunk = "x".repeat(64 * 1024);
+	let body = json!({
+		"files": [
+			{"path": "a.md", "content": chunk},
+			{"path": "b.md", "content": chunk},
+			{"path": "c.md", "content": chunk},
+			{"path": "d.md", "content": chunk},
+			{"path": "e.md", "content": chunk},
+		]
+	})
+	.to_string();
+	let (status, _, response) =
+		call(&app, request("POST", "/api/v1/user/memories/import", Some(&body), Some(&admin)))
+			.await;
+	assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+	assert_eq!(response, GENERIC_BODY);
+}
+
+fn multipart_request(
+	uri: &str,
+	cookie: &str,
+	boundary: &str,
+	parts: &[(&str, &str, &[u8])],
+) -> Request<Body> {
+	let mut body = Vec::new();
+	for (name, filename, bytes) in parts {
+		body.extend_from_slice(format!("--{boundary}\r\n").as_bytes());
+		body.extend_from_slice(
+			format!("Content-Disposition: form-data; name=\"{name}\"; filename=\"{filename}\"\r\n")
+				.as_bytes(),
+		);
+		body.extend_from_slice(b"Content-Type: application/octet-stream\r\n\r\n");
+		body.extend_from_slice(bytes);
+		body.extend_from_slice(b"\r\n");
+	}
+	body.extend_from_slice(format!("--{boundary}--\r\n").as_bytes());
+	Request::builder()
+		.method("POST")
+		.uri(uri)
+		.header("origin", TEST_ORIGIN)
+		.header("content-type", format!("multipart/form-data; boundary={boundary}"))
+		.header("cookie", cookie)
+		.extension(connect_info())
+		.body(Body::from(body))
+		.unwrap()
+}
+
+#[tokio::test]
+async fn upload_routes_override_the_json_body_limit_and_accept_one_file() {
+	let (state, _dir) = test_state(false);
+	let app = app(&state);
+	let admin = create_admin(&app).await;
+
+	let (status, _, body) = call(
+		&app,
+		request(
+			"POST",
+			"/api/v1/conversations",
+			Some(r#"{"provider":"openrouter","model":"openai/gpt-4o-mini"}"#),
+			Some(&admin),
+		),
+	)
+	.await;
+	assert_eq!(status, StatusCode::CREATED);
+	let conversation: Value = serde_json::from_str(&body).expect("conversation JSON");
+	let id = conversation["id"].as_str().expect("conversation id").to_owned();
+	let uri = format!("/api/v1/conversations/{id}/attachments");
+
+	// a body above the JSON cap still fits the explicit upload cap, and the
+	// one-file route returns a one-element list
+	const {
+		assert!(routes::JSON_BODY_LIMIT < 1_100_000);
+	}
+	let big = vec![b'a'; 1_100_000];
+	let (status, _, body) =
+		call(&app, multipart_request(&uri, &admin, "testboundary", &[("file", "big.txt", &big)]))
+			.await;
+	assert_eq!(status, StatusCode::OK, "{body}");
+	let uploaded: Value = serde_json::from_str(&body).expect("upload JSON");
+	assert_eq!(uploaded.as_array().map(Vec::len), Some(1));
+
+	// two file parts no longer match the client's one-file flow
+	let (status, _, _) = call(
+		&app,
+		multipart_request(
+			&uri,
+			&admin,
+			"testboundary",
+			&[("file", "a.txt", b"a"), ("file", "b.txt", b"b")],
+		),
+	)
+	.await;
+	assert_eq!(status, StatusCode::BAD_REQUEST);
+}

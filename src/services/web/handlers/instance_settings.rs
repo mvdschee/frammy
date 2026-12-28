@@ -79,13 +79,15 @@ pub async fn list_models_handler(
 					.map(|p| p.models)
 					.unwrap_or_default(),
 				Err(e) => {
-					tracing::warn!("load settings for pricing seed: {e}");
-					Vec::new()
+					tracing::warn!("load settings for pricing seed: {}", e.label());
+					Default::default()
 				},
 			};
 
-			if let Err(e) = core_usage::seed_pricing(&state.db, &provider, &models, &selected) {
-				tracing::warn!("seed pricing for {provider}: {e}");
+			if let Err(e) =
+				core_usage::seed_pricing(&state.db, &provider, &models, selected.as_slice())
+			{
+				tracing::warn!("seed pricing for {provider}: {}", e.label());
 			}
 
 			Json(models).into_response()
@@ -111,7 +113,7 @@ pub async fn verify_models_handler(
 		state.db.clone(),
 		claims.sub,
 		&provider,
-		payload.models,
+		payload.into_models(),
 		state.local_models_url.clone(),
 	)
 	.await

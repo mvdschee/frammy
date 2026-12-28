@@ -305,7 +305,7 @@ impl ConfinedDir {
 		Ok(bytes)
 	}
 
-	/// Reads at most `max_bytes` from the start of a regular file without
+	/// Reads at most `max_bytes` from a regular file without
 	/// rejecting a larger file.
 	pub fn read_prefix(&self, path: &RelativePath, max_bytes: usize) -> Result<Vec<u8>> {
 		let (mut file, _) = self.open_regular_file(path)?;
@@ -313,6 +313,42 @@ impl ConfinedDir {
 		let mut reader = file.by_ref().take(max_bytes as u64);
 		reader.read_to_end(&mut bytes).map_err(|e| fs_error("read file", path, e))?;
 		Ok(bytes)
+	}
+
+	/// Metadata and a bounded prefix from the same opened regular-file handle.
+	pub fn metadata_and_prefix(
+		&self,
+		path: &RelativePath,
+		max_bytes: usize,
+	) -> Result<(ConfinedMetadata, Vec<u8>)> {
+		let (mut file, metadata) = self.open_regular_file(path)?;
+		let bytes = file.read_prefix(max_bytes).map_err(|e| match e {
+			Error::FileSystem(message) => {
+				Error::FileSystem(format!("{}: {message}", path.as_str()))
+			},
+			other => other,
+		})?;
+		Ok((metadata, bytes))
+	}
+
+	/// Reads at most `max_bytes` from a regular file, returning `None` when
+	/// the opened handle's metadata or a post-open growth check shows the
+	/// file exceeds the limit.
+	pub fn read_bounded_if_fits(
+		&self,
+		path: &RelativePath,
+		max_bytes: u64,
+	) -> Result<Option<Vec<u8>>> {
+		let (mut file, metadata) = self.open_regular_file(path)?;
+		if metadata.len() > max_bytes {
+			return Ok(None);
+		}
+		file.read_capped_opt(max_bytes).map_err(|e| match e {
+			Error::FileSystem(message) => {
+				Error::FileSystem(format!("{}: {message}", path.as_str()))
+			},
+			other => other,
+		})
 	}
 
 	pub fn read_dir(&self, path: &RelativePath) -> Result<Vec<ConfinedEntry>> {
@@ -636,6 +672,14 @@ impl ConfinedFile {
 	/// Reads at most `max_bytes` from the open file handle itself and detects
 	/// content that grew past the limit after the metadata check.
 	pub fn read_capped(&mut self, max_bytes: u64) -> Result<Vec<u8>> {
+		self.read_capped_opt(max_bytes)?.ok_or_else(|| {
+			Error::FileSystem(format!("file grew past the {max_bytes}-byte limit while reading"))
+		})
+	}
+
+	/// Reads at most `max_bytes` from the open file handle; `None` means the
+	/// content grew past the limit while reading.
+	pub fn read_capped_opt(&mut self, max_bytes: u64) -> Result<Option<Vec<u8>>> {
 		let cap = max_bytes.saturating_add(1);
 		let mut bytes = Vec::new();
 		let mut reader = Read::by_ref(&mut self.0).take(cap);
@@ -643,10 +687,18 @@ impl ConfinedFile {
 			.read_to_end(&mut bytes)
 			.map_err(|e| Error::FileSystem(format!("Failed to read file: {e}")))?;
 		if bytes.len() as u64 > max_bytes {
-			return Err(Error::FileSystem(format!(
-				"file grew past the {max_bytes}-byte limit while reading"
-			)));
+			return Ok(None);
 		}
+		Ok(Some(bytes))
+	}
+
+	/// Reads at most `max_bytes` from the open file handle into `bytes`.
+	pub fn read_prefix(&mut self, max_bytes: usize) -> Result<Vec<u8>> {
+		let mut bytes = Vec::with_capacity(max_bytes);
+		let mut reader = Read::by_ref(&mut self.0).take(max_bytes as u64);
+		reader
+			.read_to_end(&mut bytes)
+			.map_err(|e| Error::FileSystem(format!("Failed to read file: {e}")))?;
 		Ok(bytes)
 	}
 }

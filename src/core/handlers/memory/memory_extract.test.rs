@@ -147,6 +147,14 @@ fn memories_root(dir: &std::path::Path) -> Result<SafePath> {
 	SafePath::new(&format!("{}/memories", dir.display()))
 }
 
+/// The account storage scope rooted at the temp dir itself.
+fn test_storage(dir: &std::path::Path) -> Result<UserStorage> {
+	let dir_str = dir
+		.to_str()
+		.ok_or_else(|| Error::Config(format!("non-utf8 temp dir: {}", dir.display())))?;
+	Ok(UserStorage::from_root(UserId::new(), SafePath::new(dir_str)?))
+}
+
 #[test]
 fn the_memory_tools_are_exactly_read_save_delete() {
 	let names: Vec<String> = chat_tools::memory_tools().into_iter().map(|tool| tool.name).collect();
@@ -157,10 +165,12 @@ fn the_memory_tools_are_exactly_read_save_delete() {
 async fn memory_tools_write_read_and_delete() -> Result<()> {
 	let dir = TestDir::named("frammy-memory-tools")?;
 	let root = memories_root(dir.path())?;
+	let storage = test_storage(dir.path())?;
 	let mut writes = 0usize;
 
 	let saved = run_memory_tool(
 		&root,
+		&storage,
 		&tool_call(
 			"save_memory",
 			r#"{"path":"people/jane.md","content":"---\nname: jane\n---\n- note"}"#,
@@ -174,6 +184,7 @@ async fn memory_tools_write_read_and_delete() -> Result<()> {
 
 	let read = run_memory_tool(
 		&root,
+		&storage,
 		&tool_call("read_memory", r#"{"path":"people/jane.md"}"#),
 		MAX_WRITES_PER_RUN,
 		&mut writes,
@@ -186,6 +197,7 @@ async fn memory_tools_write_read_and_delete() -> Result<()> {
 	// only the memory tools exist here: a workspace tool is refused
 	let refused = run_memory_tool(
 		&root,
+		&storage,
 		&tool_call("write_file", r#"{"path":"notes.md","content":"x"}"#),
 		MAX_WRITES_PER_RUN,
 		&mut writes,
@@ -195,6 +207,7 @@ async fn memory_tools_write_read_and_delete() -> Result<()> {
 
 	let deleted = run_memory_tool(
 		&root,
+		&storage,
 		&tool_call("delete_memory", r#"{"path":"people/jane.md"}"#),
 		MAX_WRITES_PER_RUN,
 		&mut writes,
@@ -209,10 +222,12 @@ async fn memory_tools_write_read_and_delete() -> Result<()> {
 async fn writes_past_the_budget_are_refused() -> Result<()> {
 	let dir = TestDir::named("frammy-memory-write-budget")?;
 	let root = memories_root(dir.path())?;
+	let storage = test_storage(dir.path())?;
 	let mut writes = MAX_WRITES_PER_RUN;
 
 	let refused = run_memory_tool(
 		&root,
+		&storage,
 		&tool_call("save_memory", r#"{"path":"people/jane.md","content":"- note"}"#),
 		MAX_WRITES_PER_RUN,
 		&mut writes,

@@ -18,6 +18,7 @@ use crate::{
 			settings::{
 				instance_settings, instruction::resolve_model, user_settings as user_settings_core,
 			},
+			storage::UserStorage,
 			usage as usage_accounting,
 		},
 		models::{
@@ -456,6 +457,7 @@ async fn run_memory_rounds(rounds: MemoryRounds, writes: &mut usize) -> Result<(
 		write_cap,
 	} = rounds;
 	let memories_root = memories::memories_dir(&ctx.data_dir, user_id)?;
+	let storage = UserStorage::for_user(&ctx.data_dir, user_id)?;
 	let api_key = provider_keys::load_key_or_empty(&ctx.db, user_id, &provider)?;
 	let zero_retention = instance_settings::provider_zero_retention(&ctx.db, &provider)?;
 	let client = RegisteredProvider::for_id(&provider, &api_key, ctx.local_models_url.as_ref())?;
@@ -518,7 +520,7 @@ async fn run_memory_rounds(rounds: MemoryRounds, writes: &mut usize) -> Result<(
 			tool_calls: calls.clone(),
 		});
 		for call in &calls {
-			let output = run_memory_tool(&memories_root, call, write_cap, writes).await;
+			let output = run_memory_tool(&memories_root, &storage, call, write_cap, writes).await;
 			messages.push(ChatMessage {
 				role: ChatRole::Tool,
 				content: ChatContent::Text(output),
@@ -540,6 +542,7 @@ async fn run_memory_rounds(rounds: MemoryRounds, writes: &mut usize) -> Result<(
 /// spent, further saves and deletes are refused.
 async fn run_memory_tool(
 	memories_root: &SafePath,
+	storage: &UserStorage,
 	call: &ToolCall,
 	write_cap: usize,
 	writes: &mut usize,
@@ -553,16 +556,14 @@ async fn run_memory_tool(
 	}
 
 	let root = memories_root.clone();
+	let storage = storage.clone();
 	let owned = call.clone();
-	let executed = spawn_blocking(move || chat_tools::execute_memory_tool(&owned, &root))
+	let executed = spawn_blocking(move || chat_tools::execute_memory_tool(&owned, &root, &storage))
 		.await
 		.unwrap_or_else(|e| Err(Error::Chat(format!("tool task failed: {e}"))));
 	let text = match executed {
 		Ok(chat_tools::ToolOutput::Text(text)) => text,
-		Ok(chat_tools::ToolOutput::Image {
-			note,
-			..
-		}) => note,
+		Ok(chat_tools::ToolOutput::Image(image)) => image.note().to_string(),
 		Err(e) => {
 			tracing::warn!("memory extraction: {} failed: {}", call.name, e.label());
 			format!("tool error: {e}")

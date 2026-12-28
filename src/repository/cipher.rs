@@ -31,8 +31,7 @@ pub fn ensure_keyfile(path: &SafePath) -> Result<String> {
 	let key = generate_key()?;
 	tracing::info!("no keyfile found; generated a new one at {}", path);
 	// 0600 (FILE_PERMISSION): the keyfile is the only thing that opens the store
-	parent
-		.create_new(&name, key.as_bytes())
+	filesystem::create_new_bootstrap_file(&parent, &name, key.as_bytes())
 		.map_err(|e| Error::Database(format!("Failed to create keyfile {path}: {e}")))?;
 
 	Ok(key)
@@ -55,8 +54,7 @@ pub fn ensure_jwt_keyfile(data_dir: &SafePath) -> Result<String> {
 	let key = generate_key()?;
 	tracing::info!("no jwt keyfile found; generated a new one at {}", path);
 	// 0600 (FILE_PERMISSION): the keyfile signs every access token
-	parent
-		.create_new(&name, key.as_bytes())
+	filesystem::create_new_bootstrap_file(&parent, &name, key.as_bytes())
 		.map_err(|e| Error::Config(format!("Failed to create jwt keyfile {path}: {e}")))?;
 
 	Ok(key)
@@ -84,8 +82,7 @@ fn read_hex_key_in(
 	if !parent.exists(name)? {
 		return Ok(None);
 	}
-	parent
-		.set_file_permissions(name, crate::config::FILE_PERMISSION)
+	filesystem::secure_bootstrap_file(parent, name)
 		.map_err(|e| Error::Database(format!("Failed to secure {label} {path}: {e}")))?;
 	let content = parent
 		.read_bounded(name, KEYFILE_MAX_BYTES)

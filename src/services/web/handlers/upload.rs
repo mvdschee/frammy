@@ -17,9 +17,25 @@ pub struct UploadField {
 	pub bytes: Bytes,
 }
 
+/// Reads the single file field a one-file upload may carry and rejects a
+/// request that sends another part. Every client uploads one file per request
+/// (`uploadFile` appends one `file` field), so the routes match that shape.
+pub async fn single_upload_field(
+	multipart: &mut Multipart,
+) -> Result<Option<UploadField>, Response> {
+	let Some(field) = next_upload_field(multipart).await? else {
+		return Ok(None);
+	};
+	match multipart.next_field().await {
+		Ok(None) => Ok(Some(field)),
+		Ok(Some(_)) => Err(invalid_upload(&"only one file per upload")),
+		Err(e) => Err(invalid_upload(&e)),
+	}
+}
+
 /// Reads the next part from a multipart body. Parse failures return the
 /// standard 400 envelope so every upload route answers the same way.
-pub async fn next_upload_field(multipart: &mut Multipart) -> Result<Option<UploadField>, Response> {
+async fn next_upload_field(multipart: &mut Multipart) -> Result<Option<UploadField>, Response> {
 	let field = match multipart.next_field().await {
 		Ok(Some(field)) => field,
 		Ok(None) => return Ok(None),

@@ -26,7 +26,7 @@ use crate::{
 					Compaction, CompactionRun, CompactionStatus, CompactionSummary,
 					EstimatedTokens, KeyMoment,
 				},
-				conversations::{ChatRole, Conversation, ConversationId, Message},
+				conversations::{ChatMessageId, ChatRole, Conversation, ConversationId, Message},
 			},
 			config::{DataDir, LocalModelsUrl},
 			providers::keys::Effort,
@@ -594,6 +594,7 @@ pub fn get_compacted_history(
 	data_dir: &DataDir,
 	user_id: UserId,
 	conversation_id: ConversationId,
+	current_message_id: Option<ChatMessageId>,
 ) -> Result<Vec<ChatMessage>> {
 	let compaction: Option<Compaction> = db.get_record(
 		COMPACTIONS_LATEST_BY_CONVERSATION,
@@ -607,14 +608,19 @@ pub fn get_compacted_history(
 	attach_rows(db, user_id, conversation_id, &mut history)?;
 
 	match compaction {
-		None => history.iter().map(|m| to_chat_message(m, data_dir, user_id)).collect(),
+		None => history
+			.iter()
+			.map(|m| to_chat_message(m, data_dir, user_id, current_message_id == Some(m.id)))
+			.collect(),
 		Some(compaction) => {
 			let mut messages = vec![ChatMessage::system(compaction.summary_block())];
 			let start = tail_start(&history, &compaction);
 			messages.extend(
 				history[start..]
 					.iter()
-					.map(|m| to_chat_message(m, data_dir, user_id))
+					.map(|m| {
+						to_chat_message(m, data_dir, user_id, current_message_id == Some(m.id))
+					})
 					.collect::<Result<Vec<_>>>()?,
 			);
 			Ok(messages)

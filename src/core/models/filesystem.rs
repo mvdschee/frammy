@@ -407,6 +407,25 @@ impl ReplaceAll {
 	}
 }
 
+// --- STORAGE ENTRIES ---
+newtype!(
+	/// A count of filesystem entries (files plus directories) under one
+	/// account's storage root. Distinct from byte counts and every other
+	/// number: a swap does not compile.
+	StorageEntries(u64),
+	derive(Copy, Eq, PartialOrd, Ord)
+);
+
+impl StorageEntries {
+	pub const fn new(value: u64) -> Self {
+		Self(value)
+	}
+
+	pub const fn value(self) -> u64 {
+		self.0
+	}
+}
+
 #[cfg(test)]
 #[path = "filesystem.test.rs"]
 mod tests;

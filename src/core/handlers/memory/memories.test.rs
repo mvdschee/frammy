@@ -1,11 +1,14 @@
 use crate::{
 	Error,
 	core::{
-		handlers::memory::memories,
+		handlers::{memory::memories, storage::UserStorage},
 		models::{
 			auth::UserId,
 			filesystem::SafePath,
-			memory::memories::{ImportedFile, MemoryContent, MemoryFile, MemoryPath},
+			memory::memories::{
+				IMPORT_MAX_FILES, ImportMemoriesPayload, ImportedFile, MemoryContent, MemoryFile,
+				MemoryPath, TOTAL_MAX_BYTES,
+			},
 		},
 	},
 	utils::TestDir,
@@ -23,10 +26,18 @@ fn temp_root(name: &str) -> crate::Result<(TestDir, SafePath)> {
 	Ok((dir, SafePath::new(root_str)?))
 }
 
+/// A storage scope rooted at the account directory above a memories root.
+fn test_storage(root: &SafePath) -> UserStorage {
+	let raw = root.as_str();
+	let parent = raw.rsplit_once('/').map(|(parent, _)| parent).unwrap_or(raw);
+	let user_root = SafePath::new(parent).expect("parent of memories root");
+	UserStorage::from_root(UserId::new(), user_root)
+}
+
 fn write(root: &SafePath, path: &str, content: &str) -> Result<MemoryFile, Error> {
 	let path = MemoryPath::try_new(path)?;
 	let content = MemoryContent::try_new(content)?;
-	memories::write_memory_file(root, path, content)
+	memories::write_memory_file(&test_storage(root), path, content)
 }
 
 fn read(root: &SafePath, path: &str) -> Result<MemoryFile, Error> {
@@ -34,7 +45,7 @@ fn read(root: &SafePath, path: &str) -> Result<MemoryFile, Error> {
 }
 
 fn delete(root: &SafePath, path: &str) -> Result<(), Error> {
-	memories::delete_memory_file(root, MemoryPath::try_new(path)?)
+	memories::delete_memory_file(&test_storage(root), MemoryPath::try_new(path)?)
 }
 
 #[test]
@@ -190,10 +201,11 @@ fn the_index_block_lists_memory_paths() -> Result<(), Error> {
 // --- import ---
 
 fn imported(path: &str, content: &str) -> ImportedFile {
-	ImportedFile {
-		path: path.to_string(),
-		content: content.to_string(),
-	}
+	ImportedFile::try_new(
+		path.to_string(),
+		MemoryContent::try_new(content).expect("test import content fits"),
+	)
+	.expect("valid test import file")
 }
 
 #[test]
@@ -201,7 +213,7 @@ fn import_maps_foreign_paths_into_the_taxonomy() -> Result<(), Error> {
 	let (_dir, root) = temp_root("import-map")?;
 
 	let report = memories::import_memory_files(
-		&root,
+		&test_storage(&root),
 		&[
 			// a foreign export's shape: case-odd folders, unknown groups
 			imported("Profile.md", "self description"),
@@ -230,7 +242,7 @@ fn import_skips_unusable_files_without_failing_the_batch() -> Result<(), Error> 
 	let (_dir, root) = temp_root("import-skip")?;
 
 	let report = memories::import_memory_files(
-		&root,
+		&test_storage(&root),
 		&[
 			imported("notes.txt", "not markdown"),
 			imported(".hidden.md", "dot file"),
@@ -251,39 +263,152 @@ fn import_skips_unusable_files_without_failing_the_batch() -> Result<(), Error> 
 #[test]
 fn import_enforces_the_tree_caps() -> Result<(), Error> {
 	let (_dir, root) = temp_root("import-caps")?;
+	let storage = test_storage(&root);
 
-	let mut files = Vec::new();
-	for i in 0..(memories::MAX_FILES + 10) {
-		files.push(imported(&format!("bulk{i}.md"), &format!("- note {i}")));
+	// an oversized batch is rejected before any write
+	let mut too_many = Vec::new();
+	for i in 0..(IMPORT_MAX_FILES + 10) {
+		too_many.push(imported(&format!("bulk{i}.md"), &format!("- note {i}")));
 	}
-	let report = memories::import_memory_files(&root, &files)?;
-	assert_eq!(report.imported.len(), memories::MAX_FILES);
-	assert_eq!(report.skipped.len(), 10);
+	assert!(matches!(ImportMemoriesPayload::try_new(too_many.clone()), Err(Error::Chat(_))));
+	assert!(matches!(memories::import_memory_files(&storage, &too_many), Err(Error::Chat(_))));
+	assert!(memories::list_memory_files(&root)?.is_empty());
 
-	// the per-file cap: one oversized file is skipped, the rest land (a
-	// fresh tree, so the file-count cap is out of the picture)
-	let (_dir, fresh) = temp_root("import-file-cap")?;
-	let mut sizes = vec![imported("big.md", &"x".repeat(memories::FILE_MAX_BYTES + 1))];
-	sizes.push(imported("small.md", "fits"));
-	let report = memories::import_memory_files(&fresh, &sizes)?;
+	// final-tree file cap: fill to MAX_FILES - 1, then only one new file fits
+	for i in 0..(memories::MAX_FILES - 1) {
+		write(&root, &format!("topics/n{i}.md"), "- note")?;
+	}
+	let report = memories::import_memory_files(
+		&storage,
+		&[imported("a.md", "- a"), imported("b.md", "- b")],
+	)?;
 	assert_eq!(report.imported.len(), 1);
-	assert_eq!(report.imported[0].path.as_str(), "topics/small.md");
-	assert_eq!(report.skipped[0].path, "big.md");
+	assert_eq!(report.skipped.len(), 1);
+	assert!(report.skipped[0].reason.contains("at most"));
+
+	// the per-file cap lives in the payload/content type
+	let large = "x".repeat(memories::FILE_MAX_BYTES + 1);
+	let body = format!(r#"{{"files":[{{"path":"big.md","content":"{large}"}}]}}"#);
+	assert!(serde_json::from_str::<ImportMemoriesPayload>(&body).is_err());
+
+	// the payload count and path length caps reject before any write
+	let mut entries = Vec::new();
+	for i in 0..=IMPORT_MAX_FILES {
+		entries.push(serde_json::json!({ "path": format!("f{i}.md"), "content": "x" }));
+	}
+	let body = serde_json::json!({ "files": entries }).to_string();
+	assert!(serde_json::from_str::<ImportMemoriesPayload>(&body).is_err());
+	let long_path = "a".repeat(2000);
+	let body = serde_json::json!({ "files": [{ "path": long_path, "content": "x" }] }).to_string();
+	assert!(serde_json::from_str::<ImportMemoriesPayload>(&body).is_err());
+	assert!(ImportedFile::try_new(long_path, MemoryContent::try_new("x")?).is_err());
+
+	// aggregate bytes are validated before any write
+	let half = "x".repeat(memories::FILE_MAX_BYTES);
+	let body = format!(
+		r#"{{"files":[{{"path":"a.md","content":"{half}"}},{{"path":"b.md","content":"{half}"}},{{"path":"c.md","content":"{half}"}},{{"path":"d.md","content":"{half}"}},{{"path":"e.md","content":"{half}"}}]}}"#
+	);
+	assert!(serde_json::from_str::<ImportMemoriesPayload>(&body).is_err());
+	const {
+		assert!(TOTAL_MAX_BYTES >= memories::FILE_MAX_BYTES * 4);
+	}
 	Ok(())
 }
 
 #[test]
 fn import_overwrites_existing_paths_without_duplicates() -> Result<(), Error> {
 	let (_dir, root) = temp_root("import-overwrite")?;
-
 	write(&root, "people/jane.md", "old content")?;
-	let report =
-		memories::import_memory_files(&root, &[imported("people/jane.md", "new content")])?;
+	// people/jane.md overwrites the existing tree entry; Work/jane.md and
+	// Other/jane.md both collapse to topics/jane.md, so the last wins and the
+	// earlier entry is reported skipped without double-counting bytes.
+	let report = memories::import_memory_files(
+		&test_storage(&root),
+		&[
+			imported("people/jane.md", "new content"),
+			imported("Work/jane.md", "first topic"),
+			imported("Other/jane.md", "last topic"),
+		],
+	)?;
 
-	assert_eq!(report.imported.len(), 1);
+	assert_eq!(report.imported.len(), 2);
+	assert_eq!(report.skipped.len(), 1);
+	assert_eq!(report.skipped[0].reason, "duplicate destination");
 	let files = memories::list_memory_files(&root)?;
-	assert_eq!(files.len(), 1);
-	assert_eq!(files[0].content, "new content");
+	assert_eq!(files.len(), 2);
+	let people = files.iter().find(|f| f.path.as_str() == "people/jane.md").expect("people file");
+	assert_eq!(people.content, "new content");
+	let topic = files.iter().find(|f| f.path.as_str() == "topics/jane.md").expect("topic file");
+	assert_eq!(topic.content, "last topic");
+	Ok(())
+}
+
+#[test]
+fn import_accounts_overwrites_with_replacement_sizes() -> Result<(), Error> {
+	let (_dir, root) = temp_root("import-overwrite-growth")?;
+	let storage = test_storage(&root);
+
+	// 10 x 25_000 bytes = 250_000 bytes, 12_144 bytes under the tree cap
+	for i in 0..10 {
+		write(&root, &format!("topics/f{i}.md"), &"x".repeat(25_000))?;
+	}
+
+	// overwriting one file with the per-file maximum grows the tree by
+	// 40_536 bytes, past the cap: skipped with the byte reason
+	let report = memories::import_memory_files(
+		&storage,
+		&[imported("topics/f0.md", &"y".repeat(memories::FILE_MAX_BYTES))],
+	)?;
+	assert_eq!(report.imported.len(), 0);
+	assert_eq!(report.skipped.len(), 1);
+	assert!(report.skipped[0].reason.contains("must not exceed"));
+
+	// a smaller overwrite (growth 7_000) fits the exact replacement delta
+	let report =
+		memories::import_memory_files(&storage, &[imported("topics/f0.md", &"z".repeat(32_000))])?;
+	assert_eq!(report.imported.len(), 1);
+	assert_eq!(report.skipped.len(), 0);
+	assert_eq!(read(&root, "topics/f0.md")?.content.len(), 32_000);
+	Ok(())
+}
+
+#[test]
+fn restore_never_replaces_a_racing_live_write() -> Result<(), Error> {
+	let (_dir, root) = temp_root("restore-race")?;
+	let storage = test_storage(&root);
+	let path = MemoryPath::try_new("people/jane.md")?;
+	memories::write_memory_file(&storage, path.clone(), MemoryContent::try_new("old content")?)?;
+	memories::delete_memory_file(&storage, path.clone())?;
+
+	let barrier = std::sync::Arc::new(std::sync::Barrier::new(2));
+	let restoring = storage.clone();
+	let restoring_barrier = std::sync::Arc::clone(&barrier);
+	let restore_path = path.clone();
+	let restore_handle = std::thread::spawn(move || {
+		restoring_barrier.wait();
+		memories::restore_memory_file(&restoring, restore_path)
+	});
+	let writing = storage.clone();
+	let writing_barrier = std::sync::Arc::clone(&barrier);
+	let write_path = path.clone();
+	let write_handle = std::thread::spawn(move || {
+		writing_barrier.wait();
+		memories::write_memory_file(
+			&writing,
+			write_path,
+			MemoryContent::try_new("new content").expect("new content"),
+		)
+	});
+
+	let restored = restore_handle.join().expect("restore thread");
+	let written = write_handle.join().expect("write thread");
+	assert!(written.is_ok(), "the racing write must land: {written:?}");
+	assert!(
+		restored.is_ok() || matches!(restored, Err(Error::Chat(_))),
+		"restore either succeeds before the write or refuses a live file: {restored:?}"
+	);
+	// If restore ran second it refused instead of replacing the new content.
+	assert_eq!(read(&root, "people/jane.md")?.content, "new content");
 	Ok(())
 }
 
@@ -334,10 +459,13 @@ fn a_delete_trashes_and_the_undo_restores_the_file() -> Result<(), Error> {
 	// a second delete on the same path stays not-found
 	assert!(delete(&root, "people/jane.md").is_err());
 
-	memories::restore_memory_file(&root, MemoryPath::try_new("people/jane.md")?)?;
+	memories::restore_memory_file(&test_storage(&root), MemoryPath::try_new("people/jane.md")?)?;
 	assert_eq!(read(&root, "people/jane.md")?.content, written.content);
 	// the trash is empty again, so a second restore is a not-found
-	assert!(memories::restore_memory_file(&root, MemoryPath::try_new("people/jane.md")?).is_err());
+	assert!(
+		memories::restore_memory_file(&test_storage(&root), MemoryPath::try_new("people/jane.md")?)
+			.is_err()
+	);
 	Ok(())
 }
 
@@ -361,7 +489,10 @@ fn a_restore_is_blocked_while_the_path_is_live() -> Result<(), Error> {
 	write(&root, "people/jane.md", "new content")?;
 
 	// the live file wins: the restore fails and the trash copy stays
-	assert!(memories::restore_memory_file(&root, MemoryPath::try_new("people/jane.md")?).is_err());
+	assert!(
+		memories::restore_memory_file(&test_storage(&root), MemoryPath::try_new("people/jane.md")?)
+			.is_err()
+	);
 	assert_eq!(read(&root, "people/jane.md")?.content, "new content");
 	Ok(())
 }
@@ -385,14 +516,14 @@ fn the_trash_list_shows_each_path_once_newest_first() -> Result<(), Error> {
 	);
 
 	// a restore takes the row out of the list
-	memories::restore_memory_file(&root, MemoryPath::try_new("profile.md")?)?;
+	memories::restore_memory_file(&test_storage(&root), MemoryPath::try_new("profile.md")?)?;
 	let listed = memories::list_trash(&root)?;
 	assert_eq!(listed.len(), 1);
 	assert_eq!(listed[0].path.as_str(), "people/jane.md");
 
 	// the same path deleted twice lists once, with the newest delete time:
 	// restore back in, then delete again into a second timestamp dir
-	memories::restore_memory_file(&root, MemoryPath::try_new("people/jane.md")?)?;
+	memories::restore_memory_file(&test_storage(&root), MemoryPath::try_new("people/jane.md")?)?;
 	std::thread::sleep(std::time::Duration::from_millis(3));
 	delete(&root, "people/jane.md")?;
 	let listed = memories::list_trash(&root)?;
@@ -423,13 +554,16 @@ fn the_purge_removes_only_expired_trash() -> Result<(), Error> {
 	let backdated = (chrono::Utc::now() - chrono::Duration::hours(48)).timestamp_millis();
 	std::fs::rename(format!("{trash}/{}", stamps.pop().unwrap()), format!("{trash}/{backdated}"))?;
 
-	memories::purge_expired_trash(&root, chrono::Utc::now() - chrono::Duration::hours(24))?;
+	memories::purge_expired_trash(
+		&test_storage(&root),
+		chrono::Utc::now() - chrono::Duration::hours(24),
+	)?;
 
 	// the backdated set is gone (with the file), the fresh one survives and
 	// its undo still works
 	assert!(!std::path::Path::new(&format!("{trash}/{backdated}")).exists());
 	assert!(std::path::Path::new(&format!("{trash}/{kept_stamp}")).exists());
-	memories::restore_memory_file(&root, MemoryPath::try_new("topics/cooking.md")?)?;
+	memories::restore_memory_file(&test_storage(&root), MemoryPath::try_new("topics/cooking.md")?)?;
 	assert_eq!(read(&root, "topics/cooking.md")?.content, "kept");
 	drop(dir);
 	Ok(())

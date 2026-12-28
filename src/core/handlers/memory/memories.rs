@@ -2,26 +2,26 @@ use crate::{
 	Error, Result,
 	config::FILE_PERMISSION,
 	core::{
-		handlers::filesystem::{self, ConfinedDir, EntryKind},
+		handlers::{
+			filesystem::{self, ConfinedDir, EntryKind},
+			storage::UserStorage,
+		},
 		models::{
 			auth::UserId,
 			config::DataDir,
 			filesystem::{RelativePath, SafePath},
 			memory::memories::{
-				FILE_MAX_BYTES, FOLDERS, ImportReport, ImportSkipped, ImportedFile, MAX_DEPTH,
-				MemoryContent, MemoryFile, MemoryPath, TrashedMemory,
+				FILE_MAX_BYTES, FOLDERS, IMPORT_MAX_FILES, ImportReport, ImportSkipped,
+				ImportedFile, MAX_DEPTH, MAX_FILES, MemoryContent, MemoryFile, MemoryPath,
+				TOTAL_MAX_BYTES, TrashedMemory,
 			},
 		},
 	},
 };
 use chrono::{DateTime, Utc};
+use std::collections::HashMap;
 use std::io::Write as _;
 use zip::{CompressionMethod, ZipWriter, write::SimpleFileOptions};
-
-/// Bounds keeping one account's memory tree small enough to inject into a
-/// chat prompt and return in one list response.
-const TOTAL_MAX_BYTES: usize = 256 * 1024;
-const MAX_FILES: usize = 200;
 
 /// How much of `profile.md` one chat system prompt carries. The profile is
 /// the only full content always in context; everything else is on demand.
@@ -45,8 +45,73 @@ fn trash_entry_relative(stamp: i64, path: &MemoryPath) -> Result<RelativePath> {
 	RelativePath::try_new(&format!("{TRASH_DIR_NAME}/{stamp}/{}", path.as_str()))
 }
 
+/// The memories directory name under the account storage root.
+const MEMORIES_DIR_NAME: &str = "memories";
+
+fn memory_root_relative() -> Result<RelativePath> {
+	RelativePath::try_new(MEMORIES_DIR_NAME)
+}
+
 fn memory_relative(path: &MemoryPath) -> Result<RelativePath> {
 	RelativePath::try_new(path.as_str())
+}
+
+/// Metadata-only view of the memory tree: every valid `.md` file's size and
+/// the aggregate bytes. No file content is read, so the accounting cannot be
+/// truncated by the listing's response caps.
+struct MemoryTreeUsage {
+	files: HashMap<String, usize>,
+	total_bytes: usize,
+}
+
+fn scan_memory_usage(dir: &ConfinedDir, memory_root: &RelativePath) -> Result<MemoryTreeUsage> {
+	let mut usage = MemoryTreeUsage {
+		files: HashMap::new(),
+		total_bytes: 0,
+	};
+	if !dir.exists(memory_root)? {
+		return Ok(usage);
+	}
+	let root_dir = dir.open_dir(memory_root)?;
+	collect_memory_metadata(&root_dir, "", 0, &mut usage)?;
+	Ok(usage)
+}
+
+fn collect_memory_metadata(
+	dir: &ConfinedDir,
+	prefix: &str,
+	depth: usize,
+	usage: &mut MemoryTreeUsage,
+) -> Result<()> {
+	if depth > MAX_DEPTH {
+		return Ok(());
+	}
+	for entry in dir.entries()? {
+		let name = entry.name.as_str();
+		if name.starts_with('.') {
+			continue;
+		}
+		let relative = if prefix.is_empty() {
+			name.to_string()
+		} else {
+			format!("{prefix}/{name}")
+		};
+		match entry.kind {
+			EntryKind::Dir => {
+				let child = dir.open_dir(&entry.name)?;
+				collect_memory_metadata(&child, &relative, depth + 1, usage)?;
+			},
+			EntryKind::File if name.ends_with(".md") => {
+				if MemoryPath::try_new(&relative).is_ok() {
+					let len = usize::try_from(entry.len).unwrap_or(usize::MAX);
+					usage.total_bytes = usage.total_bytes.saturating_add(len);
+					usage.files.insert(relative, len);
+				}
+			},
+			EntryKind::Symlink | EntryKind::Other | EntryKind::File => {},
+		}
+	}
+	Ok(())
 }
 
 /// All memory files under `root`, sorted by path. Dot files and symlinks
@@ -144,38 +209,46 @@ pub fn read_memory_file(root: &SafePath, path: MemoryPath) -> Result<MemoryFile>
 	})
 }
 
-/// Creates or overwrites one memory file under `root`, enforcing the tree's
-/// caps. The path and content arrive validated (`MemoryPath` /
-/// `MemoryContent`); the parent directory is created on demand.
+/// Creates or overwrites one memory file under the account's memory tree,
+/// enforcing the tree caps and the account storage quota under the shared
+/// per-user storage lock. The path and content arrive validated (`MemoryPath`
+/// / `MemoryContent`); parent directories are created on demand.
 pub fn write_memory_file(
-	root: &SafePath,
+	storage: &UserStorage,
 	path: MemoryPath,
 	content: MemoryContent,
 ) -> Result<MemoryFile> {
-	let root_dir = ConfinedDir::open_or_create_trusted(root)?;
-	let existing = list_memory_files_in(&root_dir)?;
-	if !existing.iter().any(|file| file.path.as_str() == path.as_str()) {
-		if existing.len() >= MAX_FILES {
+	let memory_root = memory_root_relative()?;
+	let relative = memory_root.join(&memory_relative(&path)?)?;
+	let bytes = content.as_str().as_bytes();
+
+	storage.with_lock(|guard| {
+		let usage = scan_memory_usage(guard.dir(), &memory_root)?;
+		let exists = usage.files.contains_key(path.as_str());
+		let old_size = usage.files.get(path.as_str()).copied().unwrap_or(0);
+		if !exists && usage.files.len() >= MAX_FILES {
 			return Err(Error::Chat(format!("at most {MAX_FILES} memory files")));
 		}
-		let existing_bytes: usize = existing.iter().map(|file| file.content.len()).sum();
-		if existing_bytes + content.as_str().len() > TOTAL_MAX_BYTES {
+		let new_total = usage
+			.total_bytes
+			.checked_sub(old_size)
+			.and_then(|value| value.checked_add(bytes.len()))
+			.ok_or_else(|| {
+				Error::Chat(format!("memories together must not exceed {TOTAL_MAX_BYTES} bytes"))
+			})?;
+		if new_total > TOTAL_MAX_BYTES {
 			return Err(Error::Chat(format!(
 				"memories together must not exceed {TOTAL_MAX_BYTES} bytes"
 			)));
 		}
-	}
 
-	let relative = memory_relative(&path)?;
-	if let Some(parent) = relative.parent() {
-		root_dir.create_dir_all(&parent)?;
-	}
-	root_dir.write_atomic(&relative, content.as_str().as_bytes())?;
+		guard.write_file(&relative, bytes)?;
 
-	Ok(MemoryFile {
-		path,
-		updated_at: Utc::now(),
-		content: content.as_str().to_string(),
+		Ok(MemoryFile {
+			path,
+			updated_at: Utc::now(),
+			content: content.as_str().to_string(),
+		})
 	})
 }
 
@@ -183,58 +256,71 @@ pub fn write_memory_file(
 /// in if that directory is now empty (the tree stays tidy without empty
 /// folders). The move is a rename within the root, so a delete stays
 /// undoable and agent-initiated deletes get the same safety.
-pub fn delete_memory_file(root: &SafePath, path: MemoryPath) -> Result<()> {
-	let Some(root_dir) = ConfinedDir::try_open_trusted(root)? else {
-		return Err(Error::NotFound("memory not found".to_string()));
-	};
+pub fn delete_memory_file(storage: &UserStorage, path: MemoryPath) -> Result<()> {
+	let memory_root = memory_root_relative()?;
 	let relative = memory_relative(&path)?;
-	if root_dir.regular_metadata(&relative).is_err() {
-		return Err(Error::NotFound("memory not found".to_string()));
-	}
+	let full = memory_root.join(&relative)?;
+	storage.with_lock(|guard| {
+		let dir = guard.dir();
+		if dir.regular_metadata(&full).is_err() {
+			return Err(Error::NotFound("memory not found".to_string()));
+		}
 
-	let entry = trash_entry_relative(Utc::now().timestamp_millis(), &path)?;
-	if let Some(parent) = entry.parent() {
-		root_dir.create_dir_all(&parent)?;
-	}
-	root_dir.rename(&relative, &entry)?;
+		let entry = trash_entry_relative(Utc::now().timestamp_millis(), &path)?;
+		let entry_full = memory_root.join(&entry)?;
+		guard.move_file_creating_parents(&full, &entry_full)?;
 
-	if let Some(parent) = relative.parent()
-		&& !parent.as_str().is_empty()
-		&& root_dir.is_dir_empty(&parent).unwrap_or(false)
-	{
-		let _ = root_dir.remove_empty_dir(&parent);
-	}
-	Ok(())
+		if let Some(parent) = relative.parent()
+			&& !parent.as_str().is_empty()
+		{
+			let parent_full = memory_root.join(&parent)?;
+			let _ = guard.delete_empty_dir(&parent_full);
+		}
+		Ok(())
+	})
 }
 
-/// Moves the newest trash copy of `path` back to its original place. A live
-/// file at that path blocks the restore (nothing is overwritten); the trash
+/// Copies the newest trash copy of `path` back to its original place without
+/// ever replacing a live file. The destination is created with `create_new`,
+/// the copied bytes are verified from metadata, and only then is the trash
+/// source removed. A live file at that path blocks the restore; the trash
 /// copy stays, so the caller can free the path and try again.
-pub fn restore_memory_file(root: &SafePath, path: MemoryPath) -> Result<()> {
-	let Some(root_dir) = ConfinedDir::try_open_trusted(root)? else {
-		return Err(Error::NotFound("memory not found".to_string()));
-	};
+pub fn restore_memory_file(storage: &UserStorage, path: MemoryPath) -> Result<()> {
+	let memory_root = memory_root_relative()?;
 	let relative = memory_relative(&path)?;
-	if root_dir.exists(&relative)? {
-		return Err(Error::Chat("a memory file already exists at this path".to_string()));
-	}
+	let live_full = memory_root.join(&relative)?;
+	storage.with_lock(|guard| {
+		let dir = guard.dir().try_clone()?;
+		if !dir.exists(&memory_root)? {
+			return Err(Error::NotFound("memory not found".to_string()));
+		}
+		let memory_dir = dir.open_dir(&memory_root)?;
+		if dir.exists(&live_full)? {
+			return Err(Error::Chat("a memory file already exists at this path".to_string()));
+		}
 
-	let entry = newest_trash_entry(&root_dir, &path)?
-		.ok_or_else(|| Error::NotFound("memory not found".to_string()))?;
-	// the delete may have pruned the now-empty parent directories, so the
-	// destination's tree is rebuilt first (rename does not create parents)
-	if let Some(parent) = relative.parent() {
-		root_dir.create_dir_all(&parent)?;
-	}
-	root_dir.rename(&entry, &relative)?;
+		let entry = newest_trash_entry(&memory_dir, &path)?
+			.ok_or_else(|| Error::NotFound("memory not found".to_string()))?;
+		let bytes = memory_dir.read_bounded(&entry, FILE_MAX_BYTES as u64)?;
 
-	// the timestamp directory is empty once its last file left
-	if let Some(parent) = entry.parent()
-		&& root_dir.is_dir_empty(&parent).unwrap_or(false)
-	{
-		let _ = root_dir.remove_empty_dir(&parent);
-	}
-	Ok(())
+		// create_new refuses an existing live path and creates missing parents
+		// while charging the account storage quota under the same lock.
+		guard.create_file_new(&live_full, &bytes)?;
+		let written = dir.regular_metadata(&live_full)?;
+		if written.len() != bytes.len() as u64 {
+			return Err(Error::FileSystem(
+				"restored memory size did not match the trash copy".to_string(),
+			));
+		}
+		let source_full = memory_root.join(&entry)?;
+		guard.delete_file(&source_full)?;
+
+		if let Some(parent) = entry.parent() {
+			let parent_full = memory_root.join(&parent)?;
+			let _ = guard.delete_empty_dir(&parent_full);
+		}
+		Ok(())
+	})
 }
 
 /// The trash copy of `path` in the newest timestamp directory that holds one.
@@ -264,31 +350,39 @@ fn newest_trash_entry(root_dir: &ConfinedDir, path: &MemoryPath) -> Result<Optio
 /// Removes trash timestamp directories older than `cutoff` (whole-directory
 /// removal, names are the moved-at timestamps). A missing trash directory is
 /// the normal nothing-to-purge case.
-pub fn purge_expired_trash(root: &SafePath, cutoff: DateTime<Utc>) -> Result<()> {
-	let Some(root_dir) = ConfinedDir::try_open_trusted(root)? else {
-		return Ok(());
-	};
-	let trash = RelativePath::try_new(TRASH_DIR_NAME)?;
-	let entries = match root_dir.read_dir(&trash) {
-		Ok(entries) => entries,
-		Err(_) => return Ok(()),
-	};
-
-	for entry in entries {
-		let Ok(stamp) = entry.name.as_str().parse::<i64>() else {
-			continue;
-		};
-		if entry.kind != EntryKind::Dir {
-			continue;
+pub fn purge_expired_trash(storage: &UserStorage, cutoff: DateTime<Utc>) -> Result<()> {
+	let memory_root = memory_root_relative()?;
+	storage.with_lock(|guard| {
+		let dir = guard.dir().try_clone()?;
+		if !dir.exists(&memory_root)? {
+			return Ok(());
 		}
-		if DateTime::from_timestamp_millis(stamp).is_some_and(|at| at < cutoff) {
-			let rel = RelativePath::try_new(&format!("{TRASH_DIR_NAME}/{stamp}"))?;
-			root_dir
-				.remove_dir_all(&rel)
+		let memory_dir = dir.open_dir(&memory_root)?;
+		let trash = RelativePath::try_new(TRASH_DIR_NAME)?;
+		let entries = match memory_dir.read_dir(&trash) {
+			Ok(entries) => entries,
+			Err(_) => return Ok(()),
+		};
+		let mut expired = Vec::new();
+		for entry in entries {
+			let Ok(stamp) = entry.name.as_str().parse::<i64>() else {
+				continue;
+			};
+			if entry.kind != EntryKind::Dir {
+				continue;
+			}
+			if DateTime::from_timestamp_millis(stamp).is_some_and(|at| at < cutoff) {
+				let rel = RelativePath::try_new(&format!("{TRASH_DIR_NAME}/{stamp}"))?;
+				expired.push(memory_root.join(&rel)?);
+			}
+		}
+		for rel in expired {
+			guard
+				.delete_dir_tree(&rel)
 				.map_err(|e| Error::FileSystem(format!("Failed to purge {}: {e}", rel.as_str())))?;
 		}
-	}
-	Ok(())
+		Ok(())
+	})
 }
 
 /// The trash's contents for the settings' "recently deleted" section: one
@@ -417,77 +511,109 @@ fn map_import_path(raw: &str) -> Option<MemoryPath> {
 	MemoryPath::try_new(&mapped).ok()
 }
 
-/// Bulk import: maps each offered file into the taxonomy, then writes what
-/// fits. A bad path or a cap violation skips that one file (reported, not
-/// fatal); a filesystem error aborts the whole batch. Caps are checked
-/// against one snapshot of the tree plus what this batch already wrote — an
-/// overwrite of an existing path is charged its full size again, so the
-/// byte check is conservative.
-pub fn import_memory_files(root: &SafePath, files: &[ImportedFile]) -> Result<ImportReport> {
-	let root_dir = ConfinedDir::open_or_create_trusted(root)?;
-	let existing = list_memory_files_in(&root_dir)?;
-
-	let mut known: std::collections::HashSet<String> =
-		existing.iter().map(|file| file.path.as_str().to_string()).collect();
-
-	let mut file_count = existing.len();
-	let mut total_bytes: usize = existing.iter().map(|file| file.content.len()).sum();
-
-	let mut imported = Vec::new();
-	let mut skipped = Vec::new();
-
+/// Bulk import: maps each offered file into the taxonomy, deduplicates
+/// destinations (the last entry wins), then writes what fits. The batch count,
+/// per-file content cap and aggregate bytes were validated at payload
+/// construction; the importer re-checks count/aggregate for direct callers
+/// before any write. Final-tree limits are checked per destination against
+/// metadata accounting (`old_total - old_size + new_size`), so overwrites are
+/// charged only their growth and duplicates are not double-counted. An
+/// unusable path or final-tree cap violation skips that one file (reported,
+/// not fatal); a filesystem/quota error aborts the whole batch.
+pub fn import_memory_files(storage: &UserStorage, files: &[ImportedFile]) -> Result<ImportReport> {
+	if files.len() > IMPORT_MAX_FILES {
+		return Err(Error::Chat(format!(
+			"at most {IMPORT_MAX_FILES} memory files may be imported at once"
+		)));
+	}
+	let mut incoming_total = 0usize;
 	for file in files {
-		let skip = |reason: String| ImportSkipped {
-			path: file.path.clone(),
-			reason,
-		};
-
-		let Some(memory_path) = map_import_path(&file.path) else {
-			skipped.push(skip("not a memory file path".to_string()));
-			continue;
-		};
-		let Ok(content) = MemoryContent::try_new(&file.content) else {
-			skipped.push(skip(format!("over the {FILE_MAX_BYTES}-byte file limit")));
-			continue;
-		};
-
-		let is_new = !known.contains(memory_path.as_str());
-		if is_new {
-			if file_count >= MAX_FILES {
-				skipped.push(skip(format!("at most {MAX_FILES} memory files")));
-				continue;
-			}
-			if total_bytes + content.as_str().len() > TOTAL_MAX_BYTES {
-				skipped.push(skip(format!(
-					"memories together must not exceed {TOTAL_MAX_BYTES} bytes"
-				)));
-				continue;
-			}
-		}
-
-		// every write resolves the mapped path relative to the root handle and
-		// creates its parent directories there
-		let relative = memory_relative(&memory_path)?;
-		if let Some(parent) = relative.parent() {
-			root_dir.create_dir_all(&parent)?;
-		}
-		root_dir.write_atomic(&relative, content.as_str().as_bytes())?;
-
-		known.insert(memory_path.as_str().to_string());
-		if is_new {
-			file_count += 1;
-		}
-		total_bytes += content.as_str().len();
-		imported.push(MemoryFile {
-			path: memory_path,
-			content: content.as_str().to_string(),
-			updated_at: Utc::now(),
-		});
+		incoming_total = incoming_total
+			.checked_add(file.content().as_str().len())
+			.ok_or_else(|| Error::Chat("import content is too large".to_string()))?;
+	}
+	if incoming_total > TOTAL_MAX_BYTES {
+		return Err(Error::Chat(format!("import content must not exceed {TOTAL_MAX_BYTES} bytes")));
 	}
 
-	Ok(ImportReport {
-		imported,
-		skipped,
+	let memory_root = memory_root_relative()?;
+	storage.with_lock(|guard| {
+		let mut usage = scan_memory_usage(guard.dir(), &memory_root)?;
+		let mut skipped = Vec::new();
+
+		// Map and deduplicate destinations first (last entry wins); each
+		// superseded duplicate is reported as skipped.
+		let mut planned: Vec<Option<(String, MemoryPath, MemoryContent)>> = Vec::new();
+		let mut destinations: HashMap<String, usize> = HashMap::new();
+		for file in files {
+			let Some(memory_path) = map_import_path(file.path()) else {
+				skipped.push(ImportSkipped {
+					path: file.path().to_string(),
+					reason: "not a memory file path".to_string(),
+				});
+				continue;
+			};
+			let entry = (file.path().to_string(), memory_path.clone(), file.content().clone());
+			if let Some(&index) = destinations.get(memory_path.as_str()) {
+				if let Some(previous) = planned[index].take() {
+					skipped.push(ImportSkipped {
+						path: previous.0,
+						reason: "duplicate destination".to_string(),
+					});
+				}
+				planned[index] = Some(entry);
+			} else {
+				destinations.insert(memory_path.as_str().to_string(), planned.len());
+				planned.push(Some(entry));
+			}
+		}
+
+		let mut imported = Vec::new();
+		for (original_path, memory_path, content) in planned.into_iter().flatten() {
+			let new_size = content.as_str().len();
+			let exists = usage.files.contains_key(memory_path.as_str());
+			let old_size = usage.files.get(memory_path.as_str()).copied().unwrap_or(0);
+			if !exists && usage.files.len() >= MAX_FILES {
+				skipped.push(ImportSkipped {
+					path: original_path,
+					reason: format!("at most {MAX_FILES} memory files"),
+				});
+				continue;
+			}
+			let Some(new_total) = usage
+				.total_bytes
+				.checked_sub(old_size)
+				.and_then(|value| value.checked_add(new_size))
+			else {
+				skipped.push(ImportSkipped {
+					path: original_path,
+					reason: format!("memories together must not exceed {TOTAL_MAX_BYTES} bytes"),
+				});
+				continue;
+			};
+			if new_total > TOTAL_MAX_BYTES {
+				skipped.push(ImportSkipped {
+					path: original_path,
+					reason: format!("memories together must not exceed {TOTAL_MAX_BYTES} bytes"),
+				});
+				continue;
+			}
+
+			let relative = memory_root.join(&memory_relative(&memory_path)?)?;
+			guard.write_file(&relative, content.as_str().as_bytes())?;
+			usage.files.insert(memory_path.as_str().to_string(), new_size);
+			usage.total_bytes = new_total;
+			imported.push(MemoryFile {
+				path: memory_path,
+				content: content.as_str().to_string(),
+				updated_at: Utc::now(),
+			});
+		}
+
+		Ok(ImportReport {
+			imported,
+			skipped,
+		})
 	})
 }
 

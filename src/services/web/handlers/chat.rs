@@ -13,8 +13,8 @@ use crate::{
 		models::{
 			auth::{Caller, Claims},
 			chat::conversations::{
-				AttachmentId, ConversationId, CreateConversationPayload, SendMessagePayload,
-				ServeMediaType, UpdateConversationPayload,
+				AttachmentId, BulkConversationPayload, ConversationId, CreateConversationPayload,
+				SendMessagePayload, ServeMediaType, UpdateConversationPayload,
 			},
 			filesystem::UploadFileName,
 		},
@@ -121,19 +121,15 @@ pub async fn delete_conversation_handler(
 
 /// POST /api/v1/conversations/bulk-delete — soft deletes a batch; the ids
 /// are the sidebar's multi-select. Not-owned ids are silently not matched.
-#[derive(serde::Deserialize)]
-pub struct BulkConversationPayload {
-	pub ids: Vec<ConversationId>,
-}
-
 pub async fn delete_conversations_bulk_handler(
 	State(state): State<HttpServerState>,
 	Extension(claims): Extension<Claims>,
 	AppJson(payload): AppJson<BulkConversationPayload>,
 ) -> Response {
-	tracing::trace!("POST /api/v1/conversations/bulk-delete ({} ids)", payload.ids.len());
+	tracing::trace!("POST /api/v1/conversations/bulk-delete ({} ids)", payload.ids().len());
 
-	match core_chat::delete_conversations_bulk(&state.db, claims.sub, &payload.ids) {
+	let ids = payload.into_ids();
+	match core_chat::delete_conversations_bulk(&state.db, claims.sub, &ids) {
 		Ok(count) => (StatusCode::OK, Json(json!({ "count": count }))).into_response(),
 		Err(e) => map_error(e),
 	}
@@ -146,10 +142,11 @@ pub async fn restore_conversations_handler(
 	Extension(claims): Extension<Claims>,
 	AppJson(payload): AppJson<BulkConversationPayload>,
 ) -> Response {
-	tracing::trace!("POST /api/v1/conversations/restore ({} ids)", payload.ids.len());
+	tracing::trace!("POST /api/v1/conversations/restore ({} ids)", payload.ids().len());
 
-	match core_chat::restore_conversations_bulk(&state.db, claims.sub, &payload.ids) {
-		Ok(count) if count == payload.ids.len() => {
+	let ids = payload.into_ids();
+	match core_chat::restore_conversations_bulk(&state.db, claims.sub, &ids) {
+		Ok(count) if count == ids.len() => {
 			(StatusCode::OK, Json(json!({ "count": count }))).into_response()
 		},
 		// A mismatch means an id was unknown, another user's, or already
@@ -365,9 +362,9 @@ struct UploadedAttachment {
 	media_type: ServeMediaType,
 }
 
-/// Multipart upload of one or more files. Images are preprocessed (EXIF fix,
-/// downscale, JPEG re-encode); other files are stored unchanged. The response
-/// carries the ids and names the send payload later references.
+/// Multipart upload of one file. Images are preprocessed (EXIF fix, downscale,
+/// JPEG re-encode); other files are stored unchanged. The response carries the
+/// one-element list with the id and name the send payload later references.
 pub async fn upload_attachment_handler(
 	State(state): State<HttpServerState>,
 	Extension(claims): Extension<Claims>,
@@ -376,41 +373,37 @@ pub async fn upload_attachment_handler(
 ) -> Response {
 	tracing::trace!("POST /api/v1/conversations/{conversation_id}/attachments");
 
-	let mut uploaded: Vec<UploadedAttachment> = Vec::new();
-	while let Some(field) = match upload::next_upload_field(&mut multipart).await {
-		Ok(field) => field,
+	let field = match upload::single_upload_field(&mut multipart).await {
+		Ok(Some(field)) => field,
+		Ok(None) => return upload::no_file_response(),
 		Err(response) => return response,
-	} {
-		let file_name = match field.file_name {
-			Some(raw) => match UploadFileName::try_new(&raw) {
-				Ok(name) => Some(name),
-				Err(e) => return map_error(e),
-			},
-			None => None,
-		};
-		match attachments::upload_attachment(
-			&state.db,
-			&state.data_dir,
-			claims.sub,
-			conversation_id,
-			file_name,
-			field.bytes.into(),
-		)
-		.await
-		{
-			Ok(saved) => uploaded.push(UploadedAttachment {
-				id: saved.id,
-				size: saved.size.value(),
-				file_name: saved.file_name,
-				media_type: saved.media_type,
-			}),
+	};
+	let file_name = match field.file_name {
+		Some(raw) => match UploadFileName::try_new(&raw) {
+			Ok(name) => Some(name),
 			Err(e) => return map_error(e),
-		}
-	}
-
-	if uploaded.is_empty() {
-		return upload::no_file_response();
-	}
+		},
+		None => None,
+	};
+	let saved = match attachments::upload_attachment(
+		&state.db,
+		&state.data_dir,
+		claims.sub,
+		conversation_id,
+		file_name,
+		field.bytes.into(),
+	)
+	.await
+	{
+		Ok(saved) => saved,
+		Err(e) => return map_error(e),
+	};
+	let uploaded = vec![UploadedAttachment {
+		id: saved.id,
+		size: saved.size.value(),
+		file_name: saved.file_name,
+		media_type: saved.media_type,
+	}];
 	Json(uploaded).into_response()
 }
 

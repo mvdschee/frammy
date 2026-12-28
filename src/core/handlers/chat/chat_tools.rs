@@ -2,15 +2,16 @@ use crate::{
 	Error, Result,
 	core::{
 		handlers::{
-			chat::cross_chat,
+			chat::{attachments, cross_chat},
 			filesystem::{self, ConfinedDir, EntryKind},
 			memory::memories,
+			storage::UserStorage,
 		},
 		models::{
 			artifact::artifacts::ArtifactId,
 			auth::UserId,
 			chat::{
-				conversations::{ConversationId, MediaType, StoredBytes},
+				conversations::{ConversationId, MediaType, ToolImage},
 				groups::GroupId,
 				search::{
 					ArtifactOnly, ChatReadLimit, ChatSearchQuery, ChatSearchResult,
@@ -51,9 +52,9 @@ pub const MAX_MEMORY_TOOL_ROUNDS: usize = 12;
 const READ_MAX_BYTES: usize = 64 * 1024;
 const WRITE_MAX_BYTES: usize = 256 * 1024;
 const LIST_MAX_ENTRIES: usize = 200;
-/// Cap on the image bytes `view_image` will hand to the model; comfortably
-/// above the post-processing attachment maximum.
-const IMAGE_MAX_BYTES: usize = 5 * 1024 * 1024;
+/// Cap on the image bytes `view_image` will hand to the model, shared with
+/// the inline-image budget.
+const IMAGE_MAX_BYTES: u64 = attachments::INLINE_IMAGE_MAX_BYTES;
 /// Hits per `web_search` call: enough to pick a fetch target, small enough
 /// to keep the result out of the context budget.
 const SEARCH_MAX_RESULTS: u8 = 5;
@@ -62,16 +63,11 @@ const SEARCH_MAX_RESULTS: u8 = 5;
 const FETCH_MAX_CHARS: usize = 50_000;
 
 /// What one tool produced for the model: text, or text plus an image the
-/// model should see (a multimodal tool result).
+/// model should see (a multimodal tool result). Image bytes always travel
+/// through [`ToolImage::try_new`], which enforces the per-image budget.
 pub enum ToolOutput {
 	Text(String),
-	Image {
-		media_type: MediaType,
-		data: Vec<u8>,
-		/// Persisted text describing the image, kept in history when the
-		/// image itself is not replayed.
-		note: String,
-	},
+	Image(ToolImage),
 }
 
 /// The confined directories tools work in: the workspace the file tools work
@@ -489,7 +485,10 @@ pub fn execute_tool(call: &ToolCall, ctx: &ToolContext) -> Result<ToolOutput> {
 			require_conversation_id(&args, "conversation_id")?,
 			arg_read_limit(&args)?,
 		),
-		"read_memory" | "save_memory" | "delete_memory" => execute_memory_tool(call, &ctx.memories),
+		"read_memory" | "save_memory" | "delete_memory" => {
+			let storage = UserStorage::from_root(ctx.user_id, ctx.storage_root.clone());
+			execute_memory_tool(call, &ctx.memories, &storage)
+		},
 		other => Err(Error::Chat(format!("unknown tool {other}"))),
 	}
 }
@@ -562,21 +561,25 @@ fn format_search(hits: &[SearchHit]) -> String {
 /// Executes one memory tool call against an account's memory tree. Needs no
 /// conversation workspace, so background jobs can run the memory tools
 /// without a `ToolContext`.
-pub fn execute_memory_tool(call: &ToolCall, memories: &SafePath) -> Result<ToolOutput> {
+pub fn execute_memory_tool(
+	call: &ToolCall,
+	memories_root: &SafePath,
+	storage: &UserStorage,
+) -> Result<ToolOutput> {
 	let args = parse_arguments(call)?;
 
 	match call.name.as_str() {
 		"read_memory" => {
-			read_memory(memories, require_memory_path(&args, "path")?).map(ToolOutput::Text)
+			read_memory(memories_root, require_memory_path(&args, "path")?).map(ToolOutput::Text)
 		},
 		"save_memory" => save_memory(
-			memories,
+			storage,
 			require_memory_path(&args, "path")?,
 			require_memory_content(&args, "content")?,
 		)
 		.map(ToolOutput::Text),
 		"delete_memory" => {
-			delete_memory(memories, require_memory_path(&args, "path")?).map(ToolOutput::Text)
+			delete_memory(storage, require_memory_path(&args, "path")?).map(ToolOutput::Text)
 		},
 		other => Err(Error::Chat(format!("unknown tool {other}"))),
 	}
@@ -818,32 +821,16 @@ fn write_file(ctx: &ToolContext, relative: RelativePath, content: &str) -> Resul
 		)));
 	}
 
-	let dir = ConfinedDir::open_or_create_trusted(ctx.workspace.as_ref())
+	let storage = UserStorage::from_root(ctx.user_id, ctx.storage_root.clone());
+	let workspace_rel = storage
+		.relative_to(ctx.workspace.as_ref())
+		.map_err(|e| Error::Chat(format!("cannot write {relative}: {e}")))?;
+	let target = workspace_rel
+		.join(&relative)
 		.map_err(|e| Error::Chat(format!("cannot write {relative}: {e}")))?;
 
-	// The account quota counts the file's growth, not its full size, so an
-	// overwrite of an existing file stays possible near the limit.
-	let existing = if dir
-		.exists(&relative)
-		.map_err(|e| Error::Chat(format!("cannot write {relative}: {e}")))?
-	{
-		dir.regular_metadata(&relative)
-			.map_err(|e| Error::Chat(format!("cannot write {relative}: {e}")))?
-			.len()
-	} else {
-		0
-	};
-
-	let incoming = (content.len() as u64).saturating_sub(existing);
-	filesystem::check_storage_quota(&ctx.storage_root, StoredBytes::new(incoming))
-		.map_err(|e| Error::Chat(e.to_string()))?;
-
-	if let Some(parent) = relative.parent() {
-		dir.create_dir_all(&parent)
-			.map_err(|e| Error::Chat(format!("cannot create parent of {relative}: {e}")))?;
-	}
-
-	dir.write_atomic(&relative, content.as_bytes())
+	storage
+		.with_lock(|guard| guard.write_file(&target, content.as_bytes()))
 		.map_err(|e| Error::Chat(format!("cannot write {relative}: {e}")))?;
 
 	Ok(format!("wrote {relative} ({} bytes)", content.len()))
@@ -864,48 +851,65 @@ fn edit_file(
 		return Err(Error::Chat("old_string must not be empty".to_string()));
 	}
 
-	let dir = ConfinedDir::open_or_create_trusted(ctx.workspace.as_ref())
+	let storage = UserStorage::from_root(ctx.user_id, ctx.storage_root.clone());
+	let workspace_rel = storage
+		.relative_to(ctx.workspace.as_ref())
+		.map_err(|e| Error::Chat(format!("cannot read {relative}: {e}")))?;
+	let target = workspace_rel
+		.join(&relative)
 		.map_err(|e| Error::Chat(format!("cannot read {relative}: {e}")))?;
 
-	if !dir.exists(&relative).map_err(|e| Error::Chat(format!("cannot read {relative}: {e}")))? {
-		return Err(Error::Chat(format!("{relative} does not exist")));
-	}
+	let updated = storage
+		.with_lock(|guard| -> Result<String> {
+			let workspace = guard
+				.dir()
+				.open_dir(&workspace_rel)
+				.map_err(|e| Error::Chat(format!("cannot read {relative}: {e}")))?;
+			if !workspace
+				.exists(&relative)
+				.map_err(|e| Error::Chat(format!("cannot read {relative}: {e}")))?
+			{
+				return Err(Error::Chat(format!("{relative} does not exist")));
+			}
 
-	let bytes = dir
-		.read_bounded(&relative, WRITE_MAX_BYTES as u64)
-		.map_err(|e| Error::Chat(format!("cannot read {relative}: {e}")))?;
-	let content = String::from_utf8(bytes)
-		.map_err(|_| Error::Chat(format!("{relative} is not valid UTF-8")))?;
+			let bytes = workspace
+				.read_bounded(&relative, WRITE_MAX_BYTES as u64)
+				.map_err(|e| Error::Chat(format!("cannot read {relative}: {e}")))?;
+			let content = String::from_utf8(bytes)
+				.map_err(|_| Error::Chat(format!("{relative} is not valid UTF-8")))?;
 
-	let matches = content.matches(old_string).count();
-	if matches == 0 {
-		return Err(Error::Chat(format!("old_string not found in {relative}")));
-	}
-	if matches > 1 && !replace_all.value() {
-		return Err(Error::Chat(format!(
-			"old_string matches {matches} times in {relative}; make it unique or set replace_all"
-		)));
-	}
+			let matches = content.matches(old_string).count();
+			if matches == 0 {
+				return Err(Error::Chat(format!("old_string not found in {relative}")));
+			}
+			if matches > 1 && !replace_all.value() {
+				return Err(Error::Chat(format!(
+					"old_string matches {matches} times in {relative}; make it unique or set replace_all"
+				)));
+			}
 
-	let updated = if replace_all.value() {
-		content.replace(old_string, new_string)
-	} else {
-		content.replacen(old_string, new_string, 1)
-	};
+			let updated = if replace_all.value() {
+				content.replace(old_string, new_string)
+			} else {
+				content.replacen(old_string, new_string, 1)
+			};
 
-	if updated.len() > WRITE_MAX_BYTES {
-		return Err(Error::Chat(format!(
-			"edited content is {} bytes, over the {WRITE_MAX_BYTES}-byte write limit",
-			updated.len()
-		)));
-	}
+			if updated.len() > WRITE_MAX_BYTES {
+				return Err(Error::Chat(format!(
+					"edited content is {} bytes, over the {WRITE_MAX_BYTES}-byte write limit",
+					updated.len()
+				)));
+			}
 
-	let growth = (updated.len() as u64).saturating_sub(content.len() as u64);
-	filesystem::check_storage_quota(&ctx.storage_root, StoredBytes::new(growth))
-		.map_err(|e| Error::Chat(e.to_string()))?;
-
-	dir.write_atomic(&relative, updated.as_bytes())
-		.map_err(|e| Error::Chat(format!("cannot write {relative}: {e}")))?;
+			guard
+				.write_file(&target, updated.as_bytes())
+				.map_err(|e| Error::Chat(format!("cannot write {relative}: {e}")))?;
+			Ok(updated)
+		})
+		.map_err(|e| match e {
+			Error::Chat(_) => e,
+			other => Error::Chat(format!("cannot write {relative}: {other}")),
+		})?;
 
 	Ok(format!("edited {relative} ({} bytes)", updated.len()))
 }
@@ -920,15 +924,15 @@ fn read_memory(memories: &SafePath, path: MemoryPath) -> Result<String> {
 
 /// Saves a memory file under the account's memory tree (not the
 /// conversation workspace): durable knowledge that survives the chat.
-fn save_memory(memories: &SafePath, path: MemoryPath, content: MemoryContent) -> Result<String> {
-	let file = memories::write_memory_file(memories, path, content)?;
+fn save_memory(storage: &UserStorage, path: MemoryPath, content: MemoryContent) -> Result<String> {
+	let file = memories::write_memory_file(storage, path, content)?;
 	Ok(format!("saved memory {} ({} bytes)", file.path, file.content.len()))
 }
 
 /// Removes one memory file, at the user's request: forgetting.
-fn delete_memory(memories: &SafePath, path: MemoryPath) -> Result<String> {
+fn delete_memory(storage: &UserStorage, path: MemoryPath) -> Result<String> {
 	let deleted = path.clone();
-	memories::delete_memory_file(memories, path)?;
+	memories::delete_memory_file(storage, path)?;
 	Ok(format!("deleted memory {deleted}"))
 }
 
@@ -954,23 +958,23 @@ fn view_image(ctx: &ToolContext, relative: RelativePath) -> Result<ToolOutput> {
 
 	let metadata = dir.regular_metadata(&relative).map_err(map_err)?;
 
-	if metadata.len() > IMAGE_MAX_BYTES as u64 {
+	if metadata.len() > IMAGE_MAX_BYTES {
 		return Err(Error::Chat(format!(
 			"{relative} is {} bytes, over the {IMAGE_MAX_BYTES}-byte image limit",
 			metadata.len()
 		)));
 	}
 
-	let bytes = dir.read_bounded(&relative, IMAGE_MAX_BYTES as u64).map_err(map_err)?;
+	let bytes = dir.read_bounded(&relative, IMAGE_MAX_BYTES).map_err(map_err)?;
 
 	let media_type = image_processing::sniff(&bytes)
 		.ok_or_else(|| Error::Chat(format!("{relative} is not an image file")))?;
 
-	Ok(ToolOutput::Image {
+	Ok(ToolOutput::Image(ToolImage::try_new(
 		media_type,
-		note: format!("image loaded: {relative} ({})", media_type.as_str()),
-		data: bytes,
-	})
+		bytes,
+		format!("image loaded: {relative} ({})", media_type.as_str()),
+	)?))
 }
 
 /// Renders a workspace page to a PNG the model can see, using the local
@@ -1003,11 +1007,11 @@ fn render_preview(
 	let path = filesystem::safe_path(ctx.workspace.as_ref().as_str(), relative.as_str())?;
 	let shot = screenshot::capture(&path, width, height)?;
 
-	Ok(ToolOutput::Image {
-		media_type: MediaType::Png,
-		data: shot.png,
-		note: format!("screenshot of {relative} ({}x{})", width.value(), height.value()),
-	})
+	Ok(ToolOutput::Image(ToolImage::try_new(
+		MediaType::Png,
+		shot.png,
+		format!("screenshot of {relative} ({}x{})", width.value(), height.value()),
+	)?))
 }
 
 /// Shares a workspace file with the user as a file card in the chat. The

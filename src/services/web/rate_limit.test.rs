@@ -1,4 +1,5 @@
 use super::{HitOutcome, Limit, RateLimitStore, rule_for};
+use crate::services::web::route_policy::{BodyLimit, policy_for};
 use std::time::Duration;
 
 fn tier(method: &str, path: &str) -> Limit {
@@ -124,8 +125,29 @@ fn every_registered_route_has_an_explicit_tier() {
 		("GET", "/admin/memories/runs"),
 	];
 	for (method, path) in routes {
-		assert!(rule_for(method, path).is_some(), "missing rule for {method} {path}");
+		let policy = policy_for(method, path)
+			.unwrap_or_else(|| panic!("missing route policy for {method} {path}"));
+		assert!(policy.body_limit.bytes() > 0, "zero body limit for {method} {path}");
 	}
+	// Non-default caps are declared on the same table rows as their tiers.
+	assert_eq!(
+		policy_for("POST", "/user/memories/import").expect("import policy").body_limit,
+		BodyLimit::MemoryImport
+	);
+	assert_eq!(
+		policy_for("POST", "/conversations/{id}/attachments")
+			.expect("attachment upload policy")
+			.body_limit,
+		BodyLimit::Upload
+	);
+	assert_eq!(
+		policy_for("POST", "/projects/{id}/files").expect("project upload policy").body_limit,
+		BodyLimit::Upload
+	);
+	assert_eq!(
+		policy_for("POST", "/conversations/{id}/messages").expect("message policy").body_limit,
+		BodyLimit::Json
+	);
 }
 
 #[test]

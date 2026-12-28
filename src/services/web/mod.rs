@@ -18,6 +18,7 @@ pub mod extractors;
 pub mod handlers;
 pub mod middleware;
 pub mod rate_limit;
+pub mod route_policy;
 pub mod routes;
 
 #[cfg(test)]

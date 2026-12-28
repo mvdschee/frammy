@@ -6,7 +6,6 @@
 use super::cipher;
 use crate::{
 	Error, Result,
-	config::FILE_PERMISSION,
 	core::{
 		handlers::filesystem::{self, ConfinedDir},
 		models::filesystem::{RelativePath, SafePath},
@@ -195,14 +194,12 @@ impl Database {
 			.map_err(|e| Error::Database(format!("Failed to inspect {db_path}: {e}")))?;
 		if exists {
 			// tighten an existing store to owner-only before reading or writing
-			parent
-				.set_file_permissions(&db_name, FILE_PERMISSION)
+			filesystem::secure_bootstrap_file(&parent, &db_name)
 				.map_err(|e| Error::Database(format!("Failed to secure {db_path}: {e}")))?;
 		} else {
 			// pre-create with 0600 so SQLCipher opens an owner-only file and
 			// derives the same mode for its journals
-			parent
-				.create_new(&db_name, &[])
+			filesystem::create_new_bootstrap_file(&parent, &db_name, &[])
 				.map_err(|e| Error::Database(format!("Failed to create {db_path}: {e}")))?;
 		}
 
@@ -323,8 +320,7 @@ fn secure_store_files(
 			.exists(&candidate)
 			.map_err(|e| Error::Database(format!("Failed to inspect {db_path}{suffix}: {e}")))?;
 		if exists {
-			parent
-				.set_file_permissions(&candidate, FILE_PERMISSION)
+			filesystem::secure_bootstrap_file(parent, &candidate)
 				.map_err(|e| Error::Database(format!("Failed to secure {db_path}{suffix}: {e}")))?;
 		}
 	}

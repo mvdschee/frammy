@@ -11,5 +11,10 @@ pub mod project;
 pub mod providers;
 pub mod purge;
 pub mod settings;
+pub mod storage;
 pub mod tasks;
 pub mod usage;
+
+#[cfg(test)]
+#[path = "guards.test.rs"]
+mod guards_test;

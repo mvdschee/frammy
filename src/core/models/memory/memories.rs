@@ -16,6 +16,16 @@ pub(crate) const MAX_DEPTH: usize = 2;
 /// inject into a chat prompt and return in one list response.
 pub const FILE_MAX_BYTES: usize = 64 * 1024;
 
+/// Whole-tree limits: files and aggregate content bytes.
+pub const MAX_FILES: usize = 200;
+pub const TOTAL_MAX_BYTES: usize = 256 * 1024;
+
+/// One import request may carry at most this many files (the tree cap) and
+/// aggregate content bytes (the tree byte cap).
+pub const IMPORT_MAX_FILES: usize = MAX_FILES;
+/// Longest client-supplied import path accepted.
+pub const IMPORT_PATH_MAX_CHARS: usize = 512;
+
 newtype!(
 	/// The markdown content of one memory file, within the per-file byte
 	/// cap. Construction is the validation.
@@ -110,19 +120,106 @@ pub struct SaveMemoryPayload {
 }
 
 /// Raw request shape for bulk memory import: the client-picked markdown
-/// files, mapped into the tree by the importer.
-#[derive(Debug, Deserialize)]
+/// files, mapped into the tree by the importer. Construction validates the
+/// batch count, per-file content cap, path length and aggregate bytes before
+/// the handler ever writes anything; the fields are private so every
+/// constructor goes through [`ImportMemoriesPayload::try_new`].
+#[derive(Debug)]
 pub struct ImportMemoriesPayload {
-	pub files: Vec<ImportedFile>,
+	files: Vec<ImportedFile>,
+}
+
+impl ImportMemoriesPayload {
+	pub fn try_new(files: Vec<ImportedFile>) -> Result<Self> {
+		if files.len() > IMPORT_MAX_FILES {
+			return Err(Error::Chat(format!(
+				"at most {IMPORT_MAX_FILES} memory files may be imported at once"
+			)));
+		}
+		let mut total_bytes = 0usize;
+		for file in &files {
+			total_bytes = total_bytes
+				.checked_add(file.content().as_str().len())
+				.ok_or_else(|| Error::Chat("import content is too large".to_string()))?;
+		}
+		if total_bytes > TOTAL_MAX_BYTES {
+			return Err(Error::Chat(format!(
+				"import content must not exceed {TOTAL_MAX_BYTES} bytes"
+			)));
+		}
+		Ok(Self {
+			files,
+		})
+	}
+
+	pub fn files(&self) -> &[ImportedFile] {
+		&self.files
+	}
+
+	pub fn into_files(self) -> Vec<ImportedFile> {
+		self.files
+	}
+}
+
+impl<'de> Deserialize<'de> for ImportMemoriesPayload {
+	fn deserialize<D: serde::Deserializer<'de>>(
+		deserializer: D,
+	) -> std::result::Result<Self, D::Error> {
+		#[derive(Deserialize)]
+		struct Raw {
+			files: Vec<ImportedFile>,
+		}
+
+		let raw = Raw::deserialize(deserializer)?;
+		Self::try_new(raw.files).map_err(serde::de::Error::custom)
+	}
 }
 
 /// One memory file offered to a bulk import: the client-side path (often from
-/// another assistant's export) plus markdown content. The importer maps the
-/// path into the tree's taxonomy before writing.
-#[derive(Debug, Clone, Deserialize)]
+/// another assistant's export) plus validated markdown content. The importer
+/// maps the path into the tree's taxonomy before writing. Construction is the
+/// validation for both fields.
+#[derive(Debug, Clone)]
 pub struct ImportedFile {
-	pub path: String,
-	pub content: String,
+	path: String,
+	content: MemoryContent,
+}
+
+impl ImportedFile {
+	pub fn try_new(path: String, content: MemoryContent) -> Result<Self> {
+		if path.chars().count() > IMPORT_PATH_MAX_CHARS {
+			return Err(Error::Chat(format!(
+				"import path must not exceed {IMPORT_PATH_MAX_CHARS} characters"
+			)));
+		}
+		Ok(Self {
+			path,
+			content,
+		})
+	}
+
+	pub fn path(&self) -> &str {
+		&self.path
+	}
+
+	pub fn content(&self) -> &MemoryContent {
+		&self.content
+	}
+}
+
+impl<'de> Deserialize<'de> for ImportedFile {
+	fn deserialize<D: serde::Deserializer<'de>>(
+		deserializer: D,
+	) -> std::result::Result<Self, D::Error> {
+		#[derive(Deserialize)]
+		struct Raw {
+			path: String,
+			content: MemoryContent,
+		}
+
+		let raw = Raw::deserialize(deserializer)?;
+		ImportedFile::try_new(raw.path, raw.content).map_err(serde::de::Error::custom)
+	}
 }
 
 /// One file the bulk import left out, and why.

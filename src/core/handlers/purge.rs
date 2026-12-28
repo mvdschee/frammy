@@ -9,6 +9,7 @@ use crate::{
 		handlers::{
 			chat::{attachments, conversations as core_chat},
 			memory::memories,
+			storage::UserStorage,
 		},
 		models::{auth::UserRow, chat::conversations::Conversation, config::DataDir},
 	},
@@ -43,8 +44,8 @@ pub async fn tick(ctx: PurgeContext) -> Result<()> {
 	let mut pending_removed = 0usize;
 
 	for user in users {
-		if let Err(e) = memories::memories_dir(&ctx.data_dir, user.id)
-			.and_then(|root| memories::purge_expired_trash(&root, cutoff))
+		if let Err(e) = UserStorage::for_user(&ctx.data_dir, user.id)
+			.and_then(|storage| memories::purge_expired_trash(&storage, cutoff))
 		{
 			tracing::warn!("memory trash purge (user {}): {}", user.id, e.label());
 		}

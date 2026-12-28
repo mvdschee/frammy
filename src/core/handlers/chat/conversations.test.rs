@@ -1,4 +1,6 @@
-use super::{build_system_prompt, insert_message};
+use super::{
+	build_system_prompt, insert_message, insert_user_message_with_attachments, to_chat_message,
+};
 use crate::{
 	Error, Result,
 	config::{STORE_DB_FILE, STORE_KEY_FILE},
@@ -9,6 +11,7 @@ use crate::{
 				update_artifact,
 			},
 			chat::{
+				attachments,
 				conversations::{
 					create_conversation, delete_conversation, delete_conversations_bulk,
 					list_conversations, list_trashed, load_owned_conversation, load_workspace_file,
@@ -21,6 +24,7 @@ use crate::{
 			memory::memories,
 			project::projects as project_handlers,
 			settings::{instance_settings, user_settings as user_settings_core},
+			storage::UserStorage,
 		},
 		models::{
 			artifact::artifacts::{
@@ -30,14 +34,16 @@ use crate::{
 			auth::UserId,
 			chat::{
 				conversations::{
-					AttachmentId, ChatMessageId, ChatRole, Container, ConversationId,
-					CreateConversationPayload, Message, ServeMediaType, Title,
+					AttachmentId, AttachmentInput, BulkConversationPayload, ChatMessageId,
+					ChatRole, Container, ConversationId, CreateConversationPayload,
+					MAX_ATTACHMENTS, MAX_BULK_CONVERSATIONS, MESSAGE_MAX_CHARS, Message,
+					MessageAttachment, SendMessagePayload, ServeMediaType, StoredBytes, Title,
 					UpdateConversationPayload,
 				},
 				groups::{CreateGroupPayload, Group, GroupName},
 			},
 			config::DataDir,
-			filesystem::SafePath,
+			filesystem::{SafePath, UploadFileName},
 			project::projects::{CreateProjectPayload, Project, ProjectInstruction, ProjectTitle},
 			providers::keys::ProviderId,
 			settings::{AllowedModel, InstanceSettings},
@@ -52,6 +58,7 @@ use crate::{
 			CONVERSATIONS_UPDATE_TITLE, MEMORY_PROGRESS_UPSERT, MESSAGES_INSERT,
 		},
 	},
+	services::providers::{ChatContent, ChatPart},
 	utils::{TestDir, seed_user, write_test_file},
 };
 use chrono::Utc;
@@ -1062,5 +1069,302 @@ fn foreign_user_sql_mutations_match_no_rows() -> Result<()> {
 		)?,
 		0
 	);
+	Ok(())
+}
+
+#[test]
+fn message_and_bulk_payloads_enforce_their_caps() -> Result<()> {
+	let long = "x".repeat(MESSAGE_MAX_CHARS + 1);
+	let body = serde_json::json!({ "content": long }).to_string();
+	assert!(serde_json::from_str::<SendMessagePayload>(&body).is_err());
+
+	// four distinct attachments are accepted; a fifth, or a duplicate id, is not
+	let inputs: Vec<_> = (0..=MAX_ATTACHMENTS)
+		.map(|_| {
+			serde_json::json!({
+				"id": AttachmentId::new(),
+				"file_name": "a.txt"
+			})
+		})
+		.collect();
+	let too_many =
+		serde_json::json!({ "content": "hi", "attachments": inputs.clone() }).to_string();
+	assert!(serde_json::from_str::<SendMessagePayload>(&too_many).is_err());
+
+	let duplicate = serde_json::json!({
+		"content": "hi",
+		"attachments": [inputs[0].clone(), inputs[0].clone()]
+	})
+	.to_string();
+	assert!(serde_json::from_str::<SendMessagePayload>(&duplicate).is_err());
+	let accepted = serde_json::json!({
+		"content": "hi",
+		"attachments": inputs[..MAX_ATTACHMENTS].to_vec()
+	})
+	.to_string();
+	assert_eq!(
+		serde_json::from_str::<SendMessagePayload>(&accepted)
+			.map_err(|e| Error::Chat(e.to_string()))?
+			.attachments()
+			.map(|inputs| inputs.len()),
+		Some(MAX_ATTACHMENTS)
+	);
+
+	let mut ids = Vec::new();
+	for _ in 0..=MAX_BULK_CONVERSATIONS {
+		ids.push(ConversationId::new());
+	}
+	let too_many_ids = serde_json::json!({ "ids": ids }).to_string();
+	assert!(serde_json::from_str::<BulkConversationPayload>(&too_many_ids).is_err());
+	Ok(())
+}
+
+#[tokio::test]
+async fn attachment_insert_is_transactional_and_reverts_finalized_names() -> Result<()> {
+	let (db, dir) = open_db("frammy-conversations-test-attachment-tx")?;
+	let data_dir = data_dir_for(&dir)?;
+	let user = seed_user(&db, UserId::new());
+	let conversation = create_conversation(&db, user, create_conversation_payload(None)?)?;
+	let name = UploadFileName::try_new("notes.md")?;
+	let pending = attachments::upload_attachment(
+		&db,
+		&data_dir,
+		user,
+		conversation.id,
+		Some(name.clone()),
+		b"hello".to_vec(),
+	)
+	.await?;
+	let storage = UserStorage::for_user(&data_dir, user)?;
+	let user_root = storage.root().clone();
+	let message = Message::try_new_text(conversation.id, ChatRole::User, "hi".to_string())?;
+
+	// 1) six attachments exceed the cap before anything is finalized or stored
+	let too_many: Vec<_> = (0..=MAX_ATTACHMENTS)
+		.map(|_| AttachmentInput {
+			id: AttachmentId::new(),
+			file_name: None,
+		})
+		.collect();
+	assert!(
+		insert_user_message_with_attachments(&db, &storage, user, &message, Some(too_many))
+			.is_err()
+	);
+
+	// 2) one valid pending file plus one missing id fails without persisting a
+	// message and leaves the valid upload pending for a retry.
+	let missing = AttachmentId::new();
+	let err = insert_user_message_with_attachments(
+		&db,
+		&storage,
+		user,
+		&message,
+		Some(vec![
+			AttachmentInput {
+				id: pending.id,
+				file_name: Some(name.clone()),
+			},
+			AttachmentInput {
+				id: missing,
+				file_name: None,
+			},
+		]),
+	);
+	assert!(matches!(err, Err(Error::Chat(_))));
+	assert_eq!(
+		db.count(
+			"SELECT count(*) FROM messages WHERE conversation_id = ?1",
+			&[DbValue::Text(conversation.id.to_string())],
+		)?,
+		0
+	);
+	let pending_rel = fs_handlers::validate_relative(&format!(
+		"workspaces/{}/attachments/{}",
+		conversation.id, pending.id
+	))?;
+	assert!(fs_handlers::exists_under(&user_root, &pending_rel)?);
+
+	// 3) the valid upload alone inserts the message, row and touch together
+	insert_user_message_with_attachments(
+		&db,
+		&storage,
+		user,
+		&message,
+		Some(vec![AttachmentInput {
+			id: pending.id,
+			file_name: Some(name.clone()),
+		}]),
+	)?;
+	assert_eq!(
+		db.count(
+			"SELECT count(*) FROM messages WHERE conversation_id = ?1",
+			&[DbValue::Text(conversation.id.to_string())],
+		)?,
+		1
+	);
+	assert_eq!(
+		db.count(
+			"SELECT count(*) FROM message_attachments WHERE conversation_id = ?1",
+			&[DbValue::Text(conversation.id.to_string())],
+		)?,
+		1
+	);
+	assert!(!fs_handlers::exists_under(&user_root, &pending_rel)?);
+
+	// 4) a transaction failure after finalization reverts the renamed file back
+	// to pending and leaves no message or attachment rows.
+	let second = create_conversation(&db, user, create_conversation_payload(None)?)?;
+	let pending2 = attachments::upload_attachment(
+		&db,
+		&data_dir,
+		user,
+		second.id,
+		Some(name.clone()),
+		b"world".to_vec(),
+	)
+	.await?;
+	let message2 = Message::try_new_text(second.id, ChatRole::User, "again".to_string())?;
+	delete_conversation(&db, user, second.id)?;
+	let late = insert_user_message_with_attachments(
+		&db,
+		&storage,
+		user,
+		&message2,
+		Some(vec![AttachmentInput {
+			id: pending2.id,
+			file_name: Some(name),
+		}]),
+	);
+	assert!(late.is_err());
+	let pending_rel2 = fs_handlers::validate_relative(&format!(
+		"workspaces/{}/attachments/{}",
+		second.id, pending2.id
+	))?;
+	assert!(fs_handlers::exists_under(&user_root, &pending_rel2)?);
+	assert_eq!(
+		db.count(
+			"SELECT count(*) FROM messages WHERE conversation_id = ?1",
+			&[DbValue::Text(second.id.to_string())],
+		)?,
+		0
+	);
+	Ok(())
+}
+
+#[test]
+fn history_inlines_images_only_for_the_current_message_within_budget() -> Result<()> {
+	let (db, dir) = open_db("frammy-conversations-test-inline-images")?;
+	let data_dir = data_dir_for(&dir)?;
+	let user = seed_user(&db, UserId::new());
+	let conversation = create_conversation(&db, user, create_conversation_payload(None)?)?;
+
+	let image_id = AttachmentId::new();
+	let text_id = AttachmentId::new();
+	let old_message = Message::try_new_text(conversation.id, ChatRole::User, "old".to_string())?;
+	let mut old = old_message.clone();
+	old.attachments = vec![
+		MessageAttachment::try_new(
+			old.id,
+			image_id,
+			user,
+			conversation.id,
+			Some(UploadFileName::try_new("photo.jpg")?),
+			StoredBytes::new(123),
+			ServeMediaType::Jpeg,
+		)?,
+		MessageAttachment::try_new(
+			old.id,
+			text_id,
+			user,
+			conversation.id,
+			Some(UploadFileName::try_new("notes.md")?),
+			StoredBytes::new(45),
+			ServeMediaType::Text,
+		)?,
+	];
+
+	// older history never reads missing attachment files: only bounded
+	// metadata references are produced.
+	let old_called = to_chat_message(&old, &data_dir, user, false)?;
+	match old_called.content {
+		ChatContent::Multimodal(parts) => {
+			assert!(parts.iter().all(|part| matches!(part, ChatPart::Text(_))));
+			let text = parts
+				.iter()
+				.filter_map(|part| match part {
+					ChatPart::Text(text) => Some(text.as_str()),
+					_ => None,
+				})
+				.collect::<Vec<_>>()
+				.join("\n");
+			assert!(text.contains("not loaded from conversation history"));
+		},
+		_ => return Err(Error::Chat("expected multimodal older message".to_string())),
+	}
+
+	// current message: a small image inlines; a sparse over-limit image falls
+	// back to a metadata reference without reading its bytes.
+	let small_id = AttachmentId::new();
+	let big_id = AttachmentId::new();
+	let message = Message::try_new_text(conversation.id, ChatRole::User, "new".to_string())?;
+	let attachment_dir = format!("{user}/workspaces/{}/attachments", conversation.id);
+	write_test_file(data_dir.as_str(), &format!("{attachment_dir}/{small_id}.jpg"), b"small")?;
+	let big_rel = fs_handlers::validate_relative(&format!("{attachment_dir}/{big_id}.jpg"))?;
+	let big_path = fs_handlers::safe_path(data_dir.as_str(), big_rel.as_str())?;
+	let big_file = std::fs::File::create(big_path.as_str())?;
+	big_file.set_len(attachments::INLINE_IMAGE_MAX_BYTES + 1)?;
+	let mut current = message.clone();
+	current.attachments = vec![
+		MessageAttachment::try_new(
+			current.id,
+			small_id,
+			user,
+			conversation.id,
+			Some(UploadFileName::try_new("small.jpg")?),
+			StoredBytes::new(5),
+			ServeMediaType::Jpeg,
+		)?,
+		MessageAttachment::try_new(
+			current.id,
+			big_id,
+			user,
+			conversation.id,
+			Some(UploadFileName::try_new("big.jpg")?),
+			StoredBytes::new(attachments::INLINE_IMAGE_MAX_BYTES + 1),
+			ServeMediaType::Jpeg,
+		)?,
+	];
+	let current_called = to_chat_message(&current, &data_dir, user, true)?;
+	match current_called.content {
+		ChatContent::Multimodal(parts) => {
+			let images = parts.iter().filter(|part| matches!(part, ChatPart::Image { .. })).count();
+			let omitted = parts.iter().any(
+				|part| matches!(part, ChatPart::Text(text) if text.contains("over the inline image budget")),
+			);
+			assert_eq!(images, 1);
+			assert!(omitted);
+		},
+		_ => return Err(Error::Chat("expected multimodal current message".to_string())),
+	}
+	Ok(())
+}
+
+#[test]
+fn payload_constructors_enforce_the_same_caps_as_deserialization() -> Result<()> {
+	let long = "x".repeat(MESSAGE_MAX_CHARS + 1);
+	assert!(matches!(SendMessagePayload::try_new(long, None), Err(Error::Chat(_))));
+	let too_many_attachments: Vec<AttachmentInput> = (0..=MAX_ATTACHMENTS)
+		.map(|_| AttachmentInput {
+			id: AttachmentId::new(),
+			file_name: None,
+		})
+		.collect();
+	assert!(matches!(
+		SendMessagePayload::try_new("hi".to_string(), Some(too_many_attachments)),
+		Err(Error::Chat(_))
+	));
+	let too_many_ids: Vec<ConversationId> =
+		(0..=MAX_BULK_CONVERSATIONS).map(|_| ConversationId::new()).collect();
+	assert!(matches!(BulkConversationPayload::try_new(too_many_ids), Err(Error::Chat(_))));
 	Ok(())
 }
