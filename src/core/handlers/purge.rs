@@ -111,14 +111,14 @@ pub async fn tick_at(ctx: PurgeContext, now: DateTime<Utc>) -> Result<()> {
 		tracing::warn!("purge project jobs: {}", e.label());
 	}
 
-	let users: Vec<UserRow> = ctx.db.get_records(schemas::USERS_LIST_IDS, vec![])?;
+	let users: Vec<UserRow> = ctx.db.get_records(schemas::USERS_LIST, vec![])?;
 	let mut pending_removed = 0usize;
 
 	for user in users {
 		if let Err(e) = UserStorage::for_user(&ctx.data_dir, user.id)
 			.and_then(|storage| memories::purge_expired_trash(&storage, cutoff))
 		{
-			tracing::warn!("memory trash purge (user {}): {}", user.id, e.label());
+			tracing::warn!("memory trash purge (user {}): {}", user.email.redacted(), e.label());
 			record_failure(
 				&ctx.db,
 				TaskName::Purge,
@@ -129,7 +129,11 @@ pub async fn tick_at(ctx: PurgeContext, now: DateTime<Utc>) -> Result<()> {
 		}
 
 		if let Err(e) = cleanup_memory_bookkeeping(&ctx.db, &ctx.data_dir, user.id) {
-			tracing::warn!("memory bookkeeping cleanup (user {}): {}", user.id, e.label());
+			tracing::warn!(
+				"memory bookkeeping cleanup (user {}): {}",
+				user.email.redacted(),
+				e.label()
+			);
 			record_failure(
 				&ctx.db,
 				TaskName::Purge,
@@ -145,7 +149,11 @@ pub async fn tick_at(ctx: PurgeContext, now: DateTime<Utc>) -> Result<()> {
 		) {
 			Ok(list) => list,
 			Err(e) => {
-				tracing::warn!("pending attachment sweep (user {}): {}", user.id, e.label());
+				tracing::warn!(
+					"pending attachment sweep (user {}): {}",
+					user.email.redacted(),
+					e.label()
+				);
 				record_failure(
 					&ctx.db,
 					TaskName::Purge,
@@ -663,12 +671,13 @@ impl OrphanKind {
 /// rechecked immediately before each removal; symlinks and non-directories
 /// are never followed or removed.
 pub fn scan_orphans(db: &Database, data_dir: &DataDir, cutoff: DateTime<Utc>) -> Result<()> {
-	let users: Vec<UserRow> = db.get_records(schemas::USERS_LIST_IDS, vec![])?;
+	let users: Vec<UserRow> = db.get_records(schemas::USERS_LIST, vec![])?;
 	for user in users {
+		let actor = user.email.redacted();
 		let root = match filesystem::user_root(data_dir, user.id) {
 			Ok(root) => root,
 			Err(e) => {
-				tracing::warn!("orphan scan user {}: {}", user.id, e.label());
+				tracing::warn!("orphan scan user {}: {}", actor, e.label());
 				continue;
 			},
 		};
@@ -676,18 +685,14 @@ pub fn scan_orphans(db: &Database, data_dir: &DataDir, cutoff: DateTime<Utc>) ->
 			Ok(Some(dir)) => dir,
 			Ok(None) => continue,
 			Err(e) => {
-				tracing::warn!("orphan scan user {}: {}", user.id, e.label());
+				tracing::warn!("orphan scan user {}: {}", actor, e.label());
 				continue;
 			},
 		};
 		for kind in OrphanKind::ALL {
-			if let Err(e) = scan_orphans_in(db, data_dir, user.id, &user_dir, kind, cutoff) {
-				tracing::warn!(
-					"orphan scan (user {}, {}): {}",
-					user.id,
-					kind.dir_name(),
-					e.label()
-				);
+			if let Err(e) = scan_orphans_in(db, data_dir, user.id, &actor, &user_dir, kind, cutoff)
+			{
+				tracing::warn!("orphan scan (user {}, {}): {}", actor, kind.dir_name(), e.label());
 			}
 		}
 	}
@@ -698,6 +703,7 @@ fn scan_orphans_in(
 	db: &Database,
 	data_dir: &DataDir,
 	user_id: UserId,
+	actor: &str,
 	user_dir: &ConfinedDir,
 	kind: OrphanKind,
 	cutoff: DateTime<Utc>,
@@ -735,7 +741,7 @@ fn scan_orphans_in(
 		let storage = match UserStorage::for_user(data_dir, user_id) {
 			Ok(storage) => storage,
 			Err(e) => {
-				tracing::warn!("orphan scan storage (user {}): {}", user_id, e.label());
+				tracing::warn!("orphan scan storage (user {}): {}", actor, e.label());
 				continue;
 			},
 		};

@@ -12,6 +12,7 @@ use crate::{
 	Error, Result,
 	core::{
 		handlers::{
+			auth::redacted_email,
 			chat::{chat_tools, compaction::render_messages},
 			memory::memories,
 			providers::keys as provider_keys,
@@ -113,10 +114,14 @@ pub async fn tick(ctx: MemoryContext, wake: Wake) -> Result<()> {
 
 /// One pass over every account, one after the other.
 async fn pass(ctx: &MemoryContext, wake: Wake) -> Result<()> {
-	let users: Vec<UserRow> = ctx.db.get_records(schemas::USERS_LIST_IDS, vec![])?;
+	let users: Vec<UserRow> = ctx.db.get_records(schemas::USERS_LIST, vec![])?;
 	for user in users {
 		if let Err(e) = run_user(ctx, user.id, wake).await {
-			tracing::warn!("memory extraction (user {}): {}", user.id, e.reason_or_label());
+			tracing::warn!(
+				"memory extraction (user {}): {}",
+				user.email.redacted(),
+				e.reason_or_label()
+			);
 		}
 	}
 	Ok(())
@@ -128,8 +133,9 @@ async fn pass(ctx: &MemoryContext, wake: Wake) -> Result<()> {
 /// a paid one. A scheduled pass also waits for the due rule; a triggered one
 /// (the admin task trigger) runs now — the account's opt-in still gates it.
 async fn run_user(ctx: &MemoryContext, user_id: UserId, wake: Wake) -> Result<()> {
+	let actor = redacted_email(&ctx.db, user_id);
 	if !user_settings_core::background_memories(&ctx.db, user_id)?.on() {
-		tracing::debug!("memory extraction (user {user_id}): not enabled");
+		tracing::debug!("memory extraction (user {actor}): not enabled");
 		return Ok(());
 	}
 
@@ -138,11 +144,11 @@ async fn run_user(ctx: &MemoryContext, user_id: UserId, wake: Wake) -> Result<()
 	let (provider, model) = resolve_model(&ctx.db, user_id)?;
 
 	if wake == Wake::Scheduled && !is_due(Utc::now(), run.as_ref(), cadence_for(&provider)) {
-		tracing::debug!("memory extraction (user {user_id}): not due yet");
+		tracing::debug!("memory extraction (user {actor}): not due yet");
 		return Ok(());
 	}
 
-	tracing::info!("memory extraction (user {user_id}): starting via {}", provider);
+	tracing::info!("memory extraction (user {actor}): starting via {}", provider);
 
 	if let Err(e) = extract(ctx, user_id, &provider, &model).await {
 		record_run_failure(
@@ -158,7 +164,7 @@ async fn run_user(ctx: &MemoryContext, user_id: UserId, wake: Wake) -> Result<()
 	record_run_success(&ctx.db, TaskName::MemoryExtraction, user_id, TaskDetail::new("extraction"));
 	// Best-effort: a failed compaction is logged, the run still succeeds.
 	if let Err(e) = compact(ctx, user_id, &provider, &model).await {
-		tracing::warn!("memory compaction (user {user_id}): {}", e.reason_or_label());
+		tracing::warn!("memory compaction (user {actor}): {}", e.reason_or_label());
 	}
 	record_success(&ctx.db, user_id)
 }
@@ -218,6 +224,7 @@ async fn extract(
 	provider: &ProviderId,
 	model: &AllowedModel,
 ) -> Result<()> {
+	let actor = redacted_email(&ctx.db, user_id);
 	// Cursor rows for deleted conversations would never advance again.
 	ctx.db.execute(
 		schemas::MEMORY_PROGRESS_DELETE_MISSING,
@@ -274,7 +281,7 @@ async fn extract(
 	}
 
 	if windows.is_empty() {
-		tracing::debug!("memory extraction (user {user_id}): nothing new");
+		tracing::debug!("memory extraction (user {actor}): nothing new");
 		return Ok(());
 	}
 
@@ -315,7 +322,7 @@ async fn extract(
 		.await
 		{
 			tracing::warn!(
-				"memory extraction (user {user_id}, conversation {}): {}",
+				"memory extraction (user {actor}, conversation {}): {}",
 				conversation.id,
 				e.reason_or_label()
 			);
@@ -338,7 +345,7 @@ async fn extract(
 		if updated != 1 {
 			tracing::debug!(
 				"memory progress skipped (user {}, conversation {}): conversation is no longer live",
-				user_id,
+				actor,
 				conversation.id
 			);
 		}
@@ -352,7 +359,7 @@ async fn extract(
 		)));
 	}
 
-	tracing::info!("memory extraction (user {user_id}): done");
+	tracing::info!("memory extraction (user {actor}): done");
 	Ok(())
 }
 
@@ -413,6 +420,7 @@ async fn run_memory_rounds(rounds: MemoryRounds, writes: &mut usize) -> Result<(
 		session,
 		write_cap,
 	} = rounds;
+	let actor = redacted_email(&ctx.db, user_id);
 	let memories_root = memories::memories_dir(&ctx.data_dir, user_id)?;
 	let storage = UserStorage::for_user(&ctx.data_dir, user_id)?;
 	let api_key = provider_keys::load_key_or_empty(&ctx.db, user_id, &provider)?;
@@ -489,7 +497,7 @@ async fn run_memory_rounds(rounds: MemoryRounds, writes: &mut usize) -> Result<(
 
 	// The edits made so far stand, so this is not a failure: a retry would
 	// go over the same messages and write them twice.
-	tracing::warn!("memory job (user {user_id}): stopped at the tool-round limit");
+	tracing::warn!("memory job (user {actor}): stopped at the tool-round limit");
 	Ok(())
 }
 
@@ -546,6 +554,7 @@ async fn compact(
 	provider: &ProviderId,
 	model: &AllowedModel,
 ) -> Result<()> {
+	let actor = redacted_email(&ctx.db, user_id);
 	let files = memories::list_memory_files(&memories::memories_dir(&ctx.data_dir, user_id)?)?;
 	let compacted: Vec<MemoryCompaction> = ctx.db.get_records(
 		schemas::MEMORY_COMPACTIONS_LIST_BY_USER,
@@ -553,7 +562,7 @@ async fn compact(
 	)?;
 	let selected = compact_selection(&files, &compacted);
 	if selected.is_empty() {
-		tracing::debug!("memory compaction (user {user_id}): nothing over the size threshold");
+		tracing::debug!("memory compaction (user {actor}): nothing over the size threshold");
 		return Ok(());
 	}
 
@@ -571,7 +580,7 @@ async fn compact(
 		.count();
 	if repeats > 0 {
 		tracing::warn!(
-			"memory compaction (user {user_id}): {repeats} file(s) re-selected without shrinking"
+			"memory compaction (user {actor}): {repeats} file(s) re-selected without shrinking"
 		);
 	}
 

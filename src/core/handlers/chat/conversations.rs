@@ -6,6 +6,7 @@ use crate::{
 	core::{
 		handlers::{
 			artifact::artifacts as artifact_handlers,
+			auth::redacted_email,
 			chat::{
 				attachments,
 				chat_tools::{self, MAX_TOOL_ROUNDS},
@@ -977,7 +978,7 @@ fn spawn_reply_loop(
 		let storage_root = match filesystem::user_root(&data_dir, user_id) {
 			Ok(root) => root,
 			Err(e) => {
-				tracing::error!("storage root for user {user_id}: {}", e.label());
+				tracing::error!("storage root for user {actor}: {}", e.label());
 				hub.emit(ReplyEvent::Failed(ReplyError::WorkspaceUnavailable));
 				hub.finish_one();
 				return;
@@ -994,7 +995,7 @@ fn spawn_reply_loop(
 		let memories_root = match memories::memories_dir(&data_dir, user_id) {
 			Ok(root) => root,
 			Err(e) => {
-				tracing::error!("memories path for user {user_id}: {}", e.label());
+				tracing::error!("memories path for user {actor}: {}", e.label());
 				hub.emit(ReplyEvent::Failed(ReplyError::WorkspaceUnavailable));
 				hub.finish_one();
 				return;
@@ -1301,7 +1302,11 @@ fn build_search_provider(db: &Database, user_id: UserId) -> Option<RegisteredSea
 		Ok(Some(id)) => id,
 		Ok(None) => return None,
 		Err(e) => {
-			tracing::warn!("web search settings unavailable for user {user_id}: {}", e.label());
+			tracing::warn!(
+				"web search settings unavailable for user {}: {}",
+				redacted_email(db, user_id),
+				e.label()
+			);
 			return None;
 		},
 	};

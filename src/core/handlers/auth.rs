@@ -449,6 +449,21 @@ fn find_user_in_tx(conn: &Connection, user_id: UserId) -> Result<Option<User>> {
 	}
 }
 
+/// Redacted log identity for code that holds only a user id: the account's
+/// email through `Email::redacted` (`ma***@***le.org`), or the raw id when
+/// the row is already gone. Best-effort: it feeds log lines only, so a
+/// lookup failure falls back to the id instead of failing the caller.
+pub fn redacted_email(db: &Database, user_id: UserId) -> String {
+	db.get_record::<Email>(
+		schemas::USERS_FIND_EMAIL_BY_ID,
+		vec![DbValue::Text(user_id.to_string())],
+	)
+	.ok()
+	.flatten()
+	.map(|email| email.redacted())
+	.unwrap_or_else(|| user_id.to_string())
+}
+
 fn issue_tokens(db: &Database, user: &User, jwt_secret: &JwtSecret) -> Result<SuccessAuthResponse> {
 	let session = create_session(user);
 	let access_token = create_access_token(user, session.id, jwt_secret)?;
@@ -520,7 +535,7 @@ pub async fn login(
 			],
 		)?;
 		if inserted == 1 {
-			tracing::info!(user_id = %user.id, client_ip = %client_ip, "first admin created");
+			tracing::info!(user_email = %user.email.redacted(), client_ip = %client_ip, "first admin created");
 			return issue_tokens(db, &user, jwt_secret);
 		}
 
@@ -549,7 +564,7 @@ async fn login_existing(
 	};
 	let user = stored_user.filter(|_| password_matches).ok_or(Error::InvalidCredentials)?;
 
-	tracing::info!(user_id = %user.id, client_ip = %client_ip, "login");
+	tracing::info!(user_email = %user.email.redacted(), client_ip = %client_ip, "login");
 	issue_tokens(db, &user, jwt_secret)
 }
 
@@ -632,7 +647,7 @@ pub async fn register(
 		Ok(())
 	})?;
 
-	tracing::info!(user_id = %user.id, client_ip = %client_ip, "registered");
+	tracing::info!(user_email = %user.email.redacted(), client_ip = %client_ip, "registered");
 	issue_tokens(db, &user, jwt_secret)
 }
 
@@ -700,8 +715,15 @@ pub async fn refresh(
 						DbValue::Text(old.user_id.to_string()),
 					]),
 				)?;
+				// Log-attribution only: a lookup failure must not undo the
+				// session revocation above, so it never propagates.
+				let user_email = find_user_in_tx(tx, old.user_id)
+					.ok()
+					.flatten()
+					.map(|user| user.email.redacted())
+					.unwrap_or_else(|| old.user_id.to_string());
 				tracing::warn!(
-					user_id = %old.user_id,
+					user_email = %user_email,
 					session_id = %old.session_id,
 					"refresh token replay detected; session revoked"
 				);
@@ -777,7 +799,7 @@ pub async fn reset_password(
 	// Argon2 is CPU work: hash before taking the connection mutex.
 	let password_hash = hash_password(new_password).await?;
 
-	let user_id = db.with_immediate_transaction(|tx| -> Result<UserId> {
+	let user_email = db.with_immediate_transaction(|tx| -> Result<Email> {
 		let Some(record) = find_reset_token_in_tx(tx, &provided_hash)? else {
 			return Err(Error::InvalidToken);
 		};
@@ -812,10 +834,10 @@ pub async fn reset_password(
 			schemas::PASSWORD_RESET_TOKENS_DELETE_BY_USER,
 			params_from_iter(vec![DbValue::Text(user.id.to_string())]),
 		)?;
-		Ok(user.id)
+		Ok(user.email)
 	})?;
 
-	tracing::info!(user_id = %user_id, "password reset");
+	tracing::info!(user_email = %user_email.redacted(), "password reset");
 	Ok(())
 }
 

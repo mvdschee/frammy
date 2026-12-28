@@ -16,8 +16,10 @@ pub const USERS_UPDATE_PASSWORD: &str =
 pub const USERS_UPDATE_NAME: &str = "UPDATE users SET name = ?1 WHERE id = ?2";
 pub const USERS_COUNT: &str = "SELECT count(*) FROM users";
 pub const USERS_DELETE: &str = "DELETE FROM users WHERE id = ?1";
-/// Bare id list for background jobs that iterate every account.
-pub const USERS_LIST_IDS: &str = "SELECT id FROM users";
+/// Every account for background jobs that iterate users: the id for work,
+/// the email for redacted log attribution.
+pub const USERS_LIST: &str = "SELECT id, email FROM users";
+pub const USERS_FIND_EMAIL_BY_ID: &str = "SELECT email FROM users WHERE id = ?1";
 
 // --- WHITELIST ---
 /// Invite or reinvite: inserts the row or rotates its email-bound token hash

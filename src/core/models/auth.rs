@@ -331,10 +331,13 @@ pub struct User {
 	pub created_at: DateTime<Utc>,
 }
 
-/// A bare user id row, for background jobs that iterate every account.
+/// A user id plus email row, for background jobs that iterate every account:
+/// the id for ownership checks, the email for redacted log attribution
+/// (`Email::redacted`).
 #[derive(Debug, Clone)]
 pub struct UserRow {
 	pub id: UserId,
+	pub email: Email,
 }
 
 impl TryFrom<&rusqlite::Row<'_>> for UserRow {
@@ -343,6 +346,7 @@ impl TryFrom<&rusqlite::Row<'_>> for UserRow {
 	fn try_from(row: &rusqlite::Row<'_>) -> Result<Self> {
 		Ok(UserRow {
 			id: row_uuid(row, "id")?.into(),
+			email: row.get::<_, String>("email")?.parse()?,
 		})
 	}
 }

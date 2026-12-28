@@ -7,6 +7,7 @@ use crate::{
 	Error, Result,
 	core::{
 		handlers::{
+			auth::redacted_email,
 			chat::{
 				compaction::{COMPACTION_TASK_INTERVAL_SECS, CompactionContext, tick},
 				stream_hub::{STREAM_SWEEP_INTERVAL_SECS, StreamRegistry},
@@ -143,7 +144,12 @@ fn insert_run(
 		],
 	);
 	if let Err(e) = result {
-		tracing::warn!("task run log (task '{}', user {}): {}", task.as_str(), user_id, e.label());
+		tracing::warn!(
+			"task run log (task '{}', user {}): {}",
+			task.as_str(),
+			redacted_email(db, user_id),
+			e.label()
+		);
 	}
 }
 
