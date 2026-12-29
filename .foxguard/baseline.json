@@ -332,6 +332,24 @@
       "line": 42
     },
     {
+      "fingerprint": "217e01ec52e90d3e25bce3885861129e2992b0416e74f63611e67e98a85a132e",
+      "rule_id": "rs/no-unwrap-in-lib",
+      "file": "src/services/web/handlers/chat_preview.test.rs",
+      "line": 29
+    },
+    {
+      "fingerprint": "38273da8750d677fbb2ae3122b2ba2516162bea0ae4aaff7e8192834c72e18de",
+      "rule_id": "rs/no-unwrap-in-lib",
+      "file": "src/services/web/handlers/chat_preview.test.rs",
+      "line": 36
+    },
+    {
+      "fingerprint": "7905d1ed1d8d967d91b637c89f910bd8b700f103bc84cc9d2878052565545ff7",
+      "rule_id": "rs/no-unwrap-in-lib",
+      "file": "src/services/web/handlers/chat_preview.test.rs",
+      "line": 137
+    },
+    {
       "fingerprint": "427d01a1f1b13ba83f1066e508688412b6a08ce1365ecb708b8d56567a8bd58f",
       "rule_id": "rs/no-unwrap-in-lib",
       "file": "src/services/web/handlers/static_assets.test.rs",

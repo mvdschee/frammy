@@ -28,7 +28,7 @@
         </main>
 
         <!-- Active chat: top bar, messages, bottom composer -->
-        <main v-else ref="threadEl" class="thread" :class="{ 'mobile-hidden': artifactId && mobileView === 'preview' }">
+        <main v-else ref="threadEl" class="thread" :class="{ 'mobile-hidden': studioOpen && mobileView === 'preview' }">
             <header class="topbar">
                 <span class="title">{{ activeConversation?.title || activeConversation?.model }}</span>
                 <router-link v-if="projectId" class="project-chip" :to="`/projects/${projectId}`">
@@ -37,7 +37,7 @@
                     </svg>
                     <span>{{ projectName }}</span>
                 </router-link>
-                <div v-if="artifactId" class="studio-controls">
+                <div v-if="studioOpen" class="studio-controls">
                     <button
                         type="button"
                         class="studio-collapse"
@@ -155,13 +155,14 @@
         </main>
 
         <aside
-            v-if="artifactId"
+            v-if="studioOpen"
             ref="previewEl"
             class="studio-panel"
             :class="{ 'mobile-hidden': mobileView === 'chat', 'preview-closed': previewClosed }"
             :style="previewStyle"
         >
             <ArtifactPreview
+                v-if="showArtifactPreview && artifactId"
                 :artifact-id="artifactId"
                 :title="artifactTitle"
                 :messages="messages"
@@ -169,6 +170,12 @@
                 :streaming="stream.active"
                 :active="previewVisible"
                 @close="onPreviewClose"
+            />
+            <FilePreview
+                v-else-if="filePreviewVisible && filePreviewTarget"
+                :conversation-id="filePreviewTarget.conversationId"
+                :path="filePreviewTarget.path"
+                @close="onFilePreviewClose"
             />
             <div
                 class="studio-grip"
@@ -201,6 +208,8 @@ import { useProjects } from "@/features/projects/composables/useProjects";
 import Composer from "../components/Composer.vue";
 import Lightbox from "../components/Lightbox.vue";
 import MessageList from "../components/MessageList.vue";
+import FilePreview from "../components/FilePreview.vue";
+import { useFilePreview } from "../composables/useFilePreview";
 import { useChat } from "@/features/chat/composables/useChat";
 import { useAuth } from "@/features/auth/composables/useAuth";
 import Horizon from "@/shared/components/Horizon.vue";
@@ -284,6 +293,31 @@ const artifactTitle = ref("");
 const mobileView = ref<"chat" | "preview">("chat");
 const previewClosed = ref(false);
 
+// A shared HTML/SVG file card opens its live preview in this same side panel
+// (resizable with the grip like the artifact studio). An artifact-linked chat
+// hides its own studio preview while the file preview is open.
+const { current: filePreviewTarget, close: closeFilePreview } = useFilePreview();
+const studioOpen = computed(() => artifactId.value !== null || filePreviewTarget.value !== null);
+const showArtifactPreview = computed(() => artifactId.value !== null && filePreviewTarget.value === null);
+
+// Opening a file preview re-reveals the panel; on narrow screens it swaps to
+// the preview view directly (the card click already expressed that intent).
+// Switching chats closes it so a stale conversation's file is not shown.
+watch(filePreviewTarget, (target) => {
+    if (target) {
+        previewClosed.value = false;
+        mobileView.value = "preview";
+    }
+});
+
+function onFilePreviewClose(): void {
+    closeFilePreview();
+    mobileView.value = "chat";
+}
+watch(activeId, () => {
+    if (filePreviewTarget.value) closeFilePreview();
+});
+
 // Mirrors the narrow/wide CSS breakpoint so the preview knows when it is
 // actually on screen: hiding it revokes its preview token.
 const narrowQuery = window.matchMedia(`(max-width: ${BREAKPOINTS.l}px)`);
@@ -293,6 +327,9 @@ function onNarrowChange(event: MediaQueryListEvent): void {
 }
 const previewVisible = computed(
     () => artifactId.value !== null && !previewClosed.value && (!narrow.value || mobileView.value === "preview"),
+);
+const filePreviewVisible = computed(
+    () => filePreviewTarget.value !== null && !previewClosed.value && (!narrow.value || mobileView.value === "preview"),
 );
 
 const PREVIEW_MIN = 320;
@@ -807,10 +844,9 @@ async function onModelChange(next: { provider: string; model: string; effort: st
     // notch (browser and PWA alike), so the title needs to sit below it.
     @media all and (max-width: variables.$m) {
         align-items: center;
-        min-height: 4.25rem;
-        padding: 0.75rem 1rem;
-        padding-left: 4.25rem;
-        padding-top: calc(1.25rem + env(safe-area-inset-top, 0px));
+        min-height: calc(4.25rem + env(safe-area-inset-top, 0px));
+        padding: calc(0.75rem + env(safe-area-inset-top, 0px)) 1rem 0.75rem
+            calc(4.25rem + env(safe-area-inset-left, 0px));
     }
 }
 

@@ -1,6 +1,7 @@
 use super::{
-	build_system_prompt, insert_message, insert_user_message_with_attachments, send_message,
-	to_chat_message,
+	WORKSPACE_PREVIEW_TOKEN_AUDIENCE, WorkspacePreviewClaims, build_system_prompt, insert_message,
+	insert_user_message_with_attachments, mint_workspace_preview_token, send_message,
+	to_chat_message, verify_workspace_preview_session, verify_workspace_preview_token,
 };
 use crate::{
 	Error, Result,
@@ -8,8 +9,8 @@ use crate::{
 	core::{
 		handlers::{
 			artifact::artifacts::{
-				adopt_chat_title, artifact_dir, create_artifact, delete_artifact, get_artifact,
-				update_artifact,
+				PREVIEW_TOKEN_AUDIENCE, adopt_chat_title, artifact_dir, create_artifact,
+				delete_artifact, get_artifact, mint_preview_token, update_artifact,
 			},
 			chat::{
 				attachments,
@@ -32,9 +33,9 @@ use crate::{
 		models::{
 			artifact::artifacts::{
 				Artifact, ArtifactId, ArtifactKind, ArtifactTitle, CreateArtifactPayload,
-				UpdateArtifactPayload,
+				PreviewToken, UpdateArtifactPayload,
 			},
-			auth::{Caller, UserId},
+			auth::{Caller, JwtId, JwtSecret, SessionVersion, UnixSeconds, UserId},
 			chat::{
 				conversations::{
 					AttachmentId, AttachmentInput, BulkConversationPayload, ChatMessageId,
@@ -1443,5 +1444,109 @@ fn payload_constructors_enforce_the_same_caps_as_deserialization() -> Result<()>
 	let too_many_ids: Vec<ConversationId> =
 		(0..=MAX_BULK_CONVERSATIONS).map(|_| ConversationId::new()).collect();
 	assert!(matches!(BulkConversationPayload::try_new(too_many_ids), Err(Error::Chat(_))));
+	Ok(())
+}
+
+#[test]
+fn workspace_preview_tokens_are_scoped_to_owner_conversation_and_lifetime() -> Result<()> {
+	let (db, dir) = open_db("frammy-conversations-test-ws-preview-token")?;
+	let data_dir = data_dir_for(&dir)?;
+	let owner = seed_user(&db, UserId::new());
+	let other = seed_user(&db, UserId::new());
+	let secret = JwtSecret::try_new("p".repeat(64))?;
+	let chat = create_conversation(&db, owner, create_conversation_payload(None)?)?;
+	let sibling = create_conversation(&db, owner, create_conversation_payload(None)?)?;
+
+	let minted = mint_workspace_preview_token(&db, owner, chat.id, &secret)?;
+	let token = minted.token;
+	assert_eq!(verify_workspace_preview_token(&token, &secret, chat.id)?.user_id, owner);
+	let second = mint_workspace_preview_token(&db, owner, chat.id, &secret)?;
+	assert_ne!(minted.jti, second.jti);
+
+	// The conversation id is part of the claim: the token does not open a sibling.
+	assert!(matches!(
+		verify_workspace_preview_token(&token, &secret, sibling.id),
+		Err(Error::InvalidToken)
+	));
+	// The artifact preview audience does not open a workspace either.
+	let artifact = create_design(&db, &data_dir, owner, "Design")?;
+	let artifact_token = mint_preview_token(&db, owner, artifact.id, &secret)?;
+	assert!(verify_workspace_preview_token(&artifact_token.token, &secret, chat.id).is_err());
+
+	// A different signing key rejects the token.
+	let wrong_secret = JwtSecret::try_new("q".repeat(64))?;
+	assert!(verify_workspace_preview_token(&token, &wrong_secret, chat.id).is_err());
+
+	// Only the owner gets a token; a foreign or deleted chat reads as not found.
+	let foreign_chat = create_conversation(&db, other, create_conversation_payload(None)?)?;
+	assert!(matches!(
+		mint_workspace_preview_token(&db, owner, foreign_chat.id, &secret),
+		Err(Error::NotFound(_))
+	));
+	delete_conversation(&db, owner, chat.id)?;
+	assert!(matches!(
+		mint_workspace_preview_token(&db, owner, chat.id, &secret),
+		Err(Error::NotFound(_))
+	));
+
+	// An expired token with the right audience is still rejected.
+	let claims = WorkspacePreviewClaims {
+		sub: owner,
+		conv: chat.id,
+		aud: WORKSPACE_PREVIEW_TOKEN_AUDIENCE.to_string(),
+		exp: UnixSeconds::new(1),
+		iat: UnixSeconds::new(1),
+		jti: JwtId::new(),
+		sv: SessionVersion::initial(),
+	};
+	let key = jsonwebtoken::EncodingKey::from_secret(secret.as_bytes())
+		.map_err(|e| Error::Auth(e.to_string()))?;
+	let expired = PreviewToken::new(
+		jsonwebtoken::encode(&jsonwebtoken::Header::default(), &claims, &key)
+			.map_err(|e| Error::Auth(e.to_string()))?,
+	);
+	assert!(verify_workspace_preview_token(&expired, &secret, chat.id).is_err());
+	Ok(())
+}
+
+#[test]
+fn workspace_preview_tokens_require_the_live_session_version() -> Result<()> {
+	let (db, _dir) = open_db("frammy-conversations-test-ws-preview-session")?;
+	let user = seed_user(&db, UserId::new());
+	let secret = JwtSecret::try_new("p".repeat(64))?;
+	let chat = create_conversation(&db, user, create_conversation_payload(None)?)?;
+
+	let minted = mint_workspace_preview_token(&db, user, chat.id, &secret)?;
+	assert_eq!(
+		verify_workspace_preview_session(&db, &minted.token, &secret, chat.id)?.user_id,
+		user
+	);
+
+	// A password reset bumps the generation: the live preview token is dead.
+	db.execute(
+		"UPDATE users SET session_version = session_version + 1 WHERE id = ?1",
+		vec![DbValue::Text(user.to_string())],
+	)?;
+	assert!(matches!(
+		verify_workspace_preview_session(&db, &minted.token, &secret, chat.id),
+		Err(Error::InvalidToken)
+	));
+
+	// A token without the `sv` claim fails decoding.
+	let claims = serde_json::json!({
+		"sub": user.to_string(),
+		"conv": chat.id.to_string(),
+		"aud": WORKSPACE_PREVIEW_TOKEN_AUDIENCE,
+		"exp": 2_000_000_000usize,
+		"iat": 1_700_000_000usize,
+		"jti": JwtId::new().to_string(),
+	});
+	let key = jsonwebtoken::EncodingKey::from_secret(secret.as_bytes())
+		.map_err(|e| Error::Auth(e.to_string()))?;
+	let legacy = PreviewToken::new(
+		jsonwebtoken::encode(&jsonwebtoken::Header::default(), &claims, &key)
+			.map_err(|e| Error::Auth(e.to_string()))?,
+	);
+	assert!(verify_workspace_preview_token(&legacy, &secret, chat.id).is_err());
 	Ok(())
 }

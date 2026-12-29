@@ -166,7 +166,7 @@ export type StreamEvent =
 // --- REST ---
 
 import { request, requestVoid } from "@/shared/utils";
-import { uploadFile } from "@/shared/authedFetch";
+import { fetchAuthed, uploadFile } from "@/shared/authedFetch";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -260,4 +260,39 @@ export async function uploadAttachment(conversationId: string, file: File): Prom
     }
     const uploaded = await uploadFile<UploadedAttachment[]>(`/conversations/${conversationId}/attachments`, file);
     return uploaded[0];
+}
+
+// --- Workspace preview tokens (HTML/SVG file cards) ---
+
+interface PreviewTokenResponse {
+    token: string;
+}
+
+/**
+ * Mints the short-lived workspace preview token for the file-card preview URL
+ * path. The opaque sandbox iframe cannot rely on cookies for its cross-site
+ * asset requests (Firefox omits them), so the token goes into the first path
+ * segment instead.
+ */
+export async function mintWorkspacePreviewToken(conversationId: string): Promise<string> {
+    if (!UUID_RE.test(conversationId)) {
+        throw new Error("API preview-token: invalid conversation id");
+    }
+    const res = await fetchAuthed(`/api/v1/conversations/${conversationId}/preview-token`, {
+        method: "POST",
+    });
+    if (!res.ok) throw new Error(`API /conversations/${conversationId}/preview-token: ${res.status}`);
+    const body = (await res.json()) as PreviewTokenResponse;
+    return body.token;
+}
+
+/** Revokes the conversation's live workspace preview token; fire-and-forget safe. */
+export async function revokeWorkspacePreviewToken(conversationId: string): Promise<void> {
+    if (!UUID_RE.test(conversationId)) {
+        throw new Error("API preview-token: invalid conversation id");
+    }
+    const res = await fetchAuthed(`/api/v1/conversations/${conversationId}/preview-token`, {
+        method: "DELETE",
+    });
+    if (!res.ok) throw new Error(`API /conversations/${conversationId}/preview-token: ${res.status}`);
 }

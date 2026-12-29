@@ -9,7 +9,7 @@ use crate::{
 	services::web::{
 		HttpServerState,
 		extractors::AppJson,
-		middleware::{PreviewFrame, PreviewGrant, map_error, preview_token_cache_key},
+		middleware::{PreviewGrant, map_error, preview_response, preview_token_cache_key},
 	},
 };
 use axum::{
@@ -198,13 +198,6 @@ fn serve_preview(
 	};
 
 	preview_response(response)
-}
-
-/// Marks a response as coming from the frameable preview route (see
-/// [`PreviewFrame`]).
-fn preview_response(mut response: Response) -> Response {
-	response.extensions_mut().insert(PreviewFrame);
-	response
 }
 
 #[cfg(test)]

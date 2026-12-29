@@ -200,6 +200,14 @@ pub(crate) fn policy_for(method: &str, path: &str) -> Option<RoutePolicy> {
 		// Shared workspace files: fired per file card (render or download) —
 		// a handful per reply, so interactive use stays far under the cap.
 		("GET", "/conversations/{id}/files/{*path}") => policy(Limit::Minimal, BodyLimit::Json),
+		// Workspace preview: the file-card iframe loads the shared HTML/SVG
+		// plus every relative asset on each open and reload — automatic, many
+		// local reads per view. The token mint and revoke ride the same burst
+		// around each load/teardown, like the artifact preview above.
+		("GET", "/conversations/{id}/preview/{token}/{*path}")
+		| ("POST" | "DELETE", "/conversations/{id}/preview-token") => {
+			policy(Limit::Asset, BodyLimit::Json)
+		},
 		// Attachment thumbnails and file chips: one automatic read each per view.
 		("GET", "/attachments/{id}") => policy(Limit::Minimal, BodyLimit::Json),
 		// Memory list: one local query per settings open.

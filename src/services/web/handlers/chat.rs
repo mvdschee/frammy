@@ -4,6 +4,7 @@ use crate::{
 	Error,
 	core::{
 		handlers::{
+			artifact::artifacts as artifact_handlers,
 			chat::{
 				attachments, compaction as core_compaction, conversations as core_chat,
 				conversations::ReplyEvent,
@@ -12,6 +13,7 @@ use crate::{
 			filesystem,
 		},
 		models::{
+			artifact::artifacts::PreviewMediaType,
 			auth::{Caller, Claims},
 			chat::conversations::{
 				AttachmentId, BulkConversationPayload, ConversationId, CreateConversationPayload,
@@ -22,7 +24,14 @@ use crate::{
 	},
 	services::{
 		providers::ProviderEvent,
-		web::{HttpServerState, extractors::AppJson, handlers::upload, middleware::map_error},
+		web::{
+			HttpServerState,
+			extractors::AppJson,
+			handlers::upload,
+			middleware::{
+				PreviewGrant, map_error, preview_response, workspace_preview_token_cache_key,
+			},
+		},
 	},
 };
 use axum::{
@@ -528,6 +537,110 @@ pub async fn get_workspace_file_handler(
 		Err(e) => map_error(e),
 	}
 }
+
+#[derive(Serialize)]
+struct PreviewTokenResponse {
+	token: String,
+}
+
+/// Mints the short-lived workspace preview token for the preview URL path,
+/// mirroring the artifact preview token: the token rides in the path (not a
+/// cookie) because the opaque-origin sandbox makes the iframe's asset
+/// requests cross-site.
+pub async fn get_workspace_preview_token_handler(
+	State(state): State<HttpServerState>,
+	Extension(claims): Extension<Claims>,
+	Path(conversation_id): Path<ConversationId>,
+) -> Response {
+	tracing::trace!("POST /api/v1/conversations/{conversation_id}/preview-token");
+
+	match core_chat::mint_workspace_preview_token(
+		&state.db,
+		claims.sub,
+		conversation_id,
+		&state.jwt_secret,
+	) {
+		Ok(minted) => {
+			// Only the latest token id is live for this conversation.
+			let stored = state.cache.set(
+				&workspace_preview_token_cache_key(conversation_id),
+				&minted.jti.to_string(),
+				artifact_handlers::PREVIEW_TOKEN_TTL_SECS as u64,
+			);
+
+			if let Err(e) = stored {
+				return map_error(e);
+			}
+
+			Json(PreviewTokenResponse {
+				token: minted.token.expose().to_string(),
+			})
+			.into_response()
+		},
+		Err(e) => map_error(e),
+	}
+}
+
+/// Revokes this conversation's live workspace preview token (the preview is
+/// collapsed or the card unmounted). Ownership checked; foreign or unknown
+/// conversations read as not found.
+pub async fn delete_workspace_preview_token_handler(
+	State(state): State<HttpServerState>,
+	Extension(claims): Extension<Claims>,
+	Path(conversation_id): Path<ConversationId>,
+) -> Response {
+	tracing::trace!("DELETE /api/v1/conversations/{conversation_id}/preview-token");
+
+	match core_chat::load_owned_conversation(&state.db, claims.sub, conversation_id) {
+		Ok(_) => match state.cache.delete(&workspace_preview_token_cache_key(conversation_id)) {
+			Ok(()) => StatusCode::NO_CONTENT.into_response(),
+			Err(e) => map_error(e),
+		},
+		Err(e) => map_error(e),
+	}
+}
+
+/// The workspace preview route: serves one shared file inline with its real
+/// content type and `no-store` (cache-busting queries are ignored), loaded by
+/// `core_chat::load_workspace_file` — ownership, path confinement and the
+/// regular-file read all live there, and every file failure reads as 404.
+/// The content type is keyed by the file's extension ([`PreviewMediaType`]),
+/// like the artifact preview: byte sniffing has no web types and would serve
+/// HTML as `text/plain`. Authenticated by [`workspace_preview_auth`] (the
+/// handler reads the injected [`PreviewGrant`]); marked with
+/// [`preview_response`] so `security_headers` drops `X-Frame-Options` and
+/// sends the preview CSP.
+pub async fn get_workspace_preview_handler(
+	State(state): State<HttpServerState>,
+	Extension(grant): Extension<PreviewGrant>,
+	Path((conversation_id, _token, raw_path)): Path<(ConversationId, String, String)>,
+) -> Response {
+	tracing::trace!("GET /api/v1/conversations/{conversation_id}/preview");
+
+	let response = match core_chat::load_workspace_file(
+		&state.db,
+		&state.data_dir,
+		grant.user_id,
+		conversation_id,
+		&raw_path,
+	) {
+		Ok(file) => (
+			[
+				(header::CONTENT_TYPE, PreviewMediaType::for_path(&raw_path).as_str().to_string()),
+				(header::CACHE_CONTROL, "no-store".to_string()),
+			],
+			file.bytes,
+		)
+			.into_response(),
+		Err(e) => map_error(e),
+	};
+
+	preview_response(response)
+}
+
+#[cfg(test)]
+#[path = "chat_preview.test.rs"]
+mod preview_tests;
 
 #[cfg(test)]
 mod tests {

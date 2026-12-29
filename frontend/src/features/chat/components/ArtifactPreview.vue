@@ -376,6 +376,16 @@ onUnmounted(() => {
     }
 }
 
+// Mobile: the fixed drawer toggle floats at the top-left, so the bar clears it
+// like the chat topbar and the file preview bar.
+@media all and (max-width: variables.$m) {
+    .artifact-preview:not(.expanded) .preview-bar {
+        min-height: calc(4.25rem + env(safe-area-inset-top, 0px));
+        padding: calc(0.75rem + env(safe-area-inset-top, 0px)) calc(0.6rem + env(safe-area-inset-right, 0px)) 0.75rem
+            calc(4.25rem + env(safe-area-inset-left, 0px));
+    }
+}
+
 .preview-body {
     position: relative;
     flex: 1;

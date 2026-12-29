@@ -26,8 +26,10 @@ use crate::{
 		},
 		models::{
 			TITLE_MAX_CHARS,
-			artifact::artifacts::ArtifactId,
-			auth::{Caller, UserId},
+			artifact::artifacts::{
+				ArtifactId, MintedPreviewToken, PreviewToken, VerifiedPreviewToken,
+			},
+			auth::{Caller, JwtId, JwtSecret, SessionVersion, UnixSeconds, User, UserId},
 			chat::{
 				compaction::EstimatedTokens,
 				conversations::{
@@ -63,7 +65,9 @@ use crate::{
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use chrono::{DateTime, Utc};
 use futures_util::StreamExt;
+use jsonwebtoken::{Algorithm, DecodingKey, EncodingKey, Header, Validation, decode, encode};
 use rusqlite::{Connection, params_from_iter};
+use serde::{Deserialize, Serialize};
 use std::{collections::HashMap, sync::Arc};
 use tokio::{spawn, task::spawn_blocking};
 
@@ -1298,15 +1302,12 @@ fn spawn_reply_loop(
 /// the web tools are simply not offered, and the model never sees them.
 /// No stored key is a normal, quiet case; only unexpected failures warn.
 fn build_search_provider(db: &Database, user_id: UserId) -> Option<RegisteredSearchProvider> {
+	let actor = redacted_email(db, user_id);
 	let provider_id = match instance_settings::load_web_search(db) {
 		Ok(Some(id)) => id,
 		Ok(None) => return None,
 		Err(e) => {
-			tracing::warn!(
-				"web search settings unavailable for user {}: {}",
-				redacted_email(db, user_id),
-				e.label()
-			);
+			tracing::warn!("web search settings unavailable for user {actor}: {}", e.label());
 			return None;
 		},
 	};
@@ -1536,6 +1537,117 @@ pub fn load_workspace_file(
 
 	filesystem::serve_file_under(workspace.as_ref(), raw_path, filesystem::MAX_UPLOAD_BYTES as u64)
 		.map_err(|_| not_found())
+}
+
+/// Audience claim that separates workspace preview tokens from session access
+/// tokens (and from artifact preview tokens, which carry their own audience).
+pub const WORKSPACE_PREVIEW_TOKEN_AUDIENCE: &str = "workspace-preview";
+
+/// Claims of a workspace preview token: scoped to one user and one
+/// conversation, audience-marked so it cannot be replayed as a session access
+/// token or authenticate the artifact preview routes.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct WorkspacePreviewClaims {
+	pub sub: UserId,
+	pub conv: ConversationId,
+	pub aud: String,
+	pub exp: UnixSeconds,
+	pub iat: UnixSeconds,
+	pub jti: JwtId,
+	/// The user's session generation at mint time; required so old preview
+	/// tokens fail closed and a password reset invalidates live previews.
+	pub sv: SessionVersion,
+}
+
+/// Mints a short-lived preview token for one conversation workspace the
+/// caller owns. Not owned or unknown reads as not found (no token for
+/// anything else). Mirrors the artifact preview token; only the audience and
+/// the claim field differ.
+pub fn mint_workspace_preview_token(
+	db: &Database,
+	user_id: UserId,
+	conversation_id: ConversationId,
+	jwt_secret: &JwtSecret,
+) -> Result<MintedPreviewToken> {
+	load_owned_conversation(db, user_id, conversation_id)?;
+	let user = db
+		.get_record::<User>(schemas::USERS_FIND_BY_ID, vec![DbValue::Text(user_id.to_string())])?
+		.ok_or(Error::InvalidToken)?;
+
+	let now = Utc::now().timestamp() as usize;
+	let jti = JwtId::new();
+	let claims = WorkspacePreviewClaims {
+		sub: user_id,
+		conv: conversation_id,
+		aud: WORKSPACE_PREVIEW_TOKEN_AUDIENCE.to_string(),
+		exp: UnixSeconds::new(now + artifact_handlers::PREVIEW_TOKEN_TTL_SECS),
+		iat: UnixSeconds::new(now),
+		jti,
+		sv: user.session_version,
+	};
+	let key =
+		EncodingKey::from_secret(jwt_secret.as_bytes()).map_err(|e| Error::Auth(e.to_string()))?;
+
+	let token = encode(&Header::default(), &claims, &key)
+		.map_err(|e| Error::Auth(e.to_string()))
+		.map(PreviewToken::new)?;
+
+	Ok(MintedPreviewToken {
+		token,
+		jti,
+	})
+}
+
+/// Verifies a workspace preview token and returns the user and token id it
+/// carries. The conversation id must match the claim, and the audience/expiry
+/// checks reject session tokens, artifact tokens, tampered tokens and expired
+/// previews.
+pub fn verify_workspace_preview_token(
+	token: &PreviewToken,
+	jwt_secret: &JwtSecret,
+	conversation_id: ConversationId,
+) -> Result<VerifiedPreviewToken> {
+	let key = DecodingKey::from_secret(jwt_secret.as_bytes())?;
+	let mut validation = Validation::new(Algorithm::HS256);
+
+	validation.set_audience(&[WORKSPACE_PREVIEW_TOKEN_AUDIENCE]);
+	validation.set_required_spec_claims(&["exp", "aud"]);
+
+	let claims = decode::<WorkspacePreviewClaims>(token.expose(), &key, &validation)?.claims;
+
+	if claims.conv != conversation_id {
+		return Err(Error::InvalidToken);
+	}
+
+	Ok(VerifiedPreviewToken {
+		user_id: claims.sub,
+		jti: claims.jti,
+		session_version: claims.sv,
+	})
+}
+
+/// Verifies a workspace preview token against the live session: signature and
+/// claims, then the owner's existence and current session version. A password
+/// reset invalidates every live preview token.
+pub fn verify_workspace_preview_session(
+	db: &Database,
+	token: &PreviewToken,
+	jwt_secret: &JwtSecret,
+	conversation_id: ConversationId,
+) -> Result<VerifiedPreviewToken> {
+	let verified = verify_workspace_preview_token(token, jwt_secret, conversation_id)?;
+	let user = db
+		.get_record::<User>(
+			schemas::USERS_FIND_BY_ID,
+			vec![DbValue::Text(verified.user_id.to_string())],
+		)?
+		.ok_or(Error::InvalidToken)?;
+
+	if user.session_version != verified.session_version {
+		return Err(Error::InvalidToken);
+	}
+
+	Ok(verified)
 }
 
 fn ensure_workspace(storage: &UserStorage, path: &SafePath) -> Result<()> {

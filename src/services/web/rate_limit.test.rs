@@ -22,6 +22,16 @@ fn preview_assets_get_the_burst_tier() {
 }
 
 #[test]
+fn workspace_preview_assets_get_the_burst_tier() {
+	assert_eq!(
+		tier("GET", "/conversations/{id}/preview/{token}/{*path}").preset(),
+		Limit::Asset.preset()
+	);
+	assert_eq!(tier("POST", "/conversations/{id}/preview-token").preset(), Limit::Asset.preset());
+	assert_eq!(tier("DELETE", "/conversations/{id}/preview-token").preset(), Limit::Asset.preset());
+}
+
+#[test]
 fn invite_setup_and_pricing_refresh_routes_have_explicit_tiers() {
 	assert_eq!(tier("POST", "/auth/login").preset(), Limit::High.preset());
 	assert_eq!(tier("POST", "/auth/register").preset(), Limit::High.preset());
@@ -91,6 +101,9 @@ fn every_registered_route_has_an_explicit_tier() {
 		("POST", "/conversations/{id}/compact"),
 		("GET", "/compactions"),
 		("GET", "/conversations/{id}/files/{*path}"),
+		("GET", "/conversations/{id}/preview/{token}/{*path}"),
+		("POST", "/conversations/{id}/preview-token"),
+		("DELETE", "/conversations/{id}/preview-token"),
 		("GET", "/conversations/{id}/stream"),
 		("POST", "/conversations/{id}/stream/stop"),
 		("POST", "/conversations/{id}/attachments"),

@@ -315,7 +315,8 @@ function close(): void {
     transform: translateY(6px) scale(0.98);
 }
 
-// Narrow screens: full-height sheet, nav becomes a horizontal tab row
+// Narrow screens: full-height sheet, nav becomes a horizontal tab row at the
+// bottom edge (like a tab bar), clear of the home indicator.
 @media all and (max-width: variables.$s) {
     .overlay {
         padding: 0;
@@ -337,21 +338,24 @@ function close(): void {
         flex-direction: column;
     }
 
+    .content {
+        order: 1;
+        padding-bottom: 1.2rem;
+    }
+
     .nav {
+        order: 2;
         width: auto;
         flex-direction: row;
         overflow-x: auto;
         padding: 0.4rem 0.8rem;
+        padding-bottom: calc(0.4rem + env(safe-area-inset-bottom, 0px));
         border-right: none;
-        border-bottom: 1px solid var(--border);
+        border-top: 1px solid var(--border);
 
         .item {
             flex-shrink: 0;
         }
-    }
-
-    .content {
-        padding-bottom: calc(1.2rem + env(safe-area-inset-bottom, 0px));
     }
 }
 

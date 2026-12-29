@@ -1,10 +1,14 @@
 use crate::{
 	Error,
 	core::{
-		handlers::{artifact::artifacts as core_artifacts, auth as core_auth},
+		handlers::{
+			artifact::artifacts as core_artifacts, auth as core_auth,
+			chat::conversations as core_chat,
+		},
 		models::{
 			artifact::artifacts::{ArtifactId, PreviewToken},
 			auth::{AccessToken, Claims, ClientIp, Role, User, UserId},
+			chat::conversations::ConversationId,
 			config::{AllowedOrigins, TrustProxy, normalize_ip},
 		},
 	},
@@ -140,11 +144,13 @@ const APP_CSP: &str = "default-src 'self'; script-src 'self'; style-src 'self' '
 /// Artifact preview CSP (04 designs, v1): generated pages run in an opaque
 /// sandbox, cannot call the API or reach the network, and are frameable only
 /// by our own origin. `style-src 'unsafe-inline'` covers inline `style=""`
-/// attributes and `<style>` blocks; scripts stay external relative files. The
+/// attributes and `<style>` blocks, and `script-src` allows inline scripts so
+/// chat-shared single-file mockups (no external bundle) still run in the
+/// sandbox; `connect-src 'none'` keeps every such page off the network. The
 /// `sandbox` directive mirrors the frontend iframe's sandbox attribute so a
 /// direct navigation to the preview URL (not only a framed embed) still runs
 /// the model-generated page in an opaque origin.
-const PREVIEW_CSP: &str = "default-src 'none'; script-src 'self'; \
+const PREVIEW_CSP: &str = "default-src 'none'; script-src 'self' 'unsafe-inline'; \
 	style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; \
 	font-src 'self' data: blob:; media-src 'self' data: blob:; connect-src 'none'; \
 	form-action 'none'; base-uri 'none'; frame-ancestors 'self'; \
@@ -438,6 +444,13 @@ pub(crate) fn preview_token_cache_key(artifact_id: ArtifactId) -> String {
 	format!("preview_token:{artifact_id}")
 }
 
+/// Cache key for one conversation's single live workspace preview token id,
+/// same lifecycle as the artifact key. The `conv:` segment keeps the two key
+/// spaces apart (ids are plain uuids in both).
+pub(crate) fn workspace_preview_token_cache_key(conversation_id: ConversationId) -> String {
+	format!("preview_token:conv:{conversation_id}")
+}
+
 fn preview_auth_failure(error: Error) -> Response {
 	let mut response = map_error(error);
 	// Keep preview framing/CSP headers on auth rejections too, so the route
@@ -495,4 +508,68 @@ pub fn preview_protected(
 ) -> Router<HttpServerState> {
 	rate_limit::enforced(router, state)
 		.layer(middleware::from_fn_with_state(state.clone(), preview_auth))
+}
+
+/// Workspace preview check for the conversation preview route group: verifies
+/// the path token, checks it is the conversation's current live token id (in
+/// the cache), then injects a [`PreviewGrant`]. Parallel to [`preview_auth`];
+/// the separate token audience keeps the two kinds non-interchangeable.
+/// Rejections keep the preview framing headers.
+pub async fn workspace_preview_auth(
+	State(state): State<HttpServerState>,
+	Path(params): Path<HashMap<String, String>>,
+	req: Request,
+	next: Next,
+) -> Result<Response, Response> {
+	let conversation_id = params
+		.get("id")
+		.and_then(|raw| ConversationId::parse(raw).ok())
+		.ok_or_else(|| preview_auth_failure(Error::InvalidToken))?;
+	let token =
+		params.get("token").cloned().ok_or_else(|| preview_auth_failure(Error::InvalidToken))?;
+
+	let token = PreviewToken::new(token);
+	let verified = core_chat::verify_workspace_preview_session(
+		&state.db,
+		&token,
+		&state.jwt_secret,
+		conversation_id,
+	)
+	.map_err(preview_auth_failure)?;
+	// Deleted/unknown conversations stay 404 before the live-token check
+	// (missing cache entry would otherwise turn them into a 401).
+	core_chat::load_owned_conversation(&state.db, verified.user_id, conversation_id)
+		.map_err(preview_auth_failure)?;
+
+	let live = state
+		.cache
+		.get(&workspace_preview_token_cache_key(conversation_id))
+		.map_err(preview_auth_failure)?
+		.ok_or_else(|| preview_auth_failure(Error::InvalidToken))?;
+	if live != verified.jti.to_string() {
+		return Err(preview_auth_failure(Error::InvalidToken));
+	}
+
+	let mut req = req;
+	req.extensions_mut().insert(PreviewGrant {
+		user_id: verified.user_id,
+	});
+	Ok(next.run(req).await)
+}
+
+/// Wraps the workspace preview route group with [`workspace_preview_auth`]
+/// and the rate limiter (same ordering as [`protected`]).
+pub fn workspace_preview_protected(
+	router: Router<HttpServerState>,
+	state: &HttpServerState,
+) -> Router<HttpServerState> {
+	rate_limit::enforced(router, state)
+		.layer(middleware::from_fn_with_state(state.clone(), workspace_preview_auth))
+}
+
+/// Marks a response as coming from a frameable preview route (see
+/// [`PreviewFrame`]).
+pub(crate) fn preview_response(mut response: Response) -> Response {
+	response.extensions_mut().insert(PreviewFrame);
+	response
 }

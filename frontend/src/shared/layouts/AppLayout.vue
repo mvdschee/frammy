@@ -115,9 +115,10 @@ onUnmounted(() => {
 
 .menu-toggle {
     position: fixed;
-    // Matches the topbar's safe-area buffer so the button sits on its row
-    top: calc(1.25rem + env(safe-area-inset-top, 0px));
-    left: max(1.25rem, env(safe-area-inset-left, 0px));
+    // Centered in the 4.25rem mobile header band, with 0.75rem clearance on
+    // every side so the title row and action buttons line up with it.
+    top: calc(0.75rem + env(safe-area-inset-top, 0px));
+    left: max(0.75rem, env(safe-area-inset-left, 0px));
     z-index: 50;
     display: none;
     place-items: center;

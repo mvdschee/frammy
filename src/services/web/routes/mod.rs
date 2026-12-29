@@ -6,7 +6,9 @@ use crate::{
 			artifact, auth, chat, group, instance_settings, instruction, memories, project,
 			providers, static_assets, system, tasks, usage, user_settings,
 		},
-		middleware::{admin_only, origin_required, preview_protected, protected},
+		middleware::{
+			admin_only, origin_required, preview_protected, protected, workspace_preview_protected,
+		},
 		rate_limit,
 	},
 };
@@ -104,6 +106,10 @@ pub fn chat_routes() -> Router<HttpServerState> {
 		get "/compactions" => chat::recent_compactions_handler,
 		// Workspace files shared into the chat by the `share_file` tool.
 		get "/conversations/{id}/files/{*path}" => chat::get_workspace_file_handler,
+		// Workspace preview tokens: minted for the HTML/SVG file cards, revoked
+		// when the preview closes (same lifecycle as artifact preview tokens).
+		post "/conversations/{id}/preview-token" => chat::get_workspace_preview_token_handler,
+		delete "/conversations/{id}/preview-token" => chat::delete_workspace_preview_token_handler,
 		// Reconnect to a conversation's live reply run (SSE), and stop it.
 		get "/conversations/{id}/stream" => chat::stream_handler,
 		post "/conversations/{id}/stream/stop" => chat::stop_stream_handler,
@@ -156,6 +162,17 @@ pub fn preview_routes() -> Router<HttpServerState> {
 		get "/artifacts/{id}/preview/{token}" => artifact::get_artifact_preview_index_handler,
 		get "/artifacts/{id}/preview/{token}/" => artifact::get_artifact_preview_index_handler,
 		get "/artifacts/{id}/preview/{token}/{*path}" => artifact::get_artifact_preview_handler,
+	)
+}
+
+/// Workspace preview routes: the conversation-workspace sibling of
+/// [`preview_routes`], authenticated by the token minted via
+/// `POST /conversations/{id}/preview-token`. The preview always targets the
+/// concrete shared file, so there is no index fallback route.
+pub fn workspace_preview_routes() -> Router<HttpServerState> {
+	routes!(
+		Router::new();
+		get "/conversations/{id}/preview/{token}/{*path}" => chat::get_workspace_preview_handler,
 	)
 }
 
@@ -230,6 +247,7 @@ pub fn router(state: &HttpServerState) -> Result<Router<HttpServerState>> {
 		.nest("/api/v1", guarded(protected(artifact_routes(), state)))
 		.nest("/api/v1", guarded(protected(project_routes(), state)))
 		.nest("/api/v1", guarded(preview_protected(preview_routes(), state)))
+		.nest("/api/v1", guarded(workspace_preview_protected(workspace_preview_routes(), state)))
 		.nest("/api/v1", guarded(admin_only(admin_routes(), state)))
 		// last, so it only catches paths no route above matched
 		.nest("/api/v1", guarded(Router::new().fallback(system::not_found_handler)));
