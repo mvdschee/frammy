@@ -97,6 +97,13 @@ const fn policy(limit: Limit, body_limit: BodyLimit) -> RoutePolicy {
 /// route returns `None` and both registration and the limiter fail closed
 /// instead of guessing.
 pub(crate) fn policy_for(method: &str, path: &str) -> Option<RoutePolicy> {
+	// Axum's `get()` routes serve HEAD transparently; a HEAD request carries
+	// the same rate-limit cost and no body, so it shares the GET rule.
+	let uppercased = method.to_ascii_uppercase();
+	let method = match uppercased.as_str() {
+		"HEAD" => "GET",
+		other => other,
+	};
 	Some(match (method, path) {
 		// Public with essentially zero legitimate volume (no email delivery
 		// in v1).

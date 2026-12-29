@@ -22,6 +22,18 @@ fn preview_assets_get_the_burst_tier() {
 }
 
 #[test]
+fn head_serves_the_get_route_and_shares_its_rule() {
+	assert_eq!(
+		tier("HEAD", "/artifacts/{id}/preview/{token}/{*path}").preset(),
+		tier("GET", "/artifacts/{id}/preview/{token}/{*path}").preset()
+	);
+	assert_eq!(
+		tier("HEAD", "/conversations/{id}/preview/{token}/{*path}").preset(),
+		tier("GET", "/conversations/{id}/preview/{token}/{*path}").preset()
+	);
+}
+
+#[test]
 fn workspace_preview_assets_get_the_burst_tier() {
 	assert_eq!(
 		tier("GET", "/conversations/{id}/preview/{token}/{*path}").preset(),
