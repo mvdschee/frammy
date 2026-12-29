@@ -165,6 +165,15 @@ pub const ARTIFACTS_UPDATE_TITLE: &str = "UPDATE artifacts SET title = ?2, updat
 /// Soft delete: the row stays for the undo window; the folder stays on disk.
 pub const ARTIFACTS_SOFT_DELETE: &str =
 	"UPDATE artifacts SET deleted_at = ?2 WHERE id = ?1 AND user_id = ?3 AND deleted_at IS NULL";
+/// Restore one artifact from the trash (the delete undo): clears
+/// `deleted_at`. An id the caller does not own, a live row, or one whose
+/// purge job already claimed into `purging` is not matched; the web handler
+/// reads a shortfall as not found (no ghost re-insert on a stale undo).
+pub const ARTIFACTS_RESTORE_ONE: &str = "UPDATE artifacts SET deleted_at = NULL WHERE id = ?1 AND user_id = ?2 AND deleted_at IS NOT NULL AND NOT EXISTS (SELECT 1 FROM purge_jobs p WHERE p.kind = 'artifact' AND p.target_id = artifacts.id AND p.state = 'purging')";
+/// The trash list for the settings' "recently deleted" section: every
+/// soft-deleted artifact of the account, newest deletion first. The restore
+/// undo keeps these rows alive until the background purge runs.
+pub const ARTIFACTS_LIST_TRASHED_BY_USER: &str = "SELECT id, title, updated_at, deleted_at FROM artifacts WHERE user_id = ?1 AND deleted_at IS NOT NULL ORDER BY deleted_at DESC";
 /// Unlinks every conversation from a deleted artifact (any live or trashed
 /// chat pointing at it).
 pub const CONVERSATIONS_UNLINK_ARTIFACT: &str =
@@ -245,6 +254,9 @@ pub const PURGE_JOB_FIND: &str = "SELECT kind, target_id, user_id, generation, s
 /// Restore cancels a pending conversation job in the same transaction; a
 /// purging job is not cancelled (and the restore statement refuses it).
 pub const PURGE_JOB_CANCEL_CONVERSATION_RESTORED: &str = "UPDATE purge_jobs SET state = 'cancelled', updated_at = ?3 WHERE kind = 'conversation' AND target_id = ?1 AND user_id = ?2 AND state = 'pending' AND EXISTS (SELECT 1 FROM conversations c WHERE c.id = ?1 AND c.user_id = ?2 AND c.deleted_at IS NULL)";
+/// Restore cancels a pending artifact job in the same transaction; a purging
+/// job is not cancelled (and the restore statement refuses it).
+pub const PURGE_JOB_CANCEL_ARTIFACT_RESTORED: &str = "UPDATE purge_jobs SET state = 'cancelled', updated_at = ?3 WHERE kind = 'artifact' AND target_id = ?1 AND user_id = ?2 AND state = 'pending' AND EXISTS (SELECT 1 FROM artifacts a WHERE a.id = ?1 AND a.user_id = ?2 AND a.deleted_at IS NULL)";
 /// Due conversation purge jobs: purging ones retry regardless of age; pending
 /// ones join the conversation's own deletion timestamp so a backdated row is
 /// eligible without touching the job row.

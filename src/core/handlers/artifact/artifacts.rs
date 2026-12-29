@@ -9,8 +9,8 @@ use crate::{
 		models::{
 			artifact::artifacts::{
 				Artifact, ArtifactId, ArtifactListItem, ArtifactTitle, CreateArtifactPayload,
-				MintedPreviewToken, PreviewClaims, PreviewMediaType, PreviewToken,
-				UpdateArtifactPayload, VerifiedPreviewToken,
+				MAX_BULK_ARTIFACTS, MintedPreviewToken, PreviewClaims, PreviewMediaType,
+				PreviewToken, TrashedArtifact, UpdateArtifactPayload, VerifiedPreviewToken,
 			},
 			auth::{JwtId, JwtSecret, UnixSeconds, User, UserId},
 			chat::conversations::{ConversationId, Title},
@@ -195,6 +195,55 @@ pub fn delete_artifact(db: &Database, user_id: UserId, artifact_id: ArtifactId) 
 			PurgeGeneration::new(),
 			now,
 		)
+	})
+}
+
+/// The account's soft-deleted artifacts, newest deletion first (the
+/// settings' "recently deleted" section).
+pub fn list_trashed_artifacts(db: &Database, user_id: UserId) -> Result<Vec<TrashedArtifact>> {
+	db.get_records(
+		schemas::ARTIFACTS_LIST_TRASHED_BY_USER,
+		vec![DbValue::Text(user_id.to_string())],
+	)
+}
+
+/// Undoes a batch soft delete and cancels each restored artifact's pending
+/// purge job in the same transaction; ids the caller does not own, or whose
+/// purge already claimed into `purging`, are not matched. The returned count
+/// is the rows the caller's own ids restored; the web handler reads a
+/// shortfall as not found.
+pub fn restore_artifacts_bulk(
+	db: &Database,
+	user_id: UserId,
+	artifact_ids: &[ArtifactId],
+) -> Result<usize> {
+	if artifact_ids.is_empty() {
+		return Ok(0);
+	}
+	if artifact_ids.len() > MAX_BULK_ARTIFACTS {
+		return Err(Error::Artifact(format!("at most {MAX_BULK_ARTIFACTS} artifacts per request")));
+	}
+	let now = Utc::now().to_rfc3339();
+	db.with_immediate_transaction(|tx| {
+		let mut restored = 0usize;
+		for id in artifact_ids {
+			restored += tx.execute(
+				schemas::ARTIFACTS_RESTORE_ONE,
+				params_from_iter(vec![
+					DbValue::Text(id.to_string()),
+					DbValue::Text(user_id.to_string()),
+				]),
+			)?;
+			tx.execute(
+				schemas::PURGE_JOB_CANCEL_ARTIFACT_RESTORED,
+				params_from_iter(vec![
+					DbValue::Text(id.to_string()),
+					DbValue::Text(user_id.to_string()),
+					DbValue::Text(now.clone()),
+				]),
+			)?;
+		}
+		Ok(restored)
 	})
 }
 

@@ -3,7 +3,7 @@
         <h3 class="block-title">{{ t("settings.trashTitle") }}</h3>
         <p class="section-hint">{{ t("settings.trashHint") }}</p>
 
-        <template v-if="chats.length || memories.length">
+        <template v-if="chats.length || artifacts.length || memories.length">
             <template v-if="chats.length">
                 <p class="status-title">{{ t("settings.trashChatsGroup") }}</p>
                 <ul class="rows">
@@ -15,6 +15,23 @@
                             </span>
                         </span>
                         <button class="restore" @click="restoreChat(chat)">
+                            {{ t("settings.trashRestore") }}
+                        </button>
+                    </li>
+                </ul>
+            </template>
+
+            <template v-if="artifacts.length">
+                <p class="status-title">{{ t("settings.trashArtifactsGroup") }}</p>
+                <ul class="rows">
+                    <li v-for="artifact in artifacts" :key="artifact.id">
+                        <span class="row-copy">
+                            <span class="row-title">{{ artifact.title }}</span>
+                            <span class="row-meta">
+                                {{ t("settings.trashDeletedAt").replace("{date}", formatTime(artifact.deleted_at)) }}
+                            </span>
+                        </span>
+                        <button class="restore" @click="restoreArtifact(artifact)">
                             {{ t("settings.trashRestore") }}
                         </button>
                     </li>
@@ -43,10 +60,10 @@
 </template>
 
 <script lang="ts" setup>
-// The account's trash: soft-deleted chats and trashed memory files, each
-// with a restore button, kept server-side for 24 hours (the purge job).
-// Status-glance pattern like the compaction runs: a failed fetch reads as
-// empty rather than an error.
+// The account's trash: soft-deleted chats and artifacts and trashed memory
+// files, each with a restore button, kept server-side for 24 hours (the
+// purge job). Status-glance pattern like the compaction runs: a failed fetch
+// reads as empty rather than an error.
 import { onMounted, ref } from "vue";
 import { t, useLang } from "@/i18n";
 import { formatDateTime } from "@/shared/utils";
@@ -54,16 +71,22 @@ import { toastError, toastSuccess } from "@/shared/composables/useToast";
 import { useChat } from "@/features/chat/composables/useChat";
 import { listTrashedConversations, restoreConversations } from "@/features/chat/api/chat";
 import type { TrashedConversation } from "@/features/chat/api/chat";
+import { listTrashedArtifacts, restoreArtifacts } from "@/features/artifacts/api/artifacts";
+import type { TrashedArtifact } from "@/features/artifacts/api/artifacts";
 import { listTrashedMemories, restoreMemory } from "@/features/personality/api/memories";
 import type { TrashedMemoryDto } from "@/features/personality/api/memories";
 
 const chats = ref<TrashedConversation[]>([]);
+const artifacts = ref<TrashedArtifact[]>([]);
 const memories = ref<TrashedMemoryDto[]>([]);
 
 onMounted(() => {
     void listTrashedConversations()
         .then((trashed) => (chats.value = trashed))
         .catch(() => (chats.value = []));
+    void listTrashedArtifacts()
+        .then((trashed) => (artifacts.value = trashed))
+        .catch(() => (artifacts.value = []));
     void listTrashedMemories()
         .then((trashed) => (memories.value = trashed))
         .catch(() => (memories.value = []));
@@ -82,6 +105,17 @@ async function restoreChat(chat: TrashedConversation): Promise<void> {
         await useChat().loadConversations();
         toastSuccess("settings.trashRestored");
     } catch {
+        toastError("settings.trashRestoreFailed");
+    }
+}
+
+async function restoreArtifact(artifact: TrashedArtifact): Promise<void> {
+    try {
+        await restoreArtifacts([artifact.id]);
+        artifacts.value = artifacts.value.filter((a) => a.id !== artifact.id);
+        toastSuccess("settings.trashRestored");
+    } catch {
+        // A stale undo (already purged) reads as not found server-side.
         toastError("settings.trashRestoreFailed");
     }
 }

@@ -97,7 +97,7 @@
                                 <button
                                     class="danger"
                                     @click="
-                                        askDelete(a);
+                                        onDelete(a);
                                         menuOpen = null;
                                     "
                                 >
@@ -114,14 +114,6 @@
                 </li>
             </ul>
         </div>
-        <ConfirmDialog
-            v-model:open="deleteOpen"
-            :title="t('artifacts.deleteTitle').replace('{title}', artifactToDelete?.title ?? '')"
-            :body="t('artifacts.deleteBody')"
-            :confirm-label="t('artifacts.remove')"
-            :cancel-label="t('page.cancel')"
-            @confirm="confirmDelete"
-        />
     </main>
 </template>
 
@@ -130,14 +122,14 @@ import { nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import { useRouter } from "vue-router";
 import { t, useLang } from "@/i18n";
 import { formatDate } from "@/shared/utils";
-import { toastError } from "@/shared/composables/useToast";
+import { toastError, toastUndo } from "@/shared/composables/useToast";
 import { useArtifactChat } from "@/shared/composables/useArtifactChat";
-import ConfirmDialog from "@/shared/components/ConfirmDialog.vue";
 import {
     createArtifact,
     deleteArtifact,
     listArtifacts,
     mintPreviewToken,
+    restoreArtifacts,
     revokePreviewToken,
     updateArtifact,
 } from "@/features/artifacts/api/artifacts";
@@ -145,7 +137,9 @@ import type { ArtifactListItem } from "@/features/artifacts/api/artifacts";
 
 // The artifacts library: one card per artifact with a live preview thumbnail.
 // Clicking a card opens its latest linked chat or starts a new one; the card
-// menu starts a fresh chat, renames, or deletes the artifact (chats stay).
+// menu starts a fresh chat, renames, or deletes the artifact (chats stay,
+// unlinked). Delete is a soft delete with a 15-second undo toast; the server
+// keeps the artifact for 24 hours before its purge.
 const router = useRouter();
 const lang = useLang();
 const { openArtifact, startArtifactChat, refreshConversations } = useArtifactChat();
@@ -158,8 +152,6 @@ const menuOpen = ref<string | null>(null);
 const editing = ref<string | null>(null);
 const editValue = ref("");
 const renameInput = ref<HTMLInputElement | null>(null);
-const deleteOpen = ref(false);
-const artifactToDelete = ref<ArtifactListItem | null>(null);
 // Whether `index.html` exists: an empty folder would load the 404 body into
 // the thumbnail, so a HEAD probe decides between the iframe and a placeholder.
 const previewOk = ref<Record<string, boolean>>({});
@@ -333,15 +325,7 @@ function submitRename(id: string): void {
         .catch(() => toastError("artifacts.renameFailed"));
 }
 
-function askDelete(artifact: ArtifactListItem): void {
-    artifactToDelete.value = artifact;
-    deleteOpen.value = true;
-}
-
-async function confirmDelete(): Promise<void> {
-    const artifact = artifactToDelete.value;
-    artifactToDelete.value = null;
-    if (!artifact) return;
+async function onDelete(artifact: ArtifactListItem): Promise<void> {
     try {
         await deleteArtifact(artifact.id);
         artifacts.value = artifacts.value.filter((a) => a.id !== artifact.id);
@@ -355,8 +339,26 @@ async function confirmDelete(): Promise<void> {
         // The server unlinks the artifact's chats; refresh so their local
         // artifact_id clears (the chats themselves stay).
         void refreshConversations();
+        // The toast offers the undo for 15 seconds; the server keeps the
+        // artifact for 24 hours (the purge job's retention).
+        toastUndo(t("artifacts.deleted"), "common.undo", () => {
+            void restoreAndReinsert(artifact);
+        });
     } catch {
         toastError("artifacts.deleteFailed");
+    }
+}
+
+/** The undo half of a delete: restore on the server, re-insert the card. */
+async function restoreAndReinsert(removed: ArtifactListItem): Promise<void> {
+    try {
+        await restoreArtifacts([removed.id]);
+        // The list order is the server's `updated_at DESC`; a deleted
+        // artifact kept its timestamp, so this puts it back in place.
+        artifacts.value = [...artifacts.value, removed].sort((a, b) => b.updated_at.localeCompare(a.updated_at));
+        checkPreview(removed);
+    } catch {
+        toastError("artifacts.restoreFailed");
     }
 }
 

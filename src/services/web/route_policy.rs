@@ -181,10 +181,9 @@ pub(crate) fn policy_for(method: &str, path: &str) -> Option<RoutePolicy> {
 			policy(Limit::Asset, BodyLimit::Json)
 		},
 		// Interactive authenticated artifact writes: same tier as
-		// conversation CRUD.
-		("POST", "/artifacts") | ("PATCH" | "DELETE", "/artifacts/{id}") => {
-			policy(Limit::Low, BodyLimit::Json)
-		},
+		// conversation CRUD. The undo restore rides the same write tier.
+		("POST", "/artifacts") | ("PATCH" | "DELETE", "/artifacts/{id}")
+		| ("POST", "/artifacts/restore") => policy(Limit::Low, BodyLimit::Json),
 		// The stream attach is a long-lived read (one per conversation open
 		// or reconnect), and stop is a rare click — both must never throttle
 		// normal use.
@@ -198,9 +197,8 @@ pub(crate) fn policy_for(method: &str, path: &str) -> Option<RoutePolicy> {
 		("GET", "/compactions") => policy(Limit::Minimal, BodyLimit::Json),
 		// The trash views (settings "recently deleted" section): one local
 		// query per settings open.
-		("GET", "/conversations/trashed") | ("GET", "/user/memories/trashed") => {
-			policy(Limit::Minimal, BodyLimit::Json)
-		},
+		("GET", "/conversations/trashed") | ("GET", "/user/memories/trashed")
+		| ("GET", "/artifacts/trashed") => policy(Limit::Minimal, BodyLimit::Json),
 		// Compact now: a full LLM round trip per click (the compaction model),
 		// so it shares the external-call cap with instruction gather.
 		("POST", "/conversations/{id}/compact") => policy(Limit::High, BodyLimit::Json),

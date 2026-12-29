@@ -120,12 +120,14 @@ pub fn chat_routes() -> Router<HttpServerState> {
 
 /// Protected artifact routes: artifact CRUD and preview-token minting. Creating
 /// an artifact provisions its folder; deleting is soft and unlinks linked
-/// conversations.
+/// conversations. The trash view and the delete-undo restore mirror chats.
 pub fn artifact_routes() -> Router<HttpServerState> {
 	routes!(
 		Router::new();
 		post "/artifacts" => artifact::create_artifact_handler,
 		get "/artifacts" => artifact::list_artifacts_handler,
+		get "/artifacts/trashed" => artifact::list_trashed_artifacts_handler,
+		post "/artifacts/restore" => artifact::restore_artifacts_handler,
 		get "/artifacts/{id}" => artifact::get_artifact_handler,
 		patch "/artifacts/{id}" => artifact::update_artifact_handler,
 		delete "/artifacts/{id}" => artifact::delete_artifact_handler,

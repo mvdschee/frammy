@@ -1,7 +1,7 @@
 use super::{
 	PREVIEW_TOKEN_AUDIENCE, artifact_dir, create_artifact, delete_artifact, get_artifact,
-	list_artifacts, load_preview_file, mint_preview_token, update_artifact, verify_preview_session,
-	verify_preview_token,
+	list_artifacts, list_trashed_artifacts, load_preview_file, mint_preview_token,
+	restore_artifacts_bulk, update_artifact, verify_preview_session, verify_preview_token,
 };
 use crate::{
 	Error, Result,
@@ -10,8 +10,9 @@ use crate::{
 		handlers::{chat::conversations::delete_conversation, filesystem as fs_handlers},
 		models::{
 			artifact::artifacts::{
-				ArtifactId, ArtifactKind, ArtifactTitle, CreateArtifactPayload, PreviewClaims,
-				PreviewMediaType, PreviewToken, UpdateArtifactPayload,
+				ArtifactId, ArtifactKind, ArtifactTitle, BulkArtifactPayload,
+				CreateArtifactPayload, MAX_BULK_ARTIFACTS, PreviewClaims, PreviewMediaType,
+				PreviewToken, UpdateArtifactPayload,
 			},
 			auth::{JwtSecret, SessionVersion, UnixSeconds, UserId},
 			chat::conversations::{Conversation, ConversationId},
@@ -463,4 +464,129 @@ fn preview_media_type_maps_extensions() {
 	}
 	assert_eq!(PreviewMediaType::for_path("README").as_str(), "application/octet-stream");
 	assert_eq!(PreviewMediaType::for_path("archive.tar.gz").as_str(), "application/octet-stream");
+}
+
+#[test]
+fn trashed_list_is_owned_and_ordered() -> Result<()> {
+	let (db, data_dir, _dir) = open_store("frammy-artifacts-test-trashed-list")?;
+	let owner = seed_user(&db, UserId::new());
+	let other = seed_user(&db, UserId::new());
+
+	let first = create_artifact(&db, &data_dir, owner, create_payload("First")?)?;
+	let second = create_artifact(&db, &data_dir, owner, create_payload("Second")?)?;
+	create_artifact(&db, &data_dir, other, create_payload("Theirs")?)?;
+
+	delete_artifact(&db, owner, first.id)?;
+	delete_artifact(&db, owner, second.id)?;
+
+	// another account never sees the owner's trash
+	assert!(list_trashed_artifacts(&db, other)?.is_empty());
+	let trashed = list_trashed_artifacts(&db, owner)?;
+	assert_eq!(trashed.len(), 2);
+	// newest deletion first
+	assert_eq!(trashed[0].id, second.id);
+	assert_eq!(trashed[0].title.to_string(), "Second");
+	assert_eq!(trashed[1].id, first.id);
+	Ok(())
+}
+
+#[test]
+fn restore_clears_deleted_at_single_and_bulk() -> Result<()> {
+	let (db, data_dir, _dir) = open_store("frammy-artifacts-test-restore")?;
+	let user = seed_user(&db, UserId::new());
+	let first = create_artifact(&db, &data_dir, user, create_payload("First")?)?;
+	let second = create_artifact(&db, &data_dir, user, create_payload("Second")?)?;
+
+	delete_artifact(&db, user, first.id)?;
+	delete_artifact(&db, user, second.id)?;
+	assert!(list_artifacts(&db, user)?.is_empty());
+
+	// an empty batch is a no-op
+	assert_eq!(restore_artifacts_bulk(&db, user, &[])?, 0);
+
+	// restoring one id brings back exactly that artifact
+	assert_eq!(restore_artifacts_bulk(&db, user, &[first.id])?, 1);
+	assert_eq!(get_artifact(&db, user, first.id)?.title.to_string(), "First");
+	assert_eq!(list_trashed_artifacts(&db, user)?.len(), 1);
+
+	// restoring the rest clears every deleted_at
+	assert_eq!(restore_artifacts_bulk(&db, user, &[second.id])?, 1);
+	assert!(list_trashed_artifacts(&db, user)?.is_empty());
+	assert_eq!(list_artifacts(&db, user)?.len(), 2);
+
+	// the folder survived the delete/restore cycle
+	let folder = artifact_dir(&data_dir, user, first.id)?;
+	assert!(std::path::Path::new(folder.as_ref().as_str()).exists());
+	Ok(())
+}
+
+#[test]
+fn restore_rejects_foreign_or_unknown_ids() -> Result<()> {
+	let (db, data_dir, _dir) = open_store("frammy-artifacts-test-restore-ownership")?;
+	let owner = seed_user(&db, UserId::new());
+	let other = seed_user(&db, UserId::new());
+	let artifact = create_artifact(&db, &data_dir, owner, create_payload("Mine")?)?;
+	delete_artifact(&db, owner, artifact.id)?;
+
+	// foreign and unknown ids restore nothing and stay trashed
+	assert_eq!(restore_artifacts_bulk(&db, other, &[artifact.id, ArtifactId::new()])?, 0);
+	assert_eq!(list_trashed_artifacts(&db, owner)?.len(), 1);
+	assert!(matches!(get_artifact(&db, other, artifact.id), Err(Error::NotFound(_))));
+	Ok(())
+}
+
+#[test]
+fn restore_cancels_the_pending_purge_job() -> Result<()> {
+	let (db, data_dir, _dir) = open_store("frammy-artifacts-test-restore-job")?;
+	let user = seed_user(&db, UserId::new());
+	let artifact = create_artifact(&db, &data_dir, user, create_payload("Design")?)?;
+	delete_artifact(&db, user, artifact.id)?;
+
+	let jobs = |state: &str| -> Result<i64> {
+		db.count(
+			"SELECT count(*) FROM purge_jobs WHERE kind = 'artifact' AND target_id = ?1 AND state = ?2",
+			&[DbValue::Text(artifact.id.to_string()), DbValue::Text(state.to_string())],
+		)
+	};
+	assert_eq!(jobs("pending")?, 1);
+
+	assert_eq!(restore_artifacts_bulk(&db, user, &[artifact.id])?, 1);
+	assert_eq!(jobs("pending")?, 0);
+	assert_eq!(jobs("cancelled")?, 1);
+	Ok(())
+}
+
+#[test]
+fn restore_refuses_a_purging_purge_job() -> Result<()> {
+	let (db, data_dir, _dir) = open_store("frammy-artifacts-test-restore-purging")?;
+	let user = seed_user(&db, UserId::new());
+	let artifact = create_artifact(&db, &data_dir, user, create_payload("Design")?)?;
+	delete_artifact(&db, user, artifact.id)?;
+
+	// simulate the background purge having claimed the job
+	db.execute(
+		"UPDATE purge_jobs SET state = 'purging' WHERE kind = 'artifact' AND target_id = ?1",
+		vec![DbValue::Text(artifact.id.to_string())],
+	)?;
+
+	assert_eq!(restore_artifacts_bulk(&db, user, &[artifact.id])?, 0);
+	// the row stays trashed and the job stays claimed
+	assert_eq!(list_trashed_artifacts(&db, user)?.len(), 1);
+	assert!(matches!(get_artifact(&db, user, artifact.id), Err(Error::NotFound(_))));
+	let purging = db.count(
+		"SELECT count(*) FROM purge_jobs WHERE kind = 'artifact' AND target_id = ?1 AND state = 'purging'",
+		&[DbValue::Text(artifact.id.to_string())],
+	)?;
+	assert_eq!(purging, 1);
+	Ok(())
+}
+
+#[test]
+fn bulk_payload_caps_the_id_list() -> Result<()> {
+	assert!(BulkArtifactPayload::try_new(vec![ArtifactId::new(); MAX_BULK_ARTIFACTS]).is_ok());
+	assert!(matches!(
+		BulkArtifactPayload::try_new(vec![ArtifactId::new(); MAX_BULK_ARTIFACTS + 1]),
+		Err(Error::Artifact(_))
+	));
+	Ok(())
 }

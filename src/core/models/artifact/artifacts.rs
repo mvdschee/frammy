@@ -202,6 +202,9 @@ impl PreviewMediaType {
 
 // --- Domain structs ---
 
+/// Most artifact ids one restore request may carry (the chat batch cap).
+pub const MAX_BULK_ARTIFACTS: usize = 500;
+
 /// One artifact: a working item the user owns. The row is metadata only; the
 /// files live in the folder derived from the id.
 #[derive(Debug, Clone, Serialize)]
@@ -244,6 +247,57 @@ pub struct ArtifactListItem {
 
 // --- Request payloads ---
 
+/// One artifact in the trash, as the settings' "recently deleted" section
+/// lists it. The `deleted_at` timestamp is when the undo window started; the
+/// background purge removes the row and its folder a day later.
+#[derive(Debug, Clone, Serialize)]
+pub struct TrashedArtifact {
+	pub id: ArtifactId,
+	pub title: ArtifactTitle,
+	pub updated_at: DateTime<Utc>,
+	pub deleted_at: DateTime<Utc>,
+}
+
+/// Raw request shape for restoring artifacts from the trash (the undo).
+#[derive(Debug)]
+pub struct BulkArtifactPayload {
+	ids: Vec<ArtifactId>,
+}
+
+impl BulkArtifactPayload {
+	pub fn try_new(ids: Vec<ArtifactId>) -> Result<Self> {
+		if ids.len() > MAX_BULK_ARTIFACTS {
+			return Err(Error::Artifact(format!(
+				"at most {MAX_BULK_ARTIFACTS} artifacts per request"
+			)));
+		}
+		Ok(Self {
+			ids,
+		})
+	}
+
+	pub fn ids(&self) -> &[ArtifactId] {
+		&self.ids
+	}
+
+	pub fn into_ids(self) -> Vec<ArtifactId> {
+		self.ids
+	}
+}
+
+impl<'de> Deserialize<'de> for BulkArtifactPayload {
+	fn deserialize<D: serde::Deserializer<'de>>(
+		deserializer: D,
+	) -> std::result::Result<Self, D::Error> {
+		#[derive(Deserialize)]
+		struct Raw {
+			ids: Vec<ArtifactId>,
+		}
+		let raw = Raw::deserialize(deserializer)?;
+		Self::try_new(raw.ids).map_err(serde::de::Error::custom)
+	}
+}
+
 /// Raw request shape for creating an artifact.
 #[derive(Debug, Clone, Deserialize)]
 pub struct CreateArtifactPayload {
@@ -282,6 +336,19 @@ impl TryFrom<&rusqlite::Row<'_>> for ArtifactListItem {
 			artifact: Artifact::try_from(row)?,
 			latest_conversation_id: row_uuid_opt(row, "latest_conversation_id")?
 				.map(ConversationId::from),
+		})
+	}
+}
+
+impl TryFrom<&rusqlite::Row<'_>> for TrashedArtifact {
+	type Error = Error;
+
+	fn try_from(row: &rusqlite::Row<'_>) -> Result<Self> {
+		Ok(TrashedArtifact {
+			id: row_uuid(row, "id")?.into(),
+			title: ArtifactTitle::try_new(&row.get::<_, String>("title")?)?,
+			updated_at: row_datetime(row, "updated_at")?,
+			deleted_at: row_datetime(row, "deleted_at")?,
 		})
 	}
 }

@@ -41,6 +41,25 @@ export function deleteArtifact(id: string): Promise<void> {
     return requestVoid(`/artifacts/${id}`, { method: "DELETE" });
 }
 
+// One artifact in the trash (the settings "recently deleted" section); the
+// deleted_at timestamp is when the undo window started.
+export interface TrashedArtifact {
+    id: string;
+    title: string;
+    updated_at: string;
+    deleted_at: string;
+}
+
+// The account's artifact trash, for the settings "recently deleted" section.
+export function listTrashedArtifacts(): Promise<TrashedArtifact[]> {
+    return request("/artifacts/trashed");
+}
+
+// Undoes one or several soft deletes (the toast's undo action).
+export function restoreArtifacts(ids: string[]): Promise<void> {
+    return requestVoid("/artifacts/restore", { method: "POST", body: JSON.stringify({ ids }) });
+}
+
 interface PreviewTokenResponse {
     token: string;
 }

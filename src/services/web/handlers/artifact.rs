@@ -1,8 +1,11 @@
 use crate::{
+	Error,
 	core::{
 		handlers::artifact::artifacts as core_artifacts,
 		models::{
-			artifact::artifacts::{ArtifactId, CreateArtifactPayload, UpdateArtifactPayload},
+			artifact::artifacts::{
+				ArtifactId, BulkArtifactPayload, CreateArtifactPayload, UpdateArtifactPayload,
+			},
 			auth::{Claims, UserId},
 		},
 	},
@@ -19,6 +22,7 @@ use axum::{
 	response::{IntoResponse, Response},
 };
 use serde::Serialize;
+use serde_json::json;
 
 pub async fn create_artifact_handler(
 	State(state): State<HttpServerState>,
@@ -54,6 +58,41 @@ pub async fn get_artifact_handler(
 
 	match core_artifacts::get_artifact(&state.db, claims.sub, artifact_id) {
 		Ok(artifact) => Json(artifact).into_response(),
+		Err(e) => map_error(e),
+	}
+}
+
+/// GET /api/v1/artifacts/trashed — the account's soft-deleted artifacts (the
+/// settings' "recently deleted" section).
+pub async fn list_trashed_artifacts_handler(
+	State(state): State<HttpServerState>,
+	Extension(claims): Extension<Claims>,
+) -> Response {
+	tracing::trace!("GET /api/v1/artifacts/trashed");
+
+	match core_artifacts::list_trashed_artifacts(&state.db, claims.sub) {
+		Ok(list) => Json(list).into_response(),
+		Err(e) => map_error(e),
+	}
+}
+
+/// POST /api/v1/artifacts/restore — undoes the soft delete of one id or a
+/// batch (the toast's undo action). A shortfall means an id was unknown,
+/// another user's, already live, or already purged (a stale undo): the client
+/// must not re-insert a ghost card.
+pub async fn restore_artifacts_handler(
+	State(state): State<HttpServerState>,
+	Extension(claims): Extension<Claims>,
+	AppJson(payload): AppJson<BulkArtifactPayload>,
+) -> Response {
+	tracing::trace!("POST /api/v1/artifacts/restore ({} ids)", payload.ids().len());
+
+	let ids = payload.into_ids();
+	match core_artifacts::restore_artifacts_bulk(&state.db, claims.sub, &ids) {
+		Ok(count) if count == ids.len() => {
+			(StatusCode::OK, Json(json!({ "count": count }))).into_response()
+		},
+		Ok(_) => map_error(Error::NotFound("artifact not found".to_string())),
 		Err(e) => map_error(e),
 	}
 }
