@@ -155,6 +155,11 @@ jobs:
 
          # bubblewrap mounts a nested /proc, which only works with the
          # systempaths and seccomp settings the compose file applies.
+         # apparmor=unconfined is needed on AppArmor hosts: Docker's
+         # docker-default profile has a blanket `deny mount` rule that
+         # blocks bubblewrap's first mount (making / a slave). Docker
+         # Desktop's VM runs without AppArmor, so it passes there without
+         # this option. seccomp, capabilities and the read-only root stay.
          - name: Run bubblewrap under the hardened runtime
            run: |
               set -euo pipefail
@@ -165,7 +170,9 @@ jobs:
                  --security-opt no-new-privileges \
                  --security-opt systempaths=unconfined \
                  --security-opt "seccomp=$PWD/.docker/seccomp-chromium.json" \
+                 --security-opt apparmor=unconfined \
                  --entrypoint sh frammy:test -c '
+                 echo "apparmor label: $(cat /proc/self/attr/current 2>/dev/null || echo none)"
                  set -eu
                  bwrap --version
                  python3 --version
