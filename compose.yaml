@@ -40,6 +40,12 @@ services:
       # Docker masks parts of /proc by default, and the kernel then refuses the
       # nested /proc mount bubblewrap needs. The sandbox only works with the
       # paths unmasked.
+      #
+      # On hosts where AppArmor enforces Docker's docker-default profile
+      # (Ubuntu 23.10+), that profile's blanket `deny mount` rule blocks
+      # bubblewrap's first mount and the sandbox needs apparmor=unconfined as
+      # an extra security_opt. Docker Desktop's VM runs without AppArmor, so
+      # it is deliberately not set here.
       - systempaths=unconfined
       - seccomp=./.docker/seccomp-chromium.json
 volumes:

@@ -984,11 +984,10 @@ fn bash_mounts_project_files_readonly_when_bwrap_is_available() -> Result<()> {
 		text(execute_tool(&call("bash", json!({"command": "cat /project/notes.txt"})), &ctx)?)?;
 	assert!(out.contains("project\n"), "{out}");
 
-	// the project folder is read-only inside the sandbox
-	let out = tool_error(execute_tool(
-		&call("bash", json!({"command": "touch /project/nope 2>&1"})),
-		&ctx,
-	))?;
+	// the project folder is read-only inside the sandbox: the write is
+	// refused as a formatted result (a failed command is not a tool error)
+	let out =
+		text(execute_tool(&call("bash", json!({"command": "touch /project/nope 2>&1"})), &ctx)?)?;
 	assert!(!out.contains("exit code: 0"), "{out}");
 	Ok(())
 }

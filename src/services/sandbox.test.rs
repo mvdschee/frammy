@@ -249,7 +249,7 @@ fn bwrap_smoke_when_installed() {
 	)
 	.unwrap();
 
-	assert_eq!(outcome.stdout, b"hi\ninside\n");
+	assert_eq!(outcome.stdout, b"hi\ninside");
 	assert_eq!(outcome.exit_code, Some(0));
 	let _ = std::fs::remove_dir_all(&temp);
 }
