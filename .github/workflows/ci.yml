@@ -212,6 +212,22 @@ jobs:
                  --security-opt apparmor=unconfined \
                  --entrypoint sh frammy:test -c '
                  set -eu
+                 # Diagnostics for the amd64-only sandbox failure: which layer
+                 # denies a nested user namespace (Chrome creates one inside
+                 # the bubblewrap namespace).
+                 echo "label: $(cat /proc/self/attr/current 2>/dev/null || echo none)"
+                 sysctl kernel.apparmor_restrict_unprivileged_userns user.max_user_namespaces 2>/dev/null || true
+                 unshare -Ur true; echo "container userns: $?"
+                 bwrap --unshare-user --unshare-all \
+                   --ro-bind /usr /usr \
+                   --symlink usr/bin /bin \
+                   --symlink usr/lib /lib \
+                   --symlink usr/lib64 /lib64 \
+                   --ro-bind /etc /etc \
+                   --proc /proc \
+                   --dev /dev \
+                   --tmpfs /tmp \
+                   -- sh -c "unshare -Ur true; echo \"nested userns: \$?\"; unshare -Urm true; echo \"nested userns+mount: \$?\"" || true
                  chrome="$(command -v chromium-headless-shell)"
                  mkdir /tmp/preview
                  printf "%s" "<!doctype html><h1>frammy render</h1>" > /tmp/preview/index.html
