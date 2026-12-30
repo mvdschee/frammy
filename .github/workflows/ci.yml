@@ -178,8 +178,8 @@ jobs:
                  python3 --version
                  node --version
                  # no --new-session: setsid fails for a process group
-                 # leader, and the app's runner needs its own process group
-                 # to kill the whole sandbox tree on timeout.
+                 # leader, and the frammy runner needs its own process
+                 # group to kill the whole sandbox tree on timeout.
                  bwrap --unshare-user --unshare-all --share-net --die-with-parent \
                    --disable-userns \
                    --ro-bind /usr /usr \
