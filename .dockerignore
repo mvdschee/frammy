@@ -1,0 +1,10 @@
+# The image copies only Cargo.*, rust-toolchain.toml, migrations, src and frontend.
+.git
+.github
+.local
+docs
+prototypes
+target
+test-tmp
+frontend/node_modules
+frontend/dist

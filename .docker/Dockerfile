@@ -37,64 +37,43 @@ COPY src ./src
 COPY migrations ./migrations
 
 ARG CARGO_BUILD_EXTRA=""
+# /build/empty-data seeds /app/data in the runtime stage with its owner and mode.
 RUN cargo build --release --locked --bin frammy ${CARGO_BUILD_EXTRA} \
-  && strip target/release/frammy
+  && strip target/release/frammy \
+  && mkdir -p /build/empty-data
 
 
-# --- runtime: CA certs for HTTPS (TLS is statically linked), curl for the
-# --- HEALTHCHECK, and chrome-headless-shell + fonts for render_preview ---
-FROM debian:trixie-slim
-
-# Chrome for Testing stable, used by the design studio screenshot tool.
-ARG CHROME_HEADLESS_SHELL_VERSION=159.0.8154.112
-# Fixed nonroot account; container data must be owned by this uid/gid.
-ARG FRAMMY_UID=10001
-ARG FRAMMY_GID=10001
+# --- runtime: hardened Debian base, nonroot uid/gid 65532 (the image default) ---
+# curl for the HEALTHCHECK. chromium-headless-shell + fonts for render_preview.
+# bubblewrap, python3 and nodejs are what the agent's bash tool runs inside the
+# sandbox; python3-venv because Debian's pip refuses --user installs (PEP 668).
+FROM dhi.io/debian-base:trixie-dev
 
 RUN apt-get update \
   && apt-get install -y --no-install-recommends \
-    ca-certificates curl unzip passwd \
-    fonts-dejavu-core fonts-liberation \
-    libasound2t64 libatk-bridge2.0-0t64 libatk1.0-0t64 libcairo2 libcups2t64 \
-    libdbus-1-3 libdrm2 libexpat1 libgbm1 libglib2.0-0t64 libnspr4 libnss3 \
-    libpango-1.0-0 libx11-6 libxcb1 libxcomposite1 libxdamage1 libxext6 \
-    libxfixes3 libxkbcommon0 libxrandr2 \
-  && case "$(uname -m)" in \
-       aarch64|arm64) platform=linux-arm64 ;; \
-       *) platform=linux64 ;; \
-     esac \
-  && curl -fsSL "https://storage.googleapis.com/chrome-for-testing-public/${CHROME_HEADLESS_SHELL_VERSION}/${platform}/chrome-headless-shell-${platform}.zip" -o /tmp/chrome-headless-shell.zip \
-  && unzip -q /tmp/chrome-headless-shell.zip -d /opt \
-  && ln -s "/opt/chrome-headless-shell-${platform}/chrome-headless-shell" /usr/local/bin/chrome-headless-shell \
-  && rm /tmp/chrome-headless-shell.zip \
-  && groupadd --gid "${FRAMMY_GID}" frammy \
-  && useradd --uid "${FRAMMY_UID}" --gid "${FRAMMY_GID}" --create-home \
-       --home-dir /home/frammy --shell /usr/sbin/nologin frammy \
-  && apt-get remove -y unzip \
+    ca-certificates curl \
+    chromium-headless-shell fonts-dejavu-core fonts-liberation \
+    bubblewrap python3 python3-pip python3-venv nodejs npm \
   && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
 
-COPY --from=builder /build/target/release/frammy /usr/local/bin/frammy
-COPY --from=frontend /build/dist ./assets
-
-RUN mkdir -p /app/data \
-  && chown "${FRAMMY_UID}:${FRAMMY_GID}" /app/data \
-  && chmod 0700 /app/data \
-  && chmod -R a+rX /app/assets
+COPY --from=builder --chown=65532:65532 /build/target/release/frammy /usr/local/bin/frammy
+COPY --from=frontend --chown=65532:65532 /build/dist /app/assets
+# Pre-created so a new named volume inherits the owner and mode.
+COPY --from=builder --chown=65532:65532 --chmod=0700 /build/empty-data /app/data
 
 # Absolute paths on purpose: the data and asset roots are explicit operator
 # paths under /app, independent of the working directory.
 ENV HOST=0.0.0.0 \
     PORT=8080 \
     DATA_DIR=/app/data \
-    ASSETS_DIR=/app/assets \
-    HOME=/home/frammy
+    ASSETS_DIR=/app/assets
 VOLUME /app/data
 EXPOSE 8080
-# render_preview runs chrome-headless-shell as this nonroot user with Chrome's
+# render_preview runs chromium-headless-shell as this nonroot user with Chrome's
 # sandbox enabled; the runtime must allow unprivileged user namespaces.
-USER ${FRAMMY_UID}:${FRAMMY_GID}
+USER 65532:65532
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
   CMD curl -fsS "http://127.0.0.1:${PORT:-8080}/healthcheck" || exit 1

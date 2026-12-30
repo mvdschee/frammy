@@ -53,6 +53,7 @@ const CHROME_STANDARD_PATHS: &[&str] = &[
 	"/usr/local/bin/chrome-headless-shell",
 	"/usr/bin/chrome-headless-shell",
 	"/opt/chrome-headless-shell/chrome-headless-shell",
+	"/usr/bin/chromium-headless-shell",
 	"/opt/homebrew/bin/chrome-headless-shell",
 ];
 

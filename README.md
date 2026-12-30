@@ -56,7 +56,7 @@ Web search and page fetching use Tavily (`web_search`, `web_fetch`). Tavily is t
 Frammy is available as a multi-arch image on GHCR. The image serves both the API and the web UI on port 8080, so one container is all you need:
 
 ```sh
-curl -O https://raw.githubusercontent.com/mvdschee/frammy/main/seccomp-chromium.json
+curl -O https://raw.githubusercontent.com/mvdschee/frammy/main/.docker/seccomp-chromium.json
 docker run --rm --security-opt seccomp=./seccomp-chromium.json -p 8080:8080 -v frammy-data:/app/data ghcr.io/mvdschee/frammy:latest
 ```
 
@@ -66,11 +66,17 @@ Or with compose (`docker compose up -d`, or `podman-compose up -d`), using the [
 
 ```sh
 curl -O https://raw.githubusercontent.com/mvdschee/frammy/main/compose.yaml
-curl -O https://raw.githubusercontent.com/mvdschee/frammy/main/seccomp-chromium.json
+mkdir -p .docker && curl -o .docker/seccomp-chromium.json https://raw.githubusercontent.com/mvdschee/frammy/main/.docker/seccomp-chromium.json
 docker compose up -d
 ```
 
-Everything (the encrypted database, its keyfile and the JWT key) is stored in the mounted volume, so upgrades keep your data. The container runs as nonroot uid/gid `10001`. A new named volume inherits that ownership from the image; if you use a bind mount instead (or an existing volume created by an older image), `chown -R 10001:10001` the host directory before starting. Run one Frammy process per data directory: sessions, live streams and rate limits live in process memory, so multiple replicas would not share them. In production, put the app behind TLS and set `ALLOWED_ORIGINS` to the https origin you browse Frammy on; auth cookies are then marked `Secure` and responses include HSTS. Http origins are accepted only for loopback development hosts, and mixed http/https lists are rejected at startup. Unsafe API requests must carry an exact allowlisted `Origin` header. Behind a reverse proxy, set `TRUST_PROXY` to the header that names the visitor: `cf` trusts `CF-Connecting-IP` and `x-forwarded-for` trusts the rightmost `X-Forwarded-For` entry. There is no peer-CIDR allowlist: the selected header is trusted from any caller and a missing or malformed header fails closed. Leave `TRUST_PROXY` at the default `off` unless the port is reachable exclusively through that proxy, because otherwise anyone could fake their address by sending the header themselves.
+Everything (the encrypted database, its keyfile and the JWT key) is stored in the mounted volume, so upgrades keep your data. The image runs as nonroot uid/gid `65532`. A new named volume inherits that ownership from the image; if you use a bind mount instead, `chown -R 65532:65532` the host directory before starting. Upgrading from an older image, which ran as uid `10001`, needs that chown once on the existing volume before the new container starts:
+
+```sh
+docker run --rm --user root --entrypoint chown -v frammy-data:/data ghcr.io/mvdschee/frammy:latest -R 65532:65532 /data
+```
+
+Run one Frammy process per data directory: sessions, live streams and rate limits live in process memory, so multiple replicas would not share them. In production, put the app behind TLS and set `ALLOWED_ORIGINS` to the https origin you browse Frammy on; auth cookies are then marked `Secure` and responses include HSTS. Http origins are accepted only for loopback development hosts, and mixed http/https lists are rejected at startup. Unsafe API requests must carry an exact allowlisted `Origin` header. Behind a reverse proxy, set `TRUST_PROXY` to the header that names the visitor: `cf` trusts `CF-Connecting-IP` and `x-forwarded-for` trusts the rightmost `X-Forwarded-For` entry. There is no peer-CIDR allowlist: the selected header is trusted from any caller and a missing or malformed header fails closed. Leave `TRUST_PROXY` at the default `off` unless the port is reachable exclusively through that proxy, because otherwise anyone could fake their address by sending the header themselves.
 
 ### From source
 
@@ -104,7 +110,7 @@ For a production build, `make build` builds the frontend into `frontend/dist` an
 
 All settings have defaults, so no environment variables are required. Data and keys live in `.data/` in the project root.
 
-The design studio's `render_preview` tool needs `chrome-headless-shell` on the machine. The Docker image includes it; from source, install it or set `SCREENSHOT_BIN` or `CHROME_HEADLESS_SHELL_BIN`. Without a browser the tool returns a clear "no browser available" error and everything else keeps working. Chrome runs with its sandbox enabled as the nonroot container user. Docker's default seccomp profile blocks the user namespaces Chrome's sandbox creates, so pass the bundled `seccomp-chromium.json` profile (`--security-opt seccomp=./seccomp-chromium.json`; `compose.yaml` already does). On Ubuntu 23.10+ hosts that restrict unprivileged user namespaces with AppArmor, also allow them with `sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0` or an AppArmor profile. Do not add `--no-sandbox`. Rendering is not a filesystem sandbox: a model-written page can still reference local `file://` paths (see the canary tests), so treat preview isolation as bounded by the future microVM rather than by Chrome flags.
+The design studio's `render_preview` tool needs a headless Chrome. The Docker image ships Debian's `chromium-headless-shell`; from source, install `chrome-headless-shell` or set `SCREENSHOT_BIN` or `CHROME_HEADLESS_SHELL_BIN`. Without a browser the tool returns a clear "no browser available" error and everything else keeps working. Chrome runs with its sandbox enabled as the nonroot container user. Docker's default seccomp profile blocks the user namespaces Chrome's sandbox creates, so pass the bundled `seccomp-chromium.json` profile (`--security-opt seccomp=./.docker/seccomp-chromium.json`; `compose.yaml` already does). On Ubuntu 23.10+ hosts that restrict unprivileged user namespaces with AppArmor, also allow them with `sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0` or an AppArmor profile. Do not add `--no-sandbox`. Rendering is not a filesystem sandbox: a model-written page can still reference local `file://` paths (see the canary tests), so treat preview isolation as bounded by the future bubblewrap sandbox rather than by Chrome flags.
 
 ## Configuration
 

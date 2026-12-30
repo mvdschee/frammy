@@ -19,15 +19,28 @@ services:
       # - TRUST_PROXY=x-forwarded-for
       # Run one frammy process per data directory: sessions, live streams and
       # rate limits are process-local and not shared across replicas.
-      # The image runs as nonroot uid/gid 10001. A new named volume inherits
+      # The image runs as nonroot uid/gid 65532. A new named volume inherits
       # that ownership from the image; for a bind mount instead, chown the host
-      # directory to 10001:10001 before starting.
-      # render_preview runs chrome-headless-shell with its sandbox enabled, so
+      # directory to 65532:65532 before starting.
+      # render_preview runs chromium-headless-shell with its sandbox enabled, so
       # the container runtime must allow unprivileged user namespaces. Do not
       # disable Chrome's sandbox to work around a restricted runtime.
     volumes:
       - frammy-data:/app/data
+    # The image runs as nonroot with no capabilities. /tmp is writable for
+    # Chrome's profile and for the tools the agent runs; it needs exec because
+    # `python3 -m venv` installs scripts there.
+    read_only: true
+    tmpfs:
+      - /tmp:exec,mode=1777
+    cap_drop:
+      - ALL
     security_opt:
-      - seccomp=./seccomp-chromium.json
+      - no-new-privileges:true
+      # Docker masks parts of /proc by default, and the kernel then refuses the
+      # nested /proc mount bubblewrap needs. The sandbox only works with the
+      # paths unmasked.
+      - systempaths=unconfined
+      - seccomp=./.docker/seccomp-chromium.json
 volumes:
   frammy-data:
