@@ -11,6 +11,7 @@ use crate::{
 			artifact::artifacts::ArtifactId,
 			auth::UserId,
 			chat::{
+				bash::{BashCommand, BashTimeout},
 				conversations::{ConversationId, MediaType, ToolImage},
 				groups::GroupId,
 				search::{
@@ -28,6 +29,7 @@ use crate::{
 	services::{
 		image_processing,
 		providers::{ToolCall, ToolDef},
+		sandbox::{self, SandboxOutcome, SandboxRoots, SandboxSpec},
 		screenshot::{self, ScreenshotHeight, ScreenshotWidth},
 		search::{
 			MaxFetchChars, RegisteredSearchProvider, SearchHit, SearchOptions, SearchProvider,
@@ -37,7 +39,7 @@ use crate::{
 	utils::json_error_location,
 };
 use serde_json::Value;
-use std::sync::Arc;
+use std::{path::PathBuf, sync::Arc};
 
 /// Max tool-call rounds per user message, so a looping model cannot spin.
 /// Building a design takes many file edits in a row, so the bound is
@@ -61,6 +63,10 @@ const SEARCH_MAX_RESULTS: u8 = 5;
 /// Cap on the markdown characters `web_fetch` returns, so one page cannot
 /// flood the context.
 const FETCH_MAX_CHARS: usize = 50_000;
+/// Where the read-only project folder is mounted inside the `bash` sandbox
+/// when the chat works in an artifact folder (the project folder itself is
+/// never at this path, so there is no overlap).
+const PROJECT_FILES_MOUNT: &str = "/project";
 
 /// What one tool produced for the model: text, or text plus an image the
 /// model should see (a multimodal tool result). Image bytes always travel
@@ -131,10 +137,7 @@ fn cross_chat_tools() -> Vec<ToolDef> {
 	vec![
 		ToolDef {
 			name: "chat_search".to_string(),
-			description: "Searches the user's other chats by title and last assistant response; \
-				chats linked to the current artifact, then chats in the same project or group, come \
-				first. Follow the Earlier chats rules."
-				.to_string(),
+			description: prompts::tools::CHAT_SEARCH_TOOL.to_string(),
 			parameters: serde_json::json!({
 				"type": "object",
 				"properties": {
@@ -153,9 +156,7 @@ fn cross_chat_tools() -> Vec<ToolDef> {
 		},
 		ToolDef {
 			name: "chat_read".to_string(),
-			description: "Reads one earlier chat: compaction summary plus recent messages \
-				(tool-call names kept, bodies capped). Use an id from chat_search."
-				.to_string(),
+			description: prompts::tools::CHAT_READ_TOOL.to_string(),
 			parameters: serde_json::json!({
 				"type": "object",
 				"properties": {
@@ -181,9 +182,7 @@ fn web_tools() -> Vec<ToolDef> {
 	vec![
 		ToolDef {
 			name: "web_search".to_string(),
-			description: "Searches the web and returns titles, URLs and short descriptions. \
-				Report findings and cite titles with URLs; use web_fetch only for more detail."
-				.to_string(),
+			description: prompts::tools::WEB_SEARCH_TOOL.to_string(),
 			parameters: serde_json::json!({
 				"type": "object",
 				"properties": {
@@ -198,8 +197,7 @@ fn web_tools() -> Vec<ToolDef> {
 		},
 		ToolDef {
 			name: "web_fetch".to_string(),
-			description: "Fetches a web page by URL and returns its content as markdown (truncated at a size cap)."
-				.to_string(),
+			description: prompts::tools::WEB_FETCH_TOOL.to_string(),
 			parameters: serde_json::json!({
 				"type": "object",
 				"properties": {
@@ -220,7 +218,7 @@ fn workspace_tools() -> Vec<ToolDef> {
 	vec![
 		ToolDef {
 			name: "get_current_time".to_string(),
-			description: "Returns the current UTC time in RFC 3339 format.".to_string(),
+			description: prompts::tools::GET_CURRENT_TIME_TOOL.to_string(),
 			parameters: serde_json::json!({
 				"type": "object",
 				"properties": {},
@@ -229,7 +227,7 @@ fn workspace_tools() -> Vec<ToolDef> {
 		},
 		ToolDef {
 			name: "list_files".to_string(),
-			description: "Lists workspace files and directories recursively.".to_string(),
+			description: prompts::tools::LIST_FILES_TOOL.to_string(),
 			parameters: serde_json::json!({
 				"type": "object",
 				"properties": {
@@ -243,7 +241,7 @@ fn workspace_tools() -> Vec<ToolDef> {
 		},
 		ToolDef {
 			name: "read_file".to_string(),
-			description: "Reads a UTF-8 text file from the workspace (max 64 KiB).".to_string(),
+			description: prompts::tools::READ_FILE_TOOL.to_string(),
 			parameters: serde_json::json!({
 				"type": "object",
 				"properties": {
@@ -258,9 +256,7 @@ fn workspace_tools() -> Vec<ToolDef> {
 		},
 		ToolDef {
 			name: "write_file".to_string(),
-			description: "Creates or overwrites a UTF-8 text file in the workspace (max 256 KiB), \
-			              creating parent directories."
-				.to_string(),
+			description: prompts::tools::WRITE_FILE_TOOL.to_string(),
 			parameters: serde_json::json!({
 				"type": "object",
 				"properties": {
@@ -279,9 +275,7 @@ fn workspace_tools() -> Vec<ToolDef> {
 		},
 		ToolDef {
 			name: "edit_file".to_string(),
-			description: "Edits an existing file by replacing exact text. `old_string` must match \
-				once unless `replace_all`. Prefer over write_file."
-				.to_string(),
+			description: prompts::tools::EDIT_FILE_TOOL.to_string(),
 			parameters: serde_json::json!({
 				"type": "object",
 				"properties": {
@@ -307,10 +301,27 @@ fn workspace_tools() -> Vec<ToolDef> {
 			}),
 		},
 		ToolDef {
+			name: "bash".to_string(),
+			description: prompts::tools::BASH_TOOL.to_string(),
+			parameters: serde_json::json!({
+				"type": "object",
+				"properties": {
+					"command": {
+						"type": "string",
+						"description": "The shell command to run."
+					},
+					"timeout": {
+						"type": "integer",
+						"description": "Seconds before the command is killed (default 120, max 600)."
+					}
+				},
+				"required": ["command"],
+				"additionalProperties": false
+			}),
+		},
+		ToolDef {
 			name: "view_image".to_string(),
-			description: "Loads a workspace image (e.g. a user attachment) so you can see it \
-			              again after it left your context."
-				.to_string(),
+			description: prompts::tools::VIEW_IMAGE_TOOL.to_string(),
 			parameters: serde_json::json!({
 				"type": "object",
 				"properties": {
@@ -325,9 +336,7 @@ fn workspace_tools() -> Vec<ToolDef> {
 		},
 		ToolDef {
 			name: "render_preview".to_string(),
-			description: "Renders a workspace page (default `index.html`) to a PNG screenshot. \
-				Check a design after editing."
-				.to_string(),
+			description: prompts::tools::RENDER_PREVIEW_TOOL.to_string(),
 			parameters: serde_json::json!({
 				"type": "object",
 				"properties": {
@@ -349,8 +358,7 @@ fn workspace_tools() -> Vec<ToolDef> {
 		},
 		ToolDef {
 			name: "share_file".to_string(),
-			description: "Gives a workspace file to the user in the chat as a file card."
-				.to_string(),
+			description: prompts::tools::SHARE_FILE_TOOL.to_string(),
 			parameters: serde_json::json!({
 				"type": "object",
 				"properties": {
@@ -371,7 +379,7 @@ fn workspace_tools() -> Vec<ToolDef> {
 fn read_project_file_tool() -> Vec<ToolDef> {
 	vec![ToolDef {
 		name: "read_project_file".to_string(),
-		description: prompts::READ_PROJECT_FILE_TOOL.to_string(),
+		description: prompts::tools::READ_PROJECT_FILE_TOOL.to_string(),
 		parameters: serde_json::json!({
 			"type": "object",
 			"properties": {
@@ -393,7 +401,7 @@ pub fn memory_tools() -> Vec<ToolDef> {
 	vec![
 		ToolDef {
 			name: "read_memory".to_string(),
-			description: prompts::READ_MEMORY_TOOL.to_string(),
+			description: prompts::tools::READ_MEMORY_TOOL.to_string(),
 			parameters: serde_json::json!({
 				"type": "object",
 				"properties": {
@@ -408,7 +416,11 @@ pub fn memory_tools() -> Vec<ToolDef> {
 		},
 		ToolDef {
 			name: "save_memory".to_string(),
-			description: format!("{}\n\n{}", prompts::SAVE_MEMORY_TOOL, prompts::MEMORY_STYLE),
+			description: format!(
+				"{}\n\n{}",
+				prompts::tools::SAVE_MEMORY_TOOL,
+				prompts::MEMORY_STYLE
+			),
 			parameters: serde_json::json!({
 				"type": "object",
 				"properties": {
@@ -427,7 +439,7 @@ pub fn memory_tools() -> Vec<ToolDef> {
 		},
 		ToolDef {
 			name: "delete_memory".to_string(),
-			description: prompts::DELETE_MEMORY_TOOL.to_string(),
+			description: prompts::tools::DELETE_MEMORY_TOOL.to_string(),
 			parameters: serde_json::json!({
 					"type": "object",
 					"properties": {
@@ -466,6 +478,7 @@ pub fn execute_tool(call: &ToolCall, ctx: &ToolContext) -> Result<ToolOutput> {
 			arg_replace_all(&args)?,
 		)
 		.map(ToolOutput::Text),
+		"bash" => bash(ctx, require_bash_command(&args, "command")?, arg_timeout(&args)?),
 		"view_image" => view_image(ctx, require_relative(&args, "path")?),
 		"render_preview" => render_preview(
 			ctx,
@@ -713,6 +726,31 @@ fn require_memory_content(args: &Value, key: &str) -> Result<MemoryContent> {
 	require_string_arg(args, key)
 		.and_then(|raw| MemoryContent::try_new(&raw))
 		.map_err(|e| Error::Chat(format!("tool argument {key}: {e}")))
+}
+
+/// Parses a model-supplied `bash` command through [`BashCommand`]
+/// (non-empty, bounded).
+fn require_bash_command(args: &Value, key: &str) -> Result<BashCommand> {
+	require_string_arg(args, key)
+		.and_then(|raw| BashCommand::try_new(&raw))
+		.map_err(|e| Error::Chat(format!("tool argument {key}: {e}")))
+}
+
+/// Parses the optional `timeout` seconds for `bash`; absent means the
+/// bounded default.
+fn arg_timeout(args: &Value) -> Result<BashTimeout> {
+	let timeout = match args.get("timeout") {
+		None | Some(Value::Null) => BashTimeout::default(),
+		Some(Value::Number(value)) => {
+			let seconds = value.as_u64().ok_or_else(|| {
+				Error::Chat("tool argument timeout must be a positive integer".to_string())
+			})?;
+			BashTimeout::try_new(seconds)
+				.map_err(|e| Error::Chat(format!("tool argument timeout: {e}")))?
+		},
+		Some(_) => return Err(Error::Chat("tool argument timeout must be a number".to_string())),
+	};
+	Ok(timeout)
 }
 
 // --- Tools ---
@@ -964,6 +1002,80 @@ fn delete_memory(storage: &UserStorage, path: MemoryPath) -> Result<String> {
 	Ok(format!("deleted memory {deleted}"))
 }
 
+/// Runs a shell command inside the bubblewrap sandbox. The chat's tool
+/// workspace is the working directory, writable; a project's shared folder
+/// (an artifact chat inside a project) is mounted read-only at
+/// [`PROJECT_FILES_MOUNT`]. Everything else is unmounted, so a command
+/// cannot reach the store, other users' folders or frammy's own processes;
+/// the network stays on for pip and npm.
+fn bash(ctx: &ToolContext, command: BashCommand, timeout: BashTimeout) -> Result<ToolOutput> {
+	// foxguard: ignore[rs/no-path-traversal]
+	// the workspace is a validated ToolWorkspace path; the sandbox binds it
+	// at its real path
+	let workspace = PathBuf::from(ctx.workspace.as_ref().as_str());
+	let readonly = match &ctx.project_files {
+		Some(project) => {
+			// foxguard: ignore[rs/no-path-traversal]
+			// the project folder is a validated SafePath and the destination
+			// the compile-time PROJECT_FILES_MOUNT constant
+			vec![(PathBuf::from(project.as_str()), PathBuf::from(PROJECT_FILES_MOUNT))]
+		},
+		None => Vec::new(),
+	};
+	let spec = SandboxSpec {
+		roots: SandboxRoots::new(vec![workspace.clone()], readonly)?,
+		network: true,
+		chdir: workspace,
+		// A shell command cannot create user namespaces of its own.
+		disable_userns: true,
+	};
+	let outcome = sandbox::run(
+		spec,
+		vec!["/bin/sh".to_string(), "-c".to_string(), command.as_str().to_string()],
+		timeout.duration(),
+	)?;
+	if outcome.timed_out {
+		return Err(Error::Chat(format!(
+			"the command timed out after {}s and was killed",
+			timeout
+		)));
+	}
+	Ok(ToolOutput::Text(format_bash(&outcome)))
+}
+
+/// Formats one sandboxed run for the model: output, truncation marks,
+/// stderr and how the run ended.
+fn format_bash(outcome: &SandboxOutcome) -> String {
+	let mut text = String::new();
+	if outcome.stdout.is_empty() {
+		text.push_str("(no output)\n");
+	} else {
+		text.push_str(&String::from_utf8_lossy(&outcome.stdout));
+		if !text.ends_with('\n') {
+			text.push('\n');
+		}
+	}
+	if outcome.stdout_truncated {
+		text.push_str(&format!("[stdout truncated at {} bytes]\n", sandbox::MAX_OUTPUT_BYTES));
+	}
+	if !outcome.stderr.is_empty() {
+		text.push_str("--- stderr ---\n");
+		text.push_str(&String::from_utf8_lossy(&outcome.stderr));
+		if !text.ends_with('\n') {
+			text.push('\n');
+		}
+	}
+	if outcome.stderr_truncated {
+		text.push_str(&format!("[stderr truncated at {} bytes]\n", sandbox::MAX_OUTPUT_BYTES));
+	}
+	if let Some(code) = outcome.exit_code {
+		text.push_str(&format!("exit code: {code}\n"));
+	} else {
+		text.push_str("exit code: unknown\n");
+	}
+	text
+}
+
 /// Reads an image file from the workspace and returns it as an image part
 /// the model can see. Only bytes that sniff to a known media type are
 /// accepted; text files should go through `read_file`.
@@ -1033,7 +1145,7 @@ fn render_preview(
 	// Lexical join for the browser's file URL only: the page was already
 	// verified as a regular file through the confined handle above.
 	let path = filesystem::safe_path(ctx.workspace.as_ref().as_str(), relative.as_str())?;
-	let shot = screenshot::capture(&path, width, height)?;
+	let shot = screenshot::capture(&path, ctx.workspace.as_ref(), width, height)?;
 
 	Ok(ToolOutput::Image(ToolImage::try_new(
 		MediaType::Png,

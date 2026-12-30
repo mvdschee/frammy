@@ -2,7 +2,6 @@ use super::*;
 use crate::{Error, Result, utils::TestDir};
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use image::{DynamicImage, ImageFormat, Rgb, RgbImage};
-use nix::sys::signal::kill as signal_kill;
 use std::{
 	collections::HashMap,
 	fs,
@@ -13,6 +12,7 @@ use std::{
 		Arc,
 		atomic::{AtomicBool, AtomicUsize, Ordering},
 	},
+	thread,
 };
 
 /// A real 1x1 transparent PNG so the image sniffer recognises the bytes.
@@ -39,38 +39,17 @@ fn pixel_at(png: &[u8], x: u32, y: u32) -> Result<[u8; 3]> {
 	Ok([pixel[0], pixel[1], pixel[2]])
 }
 
-fn write_script(dir: &TestDir, name: &str, body: &str) -> Result<PathBuf> {
-	let path = dir.path().join(name);
-	fs::write(&path, body)?;
-	let mut permissions = fs::metadata(&path)?.permissions();
-	permissions.set_mode(0o755);
-	fs::set_permissions(&path, permissions)?;
-	Ok(path)
-}
-
 fn screenshot_page(dir: &TestDir) -> Result<SafePath> {
 	let page = dir.path().join("index.html");
 	fs::write(&page, "<!doctype html><h1>hello</h1>")?;
 	SafePath::new(&page.to_string_lossy())
 }
 
-fn fake_browser_script(dir: &TestDir, fixture: &Path) -> Result<PathBuf> {
-	let body = format!(
-		r#"#!/bin/sh
-out=""
-for arg in "$@"; do
-  case "$arg" in
-    --screenshot=*) out="${{arg#--screenshot=}}" ;;
-  esac
-done
-cp "{}" "$out"
-"#,
-		fixture.display()
-	);
-	write_script(dir, "fake-browser", &body)
-}
-
 fn canary_browser() -> Option<Browser> {
+	if !sandbox::available() {
+		eprintln!("skipping browser canary test: no bubblewrap available");
+		return None;
+	}
 	match discover() {
 		Ok(browser) => Some(browser),
 		Err(_) => {
@@ -189,23 +168,85 @@ fn browser_command_keeps_the_sandbox_and_network_blocked() -> Result<()> {
 	let height = ScreenshotHeight::try_new(480)?;
 	let binary = Path::new("/bin/true");
 
-	let command =
-		browser_command(binary, "file:///tmp/index.html", &output, &profile, width, height);
-	let args: Vec<String> =
-		command.get_args().map(|arg| arg.to_string_lossy().to_string()).collect();
+	let args = browser_command(binary, "file:///tmp/index.html", &output, &profile, width, height);
 	assert!(args.contains(&"--screenshot=/tmp/render-test/screenshot.png".to_string()));
 	assert!(args.contains(&"--window-size=640,480".to_string()));
 	assert!(args.contains(&"--hide-scrollbars".to_string()));
 	assert!(args.contains(&"--user-data-dir=/tmp/render-test/profile".to_string()));
 	// untrusted model-written pages stay offline: no DNS, all HTTP(S) through
-	// a dead proxy (loopback included)
+	// a dead proxy (loopback included) — the second layer inside the sandbox
+	// namespace that already unshares the network
 	assert!(args.contains(&"--host-resolver-rules=MAP * ~NOTFOUND".to_string()));
 	assert!(args.contains(&"--proxy-server=http://127.0.0.1:9".to_string()));
 	assert!(args.contains(&"--proxy-bypass-list=<-loopback>".to_string()));
 	assert!(args.contains(&"--disable-dev-shm-usage".to_string()));
 	assert_eq!(args.last().map(String::as_str), Some("file:///tmp/index.html"));
-	// Chrome keeps its sandbox as the nonroot container user
+	// Chrome keeps its own sandbox inside the bubblewrap namespace
 	assert!(!args.iter().any(|arg| arg == "--no-sandbox"));
+	Ok(())
+}
+
+#[test]
+fn browser_binary_outside_the_system_dirs_gets_its_own_bind() -> Result<()> {
+	let usr = Browser {
+		binary: PathBuf::from("/usr/local/bin/chrome-headless-shell"),
+	};
+	assert!(browser_roots(&usr).is_empty());
+
+	let opt = Browser {
+		binary: PathBuf::from("/opt/chrome-headless-shell/chrome-headless-shell"),
+	};
+	assert_eq!(
+		browser_roots(&opt),
+		vec![(
+			PathBuf::from("/opt/chrome-headless-shell/chrome-headless-shell"),
+			PathBuf::from("/opt/chrome-headless-shell/chrome-headless-shell")
+		)]
+	);
+	Ok(())
+}
+
+#[test]
+fn require_success_maps_sandbox_outcomes_to_screenshot_errors() -> Result<()> {
+	let ok = SandboxOutcome {
+		stdout: Vec::new(),
+		stderr: Vec::new(),
+		stdout_truncated: false,
+		stderr_truncated: false,
+		timed_out: false,
+		exit_code: Some(0),
+	};
+	assert!(require_success(&ok).is_ok());
+
+	let failed = SandboxOutcome {
+		exit_code: Some(3),
+		..ok.clone()
+	};
+	let err = require_success(&failed);
+	match err {
+		Err(Error::Chat(message)) => assert!(message.contains("failed"), "{message}"),
+		_ => return Err(Error::Chat("expected a failed-browser error".to_string())),
+	}
+
+	let killed = SandboxOutcome {
+		exit_code: None,
+		..ok.clone()
+	};
+	let err = require_success(&killed);
+	match err {
+		Err(Error::Chat(message)) => assert!(message.contains("failed"), "{message}"),
+		_ => return Err(Error::Chat("expected a failed-browser error".to_string())),
+	}
+
+	let timed = SandboxOutcome {
+		timed_out: true,
+		..ok
+	};
+	let err = require_success(&timed);
+	match err {
+		Err(Error::Chat(message)) => assert!(message.contains("timed out"), "{message}"),
+		_ => return Err(Error::Chat("expected a timeout error".to_string())),
+	}
 	Ok(())
 }
 
@@ -223,118 +264,35 @@ fn file_url_percent_encodes_the_page_name() -> Result<()> {
 }
 
 #[test]
-fn capture_reads_the_png() -> Result<()> {
-	let dir = TestDir::named("frammy-screenshot-capture")?;
-	let fixture = dir.path().join("fixture.png");
-	fs::write(&fixture, png()?)?;
-	let script = fake_browser_script(&dir, &fixture)?;
-	let page = screenshot_page(&dir)?;
-	let width = ScreenshotWidth::try_new(320)?;
-	let height = ScreenshotHeight::try_new(200)?;
-
-	let browser = Browser {
-		binary: script,
-	};
-	let shot = capture_with(&browser, &page, width, height)?;
+fn read_screenshot_returns_the_png() -> Result<()> {
+	let temp = TempDir::create()?;
+	let output = format!("{}/screenshot.png", temp.base);
+	fs::write(&output, png()?)?;
+	let shot = read_screenshot(&temp)?;
 	assert_eq!(shot.png, png()?);
 	Ok(())
 }
 
 #[test]
-fn capture_reports_browser_failures() -> Result<()> {
-	let dir = TestDir::named("frammy-screenshot-failures")?;
-	let page = screenshot_page(&dir)?;
-	let width = ScreenshotWidth::try_new(320)?;
-	let height = ScreenshotHeight::try_new(200)?;
+fn read_screenshot_rejects_missing_or_non_png_output() -> Result<()> {
+	let temp = TempDir::create()?;
 
-	// a non-zero exit is an error
-	let script = write_script(&dir, "failing", "#!/bin/sh\nexit 3\n")?;
-	let browser = Browser {
-		binary: script,
-	};
-	let err = capture_with(&browser, &page, width, height);
+	let err = read_screenshot(&temp);
 	match err {
-		Err(Error::Chat(message)) => assert!(message.contains("failed")),
-		_ => return Err(Error::Chat("expected a failed-browser error".to_string())),
-	}
-
-	// exit 0 with no file is an error
-	let script = write_script(&dir, "silent", "#!/bin/sh\nexit 0\n")?;
-	let browser = Browser {
-		binary: script,
-	};
-	let err = capture_with(&browser, &page, width, height);
-	match err {
-		Err(Error::Chat(message)) => assert!(message.contains("did not produce a screenshot")),
+		Err(Error::Chat(message)) => {
+			assert!(message.contains("did not produce a screenshot"), "{message}");
+		},
 		_ => return Err(Error::Chat("expected a missing-output error".to_string())),
 	}
 
-	// a non-PNG output is rejected
-	let text_fixture = dir.path().join("not-a-png.txt");
-	fs::write(&text_fixture, "plain text")?;
-	let script = fake_browser_script(&dir, &text_fixture)?;
-	let browser = Browser {
-		binary: script,
-	};
-	let err = capture_with(&browser, &page, width, height);
+	let output = format!("{}/screenshot.png", temp.base);
+	fs::write(&output, "plain text")?;
+	let err = read_screenshot(&temp);
 	match err {
-		Err(Error::Chat(message)) => assert!(message.contains("did not produce a PNG")),
+		Err(Error::Chat(message)) => {
+			assert!(message.contains("did not produce a PNG"), "{message}")
+		},
 		_ => return Err(Error::Chat("expected an invalid-output error".to_string())),
-	}
-	Ok(())
-}
-
-#[test]
-fn run_with_timeout_kills_a_hung_browser() -> Result<()> {
-	let dir = TestDir::named("frammy-screenshot-timeout")?;
-	let script = write_script(&dir, "hang", "#!/bin/sh\nexec sleep 30\n")?;
-
-	// foxguard: ignore[rs/no-command-injection]
-	// test-only script created in the test's own temp directory
-	let mut command = Command::new(&script);
-	let started = Instant::now();
-	let result = run_with_timeout(&mut command, Duration::from_millis(100));
-	assert!(started.elapsed() < Duration::from_secs(5));
-
-	match result {
-		Err(Error::Chat(message)) => assert!(message.contains("timed out")),
-		_ => return Err(Error::Chat("expected a timeout error".to_string())),
-	}
-	Ok(())
-}
-
-#[test]
-fn run_with_timeout_kills_the_browser_process_tree() -> Result<()> {
-	let dir = TestDir::named("frammy-screenshot-tree")?;
-	let pid_file = dir.path().join("grandchild.pid");
-	let script = write_script(
-		&dir,
-		"hang-tree",
-		&format!("#!/bin/sh\n( exec sleep 30 ) &\necho $! > \"{}\"\nwait\n", pid_file.display()),
-	)?;
-
-	// foxguard: ignore[rs/no-command-injection]
-	// test-only script created in the test's own temp directory
-	let mut command = Command::new(&script);
-	let result = run_with_timeout(&mut command, Duration::from_millis(1500));
-	match result {
-		Err(Error::Chat(message)) => assert!(message.contains("timed out")),
-		_ => return Err(Error::Chat("expected a timeout error".to_string())),
-	}
-
-	let pid: i32 = fs::read_to_string(&pid_file)?
-		.trim()
-		.parse()
-		.map_err(|_| Error::Chat("invalid grandchild pid".to_string()))?;
-	let deadline = Instant::now() + Duration::from_secs(2);
-	loop {
-		if signal_kill(Pid::from_raw(pid), None).is_err() {
-			break;
-		}
-		if Instant::now() >= deadline {
-			return Err(Error::Chat("grandchild browser process survived the timeout".to_string()));
-		}
-		thread::sleep(Duration::from_millis(20));
 	}
 	Ok(())
 }
@@ -351,7 +309,7 @@ fn temp_dir_is_removed_on_drop() -> Result<()> {
 }
 
 #[test]
-fn chrome_canary_loads_a_file_outside_the_workspace() -> Result<()> {
+fn chrome_canary_cannot_load_a_file_outside_the_workspace() -> Result<()> {
 	let Some(browser) = canary_browser() else {
 		return Ok(());
 	};
@@ -371,21 +329,22 @@ fn chrome_canary_loads_a_file_outside_the_workspace() -> Result<()> {
 	)?;
 
 	let page = SafePath::new(&page_path.to_string_lossy())?;
+	let root = SafePath::new(&workspace.to_string_lossy())?;
 	let shot = capture_with(
 		&browser,
 		&page,
+		&root,
 		ScreenshotWidth::try_new(200)?,
 		ScreenshotHeight::try_new(200)?,
 	)?;
 	let pixel = pixel_at(&shot.png, 50, 50)?;
-	// Recorded chrome-headless-shell 159 behavior: a file:// page loads
-	// file:// subresources from outside the workspace. This is the accepted
-	// residual risk until preview rendering runs in a microVM; the test fails
-	// loudly if Chrome changes so the documented behavior stays accurate.
-	assert_eq!(
+	// Inside the bubblewrap sandbox the outside file does not exist: only
+	// the workspace (read-only) and the scratch dir are mounted. The test
+	// fails loudly if the sandbox ever starts leaking outside files again.
+	assert_ne!(
 		pixel,
 		[255, 0, 0],
-		"recorded Chrome behavior changed: outside-workspace file was not loaded"
+		"a file:// image outside the workspace loaded inside the sandbox"
 	);
 	Ok(())
 }
@@ -435,9 +394,11 @@ fn chrome_canary_cannot_reach_a_loopback_http_endpoint() -> Result<()> {
 		),
 	)?;
 	let page = SafePath::new(&page_path.to_string_lossy())?;
+	let root = SafePath::new(&workspace.to_string_lossy())?;
 	let result = capture_with(
 		&browser,
 		&page,
+		&root,
 		ScreenshotWidth::try_new(200)?,
 		ScreenshotHeight::try_new(200)?,
 	);
@@ -446,12 +407,13 @@ fn chrome_canary_cannot_reach_a_loopback_http_endpoint() -> Result<()> {
 	let _ = server.join();
 	result?;
 
-	// Recorded behavior: the dead proxy and resolver rules prevent any request
-	// from reaching a loopback HTTP endpoint.
+	// The sandbox namespace unshares the network, and the dead proxy and
+	// resolver rules stay as the second layer: no request can reach a
+	// loopback HTTP endpoint.
 	assert_eq!(
 		hits.load(Ordering::SeqCst),
 		0,
-		"recorded Chrome behavior changed: a loopback HTTP endpoint was reached"
+		"a loopback HTTP endpoint was reached from inside the sandbox"
 	);
 	Ok(())
 }

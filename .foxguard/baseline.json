@@ -266,10 +266,34 @@
       "line": 339
     },
     {
-      "fingerprint": "8aa423e3d26df09c464583fcdeeece2dac7bf3657e7f100433d0be323874d39a",
+      "fingerprint": "53491a1976673740960fff4f33160016d008cdd29bce9ec6c874ea9c01589d06",
+      "rule_id": "rs/no-unwrap-in-lib",
+      "file": "src/services/sandbox.test.rs",
+      "line": 15
+    },
+    {
+      "fingerprint": "5591a0e8ca39802cef96f3d17de076a6b443bce8156d0dfef4c129e38c66065a",
+      "rule_id": "rs/no-path-traversal",
+      "file": "src/services/sandbox.test.rs",
+      "line": 19
+    },
+    {
+      "fingerprint": "9aee470cfc93ee79281287e84dd22fa9261a5d419b0d960a78189c053c0181ea",
+      "rule_id": "rs/no-path-traversal",
+      "file": "src/services/sandbox.test.rs",
+      "line": 19
+    },
+    {
+      "fingerprint": "ccdd99525dad052d2707cce4b399d1ffed462c7e4bea6602cca7006945e8eb14",
+      "rule_id": "rs/no-path-traversal",
+      "file": "src/services/sandbox.test.rs",
+      "line": 24
+    },
+    {
+      "fingerprint": "1e1fbf80a4db62f22c63d533ab44ffcbda99908fe1468235ec20929dd36de3a4",
       "rule_id": "rs/no-path-traversal",
       "file": "src/services/screenshot.test.rs",
-      "line": 345
+      "line": 303
     },
     {
       "fingerprint": "1ae25d7a86295216bb4fee82e74f203e1ec4c696e1e17e5e8386c92337a61112",

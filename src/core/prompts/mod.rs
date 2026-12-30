@@ -1,6 +1,8 @@
-//! Prompts: the system prompts and tool descriptions for the LLM.
-
+//! Prompts: the system prompts for the LLM. Tool descriptions live in the
+//! `tools` module.
 use crate::core::models::artifact::artifacts::ArtifactKind;
+
+pub mod tools;
 
 /// Per-conversation system prompt, prepended to every chat run.
 pub const SYSTEM: &str = "The workspace is your private workbench; the user cannot see or \
@@ -56,10 +58,6 @@ pub const PROJECT_READONLY_FILES: &str = "The workspace is the artifact's folder
 /// Introduces the project files index in the system prompt.
 pub const PROJECT_FILES_PREAMBLE: &str =
 	"Files in the project's shared folder; read one when the conversation touches it.";
-
-/// Description of the `read_project_file` tool.
-pub const READ_PROJECT_FILE_TOOL: &str =
-	"Reads a UTF-8 text file from the project's shared folder (max 64 KiB).";
 
 /// Asks the compacting model for a short conversation title from the user's
 /// first message.
@@ -134,10 +132,6 @@ pub const MEMORIES_PREAMBLE: &str = "The user's durable memory files: their prof
 pub const MEMORY_INDEX_PREAMBLE: &str =
 	"Read one with `read_memory` when the conversation touches it.";
 
-/// Description of the `read_memory` tool.
-pub const READ_MEMORY_TOOL: &str = "Reads one of the user's memory files in full, e.g. to get a \
-	memory's details before updating it.";
-
 /// The shape of every memory file, wherever one is written: the save tool
 /// (chat and extraction rounds carry it on every request) and the
 /// compaction round. Kept to durable facts, never a transcript.
@@ -149,24 +143,10 @@ pub const MEMORY_STYLE: &str = "Keep every memory lean: a reference card of dura
 	links]] instead of letting one note become a book. When updating a file, rewrite the \
 	whole file into that lean shape rather than appending to it.";
 
-/// Description of the `save_memory` tool: states the file format and when
-/// the agent should reach for it.
-pub const SAVE_MEMORY_TOOL: &str = "Creates or updates one of the user's durable memory files, so you \
-	remember them across chats. Use it when the user shares something worth keeping: a person, \
-	project, topic, preference or lasting fact. Sort memories by folder: profile.md, people/, \
-	projects/, topics/, areas/. Start each file with YAML frontmatter carrying name and \
-	description, mention other memories as [[name]] wiki links, and update or correct an \
-	existing memory file instead of duplicating it. Only what the user would want remembered — \
-	never secrets.";
-
-/// Description of the `delete_memory` tool.
-pub const DELETE_MEMORY_TOOL: &str = "Deletes one of the user's memory files, e.g. when the user \
-	asks you to forget something or a memory is no longer relevant.";
-
 /// Background memory extraction (Path C, docs/memories.md): the daily job
 /// reads the account's new messages and updates the memory files through
 /// the memory tools. The file format is not repeated here: it lives in
-/// `SAVE_MEMORY_TOOL`, which travels with the tools on every round.
+/// `tools::SAVE_MEMORY_TOOL`, which travels with the tools on every round.
 pub const MEMORY_EXTRACT: &str = "You keep the user's durable memory files up to date from the new \
 	messages of one of their conversations below. The files are short markdown notes the assistant \
 	reads in every chat. Use only the three memory tools, and read a file in full before you \

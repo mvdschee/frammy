@@ -177,7 +177,11 @@ jobs:
                  bwrap --version
                  python3 --version
                  node --version
-                 bwrap --unshare-all --share-net --die-with-parent --new-session \
+                 # no --new-session: setsid fails for a process group
+                 # leader, and the app's runner needs its own process group
+                 # to kill the whole sandbox tree on timeout.
+                 bwrap --unshare-user --unshare-all --share-net --die-with-parent \
+                   --disable-userns \
                    --ro-bind /usr /usr \
                    --symlink usr/bin /bin \
                    --symlink usr/lib /lib \
@@ -187,4 +191,63 @@ jobs:
                    --dev /dev \
                    --tmpfs /tmp \
                    -- sh -c "test ! -e /app && ! touch /usr/x 2>/dev/null"
+              '
+
+         # The render_preview sandbox: Chrome under bubblewrap with the
+         # network unshared. No --disable-userns here: Chrome's own renderer
+         # sandbox creates user namespaces inside the outer namespace, and
+         # Chrome's sandboxing is never disabled. The scratch dir is bound
+         # read-write at its real path because the file:// URL and the
+         # screenshot output both name it.
+         - name: Render fixture inside the bubblewrap sandbox
+           run: |
+              set -euo pipefail
+              docker run --rm \
+                 --read-only \
+                 --tmpfs /tmp:exec,mode=1777 \
+                 --cap-drop ALL \
+                 --security-opt no-new-privileges \
+                 --security-opt systempaths=unconfined \
+                 --security-opt "seccomp=$PWD/.docker/seccomp-chromium.json" \
+                 --security-opt apparmor=unconfined \
+                 --entrypoint sh frammy:test -c '
+                 set -eu
+                 chrome="$(command -v chromium-headless-shell)"
+                 mkdir /tmp/preview
+                 printf "%s" "<!doctype html><h1>frammy render</h1>" > /tmp/preview/index.html
+                 bwrap --unshare-user --unshare-all --die-with-parent \
+                   --clearenv \
+                   --setenv PATH /usr/local/bin:/usr/bin:/bin \
+                   --setenv HOME /tmp \
+                   --ro-bind /usr /usr \
+                   --symlink usr/bin /bin \
+                   --symlink usr/lib /lib \
+                   --symlink usr/lib64 /lib64 \
+                   --ro-bind /etc /etc \
+                   --proc /proc \
+                   --dev /dev \
+                   --tmpfs /tmp \
+                   --bind /tmp/preview /tmp/preview \
+                   --ro-bind "$chrome" "$chrome" \
+                   --chdir /tmp/preview \
+                   -- \
+                   "$chrome" \
+                     --screenshot=/tmp/preview/shot.png \
+                     --window-size=320,200 \
+                     --hide-scrollbars \
+                     --user-data-dir=/tmp/preview/profile \
+                     --host-resolver-rules="MAP * ~NOTFOUND" \
+                     --proxy-server=http://127.0.0.1:9 \
+                     --proxy-bypass-list="<-loopback>" \
+                     --disable-background-networking \
+                     --disable-component-update \
+                     --disable-default-apps \
+                     --disable-extensions \
+                     --disable-sync \
+                     --disable-translate \
+                     --disable-dev-shm-usage \
+                     --no-first-run \
+                     file:///tmp/preview/index.html
+                 test -s /tmp/preview/shot.png
+                 echo "rendered $(stat -c %s /tmp/preview/shot.png) bytes inside the sandbox"
               '

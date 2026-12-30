@@ -14,7 +14,10 @@ use crate::{
 			filesystem::{ArtifactPath, ConversationPath, SafePath, ToolWorkspace},
 		},
 	},
-	services::providers::ToolCall,
+	services::{
+		providers::ToolCall,
+		sandbox::{self, SandboxOutcome},
+	},
 	utils::{TestDir, read_test_file, write_test_file},
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
@@ -883,5 +886,125 @@ fn tool_registry_has_required_metadata() -> Result<()> {
 	assert!(registered_names.contains("write_file"));
 	assert!(registered_names.contains("save_memory"));
 	assert_eq!(registered.len(), super::workspace_tools().len() + super::memory_tools().len());
+	Ok(())
+}
+
+// --- bash ---
+
+#[test]
+fn bash_rejects_empty_and_oversized_commands() -> Result<()> {
+	let dir = TestDir::named("frammy-chat-tools-test-bash-args")?;
+	let ctx = context(&dir, false)?;
+
+	let out = tool_error(execute_tool(&call("bash", json!({"command": "   "})), &ctx))?;
+	assert!(out.contains("must not be empty"), "{out}");
+
+	let oversized = "a".repeat(17 * 1024);
+	let out = tool_error(execute_tool(&call("bash", json!({"command": oversized})), &ctx))?;
+	assert!(out.contains("too long"), "{out}");
+	Ok(())
+}
+
+#[test]
+fn bash_rejects_out_of_bounds_timeouts() -> Result<()> {
+	let dir = TestDir::named("frammy-chat-tools-test-bash-timeout")?;
+	let ctx = context(&dir, false)?;
+	for timeout in [0, 601] {
+		let out = tool_error(execute_tool(
+			&call("bash", json!({"command": "true", "timeout": timeout})),
+			&ctx,
+		))?;
+		assert!(out.contains("between 1 and 600"), "{out}");
+	}
+	Ok(())
+}
+
+#[test]
+fn bash_output_is_formatted_with_stderr_and_exit_code() -> Result<()> {
+	let outcome = SandboxOutcome {
+		stdout: b"line one\n".to_vec(),
+		stderr: b"warn".to_vec(),
+		stdout_truncated: true,
+		stderr_truncated: false,
+		timed_out: false,
+		exit_code: Some(3),
+	};
+	let text = super::format_bash(&outcome);
+	assert!(text.contains("line one"), "{text}");
+	assert!(text.contains(&format!("[stdout truncated at {} bytes]", sandbox::MAX_OUTPUT_BYTES)));
+	assert!(text.contains("--- stderr ---\nwarn\n"));
+	assert!(text.contains("exit code: 3"));
+
+	let quiet = SandboxOutcome {
+		stdout: Vec::new(),
+		stderr: Vec::new(),
+		stdout_truncated: false,
+		stderr_truncated: false,
+		timed_out: false,
+		exit_code: Some(0),
+	};
+	assert_eq!(super::format_bash(&quiet), "(no output)\nexit code: 0\n");
+	Ok(())
+}
+
+#[test]
+fn bash_runs_in_the_workspace_when_bwrap_is_available() -> Result<()> {
+	if !sandbox::available() {
+		// bubblewrap is Linux-only; skipped on macOS dev machines.
+		return Ok(());
+	}
+	let dir = TestDir::named("frammy-chat-tools-test-bash-run")?;
+	let ctx = context(&dir, false)?;
+
+	let out = text(execute_tool(
+		&call("bash", json!({"command": "echo hi && echo written > made-by-bash.txt"})),
+		&ctx,
+	)?)?;
+	assert!(out.contains("hi"), "{out}");
+	assert!(out.contains("exit code: 0"), "{out}");
+
+	// the write lands in the real workspace folder, not only inside the sandbox
+	assert!(exists(&dir, "user/workspaces/chat/made-by-bash.txt")?);
+	Ok(())
+}
+
+#[test]
+fn bash_mounts_project_files_readonly_when_bwrap_is_available() -> Result<()> {
+	if !sandbox::available() {
+		return Ok(());
+	}
+	let dir = TestDir::named("frammy-chat-tools-test-bash-project")?;
+	filesystem::create_root_dir(&filesystem::safe_path(&dir.path_str(), "user/projects/shared")?)?;
+	write_test_file(&dir.path_str(), "user/projects/shared/notes.txt", b"project\n")?;
+
+	let mut ctx = context(&dir, true)?;
+	ctx.project_files = Some(filesystem::safe_path(&dir.path_str(), "user/projects/shared")?);
+
+	let out =
+		text(execute_tool(&call("bash", json!({"command": "cat /project/notes.txt"})), &ctx)?)?;
+	assert!(out.contains("project\n"), "{out}");
+
+	// the project folder is read-only inside the sandbox
+	let out = tool_error(execute_tool(
+		&call("bash", json!({"command": "touch /project/nope 2>&1"})),
+		&ctx,
+	))?;
+	assert!(!out.contains("exit code: 0"), "{out}");
+	Ok(())
+}
+
+#[test]
+fn bash_reports_a_timeout_as_a_tool_error() -> Result<()> {
+	if !sandbox::available() {
+		return Ok(());
+	}
+	let dir = TestDir::named("frammy-chat-tools-test-bash-timeout-run")?;
+	let ctx = context(&dir, false)?;
+
+	let out = tool_error(execute_tool(
+		&call("bash", json!({"command": "sleep 30", "timeout": 1})),
+		&ctx,
+	))?;
+	assert!(out.contains("timed out"), "{out}");
 	Ok(())
 }

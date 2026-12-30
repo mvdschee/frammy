@@ -3,6 +3,7 @@
 pub mod image_processing;
 pub mod limits;
 pub mod providers;
+pub mod sandbox;
 pub mod screenshot;
 pub mod search;
 pub mod web;

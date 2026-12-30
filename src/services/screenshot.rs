@@ -1,7 +1,9 @@
 //! Headless-browser screenshots for the `render_preview` tool, using
-//! `chrome-headless-shell` (Blink, the same engine as the preview iframe). It
-//! runs as a one-shot CLI over a local `file://` page, with a viewport, a
-//! timeout and a byte cap.
+//! `chrome-headless-shell` (Blink, the same engine as the preview iframe).
+//! The browser runs as a one-shot CLI over a local `file://` page inside the
+//! [`crate::services::sandbox`] bubblewrap sandbox (network off, only the
+//! page's workspace read-only and a scratch directory writable), with a
+//! viewport, a timeout and a byte cap.
 
 use crate::{
 	Error, Result,
@@ -13,20 +15,18 @@ use crate::{
 		},
 	},
 	newtype,
-	services::{image_processing, limits::BlockingGate},
-};
-use nix::{
-	sys::signal::{Signal, killpg},
-	unistd::Pid,
+	services::{
+		image_processing,
+		limits::BlockingGate,
+		sandbox::{self, SandboxOutcome, SandboxRoots, SandboxSpec},
+	},
 };
 use std::{
 	env,
-	os::unix::process::CommandExt,
 	path::{Path, PathBuf},
-	process::{Child, Command, ExitStatus, Stdio},
+	process::Command,
 	sync::{Arc, OnceLock},
-	thread,
-	time::{Duration, Instant},
+	time::Duration,
 };
 use url::Url;
 use uuid::Uuid;
@@ -112,22 +112,25 @@ pub struct Screenshot {
 
 // --- Capture ---
 
-/// Renders `page` (an existing regular file inside a confined workspace) at
-/// the requested viewport and returns the PNG. Fails with a clear
-/// "no browser available" error when `chrome-headless-shell` is not installed.
+/// Renders `page` (an existing regular file inside the confined workspace
+/// `root`) at the requested viewport and returns the PNG. Fails with a clear
+/// "no browser available" error when `chrome-headless-shell` is not
+/// installed, or "no sandbox available" when bubblewrap is missing.
 pub fn capture(
 	page: &SafePath,
+	root: &SafePath,
 	width: ScreenshotWidth,
 	height: ScreenshotHeight,
 ) -> Result<Screenshot> {
 	let browser = discover()?;
 	let _permit = capture_gate().acquire();
-	capture_with(&browser, page, width, height)
+	capture_with(&browser, page, root, width, height)
 }
 
 fn capture_with(
 	browser: &Browser,
 	page: &SafePath,
+	root: &SafePath,
 	width: ScreenshotWidth,
 	height: ScreenshotHeight,
 ) -> Result<Screenshot> {
@@ -137,14 +140,58 @@ fn capture_with(
 		.map_err(|e| Error::Chat(format!("screenshot profile path: {e}")))?;
 	let output = SafePath::new(&temp.absolute("screenshot.png"))
 		.map_err(|e| Error::Chat(format!("screenshot output path: {e}")))?;
-	let output_name = RelativePath::try_new("screenshot.png")?;
 
-	let mut command = browser_command(&browser.binary, &page_url, &output, &profile, width, height);
-	let status = run_with_timeout(&mut command, TIMEOUT)?;
-	if !status.success() {
-		return Err(Error::Chat(format!("screenshot browser failed ({status})")));
+	// foxguard: ignore[rs/no-path-traversal]
+	// the workspace is a validated SafePath and the temp directory a fresh
+	// UUID dir under the process temp dir; both bind at their real paths
+	// because the page's file:// URL names that path
+	let readonly = vec![(PathBuf::from(root.as_str()), PathBuf::from(root.as_str()))];
+	let spec = SandboxSpec {
+		roots: SandboxRoots::new(
+			vec![PathBuf::from(temp.base.as_str())],
+			[readonly, browser_roots(browser)].concat(),
+		)?,
+		// The namespace already unshares the network; the Chrome flags stay
+		// as the second layer. Chrome's renderer sandbox creates user
+		// namespaces of its own, so `disable_userns` stays off here.
+		network: false,
+		// foxguard: ignore[rs/no-path-traversal]
+		// the temp directory is a fresh UUID dir under the process temp dir
+		chdir: PathBuf::from(temp.base.as_str()),
+		disable_userns: false,
+	};
+	let argv = browser_command(&browser.binary, &page_url, &output, &profile, width, height);
+	require_success(&sandbox::run(spec, argv, TIMEOUT)?)?;
+	read_screenshot(&temp)
+}
+
+/// The browser binary as its own read-only bind when it is not under a
+/// system directory the sandbox already exposes (e.g. an `/opt` install).
+fn browser_roots(browser: &Browser) -> Vec<(PathBuf, PathBuf)> {
+	if browser.binary.starts_with("/usr") {
+		return Vec::new();
 	}
+	let binary = browser.binary.clone();
+	vec![(binary.clone(), binary)]
+}
 
+/// Maps the sandbox outcome to the screenshot's success or failure text.
+fn require_success(outcome: &SandboxOutcome) -> Result<()> {
+	if outcome.timed_out {
+		return Err(Error::Chat(format!("screenshot timed out after {}s", TIMEOUT.as_secs())));
+	}
+	if outcome.exit_code != Some(0) {
+		return Err(Error::Chat(format!(
+			"screenshot browser failed (exit code {})",
+			outcome.exit_code.map(|code| code.to_string()).unwrap_or_else(|| "unknown".to_string())
+		)));
+	}
+	Ok(())
+}
+
+/// Verifies the browser produced a PNG and reads it back, byte-capped.
+fn read_screenshot(temp: &TempDir) -> Result<Screenshot> {
+	let output_name = RelativePath::try_new("screenshot.png")?;
 	if !temp.dir.exists(&output_name).map_err(|e| Error::Chat(format!("screenshot output: {e}")))? {
 		return Err(Error::Chat("screenshot browser did not produce a screenshot".to_string()));
 	}
@@ -303,6 +350,12 @@ fn find_binary(path_var: Option<&str>, standard: &[&str]) -> Option<PathBuf> {
 
 // --- Command ---
 
+/// The Chrome arguments for one screenshot, executed by the sandbox runner.
+/// The flag-based network containment stays as the second layer inside the
+/// namespace that already unshares the network: no DNS, no proxy-free
+/// HTTP(S) (loopback included), no background services. All requests go to
+/// a dead proxy, so even raw-IP targets cannot be reached; the file:// page
+/// itself needs no network.
 fn browser_command(
 	binary: &Path,
 	page_url: &str,
@@ -310,74 +363,33 @@ fn browser_command(
 	profile: &SafePath,
 	width: ScreenshotWidth,
 	height: ScreenshotHeight,
-) -> Command {
-	// foxguard: ignore[rs/no-command-injection]
-	// the binary comes from discovery (env/PATH/standard paths) and every
-	// argument goes through .arg — no shell
-	let mut command = Command::new(binary);
-	command
-		.arg(format!("--screenshot={}", output.as_str()))
-		.arg(format!("--window-size={},{}", width.value(), height.value()))
-		.arg("--hide-scrollbars")
-		.arg(format!("--user-data-dir={}", profile.as_str()))
-		// The page is model-written and untrusted: no DNS, no proxy-free
-		// HTTP(S) (loopback included), no background services. All
-		// requests go to a dead proxy, so even raw-IP targets cannot be
-		// reached; the file:// page itself needs no network.
-		.arg("--host-resolver-rules=MAP * ~NOTFOUND")
-		.arg("--proxy-server=http://127.0.0.1:9")
-		.arg("--proxy-bypass-list=<-loopback>")
-		.arg("--disable-background-networking")
-		.arg("--disable-component-update")
-		.arg("--disable-default-apps")
-		.arg("--disable-extensions")
-		.arg("--disable-sync")
-		.arg("--disable-translate")
+) -> Vec<String> {
+	vec![
+		// foxguard: ignore[rs/no-command-injection]
+		// the binary comes from discovery (env/PATH/standard paths) and the
+		// list goes to the sandbox runner's Command.args — no shell
+		binary.to_string_lossy().into_owned(),
+		format!("--screenshot={}", output.as_str()),
+		format!("--window-size={},{}", width.value(), height.value()),
+		"--hide-scrollbars".to_string(),
+		format!("--user-data-dir={}", profile.as_str()),
+		"--host-resolver-rules=MAP * ~NOTFOUND".to_string(),
+		"--proxy-server=http://127.0.0.1:9".to_string(),
+		"--proxy-bypass-list=<-loopback>".to_string(),
+		"--disable-background-networking".to_string(),
+		"--disable-component-update".to_string(),
+		"--disable-default-apps".to_string(),
+		"--disable-extensions".to_string(),
+		"--disable-sync".to_string(),
+		"--disable-translate".to_string(),
 		// Docker's default /dev/shm is small for a 1280x800 render.
-		.arg("--disable-dev-shm-usage")
-		.arg("--no-first-run")
-		.arg(page_url);
-	command
-}
-
-fn run_with_timeout(command: &mut Command, timeout: Duration) -> Result<ExitStatus> {
-	// Own process group so a timeout kills Chrome and every renderer/helper
-	// it spawned, not just the parent binary.
-	command.process_group(0);
-	let mut child = command
-		.stdin(Stdio::null())
-		.stdout(Stdio::null())
-		.stderr(Stdio::null())
-		.spawn()
-		.map_err(|e| Error::Chat(format!("cannot start the screenshot browser: {e}")))?;
-
-	let started = Instant::now();
-	loop {
-		match child.try_wait() {
-			Ok(Some(status)) => return Ok(status),
-			Ok(None) if started.elapsed() >= timeout => {
-				kill_process_tree(&mut child);
-				return Err(Error::Chat(format!(
-					"screenshot timed out after {}s",
-					timeout.as_secs()
-				)));
-			},
-			Ok(None) => thread::sleep(Duration::from_millis(20)),
-			Err(e) => {
-				kill_process_tree(&mut child);
-				return Err(Error::Chat(format!("cannot wait for the screenshot browser: {e}")));
-			},
-		}
-	}
-}
-
-/// Kills the browser's whole process group and reaps the direct child.
-fn kill_process_tree(child: &mut Child) {
-	if let Ok(pid) = i32::try_from(child.id()) {
-		let _ = killpg(Pid::from_raw(pid), Signal::SIGKILL);
-	}
-	let _ = child.kill();
-	let _ = child.wait();
+		"--disable-dev-shm-usage".to_string(),
+		"--no-first-run".to_string(),
+		// Chrome keeps its own sandbox: its renderer sandbox creates user
+		// namespaces inside the outer bubblewrap namespace, so Chrome's
+		// sandboxing is never disabled.
+		page_url.to_string(),
+	]
 }
 
 #[cfg(test)]

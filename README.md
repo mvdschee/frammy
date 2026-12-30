@@ -78,6 +78,16 @@ docker run --rm --user root --entrypoint chown -v frammy-data:/data ghcr.io/mvds
 
 Run one Frammy process per data directory: sessions, live streams and rate limits live in process memory, so multiple replicas would not share them. In production, put the app behind TLS and set `ALLOWED_ORIGINS` to the https origin you browse Frammy on; auth cookies are then marked `Secure` and responses include HSTS. Http origins are accepted only for loopback development hosts, and mixed http/https lists are rejected at startup. Unsafe API requests must carry an exact allowlisted `Origin` header. Behind a reverse proxy, set `TRUST_PROXY` to the header that names the visitor: `cf` trusts `CF-Connecting-IP` and `x-forwarded-for` trusts the rightmost `X-Forwarded-For` entry. There is no peer-CIDR allowlist: the selected header is trusted from any caller and a missing or malformed header fails closed. Leave `TRUST_PROXY` at the default `off` unless the port is reachable exclusively through that proxy, because otherwise anyone could fake their address by sending the header themselves.
 
+### Local development with compose
+
+To run a locally built image against a data directory next to the checkout, use the [`compose.local.yaml`](compose.local.yaml) override together with `compose.yaml`:
+
+```sh
+docker compose -f compose.yaml -f compose.local.yaml up
+```
+
+The override builds the image from the repo's `.docker/Dockerfile` (so you test your changes, not the last release), keeps the state in `./.data` instead of the named volume, and sets `LOCAL_MODELS_URL=http://host.docker.internal:1234/v1`. Inside Docker Desktop, `host.docker.internal` is your machine; the port in the override is LM Studio's default, and Ollama serves on `11434` (also with `/v1`). On a Linux host, create `.data` and hand it to the container user before starting (`mkdir -p .data && sudo chown 65532:65532 .data`). Every hardened setting from `compose.yaml` (the read-only root, the seccomp profile and the dropped capabilities) still applies.
+
 ### From source
 
 You need three tools on your machine:
