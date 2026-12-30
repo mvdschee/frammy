@@ -44,8 +44,13 @@ jobs:
          fail-fast: false
          matrix:
             include:
+               # Both docker jobs run Ubuntu 24.04: the sandbox steps need a
+               # nested user namespace (Chrome's own sandbox inside bubblewrap's),
+               # and the 26.04 kernel denies the nested uid_map write even with
+               # apparmor_restrict_unprivileged_userns=0 and apparmor=unconfined
+               # (probed in the render step below).
                - platform: linux/amd64
-                 runner: ubuntu-latest
+                 runner: ubuntu-24.04
                - platform: linux/arm64
                  runner: ubuntu-24.04-arm
 
