@@ -81,7 +81,17 @@ fn seed_conversation(
 	updated_at: &str,
 	last_response: Option<&str>,
 ) -> Result<ConversationId> {
-	seed_filed_conversation(db, user, title, artifact_id, None, None, updated_at, last_response)
+	seed_filed_conversation(
+		db,
+		user,
+		title,
+		artifact_id,
+		None,
+		None,
+		updated_at,
+		last_response,
+		false,
+	)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -94,6 +104,7 @@ fn seed_filed_conversation(
 	group_id: Option<GroupId>,
 	updated_at: &str,
 	last_response: Option<&str>,
+	private: bool,
 ) -> Result<ConversationId> {
 	let id = ConversationId::new();
 	db.execute(
@@ -108,6 +119,7 @@ fn seed_filed_conversation(
 			DbValue::from_option_text(artifact_id.map(|a| a.to_string())),
 			DbValue::from_option_text(group_id.map(|g| g.to_string())),
 			DbValue::from_option_text(project_id.map(|p| p.to_string())),
+			DbValue::Integer(private as i64),
 			DbValue::Text(updated_at.to_string()),
 			DbValue::Text(updated_at.to_string()),
 		],
@@ -327,6 +339,7 @@ fn search_prefers_the_current_project_and_group() -> Result<()> {
 		None,
 		"2026-06-04T00:00:00+00:00",
 		Some("plain"),
+		false,
 	)?;
 	let group_chat = seed_filed_conversation(
 		&db,
@@ -337,6 +350,7 @@ fn search_prefers_the_current_project_and_group() -> Result<()> {
 		Some(group),
 		"2026-06-03T00:00:00+00:00",
 		Some("group"),
+		false,
 	)?;
 	let other_project_chat = seed_filed_conversation(
 		&db,
@@ -347,6 +361,7 @@ fn search_prefers_the_current_project_and_group() -> Result<()> {
 		None,
 		"2026-06-02T00:00:00+00:00",
 		Some("other project"),
+		false,
 	)?;
 	let project_chat = seed_filed_conversation(
 		&db,
@@ -357,6 +372,7 @@ fn search_prefers_the_current_project_and_group() -> Result<()> {
 		None,
 		"2026-05-31T00:00:00+00:00",
 		Some("project"),
+		false,
 	)?;
 
 	let query = ChatSearchQuery::try_new("kitchen")?;
@@ -520,5 +536,42 @@ fn read_enforces_ownership_and_excludes_deleted_chats() -> Result<()> {
 	)?;
 	let err = read_conversation(&db, alice, conversation, limit);
 	assert!(matches!(err, Err(Error::NotFound(_))));
+	Ok(())
+}
+
+#[test]
+fn search_skips_private_conversations() -> Result<()> {
+	let (db, _dir) = open_db("frammy-cross-chat-test-private")?;
+	let user = seed_user(&db, UserId::new());
+
+	let live = seed_filed_conversation(
+		&db,
+		user,
+		"Ocean palette",
+		None,
+		None,
+		None,
+		"2026-05-30T10:00:00+00:00",
+		Some("picked deep blue"),
+		false,
+	)?;
+	let _hidden = seed_filed_conversation(
+		&db,
+		user,
+		"Ocean palette secret",
+		None,
+		None,
+		None,
+		"2026-05-30T11:00:00+00:00",
+		Some("secret deep blue"),
+		true,
+	)?;
+
+	// the private chat never appears in cross-chat search
+	let query = ChatSearchQuery::try_new("ocean")?;
+	let results =
+		search_conversations(&db, user, None, None, None, &query, ArtifactOnly::new(false))?;
+	assert_eq!(results.len(), 1);
+	assert_eq!(results[0].id, live);
 	Ok(())
 }

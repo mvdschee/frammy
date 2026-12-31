@@ -71,13 +71,22 @@ pub fn search_conversations(
 /// compaction summary when present plus the most recent messages. Tool call
 /// names are kept, arguments and reasoning are not, bodies are truncated.
 /// Another user's or soft-deleted conversation reads as not found.
-pub fn read_conversation(
+///
+/// This function does not exclude private conversations on purpose: a
+/// private chat must stay readable from itself, and the current-conversation
+/// context only exists at the tool boundary — `chat_tools::chat_read` holds
+/// the refusal. Any future caller has to make the same call. `pub(super)`:
+/// the chat module subtree (the tool dispatch and its tests) is the
+/// intended and only caller, so an accidental use elsewhere fails to
+/// compile.
+pub(super) fn read_conversation(
 	db: &Database,
 	user_id: UserId,
 	conversation_id: ConversationId,
 	limit: ChatReadLimit,
 ) -> Result<String> {
 	let conversation = load_owned_conversation(db, user_id, conversation_id)?;
+
 	let compaction: Option<Compaction> = db.get_record(
 		COMPACTIONS_LATEST_BY_CONVERSATION,
 		vec![DbValue::Text(conversation_id.to_string()), DbValue::Text(user_id.to_string())],

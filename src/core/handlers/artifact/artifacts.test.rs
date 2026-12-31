@@ -72,6 +72,7 @@ fn seed_conversation(
 			DbValue::from_option_text(artifact_id.map(|id| id.to_string())),
 			DbValue::Null,
 			DbValue::Null,
+			DbValue::Integer(0),
 			DbValue::Text("2026-05-30T00:00:00+00:00".to_string()),
 			DbValue::Text(updated_at.to_string()),
 		],

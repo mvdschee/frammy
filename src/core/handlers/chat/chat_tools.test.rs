@@ -11,14 +11,16 @@ use crate::{
 			artifact::artifacts::ArtifactId,
 			auth::UserId,
 			chat::conversations::{ConversationId, MediaType},
+			config::DataDir,
 			filesystem::{ArtifactPath, ConversationPath, SafePath, ToolWorkspace},
 		},
 	},
+	repository::db::{Database, DbValue},
 	services::{
 		providers::ToolCall,
 		sandbox::{self, SandboxOutcome},
 	},
-	utils::{TestDir, read_test_file, write_test_file},
+	utils::{TestDir, read_test_file, seed_user, write_test_file},
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use image::GenericImageView;
@@ -68,6 +70,8 @@ fn context(dir: &TestDir, linked: bool) -> Result<ToolContext> {
 		project_id: None,
 		group_id: None,
 		project_files: None,
+		conversation_id: ConversationId::new(),
+		conversation_private: crate::core::models::chat::conversations::Private::new(false),
 		limits: crate::core::models::config::StorageLimits::defaults(),
 	})
 }
@@ -1006,5 +1010,84 @@ fn bash_reports_a_timeout_as_a_tool_error() -> Result<()> {
 		&ctx,
 	))?;
 	assert!(out.contains("timed out"), "{out}");
+	Ok(())
+}
+
+#[test]
+fn saving_memory_is_refused_but_reading_works_in_a_private_chat() -> Result<()> {
+	let dir = TestDir::named("frammy-chat-tools-test-private-memory")?;
+	let mut ctx = context(&dir, false)?;
+	ctx.conversation_private = crate::core::models::chat::conversations::Private::new(true);
+	write_test_file(&dir.path_str(), "user/memories/profile.md", b"Name: Sam")?;
+
+	let message = tool_error(execute_tool(
+		&call("save_memory", json!({"path": "profile.md", "content": "Name: Sam"})),
+		&ctx,
+	))?;
+	assert!(message.contains("cannot be saved from a private chat"), "{message}");
+
+	// reading is one-way and leaks nothing, so it works
+	let out = text(execute_tool(&call("read_memory", json!({"path": "profile.md"})), &ctx)?)?;
+	assert!(out.contains("Name: Sam"), "{out}");
+	Ok(())
+}
+
+/// Seeds one conversation row for `user` (`private` = 1 for the target).
+fn seed_conversation(db: &Database, user: &UserId, private: bool) -> Result<ConversationId> {
+	let id = ConversationId::new();
+	db.execute(
+		crate::repository::schemas::CONVERSATIONS_INSERT,
+		vec![
+			DbValue::Text(id.to_string()),
+			DbValue::Text(user.to_string()),
+			DbValue::Text(String::new()),
+			DbValue::Text("openrouter".to_string()),
+			DbValue::Text("openai/gpt-4o-mini".to_string()),
+			DbValue::Null,
+			DbValue::Null,
+			DbValue::Null,
+			DbValue::Null,
+			DbValue::Integer(private as i64),
+			DbValue::Text("2026-05-30T00:00:00+00:00".to_string()),
+			DbValue::Text("2026-05-30T00:00:00+00:00".to_string()),
+		],
+	)?;
+	Ok(id)
+}
+
+#[test]
+fn chat_read_refuses_a_private_conversation_from_another_chat() -> Result<()> {
+	let dir = TestDir::named("frammy-chat-tools-test-private-read")?;
+	let ctx_dir = TestDir::named("frammy-chat-tools-test-private-read-workspace")?;
+
+	let db_path = crate::core::models::filesystem::SafePath::new(
+		dir.path().join("store.db").to_string_lossy().as_ref(),
+	)?;
+	let key_path = crate::core::models::filesystem::SafePath::new(
+		dir.path().join("store.key").to_string_lossy().as_ref(),
+	)?;
+	let db = Database::open(&db_path, &key_path)?;
+	let user = seed_user(&db, UserId::new());
+	let current = seed_conversation(&db, &user, false)?;
+	let private = seed_conversation(&db, &user, true)?;
+
+	let mut ctx = context(&ctx_dir, false)?;
+	ctx.db = Some(std::sync::Arc::new(db));
+	ctx.user_id = user;
+	ctx.conversation_id = current;
+
+	// another chat's private conversation reads as refused to the model
+	let message = tool_error(execute_tool(
+		&call("chat_read", json!({"conversation_id": private.to_string(), "limit": 5})),
+		&ctx,
+	))?;
+	assert!(message.contains("cannot be read from here"), "{message}");
+
+	// its own conversation still reads (the model may re-read its history)
+	let out = text(execute_tool(
+		&call("chat_read", json!({"conversation_id": current.to_string(), "limit": 5})),
+		&ctx,
+	)?)?;
+	assert!(out.contains(&format!("Conversation {current}")), "{out}");
 	Ok(())
 }

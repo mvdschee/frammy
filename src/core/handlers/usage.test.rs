@@ -80,6 +80,7 @@ fn insert_conversation(
 			DbValue::Null,
 			DbValue::Null,
 			DbValue::Null,
+			DbValue::Integer(0),
 			DbValue::Text(now.clone()),
 			DbValue::Text(now),
 		],

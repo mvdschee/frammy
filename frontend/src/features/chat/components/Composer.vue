@@ -1,5 +1,16 @@
 <template>
-    <form class="composer" :class="{ 'drop-active': draggingFiles }" @submit.prevent="submit">
+    <form class="composer" :class="{ 'drop-active': draggingFiles, 'is-private': isPrivate }" @submit.prevent="submit">
+        <span
+            v-if="isPrivate"
+            class="private-badge"
+            :title="privateNote || t('chat.private')"
+            :aria-label="t('chat.private')"
+        >
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+                <rect x="3" y="11" width="18" height="11" rx="2" />
+                <path d="M7 11V7a5 5 0 0 1 10 0v4" />
+            </svg>
+        </span>
         <div v-if="draggingFiles" class="drop-overlay" aria-hidden="true">
             <svg viewBox="0 0 24 24" aria-hidden="true">
                 <path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z" />
@@ -188,6 +199,24 @@
             </div>
             <div class="slot">
                 <slot name="right" />
+                <!-- Hero only: marks the next chat private before the first
+                     message. Irreversible once the chat exists, so it lives
+                     on the creation-time composer and nowhere else. -->
+                <button
+                    v-if="allowArtifact"
+                    type="button"
+                    class="private"
+                    :class="{ active: pendingPrivate }"
+                    :aria-pressed="pendingPrivate"
+                    :aria-label="t('chat.private')"
+                    :title="t('chat.private')"
+                    @click="pendingPrivate = !pendingPrivate"
+                >
+                    <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+                        <rect x="3" y="11" width="18" height="11" rx="2" />
+                        <path d="M7 11V7a5 5 0 0 1 10 0v4" />
+                    </svg>
+                </button>
                 <!-- While a reply streams, the send button becomes stop: it
                      halts generation server-side; partial output persists. -->
                 <button v-if="busy" type="button" class="send stop" :aria-label="t('chat.stop')" @click="onStop">
@@ -220,11 +249,15 @@ import { createArtifact, listArtifacts, type ArtifactListItem } from "@/features
 // `allowArtifact` adds the design picker to the "+" menu (hero composer only):
 // an existing chat keeps the artifact it started with. `draggingFiles` drives
 // the drag-over highlight/overlay while files are dragged anywhere on the page.
+// `isPrivate` marks the composer of a private conversation with the lock badge;
+// `privateNote` is that badge's tooltip (what private means for this chat).
 const props = defineProps<{
     busy: boolean;
     locked?: boolean;
     allowArtifact?: boolean;
     draggingFiles?: boolean;
+    isPrivate?: boolean;
+    privateNote?: string;
 }>();
 const emit = defineEmits<{ send: [content: string] }>();
 
@@ -233,6 +266,7 @@ const {
     pendingArtifact,
     pendingGroup,
     pendingProject,
+    pendingPrivate,
     attachmentError,
     attach,
     removePending,
@@ -374,6 +408,35 @@ function submit(): void {
     &:focus-within,
     &.drop-active {
         border-color: color-mix(in oklab, var(--accent) 45%, var(--border));
+    }
+
+    // A private conversation's composer is outlined in gray, with a small
+    // lock interrupting the border at its top-left corner.
+    &.is-private {
+        border-color: color-mix(in oklab, var(--muted) 45%, var(--border));
+
+        .private-badge {
+            position: absolute;
+            top: -0.65rem;
+            left: 0.55rem;
+            display: grid;
+            place-items: center;
+            width: 1.3rem;
+            height: 1.3rem;
+            border-radius: 999px;
+            background: var(--raised);
+            color: var(--text);
+
+            svg {
+                width: 0.85rem;
+                height: 0.85rem;
+                fill: none;
+                stroke: currentColor;
+                stroke-width: 2.3;
+                stroke-linecap: round;
+                stroke-linejoin: round;
+            }
+        }
     }
 
     &.drop-active {
@@ -743,6 +806,43 @@ function submit(): void {
                 border-radius: 0;
                 background: none;
                 box-shadow: none;
+            }
+        }
+    }
+
+    // Private toggle (hero composer only): a plain icon button like the
+    // "+" button; active fills the lock body and lights the accent.
+    .private {
+        display: grid;
+        place-items: center;
+        width: 2.25rem;
+        height: 2.25rem;
+        padding: 0;
+        border: none;
+        border-radius: 50%;
+        background: none;
+        color: var(--muted);
+        cursor: pointer;
+        flex-shrink: 0;
+
+        &:hover {
+            color: var(--text);
+            background: var(--action, #383547);
+        }
+
+        svg {
+            fill: none;
+            stroke: currentColor;
+            stroke-width: 2;
+            stroke-linecap: round;
+            stroke-linejoin: round;
+        }
+
+        &.active {
+            color: var(--accent);
+
+            svg rect {
+                fill: currentColor;
             }
         }
     }

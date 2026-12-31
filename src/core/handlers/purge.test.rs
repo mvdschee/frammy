@@ -56,6 +56,7 @@ fn seed_conversation(db: &Database, user: UserId) -> Result<ConversationId> {
 			DbValue::Null,
 			DbValue::Null,
 			DbValue::Null,
+			DbValue::Integer(0),
 			DbValue::Text(now.clone()),
 			DbValue::Text(now),
 		],

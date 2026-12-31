@@ -51,6 +51,7 @@ fn create_chat(
 		user,
 		CreateConversationPayload {
 			title: None,
+			private: None,
 			provider: ProviderId::try_new("openrouter")?,
 			model: AllowedModel::try_new("openai/gpt-4o-mini")?,
 			effort: None,

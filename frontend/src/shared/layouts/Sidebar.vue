@@ -224,6 +224,17 @@
                                         </svg>
                                     </span>
                                     <span
+                                        v-else-if="c.private && !selecting"
+                                        class="private-mark"
+                                        :title="t('chat.private')"
+                                    >
+                                        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                                            <path d="M12 2v20" />
+                                            <path d="M3.3 7l17.4 10" />
+                                            <path d="M20.7 7L3.3 17" />
+                                        </svg>
+                                    </span>
+                                    <span
                                         v-else
                                         class="dot"
                                         :class="{ selecting, on: selecting && selected.includes(c.id) }"
@@ -1204,6 +1215,31 @@ onUnmounted(() => {
 }
 
 ul li.active .artifact-mark {
+    color: var(--accent);
+}
+
+// Private chats carry the asterisk mark in place of the dot. The slot keeps
+// the dot's footprint so every row's title starts on the same axis; the
+// larger glyph is centered on that slot's midpoint.
+.private-mark {
+    flex-shrink: 0;
+    position: relative;
+    width: 0.45rem;
+    height: 0.45rem;
+    color: var(--text);
+
+    .icon {
+        position: absolute;
+        top: 50%;
+        left: 50%;
+        width: 1.05rem;
+        height: 1.05rem;
+        stroke-width: 2.6;
+        transform: translate(-50%, -50%);
+    }
+}
+
+ul li.active .private-mark {
     color: var(--accent);
 }
 

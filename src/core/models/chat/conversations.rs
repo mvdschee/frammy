@@ -157,6 +157,25 @@ impl<'de> Deserialize<'de> for ToolCallId {
 	}
 }
 
+// --- Isolation flag ---
+
+newtype!(
+	/// Isolated mode of a conversation. A `bool` in its own type, so a flag
+	/// never slips into or out of a plain boolean at a call site.
+	Private(bool),
+	derive(Serialize, Deserialize, Copy, Eq, Hash)
+);
+
+impl Private {
+	pub const fn new(value: bool) -> Self {
+		Self(value)
+	}
+
+	pub const fn value(self) -> bool {
+		self.0
+	}
+}
+
 // --- Byte counts ---
 
 newtype!(
@@ -451,6 +470,10 @@ pub struct Conversation {
 	pub artifact_id: Option<ArtifactId>,
 	/// The group or project this chat is filed under; `Unfiled` = neither.
 	pub container: Container,
+	/// Isolated mode: nothing from this chat feeds the account memory (the
+	/// memory job skips it, the save tool is refused inside) and other chats
+	/// cannot search or read it. Everything else behaves normally.
+	pub private: Private,
 	pub created_at: DateTime<Utc>,
 	pub updated_at: DateTime<Utc>,
 }
@@ -463,7 +486,7 @@ impl Serialize for Conversation {
 		serializer: S,
 	) -> std::result::Result<S::Ok, S::Error> {
 		use serde::ser::SerializeStruct;
-		let mut state = serializer.serialize_struct("Conversation", 11)?;
+		let mut state = serializer.serialize_struct("Conversation", 12)?;
 		state.serialize_field("id", &self.id)?;
 		state.serialize_field("user_id", &self.user_id)?;
 		state.serialize_field("title", &self.title)?;
@@ -471,6 +494,7 @@ impl Serialize for Conversation {
 		state.serialize_field("model", &self.model)?;
 		state.serialize_field("effort", &self.effort)?;
 		state.serialize_field("artifact_id", &self.artifact_id)?;
+		state.serialize_field("private", &self.private)?;
 		state.serialize_field("group_id", &self.container.group())?;
 		state.serialize_field("project_id", &self.container.project())?;
 		state.serialize_field("created_at", &self.created_at)?;
@@ -565,7 +589,9 @@ impl MessageAttachment {
 
 impl Conversation {
 	/// `title` arrives validated (`Title`); `None` = untitled until the
-	/// background title generation lands.
+	/// background title generation lands. `private` is the creation-time
+	/// isolated-mode flag; it is never changed afterwards.
+	#[allow(clippy::too_many_arguments)]
 	pub fn try_new(
 		user_id: UserId,
 		title: Option<Title>,
@@ -574,6 +600,7 @@ impl Conversation {
 		effort: Option<Effort>,
 		artifact_id: Option<ArtifactId>,
 		container: Container,
+		private: Private,
 	) -> Result<Self> {
 		let now = Utc::now();
 
@@ -586,6 +613,7 @@ impl Conversation {
 			effort,
 			artifact_id,
 			container,
+			private,
 			created_at: now,
 			updated_at: now,
 		})
@@ -706,8 +734,14 @@ pub struct CreateConversationPayload {
 	/// handler validates ownership of the group or project.
 	#[serde(default)]
 	pub container: Option<Container>,
+	/// Isolated mode; absent or false = a regular chat.
+	#[serde(default)]
+	pub private: Option<Private>,
 }
 
+/// Fields a PATCH may change. Private mode is deliberately absent: it is
+/// chosen at creation and cannot be changed afterwards, so an existing chat
+/// can never gain or lose it by accident.
 #[derive(Debug, Clone, Deserialize)]
 pub struct UpdateConversationPayload {
 	/// Double option (parsed by `title_opt`): absent or null = leave
@@ -937,6 +971,7 @@ impl TryFrom<&rusqlite::Row<'_>> for Conversation {
 				row_uuid_opt(row, "group_id")?.map(GroupId::from),
 				row_uuid_opt(row, "project_id")?.map(ProjectId::from),
 			)?,
+			private: Private::new(row.get::<_, i64>("private")? != 0),
 			created_at: row_datetime(row, "created_at")?,
 			updated_at: row_datetime(row, "updated_at")?,
 		})

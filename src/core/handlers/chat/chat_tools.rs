@@ -2,7 +2,7 @@ use crate::{
 	Error, Result,
 	core::{
 		handlers::{
-			chat::{attachments, cross_chat},
+			chat::{attachments, conversations, cross_chat},
 			filesystem::{self, ConfinedDir, EntryKind},
 			memory::memories,
 			storage::{Quota, UserStorage},
@@ -12,7 +12,7 @@ use crate::{
 			auth::UserId,
 			chat::{
 				bash::{BashCommand, BashTimeout},
-				conversations::{ConversationId, MediaType, ToolImage},
+				conversations::{ConversationId, MediaType, Private, ToolImage},
 				groups::GroupId,
 				search::{
 					ArtifactOnly, ChatReadLimit, ChatSearchQuery, ChatSearchResult,
@@ -104,6 +104,12 @@ pub struct ToolContext {
 	pub project_id: Option<ProjectId>,
 	pub group_id: Option<GroupId>,
 	pub project_files: Option<SafePath>,
+	/// The conversation the tool round runs in; `chat_read` refuses private
+	/// conversations other than this one.
+	pub conversation_id: ConversationId,
+	/// Isolated mode of that conversation: the memory save tool is refused,
+	/// so nothing from the chat feeds the account memory.
+	pub conversation_private: Private,
 	/// Boot-time storage limits, threaded through from the web state so
 	/// workspace writes and shares enforce the operator's quotas.
 	pub limits: StorageLimits,
@@ -502,6 +508,11 @@ pub fn execute_tool(call: &ToolCall, ctx: &ToolContext) -> Result<ToolOutput> {
 			require_conversation_id(&args, "conversation_id")?,
 			arg_read_limit(&args)?,
 		),
+		// Reading memories into a private chat is fine (nothing flows out);
+		// saving is refused, so nothing from here feeds the account memory.
+		"save_memory" if ctx.conversation_private.value() => {
+			Err(Error::Chat("memory cannot be saved from a private chat".to_string()))
+		},
 		"read_memory" | "save_memory" | "delete_memory" => {
 			let storage = UserStorage::from_root(
 				ctx.user_id,
@@ -1286,6 +1297,18 @@ fn chat_read(
 ) -> Result<ToolOutput> {
 	let db =
 		ctx.db.as_deref().ok_or_else(|| Error::Chat("chat history is unavailable".to_string()))?;
+	// A private conversation's transcript is readable only from itself; every
+	// other chat's model reads the call as refused. Another user's or a
+	// deleted conversation still reads as not found inside.
+	if conversation_id != ctx.conversation_id {
+		let target = conversations::load_owned_conversation(db, ctx.user_id, conversation_id)?;
+		if target.private.value() {
+			return Err(Error::Chat(
+				"that conversation is private and cannot be read from here".to_string(),
+			));
+		}
+	}
+
 	cross_chat::read_conversation(db, ctx.user_id, conversation_id, limit)
 		.map(|text| ToolOutput::Text(untrusted_block("chat_read", &text)))
 }

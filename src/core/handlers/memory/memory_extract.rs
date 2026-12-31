@@ -246,9 +246,10 @@ async fn extract(
 		progress.into_iter().map(|row| (row.conversation_id, row)).collect();
 
 	// Which conversations carry new messages; oldest activity first, so a
-	// backlog does not starve behind the newest chats.
+	// backlog does not starve behind the newest chats. Private chats are
+	// skipped entirely: their messages never feed memory extraction.
 	let mut pending: Vec<(Conversation, Vec<Message>)> = Vec::new();
-	for conversation in conversations {
+	for conversation in conversations.into_iter().filter(|c| !c.private.value()) {
 		let cursor = cursors.get(&conversation.id);
 		let candidates: Vec<Message> = match cursor {
 			Some(cursor) => ctx.db.get_records(

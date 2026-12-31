@@ -16,6 +16,10 @@ export interface Conversation {
     // The project this chat belongs to; null = none. Groups and projects are
     // exclusive; an artifact link may coexist with either.
     project_id: string | null;
+    // Isolated mode: nothing from this chat feeds the account memory and
+    // other chats cannot search or read it. The sidebar marks it with an
+    // asterisk in place of the dot.
+    private: boolean;
     created_at: string;
     updated_at: string;
 }
@@ -181,6 +185,8 @@ export function createConversation(payload: {
     title?: string;
     artifact_id?: string | null;
     container?: ChatContainer;
+    // Absent/false = a regular chat.
+    private?: boolean;
 }): Promise<Conversation> {
     return request("/conversations", { method: "POST", body: JSON.stringify(payload) });
 }
@@ -216,7 +222,8 @@ export function restoreConversations(ids: string[]): Promise<void> {
 
 // `title` and `effort` are double options: absent = leave unchanged, null =
 // clear, a value = set. `container` is a single tagged value: absent = leave
-// unchanged, any present value replaces the group/project filing.
+// unchanged, any present value replaces the group/project filing. There is no
+// `private` here: it is chosen at creation and cannot be changed afterwards.
 export function updateConversation(
     id: string,
     payload: {

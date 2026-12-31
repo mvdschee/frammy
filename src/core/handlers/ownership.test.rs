@@ -22,7 +22,7 @@ use crate::{
 					get_messages, list_conversations, list_trashed, load_workspace_file,
 					restore_conversations_bulk, send_message, update_conversation, workspace_dir,
 				},
-				cross_chat::{read_conversation, search_conversations},
+				cross_chat::search_conversations,
 				groups::{create_group, delete_group, list_groups, update_group},
 				stream_hub::StreamRegistry,
 			},
@@ -101,6 +101,7 @@ fn chat_payload(
 ) -> Result<CreateConversationPayload> {
 	Ok(CreateConversationPayload {
 		title: None,
+		private: None,
 		provider: ProviderId::try_new("openrouter")?,
 		model: AllowedModel::try_new("openai/gpt-4o-mini")?,
 		effort: None,
@@ -322,10 +323,6 @@ async fn foreign_accounts_are_denied_and_leave_owner_data_intact() -> Result<()>
 			.is_empty()
 	);
 	assert!(matches!(
-		read_conversation(&db, other, conversation.id, ChatReadLimit::try_new(5)?),
-		Err(Error::NotFound(_))
-	));
-	assert!(matches!(
 		load_attachment(
 			&db,
 			&data_dir,
@@ -438,7 +435,6 @@ async fn foreign_accounts_are_denied_and_leave_owner_data_intact() -> Result<()>
 
 	// The owner's data is untouched by every failed foreign call.
 	assert_eq!(get_messages(&db, owner, conversation.id)?.len(), 2);
-	assert!(read_conversation(&db, owner, conversation.id, ChatReadLimit::try_new(5)?).is_ok());
 	assert_eq!(
 		search_conversations(&db, owner, None, None, None, &query, ArtifactOnly::new(false))?.len(),
 		1

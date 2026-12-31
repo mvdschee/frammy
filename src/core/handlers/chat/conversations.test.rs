@@ -157,6 +157,7 @@ fn create_conversation_payload(
 ) -> Result<CreateConversationPayload> {
 	Ok(CreateConversationPayload {
 		title: None,
+		private: None,
 		provider: ProviderId::try_new("openrouter")?,
 		model: AllowedModel::try_new("openai/gpt-4o-mini")?,
 		effort: None,
@@ -191,6 +192,7 @@ fn seed_conversation(db: &Database, user: &UserId) -> Result<ConversationId> {
 			DbValue::Null,
 			DbValue::Null,
 			DbValue::Null,
+			DbValue::Integer(0),
 			DbValue::Text("2026-05-30T00:00:00+00:00".to_string()),
 			DbValue::Text("2026-05-30T00:00:00+00:00".to_string()),
 		],
@@ -842,6 +844,7 @@ fn conversation_payload_filed(
 ) -> Result<CreateConversationPayload> {
 	Ok(CreateConversationPayload {
 		title: None,
+		private: None,
 		provider: ProviderId::try_new("openrouter")?,
 		model: AllowedModel::try_new("openai/gpt-4o-mini")?,
 		effort: None,
@@ -997,6 +1000,25 @@ fn the_system_prompt_orders_sections_from_general_to_specific() -> Result<()> {
 		assert!(at >= last, "{needle} should come after the earlier section");
 		last = at;
 	}
+	Ok(())
+}
+
+#[test]
+fn the_private_prompt_still_carries_memories() -> Result<()> {
+	let (db, dir) = open_db("frammy-conversations-test-private-prompt")?;
+	let data_dir = data_dir_for(&dir)?;
+	let user = seed_user(&db, UserId::new());
+
+	let memories_root = memories::memories_dir(&data_dir, user)?;
+	write_test_file(memories_root.as_str(), "profile.md", b"Name: Sam")?;
+
+	let mut payload = conversation_payload_filed(None, None)?;
+	payload.private = Some(crate::core::models::chat::conversations::Private::new(true));
+	let conversation = create_conversation(&db, user, payload)?;
+	let prompt = build_system_prompt(&db, &data_dir, user, &conversation)?;
+
+	assert!(prompt.contains("## User memories"), "{prompt}");
+	assert!(prompt.contains("Name: Sam"), "{prompt}");
 	Ok(())
 }
 
@@ -1278,6 +1300,7 @@ fn foreign_user_sql_mutations_match_no_rows() -> Result<()> {
 				DbValue::Null,
 				DbValue::Null,
 				DbValue::Null,
+				DbValue::Integer(0),
 				DbValue::Text(now.clone()),
 				DbValue::Text(other.to_string()),
 			],

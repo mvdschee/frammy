@@ -18,7 +18,7 @@ use crate::{
 			chat::{
 				compaction::EstimatedTokens,
 				conversations::{
-					ChatRole, Container, Conversation, ConversationId, Message, ToolCallId,
+					ChatRole, Container, Conversation, ConversationId, Message, Private, ToolCallId,
 				},
 			},
 			config::DataDir,
@@ -144,6 +144,7 @@ fn seed_conversation(db: &Database, id: &str, user: &UserId) -> Result<()> {
 			DbValue::Null,
 			DbValue::Null,
 			DbValue::Null,
+			DbValue::Integer(0),
 			DbValue::Text("2026-05-30T00:00:00+00:00".to_string()),
 			DbValue::Text("2026-05-30T00:00:00+00:00".to_string()),
 		],
@@ -218,6 +219,7 @@ fn context_window_is_read_from_the_saved_settings() -> Result<()> {
 				None,
 				None,
 				Container::Unfiled,
+				Private::new(false),
 			)?
 		)?,
 		None

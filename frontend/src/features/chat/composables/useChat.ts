@@ -139,6 +139,10 @@ const pendingProject = ref<Project | null>(null);
 // conversation the first send creates, then cleared. Never the account
 // default — that lives in the settings document.
 const pendingModel = ref<ModelSettings | null>(null);
+// Private mode picked on the hero for the next new chat only: the hero's
+// lock toggle sets it, the first send bakes it into the conversation, then
+// it clears. Never changeable afterwards.
+const pendingPrivate = ref(false);
 // Compaction status of the active conversation: drives the "compact now"
 // button in the topbar. Refreshed on open and after every send; null when
 // the conversation is closed, not owned, or the fetch failed.
@@ -368,6 +372,7 @@ export function resetChatState(): void {
     pendingGroup.value = null;
     pendingProject.value = null;
     pendingModel.value = null;
+    pendingPrivate.value = false;
     clearPending();
 
     // The typewriter's queue and scheduled frame belong to the discarded
@@ -543,8 +548,9 @@ export function useChat() {
 
     // Creates a conversation on the shared model settings and opens it. An
     // optional artifact links the new chat to that artifact; an optional group
-    // or project files it (exclusive). Returns null on failure so a caller
-    // (the sidebar's "New design") can offer a retry.
+    // or project files it (exclusive); `isPrivate` marks it isolated.
+    // Returns null on failure so a caller (the sidebar's "New design") can
+    // offer a retry.
     async function create(
         provider: string,
         model: string,
@@ -552,6 +558,7 @@ export function useChat() {
         artifactId?: string,
         groupId?: string,
         projectId?: string,
+        isPrivate?: boolean,
     ): Promise<Conversation | null> {
         error.value = null;
         errorDetail.value = null;
@@ -567,6 +574,7 @@ export function useChat() {
                 effort: effort || null,
                 artifact_id: artifactId ?? null,
                 container,
+                private: isPrivate ?? false,
             });
             conversations.value = [conversation, ...conversations.value];
             activeId.value = conversation.id;
@@ -575,6 +583,7 @@ export function useChat() {
             pendingGroup.value = null;
             pendingProject.value = null;
             pendingModel.value = null;
+            pendingPrivate.value = false;
             return conversation;
         } catch {
             error.value = "chat.createFailed";
@@ -786,6 +795,7 @@ export function useChat() {
         pendingGroup,
         pendingProject,
         pendingModel,
+        pendingPrivate,
         compactionStatus,
         loadConversations,
         select,

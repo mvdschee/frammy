@@ -35,9 +35,9 @@ use crate::{
 				conversations::{
 					AttachmentId, AttachmentInput, ChatMessageId, ChatRole, Container,
 					Conversation, ConversationId, CreateConversationPayload, MAX_ATTACHMENTS,
-					MAX_BULK_CONVERSATIONS, Message, MessageAttachment, SendMessagePayload,
-					ServeMediaType, StoredBytes, Title, ToolCallId, TrashedConversation,
-					UpdateConversationPayload,
+					MAX_BULK_CONVERSATIONS, Message, MessageAttachment, Private,
+					SendMessagePayload, ServeMediaType, StoredBytes, Title, ToolCallId,
+					TrashedConversation, UpdateConversationPayload,
 				},
 			},
 			config::{DataDir, LocalModelsUrl, StorageLimits},
@@ -146,6 +146,7 @@ pub fn create_conversation(
 		payload.effort,
 		payload.artifact_id,
 		container,
+		payload.private.unwrap_or(Private::new(false)),
 	)?;
 
 	let inserted = db.execute(
@@ -160,6 +161,7 @@ pub fn create_conversation(
 			DbValue::from_option_text(conversation.artifact_id.map(|id| id.to_string())),
 			DbValue::from_option_text(conversation.container.group().map(|id| id.to_string())),
 			DbValue::from_option_text(conversation.container.project().map(|id| id.to_string())),
+			DbValue::Integer(conversation.private.value() as i64),
 			DbValue::Text(conversation.created_at.to_rfc3339()),
 			DbValue::Text(conversation.updated_at.to_rfc3339()),
 		],
@@ -261,6 +263,7 @@ pub fn update_conversation(
 			DbValue::from_option_text(conversation.artifact_id.map(|id| id.to_string())),
 			DbValue::from_option_text(conversation.container.group().map(|id| id.to_string())),
 			DbValue::from_option_text(conversation.container.project().map(|id| id.to_string())),
+			DbValue::Integer(conversation.private.value() as i64),
 			DbValue::Text(conversation.updated_at.to_rfc3339()),
 			DbValue::Text(user_id.to_string()),
 		],
@@ -1073,6 +1076,8 @@ fn spawn_reply_loop(
 			project_id,
 			group_id,
 			project_files,
+			conversation_id,
+			conversation_private: conversation.private,
 			limits,
 		};
 		let tools = chat_tools::registered_tools(&tool_ctx);

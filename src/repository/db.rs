@@ -34,6 +34,7 @@ const MIGRATIONS: &[&str] = &[
 	include_str!("../../migrations/0016_add_compaction_checked.sql"),
 	include_str!("../../migrations/0017_add_whitelist_expires_at.sql"),
 	include_str!("../../migrations/0018_create_task_runs.sql"),
+	include_str!("../../migrations/0019_add_conversation_private.sql"),
 ];
 
 /// 1-based version of the migration that introduces the foreign keys. The

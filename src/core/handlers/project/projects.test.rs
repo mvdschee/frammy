@@ -120,6 +120,7 @@ fn deleting_a_project_unlinks_its_chats() -> Result<()> {
 		user,
 		CreateConversationPayload {
 			title: None,
+			private: None,
 			provider: ProviderId::try_new("openrouter")?,
 			model: AllowedModel::try_new("openai/gpt-4o-mini")?,
 			effort: None,

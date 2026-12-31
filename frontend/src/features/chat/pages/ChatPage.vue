@@ -9,9 +9,25 @@
     >
         <Lightbox />
         <!-- Empty state: greeting + first message, no conversation yet -->
-        <main v-if="!activeId" class="hero">
-            <Horizon class="hero-horizon" :depth="0.55">
+        <main v-if="!activeId" class="hero" :class="{ 'is-private': pendingPrivate }">
+            <Horizon :key="pendingPrivate ? 'private' : 'default'" class="hero-horizon" :depth="0.55">
                 <h1 class="greeting">{{ greeting }}</h1>
+                <p v-if="pendingPrivate" class="private-note" :class="{ warn: heroKeepsData }" role="note">
+                    <svg v-if="!heroKeepsData" class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                        <rect x="3" y="11" width="18" height="11" rx="2" />
+                        <path d="M7 11V7a5 5 0 0 1 10 0v4" />
+                    </svg>
+                    <svg v-else class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                        <circle cx="12" cy="12" r="9" />
+                        <path d="M12 7.5v5.5" />
+                        <path d="M12 16.5h.01" />
+                    </svg>
+                    {{
+                        heroKeepsData
+                            ? t("chat.privateNoteNoZdr").replace("{provider}", heroModel.provider)
+                            : t("chat.privateNote")
+                    }}
+                </p>
                 <div class="composer-wrap">
                     <Composer
                         :busy="stream.active"
@@ -28,7 +44,15 @@
         </main>
 
         <!-- Active chat: top bar, messages, bottom composer -->
-        <main v-else ref="threadEl" class="thread" :class="{ 'mobile-hidden': studioOpen && mobileView === 'preview' }">
+        <main
+            v-else
+            ref="threadEl"
+            class="thread"
+            :class="{
+                'is-private': activeConversation?.private,
+                'mobile-hidden': studioOpen && mobileView === 'preview',
+            }"
+        >
             <header class="topbar">
                 <span class="title">{{ activeConversation?.title || activeConversation?.model }}</span>
                 <router-link v-if="projectId" class="project-chip" :to="`/projects/${projectId}`">
@@ -145,6 +169,8 @@
                     :busy="stream.active"
                     :locked="compactionStatus?.hard_capped ?? false"
                     :dragging-files="draggingFiles"
+                    :is-private="activeConversation?.private ?? false"
+                    :private-note="threadPrivateNote"
                     @send="onSend"
                 />
                 <div class="under-row">
@@ -213,6 +239,7 @@ import { useFilePreview } from "../composables/useFilePreview";
 import { useChat } from "@/features/chat/composables/useChat";
 import { useAuth } from "@/features/auth/composables/useAuth";
 import Horizon from "@/shared/components/Horizon.vue";
+import { providerKeepsData } from "@/features/settings/api/userSettings";
 import { BREAKPOINTS } from "@/shared/config/breakpoints";
 import { t } from "@/i18n";
 
@@ -228,6 +255,7 @@ const {
     pendingGroup,
     pendingProject,
     pendingModel,
+    pendingPrivate,
     create,
     select,
     newChat,
@@ -563,6 +591,21 @@ const heroModel = computed<ModelSettings>(() => {
     return { provider: provider.value, model: model.value, effort: effort.value };
 });
 
+// Private mode is only as strong as the provider: the hero banner warns red
+// while the hero's provider is flagged as keeping request data.
+const heroKeepsData = computed(() => pendingPrivate.value && providerKeepsData(heroModel.value.provider));
+
+// The private note for an already-created chat, shown as the composer lock
+// badge's tooltip: the same text the hero banner shows, or the red warning
+// when the chat's provider is flagged as keeping request data.
+const threadPrivateNote = computed(() => {
+    const conversation = activeConversation.value;
+    if (!conversation?.private) return "";
+    return providerKeepsData(conversation.provider)
+        ? t("chat.privateNoteNoZdr").replace("{provider}", conversation.provider)
+        : t("chat.privateNote");
+});
+
 function onHeroModelChange(next: ModelSettings): void {
     pendingModel.value = next;
 }
@@ -580,6 +623,7 @@ async function startConversation(content: string): Promise<void> {
         pendingArtifact.value?.id,
         pendingGroup.value?.id,
         pendingProject.value?.id,
+        pendingPrivate.value,
     );
     if (activeId.value) send(content);
 }
@@ -611,6 +655,52 @@ async function onModelChange(next: { provider: string; model: string; effort: st
     flex: 1;
     display: flex;
     min-width: 0;
+
+    // Private pending: the hero reads gray instead of violet — the horizon
+    // ramp and accent are overridden for this page only. The Horizon is
+    // keyed on the mode so it repaints with the overridden vars.
+    &.is-private {
+        --hz-1: #f2f2f0;
+        --hz-2: #d8d8d8;
+        --hz-3: #b0b0b0;
+        --hz-4: #8a8a8a;
+        --hz-5: #474747;
+        --hz-6: #232323;
+        --accent: #8a8a8a;
+    }
+}
+
+// The banner shown while the next chat is marked private.
+.private-note {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    margin: 0 0 1rem;
+    padding: 0.45rem 0.6rem;
+    color: var(--muted);
+    font-size: 0.85rem;
+    border: 1px solid var(--border);
+    border-radius: 0.5rem;
+    background: color-mix(in oklab, var(--raised) 60%, transparent);
+
+    .icon {
+        flex-shrink: 0;
+        width: 1rem;
+        height: 1rem;
+        fill: none;
+        stroke: currentColor;
+        stroke-width: 2;
+        stroke-linecap: round;
+        stroke-linejoin: round;
+    }
+
+    // The provider keeps request data: private mode cannot deliver what it
+    // promises, so the note reads as a warning instead.
+    &.warn {
+        color: var(--danger);
+        border-color: color-mix(in srgb, var(--danger) 40%, transparent);
+        background: color-mix(in srgb, var(--danger) 10%, transparent);
+    }
 }
 
 .hero-horizon {
@@ -646,6 +736,12 @@ async function onModelChange(next: { provider: string; model: string; effort: st
     display: flex;
     flex-direction: column;
     min-width: 0;
+
+    // Private chats keep the gray theme: the accent goes gray for the whole
+    // thread so the composer and controls read as private, not purple.
+    &.is-private {
+        --accent: #8a8a8a;
+    }
 }
 
 .studio-panel {
@@ -782,8 +878,6 @@ async function onModelChange(next: { provider: string; model: string; effort: st
     justify-content: space-between;
     gap: 1rem;
     padding: 0.9rem 1.4rem;
-    // Line the title up with the centered chat column on desktop.
-    padding-left: max(1rem, calc((100% - 52rem) / 2 + 1rem));
     border-bottom: 1px solid var(--border);
 
     .title {

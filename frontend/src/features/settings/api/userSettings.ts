@@ -39,7 +39,7 @@ export interface UserSettingsDto {
 interface InstanceDefaultsDto {
     // The server's shape: effort null = the provider's default.
     default_model: { provider: string; model: string; effort: string | null } | null;
-    providers: { provider: string; default_model: string | null }[];
+    providers: { provider: string; default_model: string | null; zero_retention?: boolean }[];
 }
 
 const provider = ref("");
@@ -51,6 +51,16 @@ const effort = ref("");
 const hasInstanceDefault = ref(false);
 // Whether this account dismissed the welcome form ("skip for now").
 const welcomeDismissed = ref(false);
+// Providers the admin flagged as NOT zero-retention. A provider missing from
+// the instance document defaults to zero-retention on (the server does the
+// same), so only the explicit offs are tracked.
+const zdrOff = ref<Set<string>>(new Set());
+
+// Whether a provider keeps request data (admin flagged zero-retention off).
+// Drives the private-chat warning: privacy is only as good as the provider.
+export function providerKeepsData(providerId: string): boolean {
+    return zdrOff.value.has(providerId);
+}
 
 function setModelSettings(next: ModelSettings): void {
     provider.value = next.provider;
@@ -68,6 +78,7 @@ export function useSettings() {
 // forms use).
 export function applyInstanceSettings(instance: InstanceDefaultsDto): void {
     hasInstanceDefault.value = Boolean(instance.default_model?.provider && instance.default_model?.model);
+    zdrOff.value = new Set(instance.providers.filter((p) => p.zero_retention === false).map((p) => p.provider));
 
     const fallback = instance.default_model
         ? {
@@ -99,6 +110,7 @@ export function resetSessionState(): void {
     effort.value = "";
     hasInstanceDefault.value = false;
     welcomeDismissed.value = false;
+    zdrOff.value = new Set();
     resetStoredLanguage();
 }
 
