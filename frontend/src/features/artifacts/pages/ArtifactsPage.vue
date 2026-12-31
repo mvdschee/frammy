@@ -3,12 +3,37 @@
         <div class="page-inner">
             <header class="page-header">
                 <h1>{{ t("artifacts.libraryTitle") }}</h1>
-                <button class="new-design" :disabled="creating" @click="onNewDesign">
-                    <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
-                        <path d="M12 5v14M5 12h14" />
-                    </svg>
-                    <span>{{ t("artifacts.newDesign") }}</span>
-                </button>
+                <div class="new-split">
+                    <button class="new-design" :disabled="creating" @click="onNewArtifact('design')">
+                        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                            <path d="M12 5v14M5 12h14" />
+                        </svg>
+                        <span>{{ t("artifacts.newDesign") }}</span>
+                    </button>
+                    <button
+                        class="new-design split-toggle"
+                        :disabled="creating"
+                        :aria-label="t('artifacts.newArtifactMenu')"
+                        aria-haspopup="menu"
+                        :aria-expanded="newMenuOpen"
+                        @click.stop="toggleNewMenu"
+                    >
+                        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                            <path d="m6 9 6 6 6-6" />
+                        </svg>
+                    </button>
+                    <div
+                        v-if="newMenuOpen"
+                        class="new-menu"
+                        role="menu"
+                        @click.stop
+                        @keydown.escape.stop="onNewMenuEscape"
+                    >
+                        <button role="menuitem" @click="onNewArtifact('design_system')">
+                            {{ t("artifacts.newDesignSystem") }}
+                        </button>
+                    </div>
+                </div>
             </header>
 
             <p v-if="loadFailed" class="failed" role="alert">{{ t("artifacts.loadFailed") }}</p>
@@ -53,9 +78,7 @@
                             </form>
                             <template v-else>
                                 <button class="card-title" @click="onOpen(a)">{{ a.title }}</button>
-                                <p class="meta">
-                                    {{ t("artifacts.kindDesign") }} · {{ formatDate(a.updated_at, lang) }}
-                                </p>
+                                <p class="meta">{{ t(kindLabel[a.kind]) }} · {{ formatDate(a.updated_at, lang) }}</p>
                             </template>
                         </div>
                         <div class="menu-wrap">
@@ -82,6 +105,18 @@
                                         <path d="M12 5v14M5 12h14" />
                                     </svg>
                                     {{ t("artifacts.newChat") }}
+                                </button>
+                                <button
+                                    @click="
+                                        openLinks(a);
+                                        menuOpen = null;
+                                    "
+                                >
+                                    <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                                        <path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7" />
+                                        <path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7" />
+                                    </svg>
+                                    {{ t("artifacts.links") }}
                                 </button>
                                 <button
                                     @click="
@@ -114,6 +149,12 @@
                 </li>
             </ul>
         </div>
+        <ArtifactLinkDialog
+            v-model="linksOpen"
+            :artifact-id="linksArtifact?.id ?? null"
+            :artifact-title="linksArtifact?.title ?? ''"
+            @changed="enqueue(loadArtifacts)"
+        />
     </main>
 </template>
 
@@ -124,6 +165,7 @@ import { t, useLang } from "@/i18n";
 import { formatDate } from "@/shared/utils";
 import { toastError, toastUndo } from "@/shared/composables/useToast";
 import { useArtifactChat } from "@/shared/composables/useArtifactChat";
+import ArtifactLinkDialog from "@/features/artifacts/components/ArtifactLinkDialog.vue";
 import {
     createArtifact,
     deleteArtifact,
@@ -133,7 +175,7 @@ import {
     revokePreviewToken,
     updateArtifact,
 } from "@/features/artifacts/api/artifacts";
-import type { ArtifactListItem } from "@/features/artifacts/api/artifacts";
+import type { ArtifactKind, ArtifactListItem } from "@/features/artifacts/api/artifacts";
 
 // The artifacts library: one card per artifact with a live preview thumbnail.
 // Clicking a card opens its latest linked chat or starts a new one; the card
@@ -144,11 +186,18 @@ const router = useRouter();
 const lang = useLang();
 const { openArtifact, startArtifactChat, refreshConversations } = useArtifactChat();
 
+// The kind label each card's meta line shows.
+const kindLabel: Record<ArtifactKind, string> = {
+    design: "artifacts.kindDesign",
+    design_system: "artifacts.kindDesignSystem",
+};
+
 const artifacts = ref<ArtifactListItem[]>([]);
 const loadFailed = ref(false);
 const creating = ref(false);
 const failedArtifact = ref<ArtifactListItem | null>(null);
 const menuOpen = ref<string | null>(null);
+const newMenuOpen = ref(false);
 const editing = ref<string | null>(null);
 const editValue = ref("");
 const renameInput = ref<HTMLInputElement | null>(null);
@@ -249,12 +298,23 @@ function rememberConversation(artifactId: string, conversationId: string): void 
     );
 }
 
-async function onNewDesign(): Promise<void> {
+function toggleNewMenu(): void {
+    newMenuOpen.value = !newMenuOpen.value;
+}
+
+function onNewMenuEscape(event: KeyboardEvent): void {
+    (event.currentTarget as HTMLElement).closest(".new-split")?.querySelector<HTMLElement>(".split-toggle")?.focus();
+    newMenuOpen.value = false;
+}
+
+async function onNewArtifact(kind: ArtifactKind): Promise<void> {
     if (creating.value) return;
     creating.value = true;
+    newMenuOpen.value = false;
     failedArtifact.value = null;
+    const titleKey = kind === "design" ? "artifacts.defaultTitle" : "artifacts.defaultDesignSystemTitle";
     try {
-        const artifact = await createArtifact({ title: t("artifacts.defaultTitle"), kind: "design" });
+        const artifact = await createArtifact({ title: t(titleKey), kind });
         const item: ArtifactListItem = { ...artifact, latest_conversation_id: null };
         artifacts.value = [item, ...artifacts.value];
         previewOk.value = { ...previewOk.value, [item.id]: false };
@@ -307,6 +367,15 @@ function onMenuEscape(event: KeyboardEvent): void {
 function startRename(artifact: ArtifactListItem): void {
     editValue.value = artifact.title;
     editing.value = artifact.id;
+}
+
+// The card menu's "Linked artifacts…": opens the link dialog for the card.
+const linksOpen = ref(false);
+const linksArtifact = ref<ArtifactListItem | null>(null);
+
+function openLinks(artifact: ArtifactListItem): void {
+    linksArtifact.value = artifact;
+    linksOpen.value = true;
 }
 
 function submitRename(id: string): void {
@@ -366,6 +435,7 @@ watch(editing, () => nextTick(() => renameInput.value?.focus()));
 
 function closeMenus(event: MouseEvent): void {
     if (!(event.target as HTMLElement).closest(".menu-wrap")) menuOpen.value = null;
+    if (!(event.target as HTMLElement).closest(".new-split")) newMenuOpen.value = false;
 }
 
 onMounted(() => {
@@ -416,6 +486,15 @@ onUnmounted(() => {
     }
 }
 
+.new-split {
+    position: relative;
+    display: inline-flex;
+
+    > .new-design:not(.split-toggle) {
+        border-radius: 0.5rem 0 0 0.5rem;
+    }
+}
+
 .new-design {
     display: flex;
     align-items: center;
@@ -436,6 +515,48 @@ onUnmounted(() => {
     &:disabled {
         opacity: 0.6;
         cursor: default;
+    }
+}
+
+// The dropdown half of the split button: same face as the main button,
+// separated by a hairline so the two halves read as one control.
+.split-toggle {
+    padding: 0.55rem 0.55rem;
+    border-left: 1px solid color-mix(in oklab, var(--accent) 70%, black);
+    border-radius: 0 0.5rem 0.5rem 0;
+
+    &:hover {
+        background: color-mix(in oklab, var(--accent) 85%, black);
+    }
+}
+
+.new-menu {
+    position: absolute;
+    top: 100%;
+    right: 0;
+    z-index: 10;
+    min-width: 12rem;
+    margin-top: 0.3rem;
+    background: var(--raised);
+    border: 1px solid var(--border);
+    border-radius: 0.5rem;
+    box-shadow: 0 4px 12px rgb(0 0 0 / 0.25);
+    overflow: hidden;
+
+    button {
+        display: block;
+        width: 100%;
+        text-align: left;
+        padding: 0.5rem 0.7rem;
+        border: none;
+        background: none;
+        color: var(--text);
+        cursor: pointer;
+        font: inherit;
+
+        &:hover {
+            background: var(--hover);
+        }
     }
 }
 

@@ -124,9 +124,11 @@ pub fn chat_routes(limits: &StorageLimits) -> Router<HttpServerState> {
 	)
 }
 
-/// Protected artifact routes: artifact CRUD and preview-token minting. Creating
-/// an artifact provisions its folder; deleting is soft and unlinks linked
-/// conversations. The trash view and the delete-undo restore mirror chats.
+/// Protected artifact routes: artifact CRUD, artifact↔artifact links and
+/// preview-token minting. Creating an artifact provisions its folder;
+/// deleting is soft, unlinks linked conversations and (on the later purge)
+/// cascades the artifact_links rows. The trash view and the delete-undo
+/// restore mirror chats.
 pub fn artifact_routes(limits: &StorageLimits) -> Router<HttpServerState> {
 	routes!(
 		limits,
@@ -138,6 +140,9 @@ pub fn artifact_routes(limits: &StorageLimits) -> Router<HttpServerState> {
 		get "/artifacts/{id}" => artifact::get_artifact_handler,
 		patch "/artifacts/{id}" => artifact::update_artifact_handler,
 		delete "/artifacts/{id}" => artifact::delete_artifact_handler,
+		get "/artifacts/{id}/links" => artifact::list_artifact_links_handler,
+		post "/artifacts/{id}/links" => artifact::add_artifact_link_handler,
+		delete "/artifacts/{id}/links/{to_id}" => artifact::remove_artifact_link_handler,
 		post "/artifacts/{id}/preview-token" => artifact::get_artifact_preview_token_handler,
 		delete "/artifacts/{id}/preview-token" => artifact::delete_artifact_preview_token_handler,
 	)

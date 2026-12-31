@@ -27,7 +27,8 @@ use crate::{
 		models::{
 			TITLE_MAX_CHARS,
 			artifact::artifacts::{
-				ArtifactId, MintedPreviewToken, PreviewToken, VerifiedPreviewToken,
+				ArtifactId, LinkedArtifact, MAX_LINKED_INJECTED, MintedPreviewToken, PreviewToken,
+				VerifiedPreviewToken,
 			},
 			auth::{Caller, JwtId, JwtSecret, SessionVersion, UnixSeconds, User, UserId},
 			chat::{
@@ -724,6 +725,64 @@ struct ReplyContext {
 	/// Boot-time storage limits, threaded through from the web state so file
 	/// writes and attachment finalization enforce the operator's quotas.
 	limits: StorageLimits,
+	/// The conversation artifact's outgoing links, resolved once with the
+	/// system prompt so the injected index and the `read_linked_artifact`
+	/// tool always agree.
+	linked_artifacts: Vec<LinkedArtifact>,
+}
+
+// --- Linked-artifact injection ---
+
+/// Most file entries one injected link block carries (names/paths only).
+const LINKED_ARTIFACTS_MAX_ENTRIES: usize = 200;
+/// Largest injected linked-artifacts section, in characters.
+const LINKED_ARTIFACTS_MAX_CHARS: usize = 32 * 1024;
+
+/// Builds the injected `## Linked artifacts` section for an artifact chat:
+/// one block per outgoing link (title, kind and a names-only file index),
+/// capped. Empty string when the artifact has no live outgoing links, or
+/// when the chat has no artifact at all. File contents are never inlined;
+/// the model reads on demand through `read_linked_artifact`.
+fn linked_artifacts_section(
+	db: &Database,
+	data_dir: &DataDir,
+	user_id: UserId,
+	artifact_id: ArtifactId,
+) -> Result<String> {
+	let linked = artifact_handlers::resolve_linked_artifacts(db, data_dir, user_id, artifact_id)?;
+	if linked.is_empty() {
+		return Ok(String::new());
+	}
+
+	let mut section = String::from("## Linked artifacts\n\n");
+	section.push_str(prompts::LINKED_ARTIFACTS_PREAMBLE);
+	for artifact in &linked {
+		section.push_str("\n\n### ");
+		section.push_str(artifact.title.as_str());
+		section.push_str(" (");
+		section.push_str(artifact.kind.as_str());
+		section.push_str(")\n\nArtifact id: ");
+		section.push_str(&artifact.id.to_string());
+		section.push_str("\n\n");
+
+		let entries =
+			filesystem::list_regular_files(&artifact.folder, LINKED_ARTIFACTS_MAX_ENTRIES)?;
+		if entries.is_empty() {
+			section.push_str("(no files)");
+		} else {
+			let paths: Vec<&str> = entries.iter().map(|(path, _)| path.as_str()).collect();
+			section.push_str(&paths.join("\n"));
+			if entries.len() >= LINKED_ARTIFACTS_MAX_ENTRIES {
+				section.push_str("\n(index truncated)");
+			}
+		}
+	}
+	if section.chars().count() > LINKED_ARTIFACTS_MAX_CHARS {
+		let cut: String = section.chars().take(LINKED_ARTIFACTS_MAX_CHARS).collect();
+		section = cut;
+		section.push_str("\n\n(index truncated; read a file with `read_linked_artifact`)");
+	}
+	Ok(section)
 }
 
 /// Builds the per-send system prompt, ordered from general to specific: the
@@ -755,6 +814,16 @@ fn build_system_prompt(
 
 	system_prompt.push_str("\n\n");
 	system_prompt.push_str(prompts::CROSS_CHAT_TOOLS);
+
+	// Linked artifacts (any kind): one light index per outgoing link; the
+	// contents stay on disk, read on demand through `read_linked_artifact`.
+	if let Some(artifact_id) = conversation.artifact_id {
+		let section = linked_artifacts_section(db, data_dir, user_id, artifact_id)?;
+		if !section.is_empty() {
+			system_prompt.push_str("\n\n");
+			system_prompt.push_str(&section);
+		}
+	}
 
 	// Account-level: the account instruction always applies, followed by the
 	// durable memory files. The profile is the only full memory content always
@@ -932,6 +1001,12 @@ pub async fn send_message(
 	.map_err(|e| Error::Chat(format!("prepare chat history: {e}")))??;
 
 	let system_prompt = build_system_prompt(&db, &data_dir, user_id, &conversation)?;
+	let linked_artifacts = match conversation.artifact_id {
+		Some(artifact_id) => {
+			artifact_handlers::resolve_linked_artifacts(&db, &data_dir, user_id, artifact_id)?
+		},
+		None => Vec::new(),
+	};
 	messages.insert(0, ChatMessage::system(system_prompt));
 
 	let untitled = conversation.title.as_deref().is_none_or(|t| t.trim().is_empty());
@@ -964,6 +1039,7 @@ pub async fn send_message(
 		conversation,
 		local_models_url,
 		limits,
+		linked_artifacts,
 	};
 
 	spawn_reply_loop(ctx.clone(), data_dir, provider, messages, Arc::clone(&hub));
@@ -998,6 +1074,7 @@ fn spawn_reply_loop(
 			conversation,
 			zero_retention,
 			limits,
+			linked_artifacts,
 			..
 		} = ctx;
 		let conversation_id = conversation.id;
@@ -1076,6 +1153,7 @@ fn spawn_reply_loop(
 			project_id,
 			group_id,
 			project_files,
+			linked_artifacts,
 			conversation_id,
 			conversation_private: conversation.private,
 			limits,

@@ -44,6 +44,11 @@ pub const SHARE_FILE_TOOL: &str = "Gives a workspace file to the user in the cha
 pub const READ_PROJECT_FILE_TOOL: &str =
 	"Reads a UTF-8 text file from the project's shared folder (max 64 KiB).";
 
+/// Description of the `read_linked_artifact` tool.
+pub const READ_LINKED_ARTIFACT_TOOL: &str = "Reads a UTF-8 text file from a linked artifact's \
+	folder (max 64 KiB). The Linked artifacts section is only a file index: use this when \
+	you need the content behind it.";
+
 /// Description of the `chat_search` tool.
 pub const CHAT_SEARCH_TOOL: &str = "Searches the user's other chats by title and last assistant \
 	response; chats linked to the current artifact, then chats in the same project or group, \

@@ -466,3 +466,149 @@ async fn preview_route_is_frameable_and_other_routes_keep_global_headers() -> cr
 	assert_eq!(header(&headers, "content-security-policy").as_deref(), Some(APP_CSP));
 	Ok(())
 }
+
+// --- Artifact links ---
+
+async fn authed_json_request(
+	fx: &Fixture,
+	method: &str,
+	uri: &str,
+	body: Option<&str>,
+) -> crate::Result<Request<Body>> {
+	let mut builder = Request::builder()
+		.method(method)
+		.uri(uri)
+		.header("origin", TEST_ORIGIN)
+		.header("cookie", fx.cookie.as_str())
+		.header("content-type", "application/json")
+		.extension(connect_info());
+	let body = match body {
+		Some(json) => Body::from(json.to_string()),
+		None => Body::empty(),
+	};
+	builder.body(body).map_err(|e| crate::Error::Config(e.to_string()))
+}
+
+/// Creates an artifact through the API and returns its id.
+async fn create_artifact_via_api(fx: &Fixture, body: &str) -> crate::Result<ArtifactId> {
+	let (status, _, resp) =
+		call(&fx.app, authed_json_request(fx, "POST", "/api/v1/artifacts", Some(body)).await?)
+			.await?;
+	assert_eq!(status, StatusCode::CREATED);
+	let json: Value = serde_json::from_slice(&resp).map_err(|e| {
+		crate::Error::Config(format!(
+			"bad artifact response: {}",
+			crate::utils::json_error_location(&e)
+		))
+	})?;
+	ArtifactId::parse(
+		json["id"]
+			.as_str()
+			.ok_or_else(|| crate::Error::Config("artifact response has no id".to_string()))?,
+	)
+	.map_err(|e| crate::Error::Config(e.to_string()))
+}
+
+#[tokio::test]
+async fn artifact_links_round_trip_through_the_api() -> crate::Result<()> {
+	let fx = fixture().await?;
+
+	// a second artifact to link in (a design system, to prove cross-kind)
+	let system_id =
+		create_artifact_via_api(&fx, r#"{"title":"Design system","kind":"design_system"}"#).await?;
+
+	let base = format!("/api/v1/artifacts/{}", fx.artifact_id);
+
+	// self-link refused, unknown target not found, good link created twice idempotently
+	let (status, _, _) = call(
+		&fx.app,
+		authed_json_request(
+			&fx,
+			"POST",
+			&format!("{base}/links"),
+			Some(&format!(r#"{{"to_id":"{}"}}"#, fx.artifact_id)),
+		)
+		.await?,
+	)
+	.await?;
+	assert_eq!(status, StatusCode::BAD_REQUEST);
+
+	let unknown = ArtifactId::new();
+	let (status, _, _) = call(
+		&fx.app,
+		authed_json_request(
+			&fx,
+			"POST",
+			&format!("{base}/links"),
+			Some(&format!(r#"{{"to_id":"{unknown}"}}"#)),
+		)
+		.await?,
+	)
+	.await?;
+	assert_eq!(status, StatusCode::NOT_FOUND);
+
+	for _ in 0..2 {
+		let (status, _, _) = call(
+			&fx.app,
+			authed_json_request(
+				&fx,
+				"POST",
+				&format!("{base}/links"),
+				Some(&format!(r#"{{"to_id":"{system_id}"}}"#)),
+			)
+			.await?,
+		)
+		.await?;
+		assert_eq!(status, StatusCode::NO_CONTENT);
+	}
+
+	// an artifact carries at most one link: a second target reads as a conflict
+	let second =
+		create_artifact_via_api(&fx, r#"{"title":"Another system","kind":"design_system"}"#)
+			.await?;
+	let (status, _, _) = call(
+		&fx.app,
+		authed_json_request(
+			&fx,
+			"POST",
+			&format!("{base}/links"),
+			Some(&format!(r#"{{"to_id":"{second}"}}"#)),
+		)
+		.await?,
+	)
+	.await?;
+	assert_eq!(status, StatusCode::CONFLICT);
+
+	let (status, _, body) =
+		call(&fx.app, get_request(&format!("{base}/links"), Some(&fx.cookie))?).await?;
+	assert_eq!(status, StatusCode::OK);
+	let links: Value = serde_json::from_slice(&body).map_err(|e| {
+		crate::Error::Config(format!(
+			"bad links response: {}",
+			crate::utils::json_error_location(&e)
+		))
+	})?;
+	let items = links.as_array().expect("links array");
+	assert_eq!(items.len(), 1);
+	assert_eq!(items[0]["id"].as_str(), Some(system_id.to_string().as_str()));
+	assert_eq!(items[0]["kind"].as_str(), Some("design_system"));
+	assert_eq!(items[0]["title"].as_str(), Some("Design system"));
+
+	// removing works once; the second delete reads as not found
+	let remove_uri = format!("{base}/links/{system_id}");
+	let (status, _, _) =
+		call(&fx.app, authed_json_request(&fx, "DELETE", &remove_uri, None).await?).await?;
+	assert_eq!(status, StatusCode::NO_CONTENT);
+	let (status, _, _) =
+		call(&fx.app, authed_json_request(&fx, "DELETE", &remove_uri, None).await?).await?;
+	assert_eq!(status, StatusCode::NOT_FOUND);
+
+	// the links route of a foreign/unknown artifact reads as not found too
+	let (status, _, _) = call(
+		&fx.app,
+		get_request(&format!("/api/v1/artifacts/{unknown}/links"), Some(&fx.cookie))?,
+	)
+	.await?;
+	assert_eq!(status, StatusCode::NOT_FOUND);
+	Ok(())
+}

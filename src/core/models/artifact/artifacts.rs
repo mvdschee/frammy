@@ -4,6 +4,7 @@ use crate::{
 		TITLE_MAX_CHARS,
 		auth::{JwtId, SessionVersion, UnixSeconds, UserId},
 		chat::conversations::ConversationId,
+		filesystem::SafePath,
 	},
 	id_newtype, newtype,
 	repository::row::{row_datetime, row_uuid, row_uuid_opt},
@@ -55,12 +56,13 @@ impl<'de> Deserialize<'de> for ArtifactTitle {
 
 // --- Kind ---
 
-/// What an artifact is. v1 only allows `design`; `design_system` and
-/// `writing` are reserved for later phases and rejected until then.
+/// What an artifact is. `writing` is still reserved and rejected until its
+/// phase lands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ArtifactKind {
 	Design,
+	DesignSystem,
 }
 
 impl ArtifactKind {
@@ -69,6 +71,7 @@ impl ArtifactKind {
 	pub fn try_new(raw: &str) -> Result<Self> {
 		match raw {
 			"design" => Ok(Self::Design),
+			"design_system" => Ok(Self::DesignSystem),
 			_ => Err(Error::Artifact(format!("invalid artifact kind: {raw}"))),
 		}
 	}
@@ -76,6 +79,7 @@ impl ArtifactKind {
 	pub fn as_str(&self) -> &'static str {
 		match self {
 			Self::Design => "design",
+			Self::DesignSystem => "design_system",
 		}
 	}
 }
@@ -311,6 +315,39 @@ pub struct UpdateArtifactPayload {
 	pub title: ArtifactTitle,
 }
 
+/// The target side of one artifact link: the linked artifact's identity, as
+/// the link list and the chat prompt read it. One artifact may link several
+/// others, any kind, in either direction between two artifacts.
+#[derive(Debug, Clone, Serialize)]
+pub struct LinkedArtifactTarget {
+	pub id: ArtifactId,
+	pub title: ArtifactTitle,
+	pub kind: ArtifactKind,
+}
+
+/// Raw request shape for creating one artifact link.
+#[derive(Debug, Clone, Deserialize)]
+pub struct ArtifactLinkPayload {
+	pub to_id: ArtifactId,
+}
+
+/// Backstop for how many outgoing links one chat injects into its context
+/// (and the read tool resolves). The database caps an artifact at one link
+/// (migration 0020), so this never binds; it keeps a schema drift from
+/// blowing up the prompt size.
+pub const MAX_LINKED_INJECTED: usize = 3;
+
+/// One linked artifact as the model context and the read tool see it: the
+/// identity injected in the index, plus the folder path the read tool is
+/// confined to. Built only for owned, non-deleted targets.
+#[derive(Debug, Clone)]
+pub struct LinkedArtifact {
+	pub id: ArtifactId,
+	pub title: ArtifactTitle,
+	pub kind: ArtifactKind,
+	pub folder: SafePath,
+}
+
 // --- Row decoding ---
 
 impl TryFrom<&rusqlite::Row<'_>> for Artifact {
@@ -349,6 +386,18 @@ impl TryFrom<&rusqlite::Row<'_>> for TrashedArtifact {
 			title: ArtifactTitle::try_new(&row.get::<_, String>("title")?)?,
 			updated_at: row_datetime(row, "updated_at")?,
 			deleted_at: row_datetime(row, "deleted_at")?,
+		})
+	}
+}
+
+impl TryFrom<&rusqlite::Row<'_>> for LinkedArtifactTarget {
+	type Error = Error;
+
+	fn try_from(row: &rusqlite::Row<'_>) -> Result<Self> {
+		Ok(LinkedArtifactTarget {
+			id: row_uuid(row, "id")?.into(),
+			title: ArtifactTitle::try_new(&row.get::<_, String>("title")?)?,
+			kind: ArtifactKind::try_new(&row.get::<_, String>("kind")?)?,
 		})
 	}
 }

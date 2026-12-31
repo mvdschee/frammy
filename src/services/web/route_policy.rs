@@ -165,8 +165,9 @@ pub(crate) fn policy_for(method: &str, path: &str) -> Option<RoutePolicy> {
 		// Usage report: one local query, opened with the panel.
 		("GET", "/usage") => policy(Limit::Minimal, BodyLimit::Json),
 		// Artifact list/detail reads: one local query per sidebar open or
-		// artifact click.
-		("GET", "/artifacts") | ("GET", "/artifacts/{id}") => {
+		// artifact click. The link list is one local query per dialog open.
+		("GET", "/artifacts") | ("GET", "/artifacts/{id}")
+		| ("GET", "/artifacts/{id}/links") => {
 			policy(Limit::Minimal, BodyLimit::Json)
 		},
 		// Artifact preview: the studio iframe loads the page plus every
@@ -181,9 +182,12 @@ pub(crate) fn policy_for(method: &str, path: &str) -> Option<RoutePolicy> {
 			policy(Limit::Asset, BodyLimit::Json)
 		},
 		// Interactive authenticated artifact writes: same tier as
-		// conversation CRUD. The undo restore rides the same write tier.
+		// conversation CRUD. The undo restore rides the same write tier, as
+		// do the link add/remove (one dialog action per hit).
 		("POST", "/artifacts") | ("PATCH" | "DELETE", "/artifacts/{id}")
-		| ("POST", "/artifacts/restore") => policy(Limit::Low, BodyLimit::Json),
+		| ("POST", "/artifacts/restore")
+		| ("POST", "/artifacts/{id}/links")
+		| ("DELETE", "/artifacts/{id}/links/{to_id}") => policy(Limit::Low, BodyLimit::Json),
 		// The stream attach is a long-lived read (one per conversation open
 		// or reconnect), and stop is a rare click — both must never throttle
 		// normal use.

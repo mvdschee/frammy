@@ -9,8 +9,9 @@ use crate::{
 		models::{
 			artifact::artifacts::{
 				Artifact, ArtifactId, ArtifactListItem, ArtifactTitle, CreateArtifactPayload,
-				MAX_BULK_ARTIFACTS, MintedPreviewToken, PreviewClaims, PreviewMediaType,
-				PreviewToken, TrashedArtifact, UpdateArtifactPayload, VerifiedPreviewToken,
+				LinkedArtifact, LinkedArtifactTarget, MAX_BULK_ARTIFACTS, MAX_LINKED_INJECTED,
+				MintedPreviewToken, PreviewClaims, PreviewMediaType, PreviewToken, TrashedArtifact,
+				UpdateArtifactPayload, VerifiedPreviewToken,
 			},
 			auth::{JwtId, JwtSecret, UnixSeconds, User, UserId},
 			chat::conversations::{ConversationId, Title},
@@ -26,7 +27,7 @@ use crate::{
 };
 use chrono::Utc;
 use jsonwebtoken::{Algorithm, DecodingKey, EncodingKey, Header, Validation, decode, encode};
-use rusqlite::params_from_iter;
+use rusqlite::{OptionalExtension, params_from_iter};
 
 /// Creates an artifact and provisions its folder
 /// `{data_dir}/{user_id}/artifacts/{id}`. The folder is created before the row
@@ -246,6 +247,123 @@ pub fn restore_artifacts_bulk(
 		}
 		Ok(restored)
 	})
+}
+
+/// Links two of the caller's live artifacts: `from_id` gains `to_id` as its
+/// linked artifact. No kind rules — any artifact may link to any other; only
+/// a self-link is refused. An artifact carries at most one link (a design
+/// links one design system, while any number of designs may point at the
+/// same system; the unique index in migration 0020 is the backstop), so
+/// re-adding the same target is a no-op and a second target reads as a
+/// conflict. A stale link whose target sits in the trash never injects and
+/// hides from the list; it stops blocking a new link by being replaced here.
+pub fn add_artifact_link(
+	db: &Database,
+	user_id: UserId,
+	from_id: ArtifactId,
+	to_id: ArtifactId,
+) -> Result<()> {
+	if from_id == to_id {
+		return Err(Error::Artifact("an artifact cannot link to itself".to_string()));
+	}
+	load_owned_artifact(db, user_id, from_id)?;
+	load_owned_artifact(db, user_id, to_id)?;
+
+	db.with_immediate_transaction(|tx| {
+		tx.execute(
+			schemas::ARTIFACT_LINKS_DELETE_DEAD_TARGETED,
+			params_from_iter(vec![DbValue::Text(from_id.to_string())]),
+		)?;
+		let existing: Option<String> = tx
+			.query_row(
+				schemas::ARTIFACT_LINKS_TARGET_FOR_SOURCE,
+				params_from_iter(vec![DbValue::Text(from_id.to_string())]),
+				|row| row.get(0),
+			)
+			.optional()?;
+		match existing {
+			Some(id) if id == to_id.to_string() => Ok(()),
+			Some(_) => {
+				Err(Error::Conflict("an artifact can link to only one other artifact".to_string()))
+			},
+			None => {
+				tx.execute(
+					schemas::ARTIFACT_LINKS_ADD,
+					params_from_iter(vec![
+						DbValue::Text(from_id.to_string()),
+						DbValue::Text(to_id.to_string()),
+						DbValue::Text(Utc::now().to_rfc3339()),
+						DbValue::Text(user_id.to_string()),
+					]),
+				)?;
+				Ok(())
+			},
+		}
+	})
+}
+
+/// Removes one link from the caller's live artifact. Not found when the
+/// source is foreign, deleted, or the link does not exist.
+pub fn remove_artifact_link(
+	db: &Database,
+	user_id: UserId,
+	from_id: ArtifactId,
+	to_id: ArtifactId,
+) -> Result<()> {
+	load_owned_artifact(db, user_id, from_id)?;
+
+	let removed = db.execute(
+		schemas::ARTIFACT_LINKS_REMOVE,
+		vec![
+			DbValue::Text(from_id.to_string()),
+			DbValue::Text(to_id.to_string()),
+			DbValue::Text(user_id.to_string()),
+		],
+	)?;
+	if removed != 1 {
+		return Err(Error::NotFound("artifact link not found".to_string()));
+	}
+	Ok(())
+}
+
+/// The live linked targets of one owned artifact, in link order. A
+/// soft-deleted target simply doesn't appear; hard-deleted ones cascade away.
+pub fn list_artifact_links(
+	db: &Database,
+	user_id: UserId,
+	artifact_id: ArtifactId,
+) -> Result<Vec<LinkedArtifactTarget>> {
+	load_owned_artifact(db, user_id, artifact_id)?;
+
+	db.get_records(
+		schemas::ARTIFACT_LINKS_LIST_FOR_SOURCE,
+		vec![DbValue::Text(artifact_id.to_string()), DbValue::Text(user_id.to_string())],
+	)
+}
+
+/// Resolves one artifact's outgoing links into model-facing `LinkedArtifact`s:
+/// owned, non-deleted targets only (the list query filters those already;
+/// the database caps the source at one link), each with its confined folder
+/// path. Shared by the system-prompt build and the tool context so both see
+/// the same resolution.
+pub fn resolve_linked_artifacts(
+	db: &Database,
+	data_dir: &DataDir,
+	user_id: UserId,
+	artifact_id: ArtifactId,
+) -> Result<Vec<LinkedArtifact>> {
+	let targets = list_artifact_links(db, user_id, artifact_id)?;
+	let mut linked = Vec::with_capacity(targets.len().min(MAX_LINKED_INJECTED));
+	for target in targets.into_iter().take(MAX_LINKED_INJECTED) {
+		let folder = artifact_dir(data_dir, user_id, target.id)?;
+		linked.push(LinkedArtifact {
+			id: target.id,
+			title: target.title,
+			kind: target.kind,
+			folder: folder.into(),
+		});
+	}
+	Ok(linked)
 }
 
 /// An artifact's folder: `{data_dir}/{user_id}/artifacts/{id}`, derived from

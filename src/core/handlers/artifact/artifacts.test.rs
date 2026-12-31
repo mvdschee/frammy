@@ -1,7 +1,8 @@
 use super::{
-	PREVIEW_TOKEN_AUDIENCE, artifact_dir, create_artifact, delete_artifact, get_artifact,
-	list_artifacts, list_trashed_artifacts, load_preview_file, mint_preview_token,
-	restore_artifacts_bulk, update_artifact, verify_preview_session, verify_preview_token,
+	PREVIEW_TOKEN_AUDIENCE, add_artifact_link, artifact_dir, create_artifact, delete_artifact,
+	get_artifact, list_artifact_links, list_artifacts, list_trashed_artifacts, load_preview_file,
+	mint_preview_token, remove_artifact_link, restore_artifacts_bulk, update_artifact,
+	verify_preview_session, verify_preview_token,
 };
 use crate::{
 	Error, Result,
@@ -715,5 +716,111 @@ fn bulk_payload_caps_the_id_list() -> Result<()> {
 		BulkArtifactPayload::try_new(vec![ArtifactId::new(); MAX_BULK_ARTIFACTS + 1]),
 		Err(Error::Artifact(_))
 	));
+	Ok(())
+}
+
+// --- Links ---
+
+#[test]
+fn artifact_links_add_remove_list_round_trip() -> Result<()> {
+	let (db, data_dir, _dir) = open_store("frammy-artifacts-test-links-crud")?;
+	let user = seed_user(&db, UserId::new());
+	let limits = crate::core::models::config::StorageLimits::defaults();
+	let design = create_artifact(&db, &data_dir, &limits, user, create_payload("Design")?)?;
+	let mut system_payload = create_payload("System")?;
+	system_payload.kind = ArtifactKind::DesignSystem;
+	let system = create_artifact(&db, &data_dir, &limits, user, system_payload)?;
+	let mut second_payload = create_payload("Second system")?;
+	second_payload.kind = ArtifactKind::DesignSystem;
+	let second = create_artifact(&db, &data_dir, &limits, user, second_payload)?;
+
+	// adding the same link twice is a no-op, and the list holds one target
+	add_artifact_link(&db, user, design.id, system.id)?;
+	add_artifact_link(&db, user, design.id, system.id)?;
+	let links = list_artifact_links(&db, user, design.id)?;
+	assert_eq!(links.len(), 1);
+	assert_eq!(links[0].id, system.id);
+	assert_eq!(links[0].kind, ArtifactKind::DesignSystem);
+
+	// an artifact carries at most one link: a second target reads as a conflict
+	assert!(matches!(add_artifact_link(&db, user, design.id, second.id), Err(Error::Conflict(_))));
+
+	// links are directional: the system has no outgoing link
+	assert!(list_artifact_links(&db, user, system.id)?.is_empty());
+
+	// after unlinking, the other target fits
+	remove_artifact_link(&db, user, design.id, system.id)?;
+	add_artifact_link(&db, user, design.id, second.id)?;
+	assert_eq!(list_artifact_links(&db, user, design.id)?[0].id, second.id);
+
+	// a link whose target sits in the trash never injects and hides from the
+	// list; linking a new artifact replaces it without an explicit unlink
+	delete_artifact(&db, user, second.id)?;
+	let mut third_payload = create_payload("Third system")?;
+	third_payload.kind = ArtifactKind::DesignSystem;
+	let third = create_artifact(&db, &data_dir, &limits, user, third_payload)?;
+	add_artifact_link(&db, user, design.id, third.id)?;
+	let links = list_artifact_links(&db, user, design.id)?;
+	assert_eq!(links.len(), 1);
+	assert_eq!(links[0].id, third.id);
+
+	remove_artifact_link(&db, user, design.id, third.id)?;
+	assert!(list_artifact_links(&db, user, design.id)?.is_empty());
+	assert!(matches!(
+		remove_artifact_link(&db, user, design.id, third.id),
+		Err(Error::NotFound(_))
+	));
+	Ok(())
+}
+
+#[test]
+fn artifact_links_reject_self_foreign_and_deleted_endpoints() -> Result<()> {
+	let (db, data_dir, _dir) = open_store("frammy-artifacts-test-links-guards")?;
+	let user = seed_user(&db, UserId::new());
+	let other = seed_user(&db, UserId::new());
+	let limits = crate::core::models::config::StorageLimits::defaults();
+	let design = create_artifact(&db, &data_dir, &limits, user, create_payload("Design")?)?;
+	let system = create_artifact(&db, &data_dir, &limits, user, create_payload("System")?)?;
+	let foreign = create_artifact(&db, &data_dir, &limits, other, create_payload("Foreign")?)?;
+
+	assert!(matches!(add_artifact_link(&db, user, design.id, design.id), Err(Error::Artifact(_))));
+	assert!(matches!(add_artifact_link(&db, user, design.id, foreign.id), Err(Error::NotFound(_))));
+	assert!(matches!(
+		add_artifact_link(&db, other, foreign.id, design.id),
+		Err(Error::NotFound(_))
+	));
+
+	// soft-deleting the target keeps the row but hides it from the list;
+	// unlinking still works (the user may clear the link while the target
+	// sits in the trash, before the purge cascades it away)
+	add_artifact_link(&db, user, design.id, system.id)?;
+	delete_artifact(&db, user, system.id)?;
+	assert!(list_artifact_links(&db, user, design.id)?.is_empty());
+	remove_artifact_link(&db, user, design.id, system.id)?;
+	let rows = db.count("SELECT count(*) FROM artifact_links", &[])?;
+	assert_eq!(rows, 0);
+	Ok(())
+}
+
+#[test]
+fn artifact_link_hard_delete_cascades_and_listing_needs_a_live_source() -> Result<()> {
+	let (db, data_dir, _dir) = open_store("frammy-artifacts-test-links-purge")?;
+	let user = seed_user(&db, UserId::new());
+	let limits = crate::core::models::config::StorageLimits::defaults();
+	let design = create_artifact(&db, &data_dir, &limits, user, create_payload("Design")?)?;
+	let system = create_artifact(&db, &data_dir, &limits, user, create_payload("System")?)?;
+	add_artifact_link(&db, user, design.id, system.id)?;
+
+	// a soft-deleted source reads as not found
+	delete_artifact(&db, user, design.id)?;
+	assert!(matches!(list_artifact_links(&db, user, design.id), Err(Error::NotFound(_))));
+	assert!(matches!(add_artifact_link(&db, user, design.id, system.id), Err(Error::NotFound(_))));
+
+	// the hard delete cascades the link rows away (the FK from migration 0012)
+	db.execute(
+		schemas::ARTIFACTS_PURGE_ONE,
+		vec![DbValue::Text(design.id.to_string()), DbValue::Text(user.to_string())],
+	)?;
+	assert_eq!(db.count("SELECT count(*) FROM artifact_links", &[])?, 0);
 	Ok(())
 }

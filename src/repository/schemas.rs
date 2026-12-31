@@ -179,6 +179,25 @@ pub const ARTIFACTS_LIST_TRASHED_BY_USER: &str = "SELECT id, title, updated_at, 
 pub const CONVERSATIONS_UNLINK_ARTIFACT: &str =
 	"UPDATE conversations SET artifact_id = NULL WHERE artifact_id = ?1 AND user_id = ?2";
 
+// --- ARTIFACT LINKS ---
+/// Links two of the caller's live artifacts (any kind; no self-link): the
+/// row exists only when both endpoints are owned and live, and an existing
+/// link stays untouched (the PK makes a duplicate a no-op). The caller
+/// pre-checks ownership, so zero affected rows read as "already linked".
+pub const ARTIFACT_LINKS_ADD: &str = "INSERT INTO artifact_links (from_id, to_id, created_at) SELECT ?1, ?2, ?3 WHERE ?1 <> ?2 AND EXISTS (SELECT 1 FROM artifacts f WHERE f.id = ?1 AND f.user_id = ?4 AND f.deleted_at IS NULL) AND EXISTS (SELECT 1 FROM artifacts t WHERE t.id = ?2 AND t.user_id = ?4 AND t.deleted_at IS NULL) ON CONFLICT (from_id, to_id) DO NOTHING";
+/// Removes one link of the caller's (the link table carries no owner, so the
+/// guard reads it through the source artifact). Zero rows read as not found.
+pub const ARTIFACT_LINKS_REMOVE: &str = "DELETE FROM artifact_links WHERE from_id = ?1 AND to_id = ?2 AND EXISTS (SELECT 1 FROM artifacts f WHERE f.id = ?1 AND f.user_id = ?3 AND f.deleted_at IS NULL)";
+/// The live linked targets of one artifact, in link order. Soft-deleted
+/// targets simply don't appear; hard-deleted ones cascade away.
+pub const ARTIFACT_LINKS_LIST_FOR_SOURCE: &str = "SELECT t.id, t.title, t.kind FROM artifact_links l JOIN artifacts t ON t.id = l.to_id WHERE l.from_id = ?1 AND t.user_id = ?2 AND t.deleted_at IS NULL ORDER BY l.rowid";
+/// The source's current link target, if any (the one-outgoing-link cap).
+pub const ARTIFACT_LINKS_TARGET_FOR_SOURCE: &str =
+	"SELECT to_id FROM artifact_links WHERE from_id = ?1 LIMIT 1";
+/// Drops the source's links whose target sits in the trash: such a link
+/// never injects and hides from the list, so it must not block a new one.
+pub const ARTIFACT_LINKS_DELETE_DEAD_TARGETED: &str = "DELETE FROM artifact_links WHERE from_id = ?1 AND to_id IN (SELECT id FROM artifacts WHERE deleted_at IS NOT NULL)";
+
 // --- MESSAGES ---
 /// Ownership/live guard: the conversation must belong to `?13` and be live.
 pub const MESSAGES_INSERT: &str = "INSERT INTO messages (id, conversation_id, role, content, reasoning, tool_call_id, tool_calls_json, created_at, prompt_tokens, completion_tokens, cached_tokens, cost_usd) SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12 WHERE EXISTS (SELECT 1 FROM conversations WHERE id = ?2 AND user_id = ?13 AND deleted_at IS NULL)";

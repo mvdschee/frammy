@@ -8,7 +8,7 @@ use crate::{
 			storage::{Quota, UserStorage},
 		},
 		models::{
-			artifact::artifacts::ArtifactId,
+			artifact::artifacts::{ArtifactId, LinkedArtifact},
 			auth::UserId,
 			chat::{
 				bash::{BashCommand, BashTimeout},
@@ -91,6 +91,9 @@ pub enum ToolOutput {
 /// `chat_search` can prefer (or narrow to) related chats. `project_files` is
 /// the project's shared folder when the chat works in another workspace
 /// (artifact inside a project), so `read_project_file` can read it read-only.
+/// `linked_artifacts` holds the chat artifact's outgoing links (owned,
+/// non-deleted, capped), so `read_linked_artifact` can read into them
+/// read-only; empty when the chat has no artifact or no live outgoing links.
 #[derive(Clone)]
 pub struct ToolContext {
 	pub workspace: ToolWorkspace,
@@ -104,6 +107,7 @@ pub struct ToolContext {
 	pub project_id: Option<ProjectId>,
 	pub group_id: Option<GroupId>,
 	pub project_files: Option<SafePath>,
+	pub linked_artifacts: Vec<LinkedArtifact>,
 	/// The conversation the tool round runs in; `chat_read` refuses private
 	/// conversations other than this one.
 	pub conversation_id: ConversationId,
@@ -118,8 +122,10 @@ pub struct ToolContext {
 /// Tools offered to the model, in a stable order. Path tools are scoped to
 /// the session workspace; `save_memory` to the account's memory tree; the
 /// read-only project file tool appears when the project folder is not already
-/// the workspace; the web tools appear only when a search provider is
-/// configured; the cross-chat tools when the account store is reachable.
+/// the workspace; the read-only linked-artifact tool appears when the chat's
+/// artifact has live outgoing links; the web tools appear only when a search
+/// provider is configured; the cross-chat tools when the account store is
+/// reachable.
 pub fn registered_tools(ctx: &ToolContext) -> Vec<ToolDef> {
 	let mut tools = workspace_tools();
 
@@ -127,6 +133,10 @@ pub fn registered_tools(ctx: &ToolContext) -> Vec<ToolDef> {
 
 	if ctx.project_files.is_some() {
 		tools.extend(read_project_file_tool());
+	}
+
+	if !ctx.linked_artifacts.is_empty() {
+		tools.extend(read_linked_artifact_tool());
 	}
 
 	if ctx.search.is_some() {
@@ -404,6 +414,31 @@ fn read_project_file_tool() -> Vec<ToolDef> {
 	}]
 }
 
+/// The read-only linked-artifact file tool, offered when the chat's artifact
+/// has live outgoing links. Keyed by artifact id so it works for any future
+/// relationship, not just design systems.
+fn read_linked_artifact_tool() -> Vec<ToolDef> {
+	vec![ToolDef {
+		name: "read_linked_artifact".to_string(),
+		description: prompts::tools::READ_LINKED_ARTIFACT_TOOL.to_string(),
+		parameters: serde_json::json!({
+			"type": "object",
+			"properties": {
+				"artifact_id": {
+					"type": "string",
+					"description": "Artifact id from the Linked artifacts section."
+				},
+				"path": {
+					"type": "string",
+					"description": "File path relative to that artifact's folder root."
+				}
+			},
+			"required": ["artifact_id", "path"],
+			"additionalProperties": false
+		}),
+	}]
+}
+
 /// The memory tools alone (`read_memory`, `save_memory`, `delete_memory`),
 /// for callers that have an account's memory tree but no conversation
 /// workspace — the background memory extraction job.
@@ -500,6 +535,12 @@ pub fn execute_tool(call: &ToolCall, ctx: &ToolContext) -> Result<ToolOutput> {
 		"read_project_file" => {
 			read_project_file(ctx, require_relative(&args, "path")?).map(ToolOutput::Text)
 		},
+		"read_linked_artifact" => read_linked_artifact(
+			ctx,
+			require_artifact_id(&args, "artifact_id")?,
+			require_relative(&args, "path")?,
+		)
+		.map(ToolOutput::Text),
 		"chat_search" => {
 			chat_search(ctx, &require_string_arg(&args, "query")?, arg_artifact_only(&args)?)
 		},
@@ -695,6 +736,14 @@ fn require_conversation_id(args: &Value, key: &str) -> Result<ConversationId> {
 		.map_err(|_| Error::Chat(format!("tool argument {key} is not a valid conversation id")))
 }
 
+/// Parses the `read_linked_artifact` artifact id argument; it must be a
+/// canonical uuid before it is matched against the resolved links.
+fn require_artifact_id(args: &Value, key: &str) -> Result<ArtifactId> {
+	let raw = require_string_arg(args, key)?;
+	ArtifactId::parse(raw.trim())
+		.map_err(|_| Error::Chat(format!("tool argument {key} is not a valid artifact id")))
+}
+
 /// Parses the optional `limit` for `chat_read`, defaulting to the bounded
 /// default and validating through `ChatReadLimit::try_new`.
 fn arg_read_limit(args: &Value) -> Result<ChatReadLimit> {
@@ -878,6 +927,23 @@ fn read_project_file(ctx: &ToolContext, relative: RelativePath) -> Result<String
 		.as_ref()
 		.ok_or_else(|| Error::Chat("project files are not available in this chat".to_string()))?;
 	read_text_file(base, &relative)
+}
+
+/// Reads a file from one of the chat artifact's linked artifacts, read-only.
+/// The id must be one of the links resolved for this chat: unknown,
+/// unlinked or invalid ids read as a tool error, so the model cannot probe
+/// other artifacts' folders.
+fn read_linked_artifact(
+	ctx: &ToolContext,
+	artifact_id: ArtifactId,
+	relative: RelativePath,
+) -> Result<String> {
+	let linked = ctx
+		.linked_artifacts
+		.iter()
+		.find(|artifact| artifact.id == artifact_id)
+		.ok_or_else(|| Error::Chat("artifact is not linked to this chat".to_string()))?;
+	read_text_file(&linked.folder, &relative)
 }
 
 fn write_file(ctx: &ToolContext, relative: RelativePath, content: &str) -> Result<String> {

@@ -24,6 +24,7 @@ pub const INSTRUCTION_HIERARCHY: &str = "## Instruction hierarchy\n\nFollow the 
 pub fn artifact_section(kind: ArtifactKind) -> &'static str {
 	match kind {
 		ArtifactKind::Design => DESIGN_STUDIO,
+		ArtifactKind::DesignSystem => DESIGN_SYSTEM_STUDIO,
 	}
 }
 
@@ -35,6 +36,23 @@ pub const DESIGN_STUDIO: &str = "## Design studio\n\nThe files of this design ar
 	access: no CDN or external assets or fonts, and no inline scripts — put JavaScript in \
 	external relative `.js` files. Before presenting a change, check the rendered page with \
 	`render_preview` when that tool is available and fix what looks wrong.";
+
+/// Added for a design-system artifact: the folder is the design system's
+/// plain files (tokens, components, guidelines), edited the same way.
+pub const DESIGN_SYSTEM_STUDIO: &str = "## Design system\n\nThis artifact is a design system: \
+	its folder holds the token, component and guideline files other designs build on. Keep the \
+	layout plain files and keep asset paths relative; when a tokens file defines custom \
+	properties or variables, keep new values consistent with the existing naming. The preview \
+	blocks network access: no CDN or external assets or fonts, and no inline scripts — put \
+	JavaScript in external relative `.js` files. Before presenting a change, check the rendered \
+	page with `render_preview` when that tool is available and fix what looks wrong.";
+
+/// Introduces the linked-artifacts index in the chat system prompt: one
+/// block per outgoing link with its file names/paths only. Contents stay on
+/// disk, read on demand through `read_linked_artifact`.
+pub const LINKED_ARTIFACTS_PREAMBLE: &str = "The artifacts linked to this one, each with a \
+	file index (names and paths only). The index does not carry file contents: when a linked \
+	artifact's content is needed, read the file with `read_linked_artifact`.";
 
 /// Cross-chat tools (`chat_search`, `chat_read`): strict rules on when not to
 /// use them. Placed in the system prompt whenever those tools are offered, so

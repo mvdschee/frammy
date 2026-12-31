@@ -4,7 +4,7 @@
 import { request, requestVoid } from "@/shared/utils";
 import { fetchAuthed } from "@/shared/authedFetch";
 
-export type ArtifactKind = "design";
+export type ArtifactKind = "design" | "design_system";
 
 export interface Artifact {
     id: string;
@@ -39,6 +39,28 @@ export function updateArtifact(id: string, payload: { title: string }): Promise<
 
 export function deleteArtifact(id: string): Promise<void> {
     return requestVoid(`/artifacts/${id}`, { method: "DELETE" });
+}
+
+// One target of an artifact's outgoing links (GET /artifacts/{id}/links).
+export interface ArtifactLinkTarget {
+    id: string;
+    title: string;
+    kind: ArtifactKind;
+}
+
+// The artifact's outgoing links, in link order (live targets only).
+export function listArtifactLinks(id: string): Promise<ArtifactLinkTarget[]> {
+    return request(`/artifacts/${id}/links`);
+}
+
+// Links one artifact to another; re-adding an existing link is a no-op.
+export function addArtifactLink(id: string, toId: string): Promise<void> {
+    return requestVoid(`/artifacts/${id}/links`, { method: "POST", body: JSON.stringify({ to_id: toId }) });
+}
+
+// Removes one outgoing link; removing a missing link reads as not found.
+export function removeArtifactLink(id: string, toId: string): Promise<void> {
+    return requestVoid(`/artifacts/${id}/links/${toId}`, { method: "DELETE" });
 }
 
 // One artifact in the trash (the settings "recently deleted" section); the

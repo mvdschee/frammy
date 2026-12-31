@@ -8,7 +8,7 @@ use crate::{
 			filesystem,
 		},
 		models::{
-			artifact::artifacts::ArtifactId,
+			artifact::artifacts::{ArtifactId, ArtifactKind, ArtifactTitle, LinkedArtifact},
 			auth::UserId,
 			chat::conversations::{ConversationId, MediaType},
 			config::DataDir,
@@ -70,6 +70,7 @@ fn context(dir: &TestDir, linked: bool) -> Result<ToolContext> {
 		project_id: None,
 		group_id: None,
 		project_files: None,
+		linked_artifacts: Vec::new(),
 		conversation_id: ConversationId::new(),
 		conversation_private: crate::core::models::chat::conversations::Private::new(false),
 		limits: crate::core::models::config::StorageLimits::defaults(),
@@ -1089,5 +1090,76 @@ fn chat_read_refuses_a_private_conversation_from_another_chat() -> Result<()> {
 		&ctx,
 	)?)?;
 	assert!(out.contains(&format!("Conversation {current}")), "{out}");
+	Ok(())
+}
+
+// --- Linked artifacts ---
+
+#[test]
+fn read_linked_artifact_reads_only_linked_folders() -> Result<()> {
+	let dir = TestDir::named("frammy-chat-tools-test-read-linked")?;
+	let mut ctx = context(&dir, true)?;
+	let linked_id = ArtifactId::new();
+	let folder = filesystem::safe_path(&dir.path_str(), "user/artifacts/system")?;
+	filesystem::create_root_dir(&folder)?;
+	write_under(&dir, "user/artifacts/system/tokens.css", b":root { --brand: 1px; }")?;
+	ctx.linked_artifacts = vec![LinkedArtifact {
+		id: linked_id,
+		title: ArtifactTitle::try_new("Brand system")?,
+		kind: ArtifactKind::DesignSystem,
+		folder,
+	}];
+
+	// offered when links are resolved, not otherwise
+	assert!(registered_tools(&ctx).iter().any(|t| t.name == "read_linked_artifact"));
+
+	// a linked file reads
+	let out = text(execute_tool(
+		&call(
+			"read_linked_artifact",
+			json!({"artifact_id": linked_id.to_string(), "path": "tokens.css"}),
+		),
+		&ctx,
+	)?)?;
+	assert!(out.contains("--brand"), "{out}");
+
+	// traversal out of the linked folder is rejected at argument parse time
+	let err = execute_tool(
+		&call(
+			"read_linked_artifact",
+			json!({"artifact_id": linked_id.to_string(), "path": "../design/design.html"}),
+		),
+		&ctx,
+	);
+	assert!(matches!(err, Err(Error::Chat(_))));
+
+	// an unlinked artifact id reads as a tool error, so another artifact's
+	// folder cannot be probed
+	let message = tool_error(execute_tool(
+		&call(
+			"read_linked_artifact",
+			json!({"artifact_id": ArtifactId::new().to_string(), "path": "tokens.css"}),
+		),
+		&ctx,
+	))?;
+	assert!(message.contains("not linked to this chat"), "{message}");
+
+	// a non-uuid id and a missing file error clearly too
+	let message = tool_error(execute_tool(
+		&call("read_linked_artifact", json!({"artifact_id": "nope", "path": "tokens.css"})),
+		&ctx,
+	))?;
+	assert!(message.contains("not a valid artifact id"), "{message}");
+	let message = tool_error(execute_tool(
+		&call(
+			"read_linked_artifact",
+			json!({"artifact_id": linked_id.to_string(), "path": "missing.css"}),
+		),
+		&ctx,
+	))?;
+	assert!(message.contains("does not exist"), "{message}");
+
+	ctx.linked_artifacts.clear();
+	assert!(registered_tools(&ctx).iter().all(|t| t.name != "read_linked_artifact"));
 	Ok(())
 }

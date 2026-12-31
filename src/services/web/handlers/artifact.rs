@@ -4,7 +4,8 @@ use crate::{
 		handlers::artifact::artifacts as core_artifacts,
 		models::{
 			artifact::artifacts::{
-				ArtifactId, BulkArtifactPayload, CreateArtifactPayload, UpdateArtifactPayload,
+				ArtifactId, ArtifactLinkPayload, BulkArtifactPayload, CreateArtifactPayload,
+				UpdateArtifactPayload,
 			},
 			auth::{Claims, UserId},
 		},
@@ -129,6 +130,53 @@ pub async fn delete_artifact_handler(
 			Ok(()) => StatusCode::OK.into_response(),
 			Err(e) => map_error(e),
 		},
+		Err(e) => map_error(e),
+	}
+}
+
+/// POST /api/v1/artifacts/{id}/links — links the target artifact into this
+/// one (any kind, no self-link). An already-existing link is a no-op: the
+/// response is the same as for a fresh link.
+pub async fn add_artifact_link_handler(
+	State(state): State<HttpServerState>,
+	Extension(claims): Extension<Claims>,
+	Path(artifact_id): Path<ArtifactId>,
+	AppJson(payload): AppJson<ArtifactLinkPayload>,
+) -> Response {
+	tracing::trace!("POST /api/v1/artifacts/{artifact_id}/links");
+
+	match core_artifacts::add_artifact_link(&state.db, claims.sub, artifact_id, payload.to_id) {
+		Ok(()) => StatusCode::NO_CONTENT.into_response(),
+		Err(e) => map_error(e),
+	}
+}
+
+/// GET /api/v1/artifacts/{id}/links — the artifact's live linked targets, in
+/// link order.
+pub async fn list_artifact_links_handler(
+	State(state): State<HttpServerState>,
+	Extension(claims): Extension<Claims>,
+	Path(artifact_id): Path<ArtifactId>,
+) -> Response {
+	tracing::trace!("GET /api/v1/artifacts/{artifact_id}/links");
+
+	match core_artifacts::list_artifact_links(&state.db, claims.sub, artifact_id) {
+		Ok(list) => Json(list).into_response(),
+		Err(e) => map_error(e),
+	}
+}
+
+/// DELETE /api/v1/artifacts/{id}/links/{to_id} — removes one link. A foreign
+/// or deleted source, or a link that does not exist, reads as not found.
+pub async fn remove_artifact_link_handler(
+	State(state): State<HttpServerState>,
+	Extension(claims): Extension<Claims>,
+	Path((artifact_id, to_id)): Path<(ArtifactId, ArtifactId)>,
+) -> Response {
+	tracing::trace!("DELETE /api/v1/artifacts/{artifact_id}/links/{to_id}");
+
+	match core_artifacts::remove_artifact_link(&state.db, claims.sub, artifact_id, to_id) {
+		Ok(()) => StatusCode::NO_CONTENT.into_response(),
 		Err(e) => map_error(e),
 	}
 }

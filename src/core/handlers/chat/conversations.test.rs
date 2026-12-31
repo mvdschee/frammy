@@ -1,7 +1,7 @@
 use super::{
 	SendEnv, WORKSPACE_PREVIEW_TOKEN_AUDIENCE, WorkspacePreviewClaims, build_system_prompt,
-	insert_message, insert_user_message_with_attachments, mint_workspace_preview_token,
-	send_message, to_chat_message, verify_workspace_preview_session,
+	insert_message, insert_user_message_with_attachments, linked_artifacts_section,
+	mint_workspace_preview_token, send_message, to_chat_message, verify_workspace_preview_session,
 	verify_workspace_preview_token,
 };
 use crate::{
@@ -10,8 +10,9 @@ use crate::{
 	core::{
 		handlers::{
 			artifact::artifacts::{
-				PREVIEW_TOKEN_AUDIENCE, adopt_chat_title, artifact_dir, create_artifact,
-				delete_artifact, get_artifact, mint_preview_token, update_artifact,
+				PREVIEW_TOKEN_AUDIENCE, add_artifact_link, adopt_chat_title, artifact_dir,
+				create_artifact, delete_artifact, get_artifact, mint_preview_token,
+				update_artifact,
 			},
 			chat::{
 				attachments,
@@ -1019,6 +1020,129 @@ fn the_private_prompt_still_carries_memories() -> Result<()> {
 
 	assert!(prompt.contains("## User memories"), "{prompt}");
 	assert!(prompt.contains("Name: Sam"), "{prompt}");
+	Ok(())
+}
+
+fn create_design_system(
+	db: &Database,
+	data_dir: &DataDir,
+	limits: &crate::core::models::config::StorageLimits,
+	user: UserId,
+	title: &str,
+) -> Result<Artifact> {
+	create_artifact(
+		db,
+		data_dir,
+		limits,
+		user,
+		CreateArtifactPayload {
+			title: ArtifactTitle::try_new(title)?,
+			kind: ArtifactKind::DesignSystem,
+		},
+	)
+}
+
+#[test]
+fn the_prompt_injects_linked_artifact_indexes_without_contents() -> Result<()> {
+	let (db, dir) = open_db("frammy-conversations-test-linked-prompt")?;
+	let data_dir = data_dir_for(&dir)?;
+	let user = seed_user(&db, UserId::new());
+	let limits = crate::core::models::config::StorageLimits::defaults();
+
+	let design = create_design(&db, &data_dir, &limits, user, "Landing page")?;
+	let system = create_design_system(&db, &data_dir, &limits, user, "Brand system")?;
+	add_artifact_link(&db, user, design.id, system.id)?;
+	let system_folder = artifact_dir(&data_dir, user, system.id)?;
+	write_test_file(
+		system_folder.as_ref().as_str(),
+		"tokens/colors.css",
+		b":root { --brand: #123456; }",
+	)?;
+
+	let conversation =
+		create_conversation(&db, user, create_conversation_payload(Some(design.id))?)?;
+	let prompt = build_system_prompt(&db, &data_dir, user, &conversation)?;
+
+	assert!(prompt.contains("## Linked artifacts"), "{prompt}");
+	assert!(prompt.contains("Brand system (design_system)"), "{prompt}");
+	assert!(prompt.contains(&format!("Artifact id: {}", system.id)), "{prompt}");
+	assert!(prompt.contains("tokens/colors.css"), "{prompt}");
+	// names and paths only: no file contents are inlined
+	assert!(!prompt.contains("--brand"), "{prompt}");
+	Ok(())
+}
+
+#[test]
+fn a_chat_without_live_outgoing_links_gets_no_linked_section() -> Result<()> {
+	let (db, dir) = open_db("frammy-conversations-test-linked-absent")?;
+	let data_dir = data_dir_for(&dir)?;
+	let user = seed_user(&db, UserId::new());
+	let limits = crate::core::models::config::StorageLimits::defaults();
+
+	let design = create_design(&db, &data_dir, &limits, user, "Landing page")?;
+	let system = create_design_system(&db, &data_dir, &limits, user, "Brand system")?;
+
+	// no links at all
+	let conversation =
+		create_conversation(&db, user, create_conversation_payload(Some(design.id))?)?;
+	let prompt = build_system_prompt(&db, &data_dir, user, &conversation)?;
+	assert!(!prompt.contains("## Linked artifacts"), "{prompt}");
+
+	// a link whose target is soft-deleted also disappears
+	add_artifact_link(&db, user, design.id, system.id)?;
+	delete_artifact(&db, user, system.id)?;
+	let prompt = build_system_prompt(&db, &data_dir, user, &conversation)?;
+	assert!(!prompt.contains("## Linked artifacts"), "{prompt}");
+	Ok(())
+}
+
+#[test]
+fn the_linked_artifacts_section_truncates_the_file_index() -> Result<()> {
+	let (db, dir) = open_db("frammy-conversations-test-linked-index")?;
+	let data_dir = data_dir_for(&dir)?;
+	let user = seed_user(&db, UserId::new());
+	let limits = crate::core::models::config::StorageLimits::defaults();
+
+	let design = create_design(&db, &data_dir, &limits, user, "Landing page")?;
+	let system = create_design_system(&db, &data_dir, &limits, user, "Brand system")?;
+	add_artifact_link(&db, user, design.id, system.id)?;
+	let system_folder = artifact_dir(&data_dir, user, system.id)?;
+	let root = system_folder.as_ref().as_str();
+
+	// more entries than the per-link cap: the index is truncated
+	for index in 0..(super::LINKED_ARTIFACTS_MAX_ENTRIES + 20) {
+		write_test_file(root, &format!("token-{index}.css"), b"body {}")?;
+	}
+	let section = linked_artifacts_section(&db, &data_dir, user, design.id)?;
+	assert!(section.contains("(index truncated)"), "{section}");
+
+	// long names can still overflow the whole section; it is cut with a
+	// note pointing at the read tool
+	let mut long_name = String::new();
+	while long_name.chars().count() < 180 {
+		long_name.push('a');
+	}
+	let design2 = create_artifact(
+		&db,
+		&data_dir,
+		&limits,
+		user,
+		CreateArtifactPayload {
+			title: ArtifactTitle::try_new("Second")?,
+			kind: ArtifactKind::Design,
+		},
+	)?;
+	let system2 = create_design_system(&db, &data_dir, &limits, user, "Second system")?;
+	add_artifact_link(&db, user, design2.id, system2.id)?;
+	let root2 = artifact_dir(&data_dir, user, system2.id)?.as_ref().as_str().to_string();
+	for index in 0..200 {
+		write_test_file(&root2, &format!("{long_name}-{index}.css"), b"body {}")?;
+	}
+	let section = linked_artifacts_section(&db, &data_dir, user, design2.id)?;
+	assert!(
+		section.contains("(index truncated; read a file with `read_linked_artifact`)"),
+		"{section}"
+	);
 	Ok(())
 }
 

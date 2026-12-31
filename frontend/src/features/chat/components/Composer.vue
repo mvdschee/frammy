@@ -76,6 +76,34 @@
                 </button>
             </li>
         </ul>
+        <!-- The chat artifact's linked design system: always visible while a
+             link exists, so the active system is obvious and one click opens
+             its latest chat (or the library when it has none). -->
+        <ul v-if="linkedSystem" class="linked-system">
+            <li>
+                <button
+                    type="button"
+                    class="chip"
+                    :title="t('chat.openLinkedSystem')"
+                    :aria-label="t('chat.openLinkedSystem')"
+                    @click="openLinkedSystem"
+                >
+                    <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                        <path
+                            d="M12 21a9 9 0 1 1 9-9c0 2-1.5 3.2-3 3.2h-1.6a1.9 1.9 0 0 0-1.4 3.1c.3.4.5.8.5 1.2 0 .8-.7 1.5-1.5 1.5z"
+                        />
+                        <circle cx="7.5" cy="10.5" r="0.55" style="fill: currentColor; stroke: none" />
+                        <circle cx="12" cy="7.5" r="0.55" style="fill: currentColor; stroke: none" />
+                        <circle cx="16.5" cy="10.5" r="0.55" style="fill: currentColor; stroke: none" />
+                    </svg>
+                    <span class="name">{{ linkedSystem.title }}</span>
+                    <span class="badge">{{ t("artifacts.kindDesignSystem") }}</span>
+                    <svg class="go" viewBox="0 0 24 24" aria-hidden="true">
+                        <path d="m9 6 6 6-6 6" />
+                    </svg>
+                </button>
+            </li>
+        </ul>
         <textarea
             ref="area"
             v-model="draft"
@@ -116,6 +144,9 @@
                             </svg>
                             <span class="menu-label">{{ t("chat.attachFiles") }}</span>
                         </button>
+                        <!-- New chat only: pick or create a design. Design
+                             systems have their own submenu below and are not
+                             part of this picker. -->
                         <template v-if="allowArtifact">
                             <hr />
                             <button
@@ -142,7 +173,7 @@
                                     class="menu-item"
                                     role="menuitem"
                                     :disabled="creatingArtifact"
-                                    @click="createNewArtifact"
+                                    @click="createNewArtifact('design')"
                                 >
                                     <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
                                         <path
@@ -160,6 +191,8 @@
                                 <p v-else-if="artifactsFailed" class="menu-note">{{ t("artifacts.loadFailed") }}</p>
                                 <p v-else-if="artifacts.length === 0" class="menu-note">{{ t("artifacts.empty") }}</p>
                                 <template v-else>
+                                    <!-- Divider: new items above, the current designs below. -->
+                                    <hr />
                                     <button
                                         v-for="artifact in artifacts"
                                         :key="artifact.id"
@@ -191,6 +224,103 @@
                                         </svg>
                                     </button>
                                 </template>
+                            </div>
+                        </template>
+                        <!-- The design-system link flow needs an artifact to
+                             link to: the hero shows the row as guidance before
+                             one is picked, an existing chat only with one. -->
+                        <template v-if="artifactId || allowArtifact">
+                            <hr />
+                            <button
+                                type="button"
+                                class="menu-item"
+                                :class="{ active: showSystems }"
+                                role="menuitem"
+                                aria-haspopup="menu"
+                                :aria-expanded="showSystems"
+                                @click="toggleSystems"
+                            >
+                                <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                                    <path
+                                        d="M12 21a9 9 0 1 1 9-9c0 2-1.5 3.2-3 3.2h-1.6a1.9 1.9 0 0 0-1.4 3.1c.3.4.5.8.5 1.2 0 .8-.7 1.5-1.5 1.5z"
+                                    />
+                                    <circle cx="7.5" cy="10.5" r="0.55" style="fill: currentColor; stroke: none" />
+                                    <circle cx="12" cy="7.5" r="0.55" style="fill: currentColor; stroke: none" />
+                                    <circle cx="16.5" cy="10.5" r="0.55" style="fill: currentColor; stroke: none" />
+                                </svg>
+                                <span class="menu-label">{{ t("artifacts.kindDesignSystem") }}</span>
+                                <svg class="chev" viewBox="0 0 24 24" aria-hidden="true">
+                                    <path d="m9 6 6 6-6 6" />
+                                </svg>
+                            </button>
+                            <div v-if="showSystems" class="submenu" role="menu">
+                                <!-- New chat only: creates a design system and
+                                     attaches it to the next chat right away. -->
+                                <button
+                                    v-if="allowArtifact"
+                                    type="button"
+                                    class="menu-item"
+                                    role="menuitem"
+                                    :disabled="creatingArtifact"
+                                    @click="createNewArtifact('design_system')"
+                                >
+                                    <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                                        <path
+                                            d="M12 5v14M5 12h14"
+                                            fill="none"
+                                            stroke="currentColor"
+                                            stroke-width="2"
+                                            stroke-linecap="round"
+                                        />
+                                    </svg>
+                                    <span class="menu-label">{{ t("artifacts.newDesignSystem") }}</span>
+                                </button>
+                                <template v-if="artifactId">
+                                    <p v-if="systemsLoading" class="menu-note">{{ t("page.loading") }}</p>
+                                    <p v-else-if="systemsFailed" class="menu-note">
+                                        {{ t("artifacts.loadFailed") }}
+                                    </p>
+                                    <p v-else-if="systems.length === 0" class="menu-note">
+                                        {{ t("chat.designSystemsEmpty") }}
+                                    </p>
+                                    <template v-else>
+                                        <hr v-if="allowArtifact" />
+                                        <button
+                                            v-for="system in systems"
+                                            :key="system.id"
+                                            type="button"
+                                            class="menu-item"
+                                            role="menuitemradio"
+                                            :aria-checked="linkedSystems.has(system.id)"
+                                            :disabled="linkBusy"
+                                            @click="toggleSystemLink(system)"
+                                        >
+                                            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                                                <path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7" />
+                                                <path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7" />
+                                            </svg>
+                                            <span class="menu-label">{{ system.title }}</span>
+                                            <svg
+                                                v-if="linkedSystems.has(system.id)"
+                                                class="check"
+                                                viewBox="0 0 16 16"
+                                                aria-hidden="true"
+                                            >
+                                                <path
+                                                    d="M3 8.5 6.5 12 13 4.5"
+                                                    fill="none"
+                                                    stroke="currentColor"
+                                                    stroke-width="1.8"
+                                                    stroke-linecap="round"
+                                                    stroke-linejoin="round"
+                                                />
+                                            </svg>
+                                        </button>
+                                    </template>
+                                </template>
+                                <p v-else class="menu-note">
+                                    {{ t("chat.designSystemsNeedArtifact") }}
+                                </p>
                             </div>
                         </template>
                     </div>
@@ -239,22 +369,36 @@
 
 <script lang="ts" setup>
 import { nextTick, onMounted, onUnmounted, ref, watch } from "vue";
+import { useRouter } from "vue-router";
 import { t } from "@/i18n";
 import { formatBytes } from "@/shared/utils";
+import { toastError } from "@/shared/composables/useToast";
 import { useChat } from "@/features/chat/composables/useChat";
-import { createArtifact, listArtifacts, type ArtifactListItem } from "@/features/artifacts/api/artifacts";
+import {
+    addArtifactLink,
+    createArtifact,
+    listArtifactLinks,
+    listArtifacts,
+    removeArtifactLink,
+    type ArtifactKind,
+    type ArtifactListItem,
+} from "@/features/artifacts/api/artifacts";
 
 // `locked` blocks the composer without the busy state's stop button: the
 // conversation is hard-capped and must be compacted before the next send.
-// `allowArtifact` adds the design picker to the "+" menu (hero composer only):
-// an existing chat keeps the artifact it started with. `draggingFiles` drives
-// the drag-over highlight/overlay while files are dragged anywhere on the page.
-// `isPrivate` marks the composer of a private conversation with the lock badge;
-// `privateNote` is that badge's tooltip (what private means for this chat).
+// `allowArtifact` adds the creation flows to the "+" menu (hero composer
+// only): a new chat can start on a fresh design or design system; an
+// existing chat keeps the artifact it started with. `artifactId` is the
+// artifact the chat is (or, in the hero, will be) linked to; it enables the
+// design-system submenu, whose links live on that artifact. `draggingFiles`
+// drives the drag-over highlight/overlay while files are dragged anywhere on
+// the page. `isPrivate` marks the composer of a private conversation with the
+// lock badge; `privateNote` is that badge's tooltip (what private means).
 const props = defineProps<{
     busy: boolean;
     locked?: boolean;
     allowArtifact?: boolean;
+    artifactId?: string | null;
     draggingFiles?: boolean;
     isPrivate?: boolean;
     privateNote?: string;
@@ -276,16 +420,20 @@ const {
 const menuOpen = ref(false);
 const showArtifacts = ref(false);
 const addWrap = ref<HTMLElement | null>(null);
+const router = useRouter();
 const artifacts = ref<ArtifactListItem[]>([]);
 const artifactsLoading = ref(false);
 const artifactsFailed = ref(false);
 const creatingArtifact = ref(false);
 
+// Designs only: design systems are picked and created through their own
+// submenu below, never through this picker.
 async function loadArtifacts(): Promise<void> {
     artifactsLoading.value = true;
     artifactsFailed.value = false;
     try {
-        artifacts.value = await listArtifacts();
+        const owned = await listArtifacts();
+        artifacts.value = owned.filter((a) => a.kind === "design");
     } catch {
         artifactsFailed.value = true;
     } finally {
@@ -297,6 +445,7 @@ function toggleMenu(): void {
     menuOpen.value = !menuOpen.value;
     if (!menuOpen.value) {
         showArtifacts.value = false;
+        showSystems.value = false;
         return;
     }
     if (props.allowArtifact) void loadArtifacts();
@@ -305,6 +454,7 @@ function toggleMenu(): void {
 function closeMenu(): void {
     menuOpen.value = false;
     showArtifacts.value = false;
+    showSystems.value = false;
 }
 
 function onAttachFiles(): void {
@@ -321,17 +471,16 @@ function toggleArtifact(artifact: ArtifactListItem): void {
     closeMenu();
 }
 
-// Creates a fresh design right from the picker and attaches it to the next
-// new chat, so starting a design needs no detour through the library page.
-async function createNewArtifact(): Promise<void> {
+// Creates a fresh artifact of the picked kind right from the menu and
+// attaches it to the next new chat, so starting one needs no detour through
+// the library page.
+async function createNewArtifact(kind: ArtifactKind): Promise<void> {
     creatingArtifact.value = true;
-    artifactsFailed.value = false;
+    const titleKey = kind === "design" ? "artifacts.defaultTitle" : "artifacts.defaultDesignSystemTitle";
     try {
-        const artifact = await createArtifact({ title: t("artifacts.defaultTitle"), kind: "design" });
+        const artifact = await createArtifact({ title: t(titleKey), kind });
         pendingArtifact.value = { ...artifact, latest_conversation_id: null };
         closeMenu();
-    } catch {
-        artifactsFailed.value = true;
     } finally {
         creatingArtifact.value = false;
     }
@@ -339,6 +488,96 @@ async function createNewArtifact(): Promise<void> {
 
 function clearArtifact(): void {
     pendingArtifact.value = null;
+}
+
+// --- Design-system linking (the "+" menu's "Design system" submenu) ---
+
+const showSystems = ref(false);
+const systems = ref<ArtifactListItem[]>([]);
+const linkedSystems = ref<Set<string>>(new Set());
+const linkedSystem = ref<ArtifactListItem | null>(null);
+const systemsLoading = ref(false);
+const systemsFailed = ref(false);
+const linkBusy = ref(false);
+
+async function loadSystemState(): Promise<void> {
+    if (!props.artifactId) {
+        systems.value = [];
+        linkedSystems.value = new Set();
+        linkedSystem.value = null;
+        return;
+    }
+    const [all, links] = await Promise.all([listArtifacts(), listArtifactLinks(props.artifactId)]);
+    systems.value = all.filter((a) => a.kind === "design_system");
+    linkedSystems.value = new Set(links.map((l) => l.id));
+    linkedSystem.value = systems.value.find((s) => linkedSystems.value.has(s.id)) ?? null;
+}
+
+async function toggleSystems(): Promise<void> {
+    showSystems.value = !showSystems.value;
+    if (!showSystems.value) return;
+    if (!props.artifactId) return;
+    systemsLoading.value = true;
+    systemsFailed.value = false;
+    try {
+        await loadSystemState();
+    } catch {
+        systemsFailed.value = true;
+    } finally {
+        systemsLoading.value = false;
+    }
+}
+
+// Keeps the linked-system chip in step with the chat's artifact without a
+// submenu visit; a failed quiet refresh just leaves the chip stale.
+watch(
+    () => props.artifactId,
+    (id) => {
+        if (!id) {
+            linkedSystem.value = null;
+            return;
+        }
+        void loadSystemState().catch(() => {});
+    },
+    { immediate: true },
+);
+
+// Links live on the artifact, so the toggle works for any chat that has (or
+// is about to get) one; unlinking reads a missing link as an error. One
+// design system per chat: picking a new one swaps it in, so the linked set
+// here never grows beyond one.
+async function toggleSystemLink(system: ArtifactListItem): Promise<void> {
+    if (!props.artifactId || linkBusy.value) return;
+    linkBusy.value = true;
+    const linked = linkedSystems.value.has(system.id);
+    try {
+        if (linked) {
+            await removeArtifactLink(props.artifactId, system.id);
+            const next = new Set(linkedSystems.value);
+            next.delete(system.id);
+            linkedSystems.value = next;
+            linkedSystem.value = null;
+        } else {
+            for (const id of linkedSystems.value) {
+                await removeArtifactLink(props.artifactId, id);
+            }
+            await addArtifactLink(props.artifactId, system.id);
+            linkedSystems.value = new Set([system.id]);
+            linkedSystem.value = system;
+        }
+    } catch {
+        toastError(linked ? "artifacts.linkUnlinkFailed" : "artifacts.linkAddFailed");
+    } finally {
+        linkBusy.value = false;
+    }
+}
+
+// Opens the active design system: its latest chat when it has one, the
+// library otherwise.
+function openLinkedSystem(): void {
+    const target = linkedSystem.value;
+    if (!target) return;
+    void router.push(target.latest_conversation_id ? `/chat/${target.latest_conversation_id}` : "/artifacts");
 }
 
 function onDocumentClick(event: MouseEvent): void {
@@ -349,6 +588,10 @@ function onDocumentKeydown(event: KeyboardEvent): void {
     if (event.key !== "Escape" || !menuOpen.value) return;
     if (showArtifacts.value) {
         showArtifacts.value = false;
+        return;
+    }
+    if (showSystems.value) {
+        showSystems.value = false;
         return;
     }
     closeMenu();
@@ -633,6 +876,77 @@ function submit(): void {
             &:hover {
                 color: var(--text);
                 background: var(--hover);
+            }
+        }
+    }
+
+    .linked-system {
+        display: flex;
+        margin: 0 0 0.5rem;
+        padding: 0;
+        list-style: none;
+
+        .chip {
+            display: inline-flex;
+            align-items: center;
+            gap: 0.4rem;
+            max-width: 100%;
+            padding: 0.25rem 0.55rem;
+            border: 1px solid var(--border);
+            border-radius: 999px;
+            background: var(--bg);
+            color: var(--text);
+            font: inherit;
+            font-size: 0.82rem;
+            cursor: pointer;
+            transition:
+                border-color 0.12s ease,
+                background 0.12s ease;
+
+            &:hover {
+                border-color: color-mix(in oklab, var(--accent) 45%, var(--border));
+                background: var(--hover);
+            }
+
+            .icon,
+            .go {
+                flex-shrink: 0;
+                fill: none;
+                stroke: currentColor;
+                stroke-width: 2;
+                stroke-linecap: round;
+                stroke-linejoin: round;
+                color: var(--muted);
+            }
+
+            .icon {
+                width: 0.9rem;
+                height: 0.9rem;
+            }
+
+            .go {
+                width: 0.8rem;
+                height: 0.8rem;
+            }
+
+            .name {
+                min-width: 0;
+                overflow: hidden;
+                text-overflow: ellipsis;
+                white-space: nowrap;
+            }
+
+            .badge {
+                flex-shrink: 0;
+                display: inline-flex;
+                padding: 0.1rem 0.45rem;
+                border-radius: 999px;
+                background: color-mix(in oklab, var(--muted) 14%, transparent);
+                color: var(--muted);
+                font-size: 0.68rem;
+                font-weight: 600;
+                letter-spacing: 0.03em;
+                text-transform: uppercase;
             }
         }
     }

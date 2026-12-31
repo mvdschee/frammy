@@ -32,6 +32,7 @@
                     <Composer
                         :busy="stream.active"
                         :dragging-files="draggingFiles"
+                        :artifact-id="pendingArtifact?.id ?? null"
                         allow-artifact
                         @send="startConversation"
                     />
@@ -169,6 +170,7 @@
                     :busy="stream.active"
                     :locked="compactionStatus?.hard_capped ?? false"
                     :dragging-files="draggingFiles"
+                    :artifact-id="artifactId"
                     :is-private="activeConversation?.private ?? false"
                     :private-note="threadPrivateNote"
                     @send="onSend"
@@ -369,14 +371,14 @@ const drag = ref<{ startX: number; startWidth: number } | null>(null);
 
 const previewStyle = computed(() => (previewWidth.value ? { "--studio-width": `${previewWidth.value}px` } : undefined));
 
-// The preview header's title comes from the artifact; a failed lookup falls
-// back to the generic kind label.
+// The preview header's title comes from the artifact; a failed lookup has no
+// kind to name, so it falls back to a neutral label.
 async function refreshArtifactTitle(id: string): Promise<void> {
     try {
         const artifact = await getArtifact(id);
         if (artifactId.value === id) artifactTitle.value = artifact.title;
     } catch {
-        if (artifactId.value === id) artifactTitle.value = t("artifacts.kindDesign");
+        if (artifactId.value === id) artifactTitle.value = t("artifacts.artifactFallback");
     }
 }
 

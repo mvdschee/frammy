@@ -57,6 +57,13 @@ fn invite_setup_and_pricing_refresh_routes_have_explicit_tiers() {
 }
 
 #[test]
+fn artifact_link_routes_split_read_and_write_tiers() {
+	assert_eq!(tier("GET", "/artifacts/{id}/links").preset(), Limit::Minimal.preset());
+	assert_eq!(tier("POST", "/artifacts/{id}/links").preset(), Limit::Low.preset());
+	assert_eq!(tier("DELETE", "/artifacts/{id}/links/{to_id}").preset(), Limit::Low.preset());
+}
+
+#[test]
 fn unlisted_routes_fail_closed() {
 	assert!(rule_for("GET", "/not-a-route").is_none());
 	assert!(rule_for("POST", "/conversations/{id}/not-a-route").is_none());
@@ -125,6 +132,9 @@ fn every_registered_route_has_an_explicit_tier() {
 		("GET", "/artifacts/{id}"),
 		("PATCH", "/artifacts/{id}"),
 		("DELETE", "/artifacts/{id}"),
+		("GET", "/artifacts/{id}/links"),
+		("POST", "/artifacts/{id}/links"),
+		("DELETE", "/artifacts/{id}/links/{to_id}"),
 		("POST", "/artifacts/{id}/preview-token"),
 		("DELETE", "/artifacts/{id}/preview-token"),
 		("POST", "/projects"),
