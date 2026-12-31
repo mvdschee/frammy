@@ -14,23 +14,16 @@ use crate::{
 };
 use chrono::{DateTime, Utc};
 pub use confined::{ConfinedDir, ConfinedEntry, ConfinedMetadata, EntryKind};
+// Re-exported: the compiled-in reference values tests build fixtures from.
+pub use crate::core::models::config::{
+	MAX_UPLOAD_BYTES, USER_STORAGE_MAX_BYTES, USER_STORAGE_MAX_ENTRIES,
+};
 use std::path::Path;
 
-/// Largest single file an upload, share, or serving route accepts.
-pub const MAX_UPLOAD_BYTES: usize = 25 * 1024 * 1024;
-/// Multipart upload route body limit (one file plus multipart overhead).
-pub const UPLOAD_BODY_LIMIT: usize = MAX_UPLOAD_BYTES + 5 * 1024 * 1024;
-/// Most bytes one account's data directory may hold across uploads,
-/// workspaces, project folders, artifacts and memories.
-pub const USER_STORAGE_MAX_BYTES: u64 = 5 * 1024 * 1024 * 1024;
-/// Most filesystem entries (files plus directories) one account's data
-/// directory may hold. Bounds zero-byte file storms the byte cap cannot see.
-pub const USER_STORAGE_MAX_ENTRIES: u64 = 50_000;
-
-/// Rejects content over [`MAX_UPLOAD_BYTES`]; the message is client-safe.
-pub fn check_upload_size(content: &[u8]) -> Result<()> {
-	if content.len() > MAX_UPLOAD_BYTES {
-		return Err(Error::Upload(format!("file exceeds the {MAX_UPLOAD_BYTES}-byte limit")));
+/// Rejects content over `max_upload_bytes`; the message is client-safe.
+pub fn check_upload_size(content: &[u8], max_upload_bytes: usize) -> Result<()> {
+	if content.len() > max_upload_bytes {
+		return Err(Error::Upload(format!("file exceeds the {max_upload_bytes}-byte limit")));
 	}
 	Ok(())
 }

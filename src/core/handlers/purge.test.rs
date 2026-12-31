@@ -36,6 +36,7 @@ fn context(db: &Arc<Database>, data_dir: &DataDir) -> PurgeContext {
 	PurgeContext {
 		db: Arc::clone(db),
 		data_dir: Arc::new(data_dir.clone()),
+		limits: Arc::new(crate::core::models::config::StorageLimits::defaults()),
 		streams: Arc::new(StreamRegistry::default()),
 	}
 }
@@ -377,7 +378,7 @@ async fn crash_after_workspace_removal_retries_the_finalize_step() -> Result<()>
 		.ok_or_else(|| Error::Database("missing purge job".to_string()))?;
 	assert!(claim_conversation_job(&db, &pending, now, cutoff)?);
 	let workspace = workspace_dir(&data_dir, user, conversation)?;
-	remove_folder(&data_dir, user, workspace.as_ref())?;
+	remove_folder(&context(&db, &data_dir), user, workspace.as_ref())?;
 	assert!(!std::path::Path::new(workspace.as_str()).exists());
 	// The crash happened before the final row transaction: rows and job remain.
 	assert_eq!(child_counts(&db, conversation)?, (1, 1, 1, 1));
@@ -466,6 +467,7 @@ async fn artifact_and_project_folders_follow_the_retention_window() -> Result<()
 	let artifact = create_artifact(
 		&db,
 		&data_dir,
+		&crate::core::models::config::StorageLimits::defaults(),
 		user,
 		CreateArtifactPayload {
 			title: ArtifactTitle::try_new("Design")?,
@@ -484,6 +486,7 @@ async fn artifact_and_project_folders_follow_the_retention_window() -> Result<()
 	let project = create_project(
 		&db,
 		&data_dir,
+		&crate::core::models::config::StorageLimits::defaults(),
 		user,
 		CreateProjectPayload {
 			title: ProjectTitle::try_new("Voorra")?,
@@ -529,6 +532,7 @@ async fn artifact_and_project_purge_quiesce_active_runs() -> Result<()> {
 	let artifact = create_artifact(
 		&db,
 		&data_dir,
+		&crate::core::models::config::StorageLimits::defaults(),
 		user,
 		CreateArtifactPayload {
 			title: ArtifactTitle::try_new("Design")?,
@@ -542,6 +546,7 @@ async fn artifact_and_project_purge_quiesce_active_runs() -> Result<()> {
 	let project = create_project(
 		&db,
 		&data_dir,
+		&crate::core::models::config::StorageLimits::defaults(),
 		user,
 		CreateProjectPayload {
 			title: ProjectTitle::try_new("Voorra")?,
@@ -594,7 +599,7 @@ fn orphan_scanner_reaches_orphans_past_protected_entries() -> Result<()> {
 	let orphan_path = format!("{workspaces_root}/ffffffff-ffff-ffff-ffff-ffffffffffff");
 	std::fs::create_dir_all(&orphan_path)?;
 
-	scan_orphans(&db, &data_dir, Utc::now() + Duration::hours(1))?;
+	scan_orphans(&context(&db, &data_dir), Utc::now() + Duration::hours(1))?;
 	assert!(!std::path::Path::new(&orphan_path).exists());
 	Ok(())
 }
@@ -609,6 +614,7 @@ fn failed_provisioning_compensates_the_new_folder() -> Result<()> {
 	let project = create_project(
 		&db,
 		&data_dir,
+		&crate::core::models::config::StorageLimits::defaults(),
 		ghost,
 		CreateProjectPayload {
 			title: ProjectTitle::try_new("Orphan")?,
@@ -625,6 +631,7 @@ fn failed_provisioning_compensates_the_new_folder() -> Result<()> {
 	let artifact = create_artifact(
 		&db,
 		&data_dir,
+		&crate::core::models::config::StorageLimits::defaults(),
 		ghost,
 		CreateArtifactPayload {
 			title: ArtifactTitle::try_new("Orphan")?,
@@ -665,6 +672,7 @@ fn orphan_scanner_respects_grace_db_state_and_symlinks() -> Result<()> {
 	let project = create_project(
 		&db,
 		&data_dir,
+		&crate::core::models::config::StorageLimits::defaults(),
 		user,
 		CreateProjectPayload {
 			title: ProjectTitle::try_new("Voorra")?,
@@ -683,12 +691,12 @@ fn orphan_scanner_respects_grace_db_state_and_symlinks() -> Result<()> {
 	std::os::unix::fs::symlink(&outside, &link_path)?;
 
 	// Before the grace period nothing is removed.
-	scan_orphans(&db, &data_dir, Utc::now() - Duration::hours(1))?;
+	scan_orphans(&context(&db, &data_dir), Utc::now() - Duration::hours(1))?;
 	assert!(std::path::Path::new(&format!("{}/{workspace_rel}", data_dir.as_str())).exists());
 	assert!(std::path::Path::new(&format!("{}/{project_rel}", data_dir.as_str())).exists());
 
 	// After the grace period only the unknown, unprotected folders go.
-	scan_orphans(&db, &data_dir, Utc::now() + Duration::hours(1))?;
+	scan_orphans(&context(&db, &data_dir), Utc::now() + Duration::hours(1))?;
 	assert!(!std::path::Path::new(&format!("{}/{workspace_rel}", data_dir.as_str())).exists());
 	assert!(!std::path::Path::new(&format!("{}/{project_rel}", data_dir.as_str())).exists());
 	assert!(!std::path::Path::new(&format!("{}/{artifact_rel}", data_dir.as_str())).exists());

@@ -28,7 +28,7 @@ use crate::{
 		models::{
 			auth::{UserId, UserRow},
 			chat::conversations::{Conversation, ConversationId, Message},
-			config::{DataDir, LocalModelsUrl},
+			config::{DataDir, LocalModelsUrl, StorageLimits},
 			filesystem::SafePath,
 			memory::{
 				memories::MemoryFile,
@@ -102,6 +102,9 @@ pub struct MemoryContext {
 	pub db: Arc<Database>,
 	pub data_dir: Arc<DataDir>,
 	pub local_models_url: Option<LocalModelsUrl>,
+	/// Boot-time storage limits, threaded from the job context so memory
+	/// writers enforce the operator's quotas.
+	pub limits: Arc<StorageLimits>,
 }
 
 // --- Scheduler job ---
@@ -422,7 +425,7 @@ async fn run_memory_rounds(rounds: MemoryRounds, writes: &mut usize) -> Result<(
 	} = rounds;
 	let actor = redacted_email(&ctx.db, user_id);
 	let memories_root = memories::memories_dir(&ctx.data_dir, user_id)?;
-	let storage = UserStorage::for_user(&ctx.data_dir, user_id)?;
+	let storage = UserStorage::for_user(&ctx.data_dir, user_id, &ctx.limits)?;
 	let api_key = provider_keys::load_key_or_empty(&ctx.db, user_id, &provider)?;
 	let zero_retention = instance_settings::provider_zero_retention(&ctx.db, &provider)?;
 	let client = RegisteredProvider::for_id(&provider, &api_key, ctx.local_models_url.as_ref())?;

@@ -12,7 +12,7 @@ use crate::{
 		models::{
 			auth::UserId,
 			chat::conversations::StoredBytes,
-			config::DataDir,
+			config::{DataDir, StorageLimits},
 			filesystem::ProjectPath,
 			lifecycle::{PurgeGeneration, PurgeTarget},
 			project::projects::{
@@ -41,13 +41,14 @@ pub const PROJECT_FILES_PROMPT_MAX: usize = 100;
 pub fn create_project(
 	db: &Database,
 	data_dir: &DataDir,
+	limits: &StorageLimits,
 	user_id: UserId,
 	payload: CreateProjectPayload,
 ) -> Result<Project> {
 	let project =
 		Project::try_new(user_id, payload.title, payload.description, payload.instruction)?;
 	let folder = project_dir(data_dir, user_id, project.id)?;
-	let storage = UserStorage::for_user(data_dir, user_id)?;
+	let storage = UserStorage::for_user(data_dir, user_id, limits)?;
 	let folder_rel = storage.relative_to(folder.as_ref())?;
 	storage.with_lock(|guard| guard.create_dir(&folder_rel))?;
 
@@ -224,16 +225,17 @@ pub fn list_project_files(
 pub fn upload_project_file(
 	db: &Database,
 	data_dir: &DataDir,
+	limits: &StorageLimits,
 	user_id: UserId,
 	project_id: ProjectId,
 	file_name: ProjectFileName,
 	content: &[u8],
 ) -> Result<ProjectFileEntry> {
-	filesystem::check_upload_size(content)?;
+	filesystem::check_upload_size(content, limits.max_upload_bytes)?;
 	let project = load_owned_project(db, user_id, project_id)?;
 	let folder = project_dir(data_dir, project.user_id, project.id)?;
 	let relative = filesystem::validate_relative(file_name.as_str())?;
-	let storage = UserStorage::for_user(data_dir, project.user_id)?;
+	let storage = UserStorage::for_user(data_dir, project.user_id, limits)?;
 	let folder_rel = storage.relative_to(folder.as_ref())?;
 	let target = folder_rel.join(&relative)?;
 	storage.with_lock(|guard| guard.write_file(&target, content))?;
@@ -251,6 +253,7 @@ pub fn upload_project_file(
 pub fn load_project_file(
 	db: &Database,
 	data_dir: &DataDir,
+	limits: &StorageLimits,
 	user_id: UserId,
 	project_id: ProjectId,
 	raw_path: &str,
@@ -258,7 +261,7 @@ pub fn load_project_file(
 	let not_found = || Error::NotFound("file not found".to_string());
 	load_owned_project(db, user_id, project_id)?;
 	let folder = project_dir(data_dir, user_id, project_id)?;
-	filesystem::serve_file_under(folder.as_ref(), raw_path, filesystem::MAX_UPLOAD_BYTES as u64)
+	filesystem::serve_file_under(folder.as_ref(), raw_path, limits.max_upload_bytes as u64)
 		.map_err(|_| not_found())
 }
 

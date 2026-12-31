@@ -152,7 +152,13 @@ fn test_storage(dir: &std::path::Path) -> Result<UserStorage> {
 	let dir_str = dir
 		.to_str()
 		.ok_or_else(|| Error::Config(format!("non-utf8 temp dir: {}", dir.display())))?;
-	Ok(UserStorage::from_root(UserId::new(), SafePath::new(dir_str)?))
+	Ok(UserStorage::from_root(
+		UserId::new(),
+		SafePath::new(dir_str)?,
+		crate::core::handlers::storage::Quota::from_limits(
+			&crate::core::models::config::StorageLimits::defaults(),
+		),
+	))
 }
 
 #[test]

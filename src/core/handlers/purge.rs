@@ -17,7 +17,7 @@ use crate::{
 			artifact::artifacts::ArtifactId,
 			auth::{UserId, UserRow},
 			chat::conversations::{Conversation, ConversationId},
-			config::DataDir,
+			config::{DataDir, StorageLimits},
 			filesystem::{RelativePath, SafePath},
 			lifecycle::{PurgeGeneration, PurgeJob, PurgeState, PurgeTarget},
 			memory::memory_extraction::MemoryCompaction,
@@ -54,6 +54,9 @@ const ORPHAN_MAX_REMOVALS_PER_SCAN: usize = 1000;
 pub struct PurgeContext {
 	pub db: Arc<Database>,
 	pub data_dir: Arc<DataDir>,
+	/// Boot-time storage limits, threaded from the job context so purge
+	/// writers enforce the operator's quotas.
+	pub limits: Arc<StorageLimits>,
 	pub streams: Arc<StreamRegistry>,
 }
 
@@ -115,7 +118,7 @@ pub async fn tick_at(ctx: PurgeContext, now: DateTime<Utc>) -> Result<()> {
 	let mut pending_removed = 0usize;
 
 	for user in users {
-		if let Err(e) = UserStorage::for_user(&ctx.data_dir, user.id)
+		if let Err(e) = UserStorage::for_user(&ctx.data_dir, user.id, &ctx.limits)
 			.and_then(|storage| memories::purge_expired_trash(&storage, cutoff))
 		{
 			tracing::warn!("memory trash purge (user {}): {}", user.email.redacted(), e.label());
@@ -167,7 +170,13 @@ pub async fn tick_at(ctx: PurgeContext, now: DateTime<Utc>) -> Result<()> {
 
 		let mut user_removed = 0usize;
 		for conversation in conversations {
-			match attachments::sweep_pending(&ctx.data_dir, user.id, conversation.id, cutoff) {
+			match attachments::sweep_pending(
+				&ctx.data_dir,
+				&ctx.limits,
+				user.id,
+				conversation.id,
+				cutoff,
+			) {
 				Ok(removed) => user_removed += removed,
 				Err(e) => {
 					tracing::warn!(
@@ -205,7 +214,7 @@ pub async fn tick_at(ctx: PurgeContext, now: DateTime<Utc>) -> Result<()> {
 	if let Err(e) = cleanup_stale_jobs(&ctx.db) {
 		tracing::warn!("stale job cleanup: {}", e.label());
 	}
-	if let Err(e) = scan_orphans(&ctx.db, &ctx.data_dir, now - ORPHAN_GRACE) {
+	if let Err(e) = scan_orphans(&ctx, now - ORPHAN_GRACE) {
 		tracing::warn!("orphan folder scan: {}", e.label());
 	}
 	Ok(())
@@ -256,7 +265,7 @@ async fn purge_conversation_job(
 			return Ok(());
 		},
 	};
-	if let Err(e) = remove_folder(&ctx.data_dir, job.user_id, folder.as_ref()) {
+	if let Err(e) = remove_folder(ctx, job.user_id, folder.as_ref()) {
 		tracing::warn!("purge workspace (conversation {}): {}", conversation_id, e.label());
 		fail_job(&ctx.db, job, e.label(), now)?;
 		return Ok(());
@@ -354,7 +363,7 @@ async fn purge_artifact_job(
 			return Ok(());
 		},
 	};
-	if let Err(e) = remove_folder(&ctx.data_dir, job.user_id, folder.as_ref()) {
+	if let Err(e) = remove_folder(ctx, job.user_id, folder.as_ref()) {
 		tracing::warn!("purge artifact folder {}: {}", artifact_id, e.label());
 		fail_job(&ctx.db, job, e.label(), now)?;
 		return Ok(());
@@ -447,7 +456,7 @@ async fn purge_project_job(
 			return Ok(());
 		},
 	};
-	if let Err(e) = remove_folder(&ctx.data_dir, job.user_id, folder.as_ref()) {
+	if let Err(e) = remove_folder(ctx, job.user_id, folder.as_ref()) {
 		tracing::warn!("purge project folder {}: {}", project_id, e.label());
 		fail_job(&ctx.db, job, e.label(), now)?;
 		return Ok(());
@@ -563,8 +572,8 @@ fn record_purge_success(db: &Database, job: &PurgeJob) {
 
 /// Removes one account-owned folder under the shared storage lock; a missing
 /// folder is already the goal.
-fn remove_folder(data_dir: &DataDir, user_id: UserId, folder: &SafePath) -> Result<()> {
-	let storage = UserStorage::for_user(data_dir, user_id)?;
+fn remove_folder(ctx: &PurgeContext, user_id: UserId, folder: &SafePath) -> Result<()> {
+	let storage = UserStorage::for_user(&ctx.data_dir, user_id, &ctx.limits)?;
 	let relative = storage.relative_to(folder)?;
 	storage.with_lock(|guard| {
 		// A missing folder (including missing parent roots) is already the goal.
@@ -670,11 +679,11 @@ impl OrphanKind {
 /// whose folder mtime predates `cutoff` (the grace period). The store is
 /// rechecked immediately before each removal; symlinks and non-directories
 /// are never followed or removed.
-pub fn scan_orphans(db: &Database, data_dir: &DataDir, cutoff: DateTime<Utc>) -> Result<()> {
-	let users: Vec<UserRow> = db.get_records(schemas::USERS_LIST, vec![])?;
+pub fn scan_orphans(ctx: &PurgeContext, cutoff: DateTime<Utc>) -> Result<()> {
+	let users: Vec<UserRow> = ctx.db.get_records(schemas::USERS_LIST, vec![])?;
 	for user in users {
 		let actor = user.email.redacted();
-		let root = match filesystem::user_root(data_dir, user.id) {
+		let root = match filesystem::user_root(&ctx.data_dir, user.id) {
 			Ok(root) => root,
 			Err(e) => {
 				tracing::warn!("orphan scan user {}: {}", actor, e.label());
@@ -690,8 +699,7 @@ pub fn scan_orphans(db: &Database, data_dir: &DataDir, cutoff: DateTime<Utc>) ->
 			},
 		};
 		for kind in OrphanKind::ALL {
-			if let Err(e) = scan_orphans_in(db, data_dir, user.id, &actor, &user_dir, kind, cutoff)
-			{
+			if let Err(e) = scan_orphans_in(ctx, user.id, &actor, &user_dir, kind, cutoff) {
 				tracing::warn!("orphan scan (user {}, {}): {}", actor, kind.dir_name(), e.label());
 			}
 		}
@@ -700,8 +708,7 @@ pub fn scan_orphans(db: &Database, data_dir: &DataDir, cutoff: DateTime<Utc>) ->
 }
 
 fn scan_orphans_in(
-	db: &Database,
-	data_dir: &DataDir,
+	ctx: &PurgeContext,
 	user_id: UserId,
 	actor: &str,
 	user_dir: &ConfinedDir,
@@ -735,10 +742,10 @@ fn scan_orphans_in(
 		}
 		// Recheck the store immediately before removal: a row or an active
 		// purge job keeps the folder.
-		if kind.row_exists(db, name)? || purge_job_exists(db, kind, name)? {
+		if kind.row_exists(&ctx.db, name)? || purge_job_exists(&ctx.db, kind, name)? {
 			continue;
 		}
-		let storage = match UserStorage::for_user(data_dir, user_id) {
+		let storage = match UserStorage::for_user(&ctx.data_dir, user_id, &ctx.limits) {
 			Ok(storage) => storage,
 			Err(e) => {
 				tracing::warn!("orphan scan storage (user {}): {}", actor, e.label());

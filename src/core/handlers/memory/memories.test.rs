@@ -31,7 +31,13 @@ fn test_storage(root: &SafePath) -> UserStorage {
 	let raw = root.as_str();
 	let parent = raw.rsplit_once('/').map(|(parent, _)| parent).unwrap_or(raw);
 	let user_root = SafePath::new(parent).expect("parent of memories root");
-	UserStorage::from_root(UserId::new(), user_root)
+	UserStorage::from_root(
+		UserId::new(),
+		user_root,
+		crate::core::handlers::storage::Quota::from_limits(
+			&crate::core::models::config::StorageLimits::defaults(),
+		),
+	)
 }
 
 fn write(root: &SafePath, path: &str, content: &str) -> Result<MemoryFile, Error> {

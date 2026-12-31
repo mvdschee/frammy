@@ -153,7 +153,10 @@ fn every_registered_route_has_an_explicit_tier() {
 	for (method, path) in routes {
 		let policy = policy_for(method, path)
 			.unwrap_or_else(|| panic!("missing route policy for {method} {path}"));
-		assert!(policy.body_limit.bytes() > 0, "zero body limit for {method} {path}");
+		assert!(
+			policy.body_limit.bytes(&crate::core::models::config::StorageLimits::defaults()) > 0,
+			"zero body limit for {method} {path}"
+		);
 	}
 	// Non-default caps are declared on the same table rows as their tiers.
 	assert_eq!(

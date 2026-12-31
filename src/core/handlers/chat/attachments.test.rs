@@ -67,14 +67,27 @@ async fn text_file_attachments_are_stored_named_and_inlined() -> Result<()> {
 	let conversation = create_chat(&db, user)?;
 	let name = UploadFileName::try_new("notes.md")?;
 	let text = b"# Title\n\nhello";
-	let saved =
-		upload_attachment(&db, &data_dir, user, conversation.id, Some(name.clone()), text.to_vec())
-			.await?;
+	let saved = upload_attachment(
+		&db,
+		&data_dir,
+		&crate::core::models::config::StorageLimits::defaults(),
+		user,
+		conversation.id,
+		Some(name.clone()),
+		text.to_vec(),
+	)
+	.await?;
 	assert_eq!(saved.media_type, ServeMediaType::Text);
 	assert_eq!(saved.file_name.as_ref().map(|n| n.as_str()), Some("notes.md"));
 
-	let (size, media_type) =
-		finalize_pending(&data_dir, user, conversation.id, saved.id, Some(&name))?;
+	let (size, media_type) = finalize_pending(
+		&data_dir,
+		&crate::core::models::config::StorageLimits::defaults(),
+		user,
+		conversation.id,
+		saved.id,
+		Some(&name),
+	)?;
 	assert_eq!(media_type, ServeMediaType::Text);
 	let attachment = MessageAttachment::try_new(
 		ChatMessageId::new(),
@@ -102,6 +115,7 @@ async fn binary_file_attachments_are_metadata_only() -> Result<()> {
 	let saved = upload_attachment(
 		&db,
 		&data_dir,
+		&crate::core::models::config::StorageLimits::defaults(),
 		user,
 		conversation.id,
 		Some(name.clone()),
@@ -110,8 +124,14 @@ async fn binary_file_attachments_are_metadata_only() -> Result<()> {
 	.await?;
 	assert_eq!(saved.media_type, ServeMediaType::Pdf);
 
-	let (size, media_type) =
-		finalize_pending(&data_dir, user, conversation.id, saved.id, Some(&name))?;
+	let (size, media_type) = finalize_pending(
+		&data_dir,
+		&crate::core::models::config::StorageLimits::defaults(),
+		user,
+		conversation.id,
+		saved.id,
+		Some(&name),
+	)?;
 	assert_eq!(media_type, ServeMediaType::Pdf);
 	let attachment = MessageAttachment::try_new(
 		ChatMessageId::new(),
@@ -138,7 +158,16 @@ async fn image_attachments_still_use_the_image_pipeline() -> Result<()> {
 	let user = seed_user(&db, UserId::new());
 	let conversation = create_chat(&db, user)?;
 	let name = UploadFileName::try_new("pixel.png")?;
-	let saved = upload_attachment(&db, &data_dir, user, conversation.id, Some(name), png).await?;
+	let saved = upload_attachment(
+		&db,
+		&data_dir,
+		&crate::core::models::config::StorageLimits::defaults(),
+		user,
+		conversation.id,
+		Some(name),
+		png,
+	)
+	.await?;
 	assert_eq!(saved.media_type, ServeMediaType::Jpeg);
 	// the stored size is the post-processing (re-encoded) size, which is what
 	// the quota accounted for and what the file on disk holds
@@ -146,8 +175,14 @@ async fn image_attachments_still_use_the_image_pipeline() -> Result<()> {
 	let pending = std::fs::metadata(pending_path.as_str())?;
 	assert_eq!(saved.size.value(), pending.len());
 
-	let (_, media_type) =
-		finalize_pending(&data_dir, user, conversation.id, saved.id, saved.file_name.as_ref())?;
+	let (_, media_type) = finalize_pending(
+		&data_dir,
+		&crate::core::models::config::StorageLimits::defaults(),
+		user,
+		conversation.id,
+		saved.id,
+		saved.file_name.as_ref(),
+	)?;
 	assert_eq!(media_type, ServeMediaType::Jpeg);
 	Ok(())
 }
@@ -158,14 +193,23 @@ async fn file_uploads_need_a_name_and_heic_is_rejected() -> Result<()> {
 	let user = seed_user(&db, UserId::new());
 	let conversation = create_chat(&db, user)?;
 
-	let no_name =
-		upload_attachment(&db, &data_dir, user, conversation.id, None, b"hello".to_vec()).await;
+	let no_name = upload_attachment(
+		&db,
+		&data_dir,
+		&crate::core::models::config::StorageLimits::defaults(),
+		user,
+		conversation.id,
+		None,
+		b"hello".to_vec(),
+	)
+	.await;
 	assert!(matches!(no_name, Err(Error::Upload(_))));
 
 	let heic = b"\x00\x00\x00\x18ftypheic".to_vec();
 	let rejected = upload_attachment(
 		&db,
 		&data_dir,
+		&crate::core::models::config::StorageLimits::defaults(),
 		user,
 		conversation.id,
 		Some(UploadFileName::try_new("photo.heic")?),
@@ -186,6 +230,7 @@ async fn pending_uploads_are_swept_only_when_old_and_unsent() -> Result<()> {
 	let pending = upload_attachment(
 		&db,
 		&data_dir,
+		&crate::core::models::config::StorageLimits::defaults(),
 		user,
 		conversation.id,
 		Some(name.clone()),
@@ -196,13 +241,21 @@ async fn pending_uploads_are_swept_only_when_old_and_unsent() -> Result<()> {
 	let sent = upload_attachment(
 		&db,
 		&data_dir,
+		&crate::core::models::config::StorageLimits::defaults(),
 		user,
 		conversation.id,
 		Some(name.clone()),
 		b"sent".to_vec(),
 	)
 	.await?;
-	finalize_pending(&data_dir, user, conversation.id, sent.id, Some(&name))?;
+	finalize_pending(
+		&data_dir,
+		&crate::core::models::config::StorageLimits::defaults(),
+		user,
+		conversation.id,
+		sent.id,
+		Some(&name),
+	)?;
 	// a model-written file that is not an attachment id must survive too
 	let folder = filesystem::safe_path(
 		data_dir.as_str(),
@@ -211,7 +264,16 @@ async fn pending_uploads_are_swept_only_when_old_and_unsent() -> Result<()> {
 	write_test_file(folder.as_str(), "keep.txt", b"keep")?;
 
 	let future = chrono::Utc::now() + chrono::Duration::minutes(1);
-	assert_eq!(sweep_pending(&data_dir, user, conversation.id, future)?, 1);
+	assert_eq!(
+		sweep_pending(
+			&data_dir,
+			&crate::core::models::config::StorageLimits::defaults(),
+			user,
+			conversation.id,
+			future
+		)?,
+		1
+	);
 
 	let pending_path = filesystem::safe_path(
 		data_dir.as_str(),
@@ -227,12 +289,37 @@ async fn pending_uploads_are_swept_only_when_old_and_unsent() -> Result<()> {
 
 	// a fresh pending upload is untouched by an older cutoff, then swept by a
 	// newer one
-	let fresh =
-		upload_attachment(&db, &data_dir, user, conversation.id, Some(name), b"new".to_vec())
-			.await?;
+	let fresh = upload_attachment(
+		&db,
+		&data_dir,
+		&crate::core::models::config::StorageLimits::defaults(),
+		user,
+		conversation.id,
+		Some(name),
+		b"new".to_vec(),
+	)
+	.await?;
 	let past = chrono::Utc::now() - chrono::Duration::hours(1);
-	assert_eq!(sweep_pending(&data_dir, user, conversation.id, past)?, 0);
-	assert_eq!(sweep_pending(&data_dir, user, conversation.id, future)?, 1);
+	assert_eq!(
+		sweep_pending(
+			&data_dir,
+			&crate::core::models::config::StorageLimits::defaults(),
+			user,
+			conversation.id,
+			past
+		)?,
+		0
+	);
+	assert_eq!(
+		sweep_pending(
+			&data_dir,
+			&crate::core::models::config::StorageLimits::defaults(),
+			user,
+			conversation.id,
+			future
+		)?,
+		1
+	);
 	let fresh_path = filesystem::safe_path(
 		data_dir.as_str(),
 		&format!("{user}/workspaces/{}/attachments/{}", conversation.id, fresh.id),
@@ -285,6 +372,7 @@ async fn pending_attachment_count_is_bounded() -> Result<()> {
 		let saved = upload_attachment(
 			&db,
 			&data_dir,
+			&crate::core::models::config::StorageLimits::defaults(),
 			user,
 			conversation.id,
 			Some(name.clone()),
@@ -296,6 +384,7 @@ async fn pending_attachment_count_is_bounded() -> Result<()> {
 	let over = upload_attachment(
 		&db,
 		&data_dir,
+		&crate::core::models::config::StorageLimits::defaults(),
 		user,
 		conversation.id,
 		Some(name.clone()),
@@ -305,8 +394,24 @@ async fn pending_attachment_count_is_bounded() -> Result<()> {
 	assert!(matches!(over, Err(Error::Upload(_))));
 
 	// finalizing one frees a pending slot
-	finalize_pending(&data_dir, user, conversation.id, uploaded[0].id, Some(&name))?;
-	upload_attachment(&db, &data_dir, user, conversation.id, Some(name), b"note".to_vec()).await?;
+	finalize_pending(
+		&data_dir,
+		&crate::core::models::config::StorageLimits::defaults(),
+		user,
+		conversation.id,
+		uploaded[0].id,
+		Some(&name),
+	)?;
+	upload_attachment(
+		&db,
+		&data_dir,
+		&crate::core::models::config::StorageLimits::defaults(),
+		user,
+		conversation.id,
+		Some(name),
+		b"note".to_vec(),
+	)
+	.await?;
 	Ok(())
 }
 
@@ -327,12 +432,28 @@ async fn sweep_pending_continues_past_the_first_page() -> Result<()> {
 	for i in 0..1100 {
 		std::fs::write(format!("{}/!keep-{i:04}.txt", folder.as_str()), b"keep")?;
 	}
-	let pending =
-		upload_attachment(&db, &data_dir, user, conversation.id, Some(name), b"old".to_vec())
-			.await?;
+	let pending = upload_attachment(
+		&db,
+		&data_dir,
+		&crate::core::models::config::StorageLimits::defaults(),
+		user,
+		conversation.id,
+		Some(name),
+		b"old".to_vec(),
+	)
+	.await?;
 
 	let future = chrono::Utc::now() + chrono::Duration::minutes(1);
-	assert_eq!(sweep_pending(&data_dir, user, conversation.id, future)?, 1);
+	assert_eq!(
+		sweep_pending(
+			&data_dir,
+			&crate::core::models::config::StorageLimits::defaults(),
+			user,
+			conversation.id,
+			future
+		)?,
+		1
+	);
 	let pending_path = attachment_path_for_test(&data_dir, user, conversation.id, pending.id)?;
 	assert!(!std::path::Path::new(pending_path.as_str()).exists());
 	Ok(())
@@ -345,8 +466,16 @@ async fn stored_reads_are_bounded_by_metadata_and_finalize_reads_only_a_prefix()
 	let conversation = create_chat(&db, user)?;
 	let name = UploadFileName::try_new("photo.png")?;
 
-	let saved =
-		upload_attachment(&db, &data_dir, user, conversation.id, Some(name), vec![0u8; 4]).await?;
+	let saved = upload_attachment(
+		&db,
+		&data_dir,
+		&crate::core::models::config::StorageLimits::defaults(),
+		user,
+		conversation.id,
+		Some(name),
+		vec![0u8; 4],
+	)
+	.await?;
 	let folder = filesystem::safe_path(
 		data_dir.as_str(),
 		&format!("{user}/workspaces/{}/attachments", conversation.id),
@@ -358,7 +487,14 @@ async fn stored_reads_are_bounded_by_metadata_and_finalize_reads_only_a_prefix()
 
 	// finalization rejects the oversized sparse pending file from metadata,
 	// without reading it in full
-	let rejected = finalize_pending(&data_dir, user, conversation.id, saved.id, None);
+	let rejected = finalize_pending(
+		&data_dir,
+		&crate::core::models::config::StorageLimits::defaults(),
+		user,
+		conversation.id,
+		saved.id,
+		None,
+	);
 	assert!(matches!(rejected, Err(Error::Upload(_))));
 	assert!(std::path::Path::new(&pending_path).exists());
 
@@ -405,14 +541,21 @@ async fn attachment_reads_go_through_the_owned_live_conversation() -> Result<()>
 	let saved = upload_attachment(
 		&db,
 		&data_dir,
+		&crate::core::models::config::StorageLimits::defaults(),
 		owner,
 		conversation.id,
 		Some(name.clone()),
 		b"hello".to_vec(),
 	)
 	.await?;
-	let (size, media_type) =
-		finalize_pending(&data_dir, owner, conversation.id, saved.id, Some(&name))?;
+	let (size, media_type) = finalize_pending(
+		&data_dir,
+		&crate::core::models::config::StorageLimits::defaults(),
+		owner,
+		conversation.id,
+		saved.id,
+		Some(&name),
+	)?;
 
 	let message_id = ChatMessageId::new();
 	let now = chrono::Utc::now().to_rfc3339();
@@ -448,13 +591,37 @@ async fn attachment_reads_go_through_the_owned_live_conversation() -> Result<()>
 		],
 	)?;
 
-	let content = load_attachment(&db, &data_dir, owner, saved.id)?;
+	let content = load_attachment(
+		&db,
+		&data_dir,
+		&crate::core::models::config::StorageLimits::defaults(),
+		owner,
+		saved.id,
+	)?;
 	assert_eq!(content.bytes, b"hello");
 
 	// Another account never reads the row, and a soft-deleted conversation
 	// hides its attachments from the owner too.
-	assert!(matches!(load_attachment(&db, &data_dir, other, saved.id), Err(Error::NotFound(_))));
+	assert!(matches!(
+		load_attachment(
+			&db,
+			&data_dir,
+			&crate::core::models::config::StorageLimits::defaults(),
+			other,
+			saved.id
+		),
+		Err(Error::NotFound(_))
+	));
 	delete_conversation(&db, owner, conversation.id)?;
-	assert!(matches!(load_attachment(&db, &data_dir, owner, saved.id), Err(Error::NotFound(_))));
+	assert!(matches!(
+		load_attachment(
+			&db,
+			&data_dir,
+			&crate::core::models::config::StorageLimits::defaults(),
+			owner,
+			saved.id
+		),
+		Err(Error::NotFound(_))
+	));
 	Ok(())
 }

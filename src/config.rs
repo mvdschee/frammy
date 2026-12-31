@@ -5,8 +5,9 @@ use crate::{
 		models::{
 			auth::JwtSecret,
 			config::{
-				AllowedOrigins, AssetsDir, Config, DataDir, Host, LocalModelsUrl, LogLevel, Port,
-				StoreDbPath, StoreKeyPath, TrustProxy,
+				AllowedOrigins, AssetsDir, Config, DataDir, Host, LocalModelsUrl, LogLevel,
+				MAX_UPLOAD_BYTES, MAX_UPLOAD_BYTES_MIN, Port, StoreDbPath, StoreKeyPath,
+				TrustProxy, USER_STORAGE_MAX_BYTES, USER_STORAGE_MAX_BYTES_MIN,
 			},
 		},
 	},
@@ -62,6 +63,14 @@ const ASSETS_DIR_DEFAULT: &str = "./frontend/dist";
 /// Studio, Ollama, ...); unset disables the `local` provider
 const LOCAL_MODELS_URL_ENV: &str = "LOCAL_MODELS_URL";
 
+// STORAGE LIMITS (boot-time quotas; see models::config::StorageLimits)
+/// optional: largest single file an upload, share, or serving route accepts
+/// (bytes); must be at least 1 MiB. Default keeps the historical 25 MiB.
+const MAX_UPLOAD_BYTES_ENV: &str = "MAX_UPLOAD_BYTES";
+/// optional: most bytes one account's data directory may hold; must be at
+/// least 1 GiB. Default keeps the historical 5 GiB.
+const USER_STORAGE_MAX_BYTES_ENV: &str = "USER_STORAGE_MAX_BYTES";
+
 // LOGGING
 const RUST_LOG: &str = "RUST_LOG";
 // Default to info: handler-level debug events would otherwise leak user
@@ -103,6 +112,24 @@ impl Config {
 			Ok(url) => Some(LocalModelsUrl::try_new(&url)?),
 			Err(_) => None,
 		};
+		let raw_max_upload_bytes = load_env(MAX_UPLOAD_BYTES_ENV)
+			.unwrap_or_else(|_| MAX_UPLOAD_BYTES.to_string())
+			.parse::<usize>()
+			.map_err(|e| Error::Config(format!("invalid {MAX_UPLOAD_BYTES_ENV}: {e}")))?;
+		if raw_max_upload_bytes < MAX_UPLOAD_BYTES_MIN {
+			return Err(Error::Config(format!(
+				"{MAX_UPLOAD_BYTES_ENV} must be at least {MAX_UPLOAD_BYTES_MIN} bytes"
+			)));
+		}
+		let raw_user_storage_max_bytes = load_env(USER_STORAGE_MAX_BYTES_ENV)
+			.unwrap_or_else(|_| USER_STORAGE_MAX_BYTES.to_string())
+			.parse::<u64>()
+			.map_err(|e| Error::Config(format!("invalid {USER_STORAGE_MAX_BYTES_ENV}: {e}")))?;
+		if raw_user_storage_max_bytes < USER_STORAGE_MAX_BYTES_MIN {
+			return Err(Error::Config(format!(
+				"{USER_STORAGE_MAX_BYTES_ENV} must be at least {USER_STORAGE_MAX_BYTES_MIN} bytes"
+			)));
+		}
 
 		Ok(Config {
 			log_level: LogLevel::from(rust_log),
@@ -116,6 +143,8 @@ impl Config {
 			trust_proxy,
 			assets_dir: safe_assets_dir,
 			local_models_url,
+			max_upload_bytes: raw_max_upload_bytes,
+			user_storage_max_bytes: raw_user_storage_max_bytes,
 		})
 	}
 }

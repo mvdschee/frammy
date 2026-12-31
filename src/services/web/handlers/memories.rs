@@ -45,7 +45,7 @@ pub async fn save_memory_handler(
 ) -> Response {
 	tracing::trace!("PUT /api/v1/user/memories/{path}");
 
-	match UserStorage::for_user(&state.data_dir, claims.sub).and_then(|storage| {
+	match UserStorage::for_user(&state.data_dir, claims.sub, &state.limits).and_then(|storage| {
 		MemoryPath::try_new(&path)
 			.and_then(|path| core_memories::write_memory_file(&storage, path, payload.content))
 	}) {
@@ -63,7 +63,7 @@ pub async fn delete_memory_handler(
 ) -> Response {
 	tracing::trace!("DELETE /api/v1/user/memories/{path}");
 
-	match UserStorage::for_user(&state.data_dir, claims.sub).and_then(|storage| {
+	match UserStorage::for_user(&state.data_dir, claims.sub, &state.limits).and_then(|storage| {
 		MemoryPath::try_new(&path)
 			.and_then(|path| core_memories::delete_memory_file(&storage, path))
 	}) {
@@ -102,7 +102,7 @@ pub async fn restore_memory_handler(
 ) -> Response {
 	tracing::trace!("POST /api/v1/user/memories/restore");
 
-	match UserStorage::for_user(&state.data_dir, claims.sub).and_then(|storage| {
+	match UserStorage::for_user(&state.data_dir, claims.sub, &state.limits).and_then(|storage| {
 		MemoryPath::try_new(&payload.path)
 			.and_then(|path| core_memories::restore_memory_file(&storage, path))
 	}) {
@@ -122,7 +122,7 @@ pub async fn import_memories_handler(
 	tracing::trace!("POST /api/v1/user/memories/import ({} files)", payload.files().len());
 
 	let files = payload.files();
-	match UserStorage::for_user(&state.data_dir, claims.sub)
+	match UserStorage::for_user(&state.data_dir, claims.sub, &state.limits)
 		.and_then(|storage| core_memories::import_memory_files(&storage, files))
 	{
 		Ok(report) => Json(report).into_response(),

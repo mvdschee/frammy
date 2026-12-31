@@ -4,7 +4,10 @@ use crate::{
 		handlers::chat::stream_hub::StreamRegistry,
 		models::{
 			auth::{JwtSecret, TokenHash},
-			config::{AllowedOrigins, AssetsDir, DataDir, Host, LocalModelsUrl, Port, TrustProxy},
+			config::{
+				AllowedOrigins, AssetsDir, DataDir, Host, LocalModelsUrl, Port, StorageLimits,
+				TrustProxy,
+			},
 		},
 	},
 	repository::{cache::CacheRepository, db::Database},
@@ -57,6 +60,9 @@ pub struct HttpServerState {
 	/// OpenAI-compatible endpoint of the `local` provider, from
 	/// `Config::local_models_url`; `None` disables that provider.
 	pub local_models_url: Option<LocalModelsUrl>,
+	/// Boot-time storage limits from env config, resolved in the setup flow
+	/// and passed down to quota checks and route body caps.
+	pub limits: Arc<StorageLimits>,
 	/// Live reply runs by conversation: the hub a send streams from and a
 	/// reconnecting client re-attaches to (handlers/chat.rs).
 	pub streams: Arc<StreamRegistry>,

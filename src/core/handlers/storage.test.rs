@@ -1,4 +1,4 @@
-use super::{StorageLimits, UserStorage};
+use super::{Quota, UserStorage};
 use crate::{
 	Error, Result,
 	core::models::{
@@ -10,14 +10,14 @@ use crate::{
 };
 use std::sync::{Arc, Barrier};
 
-fn limits(max_bytes: u64, max_entries: u64) -> StorageLimits {
-	StorageLimits::new(StoredBytes::new(max_bytes), StorageEntries::new(max_entries))
+fn limits(max_bytes: u64, max_entries: u64) -> Quota {
+	Quota::new(StoredBytes::new(max_bytes), StorageEntries::new(max_entries))
 }
 
-fn temp_storage(name: &str, storage_limits: StorageLimits) -> Result<(TestDir, UserStorage)> {
+fn temp_storage(name: &str, quota: Quota) -> Result<(TestDir, UserStorage)> {
 	let dir = TestDir::named(name)?;
 	let root = SafePath::new(dir.path_str().as_ref())?;
-	let storage = UserStorage::from_root(UserId::new(), root).with_limits(storage_limits);
+	let storage = UserStorage::from_root(UserId::new(), root, quota);
 	Ok((dir, storage))
 }
 
@@ -78,7 +78,7 @@ fn an_existing_over_limit_tree_allows_shrinking_but_not_growth() -> Result<()> {
 	let dir = TestDir::named("frammy-storage-over-limit")?;
 	std::fs::write(dir.path().join("a.txt"), b"12345678")?;
 	let root = SafePath::new(dir.path_str().as_ref())?;
-	let storage = UserStorage::from_root(UserId::new(), root).with_limits(limits(5, 10));
+	let storage = UserStorage::from_root(UserId::new(), root, limits(5, 10));
 
 	// a zero-byte new file adds an entry and is rejected while over the limit
 	assert!(matches!(write(&storage, "b.txt", b""), Err(Error::Upload(_))));

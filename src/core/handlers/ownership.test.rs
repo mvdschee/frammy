@@ -18,7 +18,7 @@ use crate::{
 					compact_conversation_now, conversation_compaction_status, recent_compactions,
 				},
 				conversations::{
-					create_conversation, delete_conversation, delete_conversations_bulk,
+					SendEnv, create_conversation, delete_conversation, delete_conversations_bulk,
 					get_messages, list_conversations, list_trashed, load_workspace_file,
 					restore_conversations_bulk, send_message, update_conversation, workspace_dir,
 				},
@@ -189,14 +189,26 @@ async fn foreign_accounts_are_denied_and_leave_owner_data_intact() -> Result<()>
 	let other = seed_user(&db, UserId::new());
 
 	let group = create_group(&db, owner, create_group_payload("Owner group")?)?;
-	let project = create_project(&db, &data_dir, owner, create_project_payload("Owner project")?)?;
-	let artifact =
-		create_artifact(&db, &data_dir, owner, create_artifact_payload("Owner artifact")?)?;
+	let project = create_project(
+		&db,
+		&data_dir,
+		&crate::core::models::config::StorageLimits::defaults(),
+		owner,
+		create_project_payload("Owner project")?,
+	)?;
+	let artifact = create_artifact(
+		&db,
+		&data_dir,
+		&crate::core::models::config::StorageLimits::defaults(),
+		owner,
+		create_artifact_payload("Owner artifact")?,
+	)?;
 	let artifact_folder = artifact_dir(&data_dir, owner, artifact.id)?;
 	write_test_file(artifact_folder.as_ref().as_str(), "index.html", b"<h1>owner</h1>")?;
 	upload_project_file(
 		&db,
 		&data_dir,
+		&crate::core::models::config::StorageLimits::defaults(),
 		owner,
 		project.id,
 		ProjectFileName::try_new("notes.txt")?,
@@ -228,14 +240,21 @@ async fn foreign_accounts_are_denied_and_leave_owner_data_intact() -> Result<()>
 	let saved = upload_attachment(
 		&db,
 		&data_dir,
+		&crate::core::models::config::StorageLimits::defaults(),
 		owner,
 		conversation.id,
 		Some(upload_name.clone()),
 		b"hello".to_vec(),
 	)
 	.await?;
-	let (size, media_type) =
-		finalize_pending(&data_dir, owner, conversation.id, saved.id, Some(&upload_name))?;
+	let (size, media_type) = finalize_pending(
+		&data_dir,
+		&crate::core::models::config::StorageLimits::defaults(),
+		owner,
+		conversation.id,
+		saved.id,
+		Some(&upload_name),
+	)?;
 	db.execute(
 		ATTACHMENTS_INSERT,
 		vec![
@@ -271,18 +290,28 @@ async fn foreign_accounts_are_denied_and_leave_owner_data_intact() -> Result<()>
 	));
 	assert!(recent_compactions(&db, other)?.is_empty());
 	assert!(matches!(
-		load_workspace_file(&db, &data_dir, other, conversation.id, "notes.txt"),
+		load_workspace_file(
+			&db,
+			&data_dir,
+			&crate::core::models::config::StorageLimits::defaults(),
+			other,
+			conversation.id,
+			"notes.txt"
+		),
 		Err(Error::NotFound(_))
 	));
 	assert!(matches!(
 		send_message(
-			Arc::clone(&db),
-			data_dir.clone(),
+			SendEnv {
+				db: Arc::clone(&db),
+				data_dir: data_dir.clone(),
+				limits: crate::core::models::config::StorageLimits::defaults(),
+				local_models_url: None,
+			},
 			caller(other)?,
 			conversation.id,
 			SendMessagePayload::try_new("steal".to_string(), None)?,
 			&StreamRegistry::default(),
-			None,
 		)
 		.await,
 		Err(Error::NotFound(_))
@@ -296,11 +325,21 @@ async fn foreign_accounts_are_denied_and_leave_owner_data_intact() -> Result<()>
 		read_conversation(&db, other, conversation.id, ChatReadLimit::try_new(5)?),
 		Err(Error::NotFound(_))
 	));
-	assert!(matches!(load_attachment(&db, &data_dir, other, saved.id), Err(Error::NotFound(_))));
+	assert!(matches!(
+		load_attachment(
+			&db,
+			&data_dir,
+			&crate::core::models::config::StorageLimits::defaults(),
+			other,
+			saved.id
+		),
+		Err(Error::NotFound(_))
+	));
 	assert!(matches!(
 		upload_attachment(
 			&db,
 			&data_dir,
+			&crate::core::models::config::StorageLimits::defaults(),
 			other,
 			conversation.id,
 			Some(upload_name.clone()),
@@ -349,6 +388,7 @@ async fn foreign_accounts_are_denied_and_leave_owner_data_intact() -> Result<()>
 		upload_project_file(
 			&db,
 			&data_dir,
+			&crate::core::models::config::StorageLimits::defaults(),
 			other,
 			project.id,
 			ProjectFileName::try_new("stolen.txt")?,
@@ -357,7 +397,14 @@ async fn foreign_accounts_are_denied_and_leave_owner_data_intact() -> Result<()>
 		Err(Error::NotFound(_))
 	));
 	assert!(matches!(
-		load_project_file(&db, &data_dir, other, project.id, "notes.txt"),
+		load_project_file(
+			&db,
+			&data_dir,
+			&crate::core::models::config::StorageLimits::defaults(),
+			other,
+			project.id,
+			"notes.txt"
+		),
 		Err(Error::NotFound(_))
 	));
 
@@ -396,13 +443,32 @@ async fn foreign_accounts_are_denied_and_leave_owner_data_intact() -> Result<()>
 		search_conversations(&db, owner, None, None, None, &query, ArtifactOnly::new(false))?.len(),
 		1
 	);
-	assert!(load_attachment(&db, &data_dir, owner, saved.id).is_ok());
+	assert!(
+		load_attachment(
+			&db,
+			&data_dir,
+			&crate::core::models::config::StorageLimits::defaults(),
+			owner,
+			saved.id
+		)
+		.is_ok()
+	);
 	assert_eq!(get_artifact(&db, owner, artifact.id)?.title.to_string(), "Owner artifact");
 	assert_eq!(list_groups(&db, owner)?.len(), 1);
 	assert_eq!(list_projects(&db, owner)?.len(), 1);
 	assert_eq!(list_project_files(&db, &data_dir, owner, project.id)?.len(), 1);
 	assert!(Path::new(artifact_folder.as_ref().as_str()).join("index.html").exists());
-	assert!(load_workspace_file(&db, &data_dir, owner, conversation.id, "notes.txt").is_ok());
+	assert!(
+		load_workspace_file(
+			&db,
+			&data_dir,
+			&crate::core::models::config::StorageLimits::defaults(),
+			owner,
+			conversation.id,
+			"notes.txt"
+		)
+		.is_ok()
+	);
 	Ok(())
 }
 
@@ -412,9 +478,20 @@ fn foreign_ids_cannot_be_linked_into_a_chat() -> Result<()> {
 	let owner = seed_user(&db, UserId::new());
 	let other = seed_user(&db, UserId::new());
 	let group = create_group(&db, owner, create_group_payload("Owner group")?)?;
-	let project = create_project(&db, &data_dir, owner, create_project_payload("Owner project")?)?;
-	let artifact =
-		create_artifact(&db, &data_dir, owner, create_artifact_payload("Owner artifact")?)?;
+	let project = create_project(
+		&db,
+		&data_dir,
+		&crate::core::models::config::StorageLimits::defaults(),
+		owner,
+		create_project_payload("Owner project")?,
+	)?;
+	let artifact = create_artifact(
+		&db,
+		&data_dir,
+		&crate::core::models::config::StorageLimits::defaults(),
+		owner,
+		create_artifact_payload("Owner artifact")?,
+	)?;
 
 	// Another account cannot create a chat linked to the owner's resources.
 	for payload in [

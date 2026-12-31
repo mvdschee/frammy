@@ -52,6 +52,7 @@ fn projects_round_trip_update_and_provision_the_folder() -> Result<()> {
 	let created = create_project(
 		&db,
 		&data_dir,
+		&crate::core::models::config::StorageLimits::defaults(),
 		user,
 		CreateProjectPayload {
 			title: ProjectTitle::try_new("  Voorra  ")?,
@@ -106,7 +107,13 @@ fn projects_round_trip_update_and_provision_the_folder() -> Result<()> {
 fn deleting_a_project_unlinks_its_chats() -> Result<()> {
 	let (db, data_dir, _dir) = open_store("frammy-projects-test-delete")?;
 	let user = seed_user(&db, UserId::new());
-	let project = create_project(&db, &data_dir, user, create_payload("Voorra")?)?;
+	let project = create_project(
+		&db,
+		&data_dir,
+		&crate::core::models::config::StorageLimits::defaults(),
+		user,
+		create_payload("Voorra")?,
+	)?;
 
 	let conversation = crate::core::handlers::chat::conversations::create_conversation(
 		&db,
@@ -134,7 +141,13 @@ fn deleting_a_project_unlinks_its_chats() -> Result<()> {
 fn project_files_list_serve_and_stay_confined() -> Result<()> {
 	let (db, data_dir, _dir) = open_store("frammy-projects-test-files")?;
 	let user = seed_user(&db, UserId::new());
-	let project = create_project(&db, &data_dir, user, create_payload("Voorra")?)?;
+	let project = create_project(
+		&db,
+		&data_dir,
+		&crate::core::models::config::StorageLimits::defaults(),
+		user,
+		create_payload("Voorra")?,
+	)?;
 	let folder = project_dir(&data_dir, user, project.id)?;
 	write_test_file(folder.as_ref().as_str(), "notes.txt", b"hello")?;
 	write_test_file(folder.as_ref().as_str(), "assets/app.css", b"body{}")?;
@@ -145,7 +158,14 @@ fn project_files_list_serve_and_stay_confined() -> Result<()> {
 	assert_eq!(paths, vec!["assets/app.css", "notes.txt"]);
 	assert_eq!(file_index(&data_dir, user, project.id)?, paths);
 
-	let file = load_project_file(&db, &data_dir, user, project.id, "notes.txt")?;
+	let file = load_project_file(
+		&db,
+		&data_dir,
+		&crate::core::models::config::StorageLimits::defaults(),
+		user,
+		project.id,
+		"notes.txt",
+	)?;
 	assert_eq!(file.bytes, b"hello");
 	assert_eq!(file.filename, "notes.txt");
 
@@ -155,14 +175,28 @@ fn project_files_list_serve_and_stay_confined() -> Result<()> {
 	let escape_path = format!("{}/{escape_rel}", data_dir.as_str());
 	std::os::unix::fs::symlink(&escape_path, format!("{}/link.txt", folder.as_ref().as_str()))?;
 	for raw in ["../escape.txt", "link.txt", "assets", "missing.txt"] {
-		let err = load_project_file(&db, &data_dir, user, project.id, raw);
+		let err = load_project_file(
+			&db,
+			&data_dir,
+			&crate::core::models::config::StorageLimits::defaults(),
+			user,
+			project.id,
+			raw,
+		);
 		assert!(matches!(err, Err(Error::NotFound(_))), "{raw}");
 	}
 
 	// another user's project reads as not found
 	let other = seed_user(&db, UserId::new());
 	assert!(matches!(
-		load_project_file(&db, &data_dir, other, project.id, "notes.txt"),
+		load_project_file(
+			&db,
+			&data_dir,
+			&crate::core::models::config::StorageLimits::defaults(),
+			other,
+			project.id,
+			"notes.txt"
+		),
 		Err(Error::NotFound(_))
 	));
 	Ok(())
@@ -172,11 +206,18 @@ fn project_files_list_serve_and_stay_confined() -> Result<()> {
 fn project_files_upload_and_replace() -> Result<()> {
 	let (db, data_dir, _dir) = open_store("frammy-projects-test-upload")?;
 	let user = seed_user(&db, UserId::new());
-	let project = create_project(&db, &data_dir, user, create_payload("Voorra")?)?;
+	let project = create_project(
+		&db,
+		&data_dir,
+		&crate::core::models::config::StorageLimits::defaults(),
+		user,
+		create_payload("Voorra")?,
+	)?;
 
 	let entry = upload_project_file(
 		&db,
 		&data_dir,
+		&crate::core::models::config::StorageLimits::defaults(),
 		user,
 		project.id,
 		ProjectFileName::try_new("brief.md")?,
@@ -188,6 +229,7 @@ fn project_files_upload_and_replace() -> Result<()> {
 	upload_project_file(
 		&db,
 		&data_dir,
+		&crate::core::models::config::StorageLimits::defaults(),
 		user,
 		project.id,
 		ProjectFileName::try_new("brief.md")?,
@@ -208,6 +250,7 @@ fn project_files_upload_and_replace() -> Result<()> {
 		upload_project_file(
 			&db,
 			&data_dir,
+			&crate::core::models::config::StorageLimits::defaults(),
 			other,
 			project.id,
 			ProjectFileName::try_new("other.txt")?,

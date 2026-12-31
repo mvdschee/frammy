@@ -256,8 +256,12 @@ pub async fn send_message_handler(
 	tracing::trace!("POST /api/v1/conversations/{conversation_id}/messages");
 
 	match core_chat::send_message(
-		state.db.clone(),
-		(*state.data_dir).clone(),
+		core_chat::SendEnv {
+			db: Arc::clone(&state.db),
+			data_dir: (*state.data_dir).clone(),
+			limits: *state.limits,
+			local_models_url: state.local_models_url.clone(),
+		},
 		Caller {
 			id: claims.sub,
 			email: claims.email,
@@ -265,7 +269,6 @@ pub async fn send_message_handler(
 		conversation_id,
 		payload,
 		&state.streams,
-		state.local_models_url.clone(),
 	)
 	.await
 	{
@@ -435,6 +438,7 @@ pub async fn upload_attachment_handler(
 	let saved = match attachments::upload_attachment(
 		&state.db,
 		&state.data_dir,
+		&state.limits,
 		claims.sub,
 		conversation_id,
 		file_name,
@@ -465,7 +469,7 @@ pub async fn get_attachment_handler(
 ) -> Response {
 	tracing::trace!("GET /api/v1/attachments/{id}");
 
-	match attachments::load_attachment(&state.db, &state.data_dir, claims.sub, id) {
+	match attachments::load_attachment(&state.db, &state.data_dir, &state.limits, claims.sub, id) {
 		Ok(content) => {
 			let disposition = if content.media_type.inline_render() {
 				"inline"
@@ -511,6 +515,7 @@ pub async fn get_workspace_file_handler(
 	match core_chat::load_workspace_file(
 		&state.db,
 		&state.data_dir,
+		&state.limits,
 		claims.sub,
 		conversation_id,
 		&raw_path,
@@ -620,6 +625,7 @@ pub async fn get_workspace_preview_handler(
 	let response = match core_chat::load_workspace_file(
 		&state.db,
 		&state.data_dir,
+		&state.limits,
 		grant.user_id,
 		conversation_id,
 		&raw_path,

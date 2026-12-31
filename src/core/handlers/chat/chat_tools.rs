@@ -5,7 +5,7 @@ use crate::{
 			chat::{attachments, cross_chat},
 			filesystem::{self, ConfinedDir, EntryKind},
 			memory::memories,
-			storage::UserStorage,
+			storage::{Quota, UserStorage},
 		},
 		models::{
 			artifact::artifacts::ArtifactId,
@@ -19,6 +19,7 @@ use crate::{
 					READ_DEFAULT_LIMIT,
 				},
 			},
+			config::StorageLimits,
 			filesystem::{ConversationPath, RelativePath, ReplaceAll, SafePath, ToolWorkspace},
 			memory::memories::{MemoryContent, MemoryPath},
 			project::projects::ProjectId,
@@ -103,6 +104,9 @@ pub struct ToolContext {
 	pub project_id: Option<ProjectId>,
 	pub group_id: Option<GroupId>,
 	pub project_files: Option<SafePath>,
+	/// Boot-time storage limits, threaded through from the web state so
+	/// workspace writes and shares enforce the operator's quotas.
+	pub limits: StorageLimits,
 }
 
 /// Tools offered to the model, in a stable order. Path tools are scoped to
@@ -499,7 +503,11 @@ pub fn execute_tool(call: &ToolCall, ctx: &ToolContext) -> Result<ToolOutput> {
 			arg_read_limit(&args)?,
 		),
 		"read_memory" | "save_memory" | "delete_memory" => {
-			let storage = UserStorage::from_root(ctx.user_id, ctx.storage_root.clone());
+			let storage = UserStorage::from_root(
+				ctx.user_id,
+				ctx.storage_root.clone(),
+				Quota::from_limits(&ctx.limits),
+			);
 			execute_memory_tool(call, &ctx.memories, &storage)
 		},
 		other => Err(Error::Chat(format!("unknown tool {other}"))),
@@ -869,7 +877,11 @@ fn write_file(ctx: &ToolContext, relative: RelativePath, content: &str) -> Resul
 		)));
 	}
 
-	let storage = UserStorage::from_root(ctx.user_id, ctx.storage_root.clone());
+	let storage = UserStorage::from_root(
+		ctx.user_id,
+		ctx.storage_root.clone(),
+		Quota::from_limits(&ctx.limits),
+	);
 	let workspace_rel = storage
 		.relative_to(ctx.workspace.as_ref())
 		.map_err(|e| Error::Chat(format!("cannot write {relative}: {e}")))?;
@@ -899,7 +911,11 @@ fn edit_file(
 		return Err(Error::Chat("old_string must not be empty".to_string()));
 	}
 
-	let storage = UserStorage::from_root(ctx.user_id, ctx.storage_root.clone());
+	let storage = UserStorage::from_root(
+		ctx.user_id,
+		ctx.storage_root.clone(),
+		Quota::from_limits(&ctx.limits),
+	);
 	let workspace_rel = storage
 		.relative_to(ctx.workspace.as_ref())
 		.map_err(|e| Error::Chat(format!("cannot read {relative}: {e}")))?;
@@ -1172,10 +1188,10 @@ fn share_file(ctx: &ToolContext, relative: RelativePath) -> Result<ToolOutput> {
 		.map_err(|e| Error::Chat(format!("cannot read {relative}: {e}")))?;
 	let size = metadata.len();
 
-	if size > filesystem::MAX_UPLOAD_BYTES as u64 {
+	if size > ctx.limits.max_upload_bytes as u64 {
 		return Err(Error::Chat(format!(
 			"{relative} is {size} bytes, over the {}-byte share limit",
-			filesystem::MAX_UPLOAD_BYTES
+			ctx.limits.max_upload_bytes
 		)));
 	}
 

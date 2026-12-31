@@ -32,7 +32,13 @@ pub async fn create_project_handler(
 ) -> Response {
 	tracing::trace!("POST /api/v1/projects");
 
-	match core_projects::create_project(&state.db, &state.data_dir, claims.sub, payload) {
+	match core_projects::create_project(
+		&state.db,
+		&state.data_dir,
+		&state.limits,
+		claims.sub,
+		payload,
+	) {
 		Ok(project) => (StatusCode::CREATED, Json(project)).into_response(),
 		Err(e) => map_error(e),
 	}
@@ -132,6 +138,7 @@ pub async fn upload_project_file_handler(
 	match core_projects::upload_project_file(
 		&state.db,
 		&state.data_dir,
+		&state.limits,
 		claims.sub,
 		project_id,
 		file_name,
@@ -155,6 +162,7 @@ pub async fn get_project_file_handler(
 	match core_projects::load_project_file(
 		&state.db,
 		&state.data_dir,
+		&state.limits,
 		claims.sub,
 		project_id,
 		&raw_path,

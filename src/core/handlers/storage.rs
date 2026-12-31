@@ -1,7 +1,6 @@
 //! Shared per-account storage mutations: one lock per user, descriptor-relative
 //! scans, and byte plus entry quota checks applied atomically with the write.
 
-pub use crate::core::handlers::filesystem::{USER_STORAGE_MAX_BYTES, USER_STORAGE_MAX_ENTRIES};
 use crate::{
 	Error, Result,
 	core::{
@@ -9,7 +8,7 @@ use crate::{
 		models::{
 			auth::UserId,
 			chat::conversations::StoredBytes,
-			config::DataDir,
+			config::{DataDir, StorageLimits as ConfigLimits},
 			filesystem::{RelativePath, SafePath, StorageEntries},
 		},
 	},
@@ -19,15 +18,16 @@ use std::{
 	sync::{Arc, LazyLock, Mutex},
 };
 
-/// One account's storage limits. Production uses the constants; tests build
-/// tighter limits to exercise boundaries with small fixtures.
+/// One account's byte and entry quota, derived from the operator's
+/// [`ConfigLimits`]. Tests build tighter quotas to exercise boundaries with
+/// small fixtures.
 #[derive(Clone, Copy)]
-pub struct StorageLimits {
+pub struct Quota {
 	max_bytes: StoredBytes,
 	max_entries: StorageEntries,
 }
 
-impl StorageLimits {
+impl Quota {
 	pub const fn new(max_bytes: StoredBytes, max_entries: StorageEntries) -> Self {
 		Self {
 			max_bytes,
@@ -35,17 +35,19 @@ impl StorageLimits {
 		}
 	}
 
-	pub const fn defaults() -> Self {
+	pub fn from_limits(limits: &ConfigLimits) -> Self {
 		Self {
-			max_bytes: StoredBytes::new(USER_STORAGE_MAX_BYTES),
-			max_entries: StorageEntries::new(USER_STORAGE_MAX_ENTRIES),
+			max_bytes: StoredBytes::new(limits.max_storage_bytes),
+			max_entries: StorageEntries::new(limits.max_entries),
 		}
 	}
-}
 
-impl Default for StorageLimits {
-	fn default() -> Self {
-		Self::defaults()
+	fn max_bytes_value(&self) -> u64 {
+		self.max_bytes.value()
+	}
+
+	fn max_entries_value(&self) -> u64 {
+		self.max_entries.value()
 	}
 }
 
@@ -56,28 +58,28 @@ impl Default for StorageLimits {
 pub struct UserStorage {
 	user_id: UserId,
 	root: SafePath,
-	limits: StorageLimits,
+	quota: Quota,
 }
 
 impl UserStorage {
-	/// The account's storage root under the data directory.
-	pub fn for_user(data_dir: &DataDir, user_id: UserId) -> Result<Self> {
-		Ok(Self::from_root(user_id, filesystem::user_root(data_dir, user_id)?))
+	/// The account's storage root under the data directory, bounded by the
+	/// operator's limits.
+	pub fn for_user(data_dir: &DataDir, user_id: UserId, limits: &ConfigLimits) -> Result<Self> {
+		Ok(Self::from_root(
+			user_id,
+			filesystem::user_root(data_dir, user_id)?,
+			Quota::from_limits(limits),
+		))
 	}
 
-	/// Wraps a trusted account storage root (tests and derived callers).
-	pub fn from_root(user_id: UserId, root: SafePath) -> Self {
+	/// Wraps a trusted account storage root (tests and derived callers) with
+	/// an explicit quota.
+	pub fn from_root(user_id: UserId, root: SafePath, quota: Quota) -> Self {
 		Self {
 			user_id,
 			root,
-			limits: StorageLimits::defaults(),
+			quota,
 		}
-	}
-
-	/// Tightens the quota for tests. Production callers keep the defaults.
-	pub fn with_limits(mut self, limits: StorageLimits) -> Self {
-		self.limits = limits;
-		self
 	}
 
 	pub fn user_id(&self) -> UserId {
@@ -102,11 +104,11 @@ impl UserStorage {
 		let lock = lock_for(self.user_id);
 		let _guard = lock.lock().map_err(|_| Error::LockPoisoned)?;
 		let dir = ConfinedDir::open_or_create_trusted(&self.root)?;
-		let usage = scan_usage(&dir, self.limits)?;
+		let usage = scan_usage(&dir, self.quota)?;
 		let mut guard = StorageGuard {
 			dir,
 			usage,
-			limits: self.limits,
+			limits: self.quota,
 			root: self.root.clone(),
 		};
 		action(&mut guard)
@@ -134,9 +136,9 @@ struct StorageUsage {
 /// Scans the account root descriptor-relatively for regular-file bytes and
 /// file-plus-directory entry counts. Symlinks and other special entries are
 /// never followed or counted; the walk stops once either limit is exceeded.
-fn scan_usage(root: &ConfinedDir, limits: StorageLimits) -> Result<StorageUsage> {
-	let max_bytes = limits.max_bytes.value();
-	let max_entries = limits.max_entries.value();
+fn scan_usage(root: &ConfinedDir, quota: Quota) -> Result<StorageUsage> {
+	let max_bytes = quota.max_bytes.value();
+	let max_entries = quota.max_entries.value();
 	let mut usage = StorageUsage {
 		bytes: 0,
 		entries: 0,
@@ -165,9 +167,11 @@ fn scan_usage(root: &ConfinedDir, limits: StorageLimits) -> Result<StorageUsage>
 	Ok(usage)
 }
 
-fn quota_error() -> Error {
+fn quota_error(quota: &Quota) -> Error {
 	Error::Upload(format!(
-		"account storage limit reached ({USER_STORAGE_MAX_BYTES} bytes, {USER_STORAGE_MAX_ENTRIES} entries)"
+		"account storage limit reached ({} bytes, {} entries)",
+		quota.max_bytes_value(),
+		quota.max_entries_value()
 	))
 }
 
@@ -177,7 +181,7 @@ fn quota_error() -> Error {
 pub struct StorageGuard {
 	dir: ConfinedDir,
 	usage: StorageUsage,
-	limits: StorageLimits,
+	limits: Quota,
 	root: SafePath,
 }
 
@@ -215,22 +219,22 @@ impl StorageGuard {
 				.bytes
 				.checked_sub(removed_bytes)
 				.and_then(|value| value.checked_add(added_bytes))
-				.ok_or_else(quota_error)?;
+				.ok_or_else(|| quota_error(&self.limits))?;
 			let after_entries = self
 				.usage
 				.entries
 				.checked_sub(removed_entries)
 				.and_then(|value| value.checked_add(added_entries))
-				.ok_or_else(quota_error)?;
+				.ok_or_else(|| quota_error(&self.limits))?;
 			if after_bytes > self.limits.max_bytes.value()
 				|| after_entries > self.limits.max_entries.value()
 			{
-				return Err(quota_error());
+				return Err(quota_error(&self.limits));
 			}
 			Ok((after_bytes, after_entries))
 		} else {
 			if added_bytes > removed_bytes || added_entries > removed_entries {
-				return Err(quota_error());
+				return Err(quota_error(&self.limits));
 			}
 			Ok((self.usage.bytes, self.usage.entries))
 		}

@@ -1,7 +1,8 @@
 use super::{
-	WORKSPACE_PREVIEW_TOKEN_AUDIENCE, WorkspacePreviewClaims, build_system_prompt, insert_message,
-	insert_user_message_with_attachments, mint_workspace_preview_token, send_message,
-	to_chat_message, verify_workspace_preview_session, verify_workspace_preview_token,
+	SendEnv, WORKSPACE_PREVIEW_TOKEN_AUDIENCE, WorkspacePreviewClaims, build_system_prompt,
+	insert_message, insert_user_message_with_attachments, mint_workspace_preview_token,
+	send_message, to_chat_message, verify_workspace_preview_session,
+	verify_workspace_preview_token,
 };
 use crate::{
 	Error, Result,
@@ -102,10 +103,17 @@ fn data_dir_for(dir: &TestDir) -> Result<DataDir> {
 	DataDir::try_new(&dir.path_str())
 }
 
-fn create_design(db: &Database, data_dir: &DataDir, user: UserId, title: &str) -> Result<Artifact> {
+fn create_design(
+	db: &Database,
+	data_dir: &DataDir,
+	limits: &crate::core::models::config::StorageLimits,
+	user: UserId,
+	title: &str,
+) -> Result<Artifact> {
 	create_artifact(
 		db,
 		data_dir,
+		limits,
 		user,
 		CreateArtifactPayload {
 			title: ArtifactTitle::try_new(title)?,
@@ -124,10 +132,17 @@ fn create_group(db: &Database, user: UserId, name: &str) -> Result<Group> {
 	)
 }
 
-fn create_project(db: &Database, data_dir: &DataDir, user: UserId, title: &str) -> Result<Project> {
+fn create_project(
+	db: &Database,
+	data_dir: &DataDir,
+	limits: &crate::core::models::config::StorageLimits,
+	user: UserId,
+	title: &str,
+) -> Result<Project> {
 	project_handlers::create_project(
 		db,
 		data_dir,
+		limits,
 		user,
 		CreateProjectPayload {
 			title: ProjectTitle::try_new(title)?,
@@ -288,6 +303,7 @@ async fn a_purge_removes_only_expired_rows() -> Result<()> {
 		PurgeContext {
 			db: Arc::clone(&db),
 			data_dir: Arc::new(data_dir.clone()),
+			limits: Arc::new(crate::core::models::config::StorageLimits::defaults()),
 			streams: Arc::new(StreamRegistry::default()),
 		},
 		Utc::now(),
@@ -387,9 +403,19 @@ async fn send_message_fails_closed_on_cleared_settings_before_persisting() -> Re
 	};
 	let registry = StreamRegistry::default();
 	let db = Arc::new(db);
-	let err =
-		send_message(Arc::clone(&db), data_dir, caller, conversation.id, payload, &registry, None)
-			.await;
+	let err = send_message(
+		SendEnv {
+			db: Arc::clone(&db),
+			data_dir,
+			limits: crate::core::models::config::StorageLimits::defaults(),
+			local_models_url: None,
+		},
+		caller,
+		conversation.id,
+		payload,
+		&registry,
+	)
+	.await;
 	assert!(matches!(err, Err(Error::Chat(message)) if message.contains("not configured")));
 	assert!(get_messages(&db, user, conversation.id)?.is_empty());
 	Ok(())
@@ -447,8 +473,20 @@ fn a_conversation_links_switches_and_clears_an_artifact() -> Result<()> {
 	let (db, dir) = open_db("frammy-conversations-test-artifact-link")?;
 	let data_dir = data_dir_for(&dir)?;
 	let user = seed_user(&db, UserId::new());
-	let first = create_design(&db, &data_dir, user, "First")?;
-	let second = create_design(&db, &data_dir, user, "Second")?;
+	let first = create_design(
+		&db,
+		&data_dir,
+		&crate::core::models::config::StorageLimits::defaults(),
+		user,
+		"First",
+	)?;
+	let second = create_design(
+		&db,
+		&data_dir,
+		&crate::core::models::config::StorageLimits::defaults(),
+		user,
+		"Second",
+	)?;
 
 	let created = create_conversation(&db, user, create_conversation_payload(Some(first.id))?)?;
 	assert_eq!(created.artifact_id, Some(first.id));
@@ -486,7 +524,13 @@ fn the_first_linked_chat_names_the_artifact() -> Result<()> {
 	let (db, dir) = open_db("frammy-conversations-test-artifact-title")?;
 	let data_dir = data_dir_for(&dir)?;
 	let user = seed_user(&db, UserId::new());
-	let artifact = create_design(&db, &data_dir, user, "Untitled design")?;
+	let artifact = create_design(
+		&db,
+		&data_dir,
+		&crate::core::models::config::StorageLimits::defaults(),
+		user,
+		"Untitled design",
+	)?;
 	let first = create_conversation(&db, user, create_conversation_payload(Some(artifact.id))?)?;
 	let second = create_conversation(&db, user, create_conversation_payload(Some(artifact.id))?)?;
 
@@ -498,7 +542,13 @@ fn the_first_linked_chat_names_the_artifact() -> Result<()> {
 	assert_eq!(get_artifact(&db, user, artifact.id)?.title, ArtifactTitle::try_new("Coffee shop")?);
 
 	// a manually renamed design is never overwritten
-	let renamed = create_design(&db, &data_dir, user, "Untitled design")?;
+	let renamed = create_design(
+		&db,
+		&data_dir,
+		&crate::core::models::config::StorageLimits::defaults(),
+		user,
+		"Untitled design",
+	)?;
 	let chat = create_conversation(&db, user, create_conversation_payload(Some(renamed.id))?)?;
 	update_artifact(
 		&db,
@@ -519,8 +569,20 @@ fn another_users_artifact_cannot_be_linked() -> Result<()> {
 	let data_dir = data_dir_for(&dir)?;
 	let user = seed_user(&db, UserId::new());
 	let other = seed_user(&db, UserId::new());
-	let mine = create_design(&db, &data_dir, user, "Mine")?;
-	let foreign = create_design(&db, &data_dir, other, "Foreign")?;
+	let mine = create_design(
+		&db,
+		&data_dir,
+		&crate::core::models::config::StorageLimits::defaults(),
+		user,
+		"Mine",
+	)?;
+	let foreign = create_design(
+		&db,
+		&data_dir,
+		&crate::core::models::config::StorageLimits::defaults(),
+		other,
+		"Foreign",
+	)?;
 
 	// create: rejected and nothing persists
 	let err = create_conversation(&db, user, create_conversation_payload(Some(foreign.id))?);
@@ -540,7 +602,13 @@ fn a_deleted_artifact_is_rejected_and_unlinked() -> Result<()> {
 	let (db, dir) = open_db("frammy-conversations-test-artifact-deleted")?;
 	let data_dir = data_dir_for(&dir)?;
 	let user = seed_user(&db, UserId::new());
-	let artifact = create_design(&db, &data_dir, user, "Design")?;
+	let artifact = create_design(
+		&db,
+		&data_dir,
+		&crate::core::models::config::StorageLimits::defaults(),
+		user,
+		"Design",
+	)?;
 
 	let linked = create_conversation(&db, user, create_conversation_payload(Some(artifact.id))?)?;
 	let plain = create_conversation(&db, user, create_conversation_payload(None)?)?;
@@ -578,7 +646,13 @@ fn tool_roots_follow_the_artifact_link() -> Result<()> {
 	let (db, dir) = open_db("frammy-conversations-test-tool-roots")?;
 	let data_dir = data_dir_for(&dir)?;
 	let user = seed_user(&db, UserId::new());
-	let artifact = create_design(&db, &data_dir, user, "Design")?;
+	let artifact = create_design(
+		&db,
+		&data_dir,
+		&crate::core::models::config::StorageLimits::defaults(),
+		user,
+		"Design",
+	)?;
 	let linked = create_conversation(&db, user, create_conversation_payload(Some(artifact.id))?)?;
 	let plain = create_conversation(&db, user, create_conversation_payload(None)?)?;
 
@@ -615,7 +689,13 @@ fn workspace_file_route_serves_artifact_files_for_linked_chats() -> Result<()> {
 	let (db, dir) = open_db("frammy-conversations-test-share-artifact")?;
 	let data_dir = data_dir_for(&dir)?;
 	let user = seed_user(&db, UserId::new());
-	let artifact = create_design(&db, &data_dir, user, "Design")?;
+	let artifact = create_design(
+		&db,
+		&data_dir,
+		&crate::core::models::config::StorageLimits::defaults(),
+		user,
+		"Design",
+	)?;
 	let linked = create_conversation(&db, user, create_conversation_payload(Some(artifact.id))?)?;
 
 	let artifact_folder = artifact_dir(&data_dir, user, artifact.id)?;
@@ -630,28 +710,63 @@ fn workspace_file_route_serves_artifact_files_for_linked_chats() -> Result<()> {
 	write_test_file(chat_folder, "index.html", b"<h1>chat</h1>")?;
 	write_test_file(chat_folder, "notes.txt", b"only in the chat")?;
 
-	let file = load_workspace_file(&db, &data_dir, user, linked.id, "assets/app.css")?;
+	let file = load_workspace_file(
+		&db,
+		&data_dir,
+		&crate::core::models::config::StorageLimits::defaults(),
+		user,
+		linked.id,
+		"assets/app.css",
+	)?;
 	assert_eq!(file.bytes, b"body{color:red}");
 	assert_eq!(file.filename, "app.css");
 	assert_eq!(file.media_type, ServeMediaType::Text);
 	assert!(!file.media_type.inline_render());
 
-	let file = load_workspace_file(&db, &data_dir, user, linked.id, "index.html")?;
+	let file = load_workspace_file(
+		&db,
+		&data_dir,
+		&crate::core::models::config::StorageLimits::defaults(),
+		user,
+		linked.id,
+		"index.html",
+	)?;
 	assert_eq!(file.bytes, b"<h1>artifact</h1>");
 
-	let file = load_workspace_file(&db, &data_dir, user, linked.id, "pix.png")?;
+	let file = load_workspace_file(
+		&db,
+		&data_dir,
+		&crate::core::models::config::StorageLimits::defaults(),
+		user,
+		linked.id,
+		"pix.png",
+	)?;
 	assert_eq!(file.media_type, ServeMediaType::Png);
 	assert!(file.media_type.inline_render());
 
 	// a file that only exists in the conversation workspace is not served
-	let err = load_workspace_file(&db, &data_dir, user, linked.id, "notes.txt");
+	let err = load_workspace_file(
+		&db,
+		&data_dir,
+		&crate::core::models::config::StorageLimits::defaults(),
+		user,
+		linked.id,
+		"notes.txt",
+	);
 	assert!(matches!(err, Err(Error::NotFound(_))));
 
 	// plain chats keep serving their own workspace
 	let plain = create_conversation(&db, user, create_conversation_payload(None)?)?;
 	let plain_workspace = workspace_dir(&data_dir, user, plain.id)?;
 	write_test_file(plain_workspace.as_str(), "notes.txt", b"plain chat")?;
-	let file = load_workspace_file(&db, &data_dir, user, plain.id, "notes.txt")?;
+	let file = load_workspace_file(
+		&db,
+		&data_dir,
+		&crate::core::models::config::StorageLimits::defaults(),
+		user,
+		plain.id,
+		"notes.txt",
+	)?;
 	assert_eq!(file.bytes, b"plain chat");
 	assert_eq!(file.media_type, ServeMediaType::Text);
 	Ok(())
@@ -662,7 +777,13 @@ fn workspace_file_route_rejects_traversal_symlinks_and_foreign_chats() -> Result
 	let (db, dir) = open_db("frammy-conversations-test-share-guards")?;
 	let data_dir = data_dir_for(&dir)?;
 	let user = seed_user(&db, UserId::new());
-	let artifact = create_design(&db, &data_dir, user, "Design")?;
+	let artifact = create_design(
+		&db,
+		&data_dir,
+		&crate::core::models::config::StorageLimits::defaults(),
+		user,
+		"Design",
+	)?;
 	let linked = create_conversation(&db, user, create_conversation_payload(Some(artifact.id))?)?;
 
 	let artifact_folder = artifact_dir(&data_dir, user, artifact.id)?;
@@ -679,18 +800,38 @@ fn workspace_file_route_rejects_traversal_symlinks_and_foreign_chats() -> Result
 	for raw_path in
 		["../escape.txt", "assets/../../escape.txt", "link.txt", "assets", "missing.html"]
 	{
-		let err = load_workspace_file(&db, &data_dir, user, linked.id, raw_path);
+		let err = load_workspace_file(
+			&db,
+			&data_dir,
+			&crate::core::models::config::StorageLimits::defaults(),
+			user,
+			linked.id,
+			raw_path,
+		);
 		assert!(matches!(err, Err(Error::NotFound(_))), "{raw_path}");
 	}
 
 	// another user's linked chat reads as not found, artifact files included
 	let other = seed_user(&db, UserId::new());
-	let other_artifact = create_design(&db, &data_dir, other, "Theirs")?;
+	let other_artifact = create_design(
+		&db,
+		&data_dir,
+		&crate::core::models::config::StorageLimits::defaults(),
+		other,
+		"Theirs",
+	)?;
 	let other_chat =
 		create_conversation(&db, other, create_conversation_payload(Some(other_artifact.id))?)?;
 	let other_folder = artifact_dir(&data_dir, other, other_artifact.id)?;
 	write_test_file(other_folder.as_ref().as_str(), "index.html", b"<h1>theirs</h1>")?;
-	let err = load_workspace_file(&db, &data_dir, user, other_chat.id, "index.html");
+	let err = load_workspace_file(
+		&db,
+		&data_dir,
+		&crate::core::models::config::StorageLimits::defaults(),
+		user,
+		other_chat.id,
+		"index.html",
+	);
 	assert!(matches!(err, Err(Error::NotFound(_))));
 	Ok(())
 }
@@ -715,10 +856,22 @@ fn a_conversation_moves_between_group_project_and_unfiled() -> Result<()> {
 	let data_dir = data_dir_for(&dir)?;
 	let user = seed_user(&db, UserId::new());
 	let group = create_group(&db, user, "SON")?;
-	let project = create_project(&db, &data_dir, user, "Voorra")?;
+	let project = create_project(
+		&db,
+		&data_dir,
+		&crate::core::models::config::StorageLimits::defaults(),
+		user,
+		"Voorra",
+	)?;
 	let other_user = seed_user(&db, UserId::new());
 	let other_group = create_group(&db, other_user, "Theirs")?;
-	let other_project = create_project(&db, &data_dir, other_user, "Theirs")?;
+	let other_project = create_project(
+		&db,
+		&data_dir,
+		&crate::core::models::config::StorageLimits::defaults(),
+		other_user,
+		"Theirs",
+	)?;
 
 	let created = create_conversation(
 		&db,
@@ -799,6 +952,7 @@ fn the_system_prompt_orders_sections_from_general_to_specific() -> Result<()> {
 	let project = project_handlers::create_project(
 		&db,
 		&data_dir,
+		&crate::core::models::config::StorageLimits::defaults(),
 		user,
 		CreateProjectPayload {
 			title: ProjectTitle::try_new("Voorra")?,
@@ -851,8 +1005,20 @@ fn tool_roots_prefer_artifact_then_project_then_chat_workspace() -> Result<()> {
 	let (db, dir) = open_db("frammy-conversations-test-project-roots")?;
 	let data_dir = data_dir_for(&dir)?;
 	let user = seed_user(&db, UserId::new());
-	let project = create_project(&db, &data_dir, user, "Voorra")?;
-	let artifact = create_design(&db, &data_dir, user, "Design")?;
+	let project = create_project(
+		&db,
+		&data_dir,
+		&crate::core::models::config::StorageLimits::defaults(),
+		user,
+		"Voorra",
+	)?;
+	let artifact = create_design(
+		&db,
+		&data_dir,
+		&crate::core::models::config::StorageLimits::defaults(),
+		user,
+		"Design",
+	)?;
 
 	let in_project = create_conversation(
 		&db,
@@ -879,7 +1045,14 @@ fn tool_roots_prefer_artifact_then_project_then_chat_workspace() -> Result<()> {
 
 	// workspace file route follows the project workspace
 	write_test_file(project_folder.as_ref().as_str(), "notes.txt", b"shared")?;
-	let file = load_workspace_file(&db, &data_dir, user, in_project.id, "notes.txt")?;
+	let file = load_workspace_file(
+		&db,
+		&data_dir,
+		&crate::core::models::config::StorageLimits::defaults(),
+		user,
+		in_project.id,
+		"notes.txt",
+	)?;
 	assert_eq!(file.bytes, b"shared");
 
 	// deleting the project falls back to the conversation workspace
@@ -972,6 +1145,7 @@ async fn late_writes_after_delete_and_purge_create_no_rows() -> Result<()> {
 		PurgeContext {
 			db: Arc::clone(&db),
 			data_dir: Arc::new(data_dir.clone()),
+			limits: Arc::new(crate::core::models::config::StorageLimits::defaults()),
 			streams: Arc::new(StreamRegistry::default()),
 		},
 		Utc::now(),
@@ -1206,13 +1380,18 @@ async fn attachment_insert_is_transactional_and_reverts_finalized_names() -> Res
 	let pending = attachments::upload_attachment(
 		&db,
 		&data_dir,
+		&crate::core::models::config::StorageLimits::defaults(),
 		user,
 		conversation.id,
 		Some(name.clone()),
 		b"hello".to_vec(),
 	)
 	.await?;
-	let storage = UserStorage::for_user(&data_dir, user)?;
+	let storage = UserStorage::for_user(
+		&data_dir,
+		user,
+		&crate::core::models::config::StorageLimits::defaults(),
+	)?;
 	let user_root = storage.root().clone();
 	let message = Message::try_new_text(conversation.id, ChatRole::User, "hi".to_string())?;
 
@@ -1224,8 +1403,15 @@ async fn attachment_insert_is_transactional_and_reverts_finalized_names() -> Res
 		})
 		.collect();
 	assert!(
-		insert_user_message_with_attachments(&db, &storage, user, &message, Some(too_many))
-			.is_err()
+		insert_user_message_with_attachments(
+			&db,
+			&storage,
+			&crate::core::models::config::StorageLimits::defaults(),
+			user,
+			&message,
+			Some(too_many)
+		)
+		.is_err()
 	);
 
 	// 2) one valid pending file plus one missing id fails without persisting a
@@ -1234,6 +1420,7 @@ async fn attachment_insert_is_transactional_and_reverts_finalized_names() -> Res
 	let err = insert_user_message_with_attachments(
 		&db,
 		&storage,
+		&crate::core::models::config::StorageLimits::defaults(),
 		user,
 		&message,
 		Some(vec![
@@ -1265,6 +1452,7 @@ async fn attachment_insert_is_transactional_and_reverts_finalized_names() -> Res
 	insert_user_message_with_attachments(
 		&db,
 		&storage,
+		&crate::core::models::config::StorageLimits::defaults(),
 		user,
 		&message,
 		Some(vec![AttachmentInput {
@@ -1294,6 +1482,7 @@ async fn attachment_insert_is_transactional_and_reverts_finalized_names() -> Res
 	let pending2 = attachments::upload_attachment(
 		&db,
 		&data_dir,
+		&crate::core::models::config::StorageLimits::defaults(),
 		user,
 		second.id,
 		Some(name.clone()),
@@ -1305,6 +1494,7 @@ async fn attachment_insert_is_transactional_and_reverts_finalized_names() -> Res
 	let late = insert_user_message_with_attachments(
 		&db,
 		&storage,
+		&crate::core::models::config::StorageLimits::defaults(),
 		user,
 		&message2,
 		Some(vec![AttachmentInput {
@@ -1469,7 +1659,13 @@ fn workspace_preview_tokens_are_scoped_to_owner_conversation_and_lifetime() -> R
 		Err(Error::InvalidToken)
 	));
 	// The artifact preview audience does not open a workspace either.
-	let artifact = create_design(&db, &data_dir, owner, "Design")?;
+	let artifact = create_design(
+		&db,
+		&data_dir,
+		&crate::core::models::config::StorageLimits::defaults(),
+		owner,
+		"Design",
+	)?;
 	let artifact_token = mint_preview_token(&db, owner, artifact.id, &secret)?;
 	assert!(verify_workspace_preview_token(&artifact_token.token, &secret, chat.id).is_err());
 

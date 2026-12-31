@@ -19,7 +19,7 @@ use crate::{
 		},
 		models::{
 			auth::UserId,
-			config::{DataDir, LocalModelsUrl},
+			config::{DataDir, LocalModelsUrl, StorageLimits},
 			tasks::{AdminTaskRuns, TaskDetail, TaskName, TaskRun, TaskTick},
 		},
 	},
@@ -198,6 +198,9 @@ pub struct JobContext {
 	pub cache: Arc<CacheRepository>,
 	pub data_dir: Arc<DataDir>,
 	pub local_models_url: Option<LocalModelsUrl>,
+	/// Boot-time storage limits from env config, for background writers that
+	/// enforce the account quota.
+	pub limits: Arc<StorageLimits>,
 	/// Live reply runs: purge cancels active work before workspace removal
 	/// and the sweep job drops expired completed hubs.
 	pub streams: Arc<StreamRegistry>,
@@ -230,6 +233,7 @@ fn jobs() -> Vec<BackgroundJob> {
 							db: ctx.db.clone(),
 							data_dir: ctx.data_dir.clone(),
 							local_models_url: ctx.local_models_url.clone(),
+							limits: Arc::clone(&ctx.limits),
 						},
 						wake,
 					)
@@ -245,6 +249,7 @@ fn jobs() -> Vec<BackgroundJob> {
 					purge_tick(PurgeContext {
 						db: ctx.db.clone(),
 						data_dir: ctx.data_dir.clone(),
+						limits: Arc::clone(&ctx.limits),
 						streams: ctx.streams.clone(),
 					})
 					.await

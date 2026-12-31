@@ -95,6 +95,7 @@ pub fn test_state_with(trust_proxy: bool, origins: &str) -> (HttpServerState, Te
 		rate_limits: Arc::new(RateLimitStore::new()),
 		assets_dir: AssetsDir::try_new(&assets_str).unwrap(),
 		local_models_url: None,
+		limits: Arc::new(crate::core::models::config::StorageLimits::defaults()),
 		streams: Arc::new(StreamRegistry::default()),
 	};
 	(state, root)

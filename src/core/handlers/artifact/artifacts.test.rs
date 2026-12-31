@@ -92,7 +92,13 @@ fn create_list_get_patch_delete_round_trips() -> Result<()> {
 	let (db, data_dir, _dir) = open_store("frammy-artifacts-test-crud")?;
 	let user = seed_user(&db, UserId::new());
 
-	let created = create_artifact(&db, &data_dir, user, create_payload("  Landing page  ")?)?;
+	let created = create_artifact(
+		&db,
+		&data_dir,
+		&crate::core::models::config::StorageLimits::defaults(),
+		user,
+		create_payload("  Landing page  ")?,
+	)?;
 	assert_eq!(created.title.to_string(), "Landing page");
 	assert_eq!(created.kind, ArtifactKind::Design);
 	assert_eq!(created.user_id, user);
@@ -128,7 +134,13 @@ fn create_list_get_patch_delete_round_trips() -> Result<()> {
 fn list_includes_the_latest_linked_live_conversation() -> Result<()> {
 	let (db, data_dir, _dir) = open_store("frammy-artifacts-test-latest-chat")?;
 	let user = seed_user(&db, UserId::new());
-	let artifact = create_artifact(&db, &data_dir, user, create_payload("Design")?)?;
+	let artifact = create_artifact(
+		&db,
+		&data_dir,
+		&crate::core::models::config::StorageLimits::defaults(),
+		user,
+		create_payload("Design")?,
+	)?;
 
 	let older = seed_conversation(&db, user, Some(artifact.id), "2026-05-30T00:00:00+00:00")?;
 	let newer = seed_conversation(&db, user, Some(artifact.id), "2026-05-31T00:00:00+00:00")?;
@@ -150,7 +162,13 @@ fn ownership_hides_other_users_and_deleted_artifacts() -> Result<()> {
 	let (db, data_dir, _dir) = open_store("frammy-artifacts-test-ownership")?;
 	let owner = seed_user(&db, UserId::new());
 	let other = seed_user(&db, UserId::new());
-	let artifact = create_artifact(&db, &data_dir, owner, create_payload("Mine")?)?;
+	let artifact = create_artifact(
+		&db,
+		&data_dir,
+		&crate::core::models::config::StorageLimits::defaults(),
+		owner,
+		create_payload("Mine")?,
+	)?;
 
 	assert!(list_artifacts(&db, other)?.is_empty());
 	assert!(matches!(get_artifact(&db, other, artifact.id), Err(Error::NotFound(_))));
@@ -180,8 +198,20 @@ fn folders_are_provisioned_and_isolated_per_user() -> Result<()> {
 	let alice = seed_user(&db, UserId::new());
 	let bob = seed_user(&db, UserId::new());
 
-	let alice_artifact = create_artifact(&db, &data_dir, alice, create_payload("Alice design")?)?;
-	let bob_artifact = create_artifact(&db, &data_dir, bob, create_payload("Bob design")?)?;
+	let alice_artifact = create_artifact(
+		&db,
+		&data_dir,
+		&crate::core::models::config::StorageLimits::defaults(),
+		alice,
+		create_payload("Alice design")?,
+	)?;
+	let bob_artifact = create_artifact(
+		&db,
+		&data_dir,
+		&crate::core::models::config::StorageLimits::defaults(),
+		bob,
+		create_payload("Bob design")?,
+	)?;
 
 	let alice_folder = artifact_dir(&data_dir, alice, alice_artifact.id)?;
 	let bob_folder = artifact_dir(&data_dir, bob, bob_artifact.id)?;
@@ -212,7 +242,13 @@ fn folders_are_provisioned_and_isolated_per_user() -> Result<()> {
 fn delete_unlinks_every_conversation_but_keeps_the_chats() -> Result<()> {
 	let (db, data_dir, _dir) = open_store("frammy-artifacts-test-unlink")?;
 	let user = seed_user(&db, UserId::new());
-	let artifact = create_artifact(&db, &data_dir, user, create_payload("Design")?)?;
+	let artifact = create_artifact(
+		&db,
+		&data_dir,
+		&crate::core::models::config::StorageLimits::defaults(),
+		user,
+		create_payload("Design")?,
+	)?;
 
 	let first = seed_conversation(&db, user, Some(artifact.id), "2026-05-30T00:00:00+00:00")?;
 	let second = seed_conversation(&db, user, Some(artifact.id), "2026-05-31T00:00:00+00:00")?;
@@ -269,7 +305,13 @@ fn artifact_paths_are_derived_and_confined() -> Result<()> {
 fn preview_file_serves_index_and_typed_assets() -> Result<()> {
 	let (db, data_dir, _dir) = open_store("frammy-artifacts-test-preview")?;
 	let user = seed_user(&db, UserId::new());
-	let artifact = create_artifact(&db, &data_dir, user, create_payload("Design")?)?;
+	let artifact = create_artifact(
+		&db,
+		&data_dir,
+		&crate::core::models::config::StorageLimits::defaults(),
+		user,
+		create_payload("Design")?,
+	)?;
 	let folder = artifact_dir(&data_dir, user, artifact.id)?;
 	let base = folder.as_ref().as_str().to_string();
 
@@ -325,7 +367,13 @@ fn preview_file_hides_foreign_and_deleted_artifacts() -> Result<()> {
 	let (db, data_dir, _dir) = open_store("frammy-artifacts-test-preview-owner")?;
 	let owner = seed_user(&db, UserId::new());
 	let other = seed_user(&db, UserId::new());
-	let artifact = create_artifact(&db, &data_dir, owner, create_payload("Design")?)?;
+	let artifact = create_artifact(
+		&db,
+		&data_dir,
+		&crate::core::models::config::StorageLimits::defaults(),
+		owner,
+		create_payload("Design")?,
+	)?;
 	let folder = artifact_dir(&data_dir, owner, artifact.id)?;
 	write_test_file(folder.as_ref().as_str(), "index.html", b"<h1>mine</h1>")?;
 
@@ -348,8 +396,20 @@ fn preview_tokens_are_scoped_to_owner_artifact_and_lifetime() -> Result<()> {
 	let owner = seed_user(&db, UserId::new());
 	let other = seed_user(&db, UserId::new());
 	let secret = JwtSecret::try_new("p".repeat(64))?;
-	let artifact = create_artifact(&db, &data_dir, owner, create_payload("Design")?)?;
-	let other_artifact = create_artifact(&db, &data_dir, owner, create_payload("Other")?)?;
+	let artifact = create_artifact(
+		&db,
+		&data_dir,
+		&crate::core::models::config::StorageLimits::defaults(),
+		owner,
+		create_payload("Design")?,
+	)?;
+	let other_artifact = create_artifact(
+		&db,
+		&data_dir,
+		&crate::core::models::config::StorageLimits::defaults(),
+		owner,
+		create_payload("Other")?,
+	)?;
 
 	let minted = mint_preview_token(&db, owner, artifact.id, &secret)?;
 	let token = minted.token;
@@ -367,7 +427,13 @@ fn preview_tokens_are_scoped_to_owner_artifact_and_lifetime() -> Result<()> {
 	assert!(verify_preview_token(&token, &wrong_secret, artifact.id).is_err());
 
 	// Only the owner gets a token; a foreign artifact reads as not found.
-	let foreign = create_artifact(&db, &data_dir, other, create_payload("Theirs")?)?;
+	let foreign = create_artifact(
+		&db,
+		&data_dir,
+		&crate::core::models::config::StorageLimits::defaults(),
+		other,
+		create_payload("Theirs")?,
+	)?;
 	assert!(matches!(mint_preview_token(&db, owner, foreign.id, &secret), Err(Error::NotFound(_))));
 	delete_artifact(&db, owner, artifact.id)?;
 	assert!(matches!(
@@ -378,7 +444,13 @@ fn preview_tokens_are_scoped_to_owner_artifact_and_lifetime() -> Result<()> {
 	// An expired token with the right audience is still rejected.
 	let (db, data_dir, _dir) = open_store("frammy-artifacts-test-preview-expired")?;
 	let owner = seed_user(&db, UserId::new());
-	let artifact = create_artifact(&db, &data_dir, owner, create_payload("Expired")?)?;
+	let artifact = create_artifact(
+		&db,
+		&data_dir,
+		&crate::core::models::config::StorageLimits::defaults(),
+		owner,
+		create_payload("Expired")?,
+	)?;
 	let claims = PreviewClaims {
 		sub: owner,
 		art: artifact.id,
@@ -403,7 +475,13 @@ fn preview_tokens_require_the_live_session_version() -> Result<()> {
 	let (db, data_dir, _dir) = open_store("frammy-artifacts-test-preview-session")?;
 	let user = seed_user(&db, UserId::new());
 	let secret = JwtSecret::try_new("p".repeat(64))?;
-	let artifact = create_artifact(&db, &data_dir, user, create_payload("Design")?)?;
+	let artifact = create_artifact(
+		&db,
+		&data_dir,
+		&crate::core::models::config::StorageLimits::defaults(),
+		user,
+		create_payload("Design")?,
+	)?;
 
 	let minted = mint_preview_token(&db, user, artifact.id, &secret)?;
 	assert_eq!(verify_preview_session(&db, &minted.token, &secret, artifact.id)?.user_id, user);
@@ -472,9 +550,27 @@ fn trashed_list_is_owned_and_ordered() -> Result<()> {
 	let owner = seed_user(&db, UserId::new());
 	let other = seed_user(&db, UserId::new());
 
-	let first = create_artifact(&db, &data_dir, owner, create_payload("First")?)?;
-	let second = create_artifact(&db, &data_dir, owner, create_payload("Second")?)?;
-	create_artifact(&db, &data_dir, other, create_payload("Theirs")?)?;
+	let first = create_artifact(
+		&db,
+		&data_dir,
+		&crate::core::models::config::StorageLimits::defaults(),
+		owner,
+		create_payload("First")?,
+	)?;
+	let second = create_artifact(
+		&db,
+		&data_dir,
+		&crate::core::models::config::StorageLimits::defaults(),
+		owner,
+		create_payload("Second")?,
+	)?;
+	create_artifact(
+		&db,
+		&data_dir,
+		&crate::core::models::config::StorageLimits::defaults(),
+		other,
+		create_payload("Theirs")?,
+	)?;
 
 	delete_artifact(&db, owner, first.id)?;
 	delete_artifact(&db, owner, second.id)?;
@@ -494,8 +590,20 @@ fn trashed_list_is_owned_and_ordered() -> Result<()> {
 fn restore_clears_deleted_at_single_and_bulk() -> Result<()> {
 	let (db, data_dir, _dir) = open_store("frammy-artifacts-test-restore")?;
 	let user = seed_user(&db, UserId::new());
-	let first = create_artifact(&db, &data_dir, user, create_payload("First")?)?;
-	let second = create_artifact(&db, &data_dir, user, create_payload("Second")?)?;
+	let first = create_artifact(
+		&db,
+		&data_dir,
+		&crate::core::models::config::StorageLimits::defaults(),
+		user,
+		create_payload("First")?,
+	)?;
+	let second = create_artifact(
+		&db,
+		&data_dir,
+		&crate::core::models::config::StorageLimits::defaults(),
+		user,
+		create_payload("Second")?,
+	)?;
 
 	delete_artifact(&db, user, first.id)?;
 	delete_artifact(&db, user, second.id)?;
@@ -525,7 +633,13 @@ fn restore_rejects_foreign_or_unknown_ids() -> Result<()> {
 	let (db, data_dir, _dir) = open_store("frammy-artifacts-test-restore-ownership")?;
 	let owner = seed_user(&db, UserId::new());
 	let other = seed_user(&db, UserId::new());
-	let artifact = create_artifact(&db, &data_dir, owner, create_payload("Mine")?)?;
+	let artifact = create_artifact(
+		&db,
+		&data_dir,
+		&crate::core::models::config::StorageLimits::defaults(),
+		owner,
+		create_payload("Mine")?,
+	)?;
 	delete_artifact(&db, owner, artifact.id)?;
 
 	// foreign and unknown ids restore nothing and stay trashed
@@ -539,7 +653,13 @@ fn restore_rejects_foreign_or_unknown_ids() -> Result<()> {
 fn restore_cancels_the_pending_purge_job() -> Result<()> {
 	let (db, data_dir, _dir) = open_store("frammy-artifacts-test-restore-job")?;
 	let user = seed_user(&db, UserId::new());
-	let artifact = create_artifact(&db, &data_dir, user, create_payload("Design")?)?;
+	let artifact = create_artifact(
+		&db,
+		&data_dir,
+		&crate::core::models::config::StorageLimits::defaults(),
+		user,
+		create_payload("Design")?,
+	)?;
 	delete_artifact(&db, user, artifact.id)?;
 
 	let jobs = |state: &str| -> Result<i64> {
@@ -560,7 +680,13 @@ fn restore_cancels_the_pending_purge_job() -> Result<()> {
 fn restore_refuses_a_purging_purge_job() -> Result<()> {
 	let (db, data_dir, _dir) = open_store("frammy-artifacts-test-restore-purging")?;
 	let user = seed_user(&db, UserId::new());
-	let artifact = create_artifact(&db, &data_dir, user, create_payload("Design")?)?;
+	let artifact = create_artifact(
+		&db,
+		&data_dir,
+		&crate::core::models::config::StorageLimits::defaults(),
+		user,
+		create_payload("Design")?,
+	)?;
 	delete_artifact(&db, user, artifact.id)?;
 
 	// simulate the background purge having claimed the job

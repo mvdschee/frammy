@@ -170,6 +170,7 @@ impl HandleServer {
 		};
 
 		let streams = Arc::new(StreamRegistry::default());
+		let limits = Arc::new(self.config.storage_limits());
 		let server_state = HttpServerState {
 			db: Arc::clone(&db),
 			cache: Arc::new(self.cache),
@@ -182,6 +183,7 @@ impl HandleServer {
 			rate_limits: Arc::new(RateLimitStore::new()),
 			assets_dir: self.config.assets_dir.clone(),
 			local_models_url: self.config.local_models_url.clone(),
+			limits: Arc::clone(&limits),
 			streams: Arc::clone(&streams),
 		};
 
@@ -193,6 +195,7 @@ impl HandleServer {
 			cache: Arc::clone(&server_state.cache),
 			data_dir: Arc::clone(&server_state.data_dir),
 			local_models_url: self.config.local_models_url.clone(),
+			limits: Arc::clone(&limits),
 			streams,
 		});
 

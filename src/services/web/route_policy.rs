@@ -3,7 +3,7 @@
 //! tier, the route macro attaches the body limit, and the coverage test checks
 //! that every registered route has an entry in both dimensions.
 
-use crate::core::handlers::filesystem;
+use crate::core::models::config::StorageLimits;
 use std::time::Duration;
 
 /// Explicit JSON body cap for API routes.
@@ -70,11 +70,11 @@ pub(crate) enum BodyLimit {
 }
 
 impl BodyLimit {
-	pub(crate) const fn bytes(self) -> usize {
+	pub(crate) fn bytes(self, limits: &StorageLimits) -> usize {
 		match self {
 			BodyLimit::Json => JSON_BODY_LIMIT,
 			BodyLimit::MemoryImport => MEMORY_IMPORT_BODY_LIMIT,
-			BodyLimit::Upload => filesystem::UPLOAD_BODY_LIMIT,
+			BodyLimit::Upload => limits.upload_body_limit(),
 		}
 	}
 }
@@ -260,12 +260,13 @@ pub(crate) fn policy_for(method: &str, path: &str) -> Option<RoutePolicy> {
 	})
 }
 
-/// Looks up the explicit body cap for one route registration. Missing policy
-/// entries panic while the router is built (and the coverage test fails).
-pub(crate) fn body_limit_for(method: &str, path: &str) -> usize {
+/// Looks up the explicit body cap for one route registration. The upload cap
+/// comes from the operator's limits, passed in from the setup flow; missing
+/// policy entries panic while the router is built (and the coverage test fails).
+pub(crate) fn body_limit_for(method: &str, path: &str, limits: &StorageLimits) -> usize {
 	let method = method.to_ascii_uppercase();
 	policy_for(&method, path)
 		.unwrap_or_else(|| panic!("missing route policy (tier + body limit) for {method} {path}"))
 		.body_limit
-		.bytes()
+		.bytes(limits)
 }

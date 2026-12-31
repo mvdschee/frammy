@@ -13,7 +13,7 @@ use crate::{
 			chat::conversations::{
 				AttachmentId, ConversationId, MessageAttachment, ServeMediaType, StoredBytes,
 			},
-			config::DataDir,
+			config::{DataDir, StorageLimits},
 			filesystem::{RelativePath, UploadFileName},
 		},
 	},
@@ -111,12 +111,13 @@ pub struct AttachmentContent {
 pub async fn upload_attachment(
 	db: &Database,
 	data_dir: &DataDir,
+	limits: &StorageLimits,
 	user_id: UserId,
 	conversation_id: ConversationId,
 	file_name: Option<UploadFileName>,
 	raw: Vec<u8>,
 ) -> Result<SavedAttachment> {
-	filesystem::check_upload_size(&raw)?;
+	filesystem::check_upload_size(&raw, limits.max_upload_bytes)?;
 
 	conversations::load_owned_conversation(db, user_id, conversation_id)?;
 
@@ -149,11 +150,11 @@ pub async fn upload_attachment(
 	};
 	// The stored bytes are what count against the upload and storage caps:
 	// image preprocessing can shrink or re-encode the original upload.
-	filesystem::check_upload_size(&bytes)?;
+	filesystem::check_upload_size(&bytes, limits.max_upload_bytes)?;
 
 	let id = AttachmentId::new();
 	let path = pending_relative(conversation_id, id)?;
-	let storage = UserStorage::for_user(data_dir, user_id)?;
+	let storage = UserStorage::for_user(data_dir, user_id, limits)?;
 	storage.with_lock(|guard| {
 		if pending_count(guard, conversation_id)? >= MAX_PENDING_ATTACHMENTS {
 			return Err(Error::Upload(format!(
@@ -203,6 +204,7 @@ fn user_root_dir(data_dir: &DataDir, user_id: UserId) -> Result<ConfinedDir> {
 pub fn load_attachment(
 	db: &Database,
 	data_dir: &DataDir,
+	limits: &StorageLimits,
 	user_id: UserId,
 	id: AttachmentId,
 ) -> Result<AttachmentContent> {
@@ -212,7 +214,7 @@ pub fn load_attachment(
 	)?;
 
 	match row {
-		Some(row) if row.user_id == user_id => read_stored(data_dir, &row),
+		Some(row) if row.user_id == user_id => read_stored(data_dir, limits, &row),
 		_ => Err(Error::NotFound("attachment not found".to_string())),
 	}
 }
@@ -222,12 +224,13 @@ pub fn load_attachment(
 /// time, where the attachment rows were already loaded).
 pub fn read_stored(
 	data_dir: &DataDir,
+	limits: &StorageLimits,
 	attachment: &MessageAttachment,
 ) -> Result<AttachmentContent> {
 	let data_root = user_root_dir(data_dir, attachment.user_id)?;
 	let path =
 		attachment_relative(attachment.conversation_id, attachment.id, attachment.media_type)?;
-	let bytes = data_root.read_bounded(&path, filesystem::MAX_UPLOAD_BYTES as u64)?;
+	let bytes = data_root.read_bounded(&path, limits.max_upload_bytes as u64)?;
 
 	Ok(AttachmentContent {
 		bytes,
@@ -263,18 +266,20 @@ pub fn read_stored_if_fits(
 /// `{id}.{ext}` name. Returns the stored byte count and media type for the row.
 pub(crate) fn finalize_pending(
 	data_dir: &DataDir,
+	limits: &StorageLimits,
 	user_id: UserId,
 	conversation_id: ConversationId,
 	id: AttachmentId,
 	file_name: Option<&UploadFileName>,
 ) -> Result<(StoredBytes, ServeMediaType)> {
-	let storage = UserStorage::for_user(data_dir, user_id)?;
-	storage.with_lock(|guard| finalize_pending_in(guard, conversation_id, id, file_name))
+	let storage = UserStorage::for_user(data_dir, user_id, limits)?;
+	storage.with_lock(|guard| finalize_pending_in(guard, limits, conversation_id, id, file_name))
 }
 
 /// [`finalize_pending`] inside a caller-held account storage lock.
 pub(crate) fn finalize_pending_in(
 	guard: &mut StorageGuard,
+	limits: &StorageLimits,
 	conversation_id: ConversationId,
 	id: AttachmentId,
 	file_name: Option<&UploadFileName>,
@@ -286,10 +291,10 @@ pub(crate) fn finalize_pending_in(
 
 	let (metadata, prefix) = guard.dir().metadata_and_prefix(&pending, SNIFF_PREFIX_BYTES)?;
 	let size = metadata.len();
-	if size > filesystem::MAX_UPLOAD_BYTES as u64 {
+	if size > limits.max_upload_bytes as u64 {
 		return Err(Error::Upload(format!(
 			"file exceeds the {}-byte limit",
-			filesystem::MAX_UPLOAD_BYTES
+			limits.max_upload_bytes
 		)));
 	}
 	let media_type = if let Some(image) = image_processing::sniff(&prefix) {
@@ -431,11 +436,12 @@ fn attachments_dir_relative(conversation_id: ConversationId) -> Result<RelativeP
 /// many files were removed.
 pub fn sweep_pending(
 	data_dir: &DataDir,
+	limits: &StorageLimits,
 	user_id: UserId,
 	conversation_id: ConversationId,
 	cutoff: DateTime<Utc>,
 ) -> Result<usize> {
-	let storage = UserStorage::for_user(data_dir, user_id)?;
+	let storage = UserStorage::for_user(data_dir, user_id, limits)?;
 	storage.with_lock(|guard| {
 		let attachments_rel = attachments_dir_relative(conversation_id)?;
 		if !guard.dir().exists(&attachments_rel)? {

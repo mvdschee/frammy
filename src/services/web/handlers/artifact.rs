@@ -31,7 +31,13 @@ pub async fn create_artifact_handler(
 ) -> Response {
 	tracing::trace!("POST /api/v1/artifacts");
 
-	match core_artifacts::create_artifact(&state.db, &state.data_dir, claims.sub, payload) {
+	match core_artifacts::create_artifact(
+		&state.db,
+		&state.data_dir,
+		&state.limits,
+		claims.sub,
+		payload,
+	) {
 		Ok(artifact) => (StatusCode::CREATED, Json(artifact)).into_response(),
 		Err(e) => map_error(e),
 	}

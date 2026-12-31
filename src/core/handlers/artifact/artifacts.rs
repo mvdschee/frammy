@@ -14,7 +14,7 @@ use crate::{
 			},
 			auth::{JwtId, JwtSecret, UnixSeconds, User, UserId},
 			chat::conversations::{ConversationId, Title},
-			config::DataDir,
+			config::{DataDir, StorageLimits},
 			filesystem::ArtifactPath,
 			lifecycle::{PurgeGeneration, PurgeTarget},
 		},
@@ -35,12 +35,13 @@ use rusqlite::params_from_iter;
 pub fn create_artifact(
 	db: &Database,
 	data_dir: &DataDir,
+	limits: &StorageLimits,
 	user_id: UserId,
 	payload: CreateArtifactPayload,
 ) -> Result<Artifact> {
 	let artifact = Artifact::try_new(user_id, payload.title, payload.kind)?;
 	let folder = artifact_dir(data_dir, user_id, artifact.id)?;
-	let storage = UserStorage::for_user(data_dir, user_id)?;
+	let storage = UserStorage::for_user(data_dir, user_id, limits)?;
 	let folder_rel = storage.relative_to(folder.as_ref())?;
 	storage.with_lock(|guard| guard.create_dir(&folder_rel))?;
 

@@ -126,7 +126,26 @@
                                 </svg>
                             </button>
                             <div v-if="showArtifacts" class="submenu" role="menu">
-                                <p v-if="artifactsLoading" class="menu-note">{{ t("page.loading") }}</p>
+                                <button
+                                    type="button"
+                                    class="menu-item"
+                                    role="menuitem"
+                                    :disabled="creatingArtifact"
+                                    @click="createNewArtifact"
+                                >
+                                    <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                                        <path
+                                            d="M12 5v14M5 12h14"
+                                            fill="none"
+                                            stroke="currentColor"
+                                            stroke-width="2"
+                                            stroke-linecap="round"
+                                        />
+                                    </svg>
+                                    <span class="menu-label">{{ t("artifacts.newDesign") }}</span>
+                                </button>
+                                <p v-if="creatingArtifact" class="menu-note">{{ t("page.loading") }}</p>
+                                <p v-else-if="artifactsLoading" class="menu-note">{{ t("page.loading") }}</p>
                                 <p v-else-if="artifactsFailed" class="menu-note">{{ t("artifacts.loadFailed") }}</p>
                                 <p v-else-if="artifacts.length === 0" class="menu-note">{{ t("artifacts.empty") }}</p>
                                 <template v-else>
@@ -194,7 +213,7 @@ import { nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import { t } from "@/i18n";
 import { formatBytes } from "@/shared/utils";
 import { useChat } from "@/features/chat/composables/useChat";
-import { listArtifacts, type ArtifactListItem } from "@/features/artifacts/api/artifacts";
+import { createArtifact, listArtifacts, type ArtifactListItem } from "@/features/artifacts/api/artifacts";
 
 // `locked` blocks the composer without the busy state's stop button: the
 // conversation is hard-capped and must be compacted before the next send.
@@ -226,6 +245,7 @@ const addWrap = ref<HTMLElement | null>(null);
 const artifacts = ref<ArtifactListItem[]>([]);
 const artifactsLoading = ref(false);
 const artifactsFailed = ref(false);
+const creatingArtifact = ref(false);
 
 async function loadArtifacts(): Promise<void> {
     artifactsLoading.value = true;
@@ -265,6 +285,22 @@ function toggleArtifacts(): void {
 function toggleArtifact(artifact: ArtifactListItem): void {
     pendingArtifact.value = pendingArtifact.value?.id === artifact.id ? null : artifact;
     closeMenu();
+}
+
+// Creates a fresh design right from the picker and attaches it to the next
+// new chat, so starting a design needs no detour through the library page.
+async function createNewArtifact(): Promise<void> {
+    creatingArtifact.value = true;
+    artifactsFailed.value = false;
+    try {
+        const artifact = await createArtifact({ title: t("artifacts.defaultTitle"), kind: "design" });
+        pendingArtifact.value = { ...artifact, latest_conversation_id: null };
+        closeMenu();
+    } catch {
+        artifactsFailed.value = true;
+    } finally {
+        creatingArtifact.value = false;
+    }
 }
 
 function clearArtifact(): void {

@@ -303,8 +303,13 @@ async fn preview_is_scoped_to_the_owner() -> crate::Result<()> {
 	fx.write("index.html", b"<h1>mine</h1>")?;
 
 	let other = seed_user(&fx.state.db, UserId::new());
-	let foreign =
-		create_artifact(&fx.state.db, &fx.state.data_dir, other, design_payload("Theirs")?)?;
+	let foreign = create_artifact(
+		&fx.state.db,
+		&fx.state.data_dir,
+		&crate::core::models::config::StorageLimits::defaults(),
+		other,
+		design_payload("Theirs")?,
+	)?;
 	let foreign_folder = artifact_dir(&fx.state.data_dir, other, foreign.id)?;
 	write_test_file(foreign_folder.as_ref().as_str(), "index.html", b"<h1>theirs</h1>")?;
 

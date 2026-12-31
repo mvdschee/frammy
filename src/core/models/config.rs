@@ -8,6 +8,68 @@ use crate::{
 use std::{convert::AsRef, net::IpAddr};
 use url::Url;
 
+// --- Storage limits (boot-time quotas; spec: filesystem quotas) ---
+/// Largest single file an upload, share, or serving route accepts. Optional
+/// env var `MAX_UPLOAD_BYTES`; must be at least [`MAX_UPLOAD_BYTES_MIN`].
+pub const MAX_UPLOAD_BYTES: usize = 25 * 1024 * 1024;
+pub const MAX_UPLOAD_BYTES_MIN: usize = 1024 * 1024;
+/// Most bytes one account's data directory may hold across uploads,
+/// workspaces, project folders, artifacts and memories. Optional env var
+/// `USER_STORAGE_MAX_BYTES`; must be at least [`USER_STORAGE_MAX_BYTES_MIN`].
+pub const USER_STORAGE_MAX_BYTES: u64 = 5 * 1024 * 1024 * 1024;
+pub const USER_STORAGE_MAX_BYTES_MIN: u64 = 1024 * 1024 * 1024;
+/// Most filesystem entries (files plus directories) one account's data
+/// directory may hold. Bounds zero-byte file storms the byte cap cannot see.
+pub const USER_STORAGE_MAX_ENTRIES: u64 = 50_000;
+/// Multipart body overhead above one file's upload limit.
+pub const UPLOAD_BODY_OVERHEAD_BYTES: usize = 5 * 1024 * 1024;
+
+/// Boot-time storage limits, resolved from env config at startup and passed
+/// down through the setup flow (server state, job contexts, tool contexts)
+/// instead of process globals — so the data flow from config to enforcement
+/// stays visible start to finish.
+#[derive(Clone, Copy)]
+pub struct StorageLimits {
+	/// Largest single file an upload, share, or serving route accepts.
+	pub max_upload_bytes: usize,
+	/// Most bytes one account's data directory may hold.
+	pub max_storage_bytes: u64,
+	/// Most filesystem entries one account's data directory may hold.
+	pub max_entries: u64,
+}
+
+impl StorageLimits {
+	pub const fn new(max_upload_bytes: usize, max_storage_bytes: u64, max_entries: u64) -> Self {
+		Self {
+			max_upload_bytes,
+			max_storage_bytes,
+			max_entries,
+		}
+	}
+
+	/// The compiled-in reference values: what the process runs with when no
+	/// env vars are set, and what tests build tighter fixtures from.
+	pub const fn defaults() -> Self {
+		Self::new(MAX_UPLOAD_BYTES, USER_STORAGE_MAX_BYTES, USER_STORAGE_MAX_ENTRIES)
+	}
+
+	/// Largest multipart upload route body (one file plus overhead).
+	pub const fn upload_body_limit(&self) -> usize {
+		self.max_upload_bytes + UPLOAD_BODY_OVERHEAD_BYTES
+	}
+}
+
+impl Config {
+	/// The operator's storage limits for this boot.
+	pub fn storage_limits(&self) -> StorageLimits {
+		StorageLimits::new(
+			self.max_upload_bytes,
+			self.user_storage_max_bytes,
+			USER_STORAGE_MAX_ENTRIES,
+		)
+	}
+}
+
 // no Debug: the struct holds JwtSecret, which must never format into a log line
 #[derive(Clone)]
 pub struct Config {
@@ -33,6 +95,13 @@ pub struct Config {
 	/// OpenAI-compatible endpoint of the `local` provider (`LOCAL_MODELS_URL`);
 	/// `None` until the operator sets it.
 	pub local_models_url: Option<LocalModelsUrl>,
+	// --- Storage limits (spec: filesystem quotas, boot-time) ---
+	/// Largest single file an upload, share, or serving route accepts
+	/// (`MAX_UPLOAD_BYTES`, default 25 MiB).
+	pub max_upload_bytes: usize,
+	/// Most bytes one account's data directory may hold
+	/// (`USER_STORAGE_MAX_BYTES`, default 5 GiB).
+	pub user_storage_max_bytes: u64,
 }
 
 impl Port {

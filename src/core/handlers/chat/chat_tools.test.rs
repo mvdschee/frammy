@@ -68,6 +68,7 @@ fn context(dir: &TestDir, linked: bool) -> Result<ToolContext> {
 		project_id: None,
 		group_id: None,
 		project_files: None,
+		limits: crate::core::models::config::StorageLimits::defaults(),
 	})
 }
 

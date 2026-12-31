@@ -1,5 +1,7 @@
+pub(crate) use crate::services::web::route_policy::{JSON_BODY_LIMIT, MEMORY_IMPORT_BODY_LIMIT};
 use crate::{
 	Result,
+	core::models::config::StorageLimits,
 	services::web::{
 		HttpServerState,
 		handlers::{
@@ -19,13 +21,13 @@ use axum::{
 };
 use std::sync::Arc;
 
-pub(crate) use crate::services::web::route_policy::{JSON_BODY_LIMIT, MEMORY_IMPORT_BODY_LIMIT};
-
 /// Registers routes with the explicit body cap from the single route-policy
-/// table. Every endpoint must have a tier + body-limit entry; a missing entry
-/// panics while the router is built (and the route coverage test fails).
+/// table. The upload cap comes from the operator's limits, passed down from
+/// the setup flow. Every endpoint must have a tier + body-limit entry; a
+/// missing entry panics while the router is built (and the route coverage
+/// test fails).
 macro_rules! routes {
-	($router:expr; $( $method:ident $path:literal => $handler:expr ),+ $(,)?) => {{
+	($limits:expr, $router:expr; $( $method:ident $path:literal => $handler:expr ),+ $(,)?) => {{
 		let mut router = $router;
 		$(
 			router = router.route(
@@ -34,6 +36,7 @@ macro_rules! routes {
 					crate::services::web::route_policy::body_limit_for(
 						stringify!($method),
 						$path,
+						&$limits,
 					),
 				)),
 			);
@@ -44,8 +47,9 @@ macro_rules! routes {
 
 /// Protected provider routes: per-user API key management (presence only),
 /// the instance settings document and the live model list.
-pub fn provider_routes() -> Router<HttpServerState> {
+pub fn provider_routes(limits: &StorageLimits) -> Router<HttpServerState> {
 	routes!(
+		limits,
 		Router::new();
 		get "/providers/keys" => providers::key_status_handler,
 		put "/providers/{provider}/key" => providers::set_key_handler,
@@ -58,8 +62,9 @@ pub fn provider_routes() -> Router<HttpServerState> {
 
 /// Protected account routes: the per-user chat settings and memory files,
 /// remembered across devices.
-pub fn user_routes() -> Router<HttpServerState> {
+pub fn user_routes(limits: &StorageLimits) -> Router<HttpServerState> {
 	routes!(
+		limits,
 		Router::new();
 		get "/user/settings" => user_settings::get_user_settings_handler,
 		put "/user/settings" => user_settings::update_user_settings_handler,
@@ -79,8 +84,9 @@ pub fn user_routes() -> Router<HttpServerState> {
 
 /// Protected chat routes: conversations and their streamed messages, plus
 /// attachment upload and serving.
-pub fn chat_routes() -> Router<HttpServerState> {
+pub fn chat_routes(limits: &StorageLimits) -> Router<HttpServerState> {
 	routes!(
+		limits,
 		Router::new();
 		post "/conversations" => chat::create_conversation_handler,
 		get "/conversations" => chat::list_conversations_handler,
@@ -121,8 +127,9 @@ pub fn chat_routes() -> Router<HttpServerState> {
 /// Protected artifact routes: artifact CRUD and preview-token minting. Creating
 /// an artifact provisions its folder; deleting is soft and unlinks linked
 /// conversations. The trash view and the delete-undo restore mirror chats.
-pub fn artifact_routes() -> Router<HttpServerState> {
+pub fn artifact_routes(limits: &StorageLimits) -> Router<HttpServerState> {
 	routes!(
+		limits,
 		Router::new();
 		post "/artifacts" => artifact::create_artifact_handler,
 		get "/artifacts" => artifact::list_artifacts_handler,
@@ -139,8 +146,9 @@ pub fn artifact_routes() -> Router<HttpServerState> {
 /// Protected project routes: project CRUD and the files of its shared folder.
 /// Creating a project provisions its folder; deleting is hard and unlinks its
 /// chats.
-pub fn project_routes() -> Router<HttpServerState> {
+pub fn project_routes(limits: &StorageLimits) -> Router<HttpServerState> {
 	routes!(
+		limits,
 		Router::new();
 		post "/projects" => project::create_project_handler,
 		get "/projects" => project::list_projects_handler,
@@ -158,8 +166,9 @@ pub fn project_routes() -> Router<HttpServerState> {
 /// iframe's asset requests cannot rely on cookies in all browsers). The token
 /// segment precedes the file tree so relative assets inherit it; empty path
 /// serves index.html.
-pub fn preview_routes() -> Router<HttpServerState> {
+pub fn preview_routes(limits: &StorageLimits) -> Router<HttpServerState> {
 	routes!(
+		limits,
 		Router::new();
 		get "/artifacts/{id}/preview/{token}" => artifact::get_artifact_preview_index_handler,
 		get "/artifacts/{id}/preview/{token}/" => artifact::get_artifact_preview_index_handler,
@@ -171,8 +180,9 @@ pub fn preview_routes() -> Router<HttpServerState> {
 /// [`preview_routes`], authenticated by the token minted via
 /// `POST /conversations/{id}/preview-token`. The preview always targets the
 /// concrete shared file, so there is no index fallback route.
-pub fn workspace_preview_routes() -> Router<HttpServerState> {
+pub fn workspace_preview_routes(limits: &StorageLimits) -> Router<HttpServerState> {
 	routes!(
+		limits,
 		Router::new();
 		get "/conversations/{id}/preview/{token}/{*path}" => chat::get_workspace_preview_handler,
 	)
@@ -181,8 +191,9 @@ pub fn workspace_preview_routes() -> Router<HttpServerState> {
 /// Public auth routes: register is the only non-admin route that creates an
 /// account; the whitelist gate lives inside the core handlers, the rate
 /// limits in services/web/route_policy.rs.
-pub fn auth_routes() -> Router<HttpServerState> {
+pub fn auth_routes(limits: &StorageLimits) -> Router<HttpServerState> {
 	routes!(
+		limits,
 		Router::new();
 		post "/auth/register" => auth::register_handler,
 		post "/auth/login" => auth::login_handler,
@@ -196,8 +207,9 @@ pub fn auth_routes() -> Router<HttpServerState> {
 
 /// Authenticated account routes; rate limits live in
 /// services/web/route_policy.rs.
-pub fn protected_auth_routes() -> Router<HttpServerState> {
+pub fn protected_auth_routes(limits: &StorageLimits) -> Router<HttpServerState> {
 	routes!(
+		limits,
 		Router::new();
 		get "/auth/me" => auth::me_handler,
 		patch "/auth/me" => auth::update_me_handler,
@@ -207,8 +219,9 @@ pub fn protected_auth_routes() -> Router<HttpServerState> {
 /// Admin routes: the whitelist gate that register checks against, the
 /// instance provider configuration and per-model verification of allowed
 /// providers.
-pub fn admin_routes() -> Router<HttpServerState> {
+pub fn admin_routes(limits: &StorageLimits) -> Router<HttpServerState> {
 	routes!(
+		limits,
 		Router::new();
 		put "/settings" => instance_settings::update_settings_handler,
 		post "/admin/whitelist" => auth::whitelist_invite_handler,
@@ -241,16 +254,19 @@ pub fn router(state: &HttpServerState) -> Result<Router<HttpServerState>> {
 			"/healthcheck",
 			get(system::healthcheck_handler).layer(DefaultBodyLimit::max(JSON_BODY_LIMIT)),
 		)
-		.nest("/api/v1", guarded(rate_limit::enforced(auth_routes(), state)))
-		.nest("/api/v1", guarded(protected(protected_auth_routes(), state)))
-		.nest("/api/v1", guarded(protected(provider_routes(), state)))
-		.nest("/api/v1", guarded(protected(user_routes(), state)))
-		.nest("/api/v1", guarded(protected(chat_routes(), state)))
-		.nest("/api/v1", guarded(protected(artifact_routes(), state)))
-		.nest("/api/v1", guarded(protected(project_routes(), state)))
-		.nest("/api/v1", guarded(preview_protected(preview_routes(), state)))
-		.nest("/api/v1", guarded(workspace_preview_protected(workspace_preview_routes(), state)))
-		.nest("/api/v1", guarded(admin_only(admin_routes(), state)))
+		.nest("/api/v1", guarded(rate_limit::enforced(auth_routes(&state.limits), state)))
+		.nest("/api/v1", guarded(protected(protected_auth_routes(&state.limits), state)))
+		.nest("/api/v1", guarded(protected(provider_routes(&state.limits), state)))
+		.nest("/api/v1", guarded(protected(user_routes(&state.limits), state)))
+		.nest("/api/v1", guarded(protected(chat_routes(&state.limits), state)))
+		.nest("/api/v1", guarded(protected(artifact_routes(&state.limits), state)))
+		.nest("/api/v1", guarded(protected(project_routes(&state.limits), state)))
+		.nest("/api/v1", guarded(preview_protected(preview_routes(&state.limits), state)))
+		.nest(
+			"/api/v1",
+			guarded(workspace_preview_protected(workspace_preview_routes(&state.limits), state)),
+		)
+		.nest("/api/v1", guarded(admin_only(admin_routes(&state.limits), state)))
 		// last, so it only catches paths no route above matched
 		.nest("/api/v1", guarded(Router::new().fallback(system::not_found_handler)));
 

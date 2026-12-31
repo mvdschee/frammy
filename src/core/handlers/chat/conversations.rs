@@ -21,7 +21,7 @@ use crate::{
 			providers::keys as provider_keys,
 			purge::enqueue_purge_job,
 			settings::{instance_settings, user_settings as user_settings_core},
-			storage::{StorageGuard, UserStorage},
+			storage::{Quota, StorageGuard, UserStorage},
 			usage as usage_accounting,
 		},
 		models::{
@@ -40,7 +40,7 @@ use crate::{
 					UpdateConversationPayload,
 				},
 			},
-			config::{DataDir, LocalModelsUrl},
+			config::{DataDir, LocalModelsUrl, StorageLimits},
 			filesystem::{ConversationPath, RelativePath, SafePath, ToolWorkspace},
 			lifecycle::{PurgeGeneration, PurgeTarget},
 			settings::ZeroRetention,
@@ -432,11 +432,12 @@ pub fn restore_conversations_bulk(
 /// the removal runs under the account's storage lock.
 pub(crate) fn remove_workspace(
 	data_dir: &DataDir,
+	limits: &StorageLimits,
 	user_id: UserId,
 	conversation_id: ConversationId,
 ) -> Result<()> {
 	let workspace = workspace_dir(data_dir, user_id, conversation_id)?;
-	let storage = UserStorage::for_user(data_dir, user_id)?;
+	let storage = UserStorage::for_user(data_dir, user_id, limits)?;
 	let relative = storage.relative_to(workspace.as_ref())?;
 	storage.with_lock(|guard| guard.delete_dir_tree(&relative))
 }
@@ -491,6 +492,7 @@ fn insert_message(db: &Database, user_id: UserId, message: &Message) -> Result<(
 fn insert_user_message_with_attachments(
 	db: &Database,
 	storage: &UserStorage,
+	limits: &StorageLimits,
 	user_id: UserId,
 	message: &Message,
 	inputs: Option<Vec<AttachmentInput>>,
@@ -530,6 +532,7 @@ fn insert_user_message_with_attachments(
 		for input in &inputs {
 			match attachments::finalize_pending_in(
 				guard,
+				limits,
 				message.conversation_id,
 				input.id,
 				input.file_name.as_ref(),
@@ -715,6 +718,9 @@ struct ReplyContext {
 	/// Config value the `local` provider streams from, threaded through from
 	/// the web state so the provider itself stays config-free.
 	local_models_url: Option<LocalModelsUrl>,
+	/// Boot-time storage limits, threaded through from the web state so file
+	/// writes and attachment finalization enforce the operator's quotas.
+	limits: StorageLimits,
 }
 
 /// Builds the per-send system prompt, ordered from general to specific: the
@@ -811,6 +817,17 @@ fn build_system_prompt(
 	Ok(system_prompt)
 }
 
+/// Everything one send request needs from its environment, bundled at the
+/// call site so the signature stays small and the config flow stays visible:
+/// the store, the data dir, the operator's storage limits and the `local`
+/// provider endpoint.
+pub struct SendEnv {
+	pub db: Arc<Database>,
+	pub data_dir: DataDir,
+	pub limits: StorageLimits,
+	pub local_models_url: Option<LocalModelsUrl>,
+}
+
 /// Sends a user message and returns the conversation's stream hub: the run
 /// the reply is emitted into.
 ///
@@ -822,14 +839,18 @@ fn build_system_prompt(
 /// completes them, so history survives disconnects up to the last completed
 /// round. The run outlives its first consumer — a disconnect never stops it.
 pub async fn send_message(
-	db: Arc<Database>,
-	data_dir: DataDir,
+	env: SendEnv,
 	caller: Caller,
 	conversation_id: ConversationId,
 	payload: SendMessagePayload,
 	registry: &StreamRegistry,
-	local_models_url: Option<LocalModelsUrl>,
 ) -> Result<Arc<HubStream>> {
+	let SendEnv {
+		db,
+		data_dir,
+		limits,
+		local_models_url,
+	} = env;
 	let user_id = caller.id;
 	let conversation = load_owned_conversation(&db, user_id, conversation_id)?;
 	// Serializes send setup with delete/stop/restore/purge for this
@@ -879,12 +900,20 @@ pub async fn send_message(
 	let user_message = Message::try_new_text(conversation.id, ChatRole::User, content.clone())?;
 	let db_io = Arc::clone(&db);
 	let data_dir_io = data_dir.clone();
+	let limits_io = limits;
 	let user_message_io = user_message.clone();
 	let conversation_id = conversation.id;
 
 	let mut messages: Vec<ChatMessage> = spawn_blocking(move || -> Result<Vec<ChatMessage>> {
-		let storage = UserStorage::for_user(&data_dir_io, user_id)?;
-		insert_user_message_with_attachments(&db_io, &storage, user_id, &user_message_io, inputs)?;
+		let storage = UserStorage::for_user(&data_dir_io, user_id, &limits_io)?;
+		insert_user_message_with_attachments(
+			&db_io,
+			&storage,
+			&limits_io,
+			user_id,
+			&user_message_io,
+			inputs,
+		)?;
 		// Compacted conversations send the summary system message plus the
 		// recency window verbatim; without a compaction this is the full
 		// history, unchanged.
@@ -931,6 +960,7 @@ pub async fn send_message(
 		actor,
 		conversation,
 		local_models_url,
+		limits,
 	};
 
 	spawn_reply_loop(ctx.clone(), data_dir, provider, messages, Arc::clone(&hub));
@@ -964,6 +994,7 @@ fn spawn_reply_loop(
 			actor,
 			conversation,
 			zero_retention,
+			limits,
 			..
 		} = ctx;
 		let conversation_id = conversation.id;
@@ -988,7 +1019,8 @@ fn spawn_reply_loop(
 				return;
 			},
 		};
-		let storage = UserStorage::from_root(user_id, storage_root.clone());
+		let storage =
+			UserStorage::from_root(user_id, storage_root.clone(), Quota::from_limits(&limits));
 		if let Err(e) = ensure_workspace(&storage, workspace.as_ref()) {
 			tracing::error!("workspace setup for conversation {conversation_id}: {}", e.label());
 			hub.emit(ReplyEvent::Failed(ReplyError::WorkspaceUnavailable));
@@ -1041,6 +1073,7 @@ fn spawn_reply_loop(
 			project_id,
 			group_id,
 			project_files,
+			limits,
 		};
 		let tools = chat_tools::registered_tools(&tool_ctx);
 		let mut accumulated = String::new();
@@ -1525,6 +1558,7 @@ pub(crate) fn tool_roots(
 pub fn load_workspace_file(
 	db: &Database,
 	data_dir: &DataDir,
+	limits: &StorageLimits,
 	user_id: UserId,
 	conversation_id: ConversationId,
 	raw_path: &str,
@@ -1535,7 +1569,7 @@ pub fn load_workspace_file(
 	let (workspace, _) =
 		tool_roots(db, data_dir, user_id, &conversation).map_err(|_| not_found())?;
 
-	filesystem::serve_file_under(workspace.as_ref(), raw_path, filesystem::MAX_UPLOAD_BYTES as u64)
+	filesystem::serve_file_under(workspace.as_ref(), raw_path, limits.max_upload_bytes as u64)
 		.map_err(|_| not_found())
 }
 
