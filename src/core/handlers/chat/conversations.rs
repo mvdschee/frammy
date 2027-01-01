@@ -723,13 +723,38 @@ struct ReplyContext {
 const LINKED_ARTIFACTS_MAX_ENTRIES: usize = 200;
 /// Largest injected linked-artifacts section, in characters.
 const LINKED_ARTIFACTS_MAX_CHARS: usize = 32 * 1024;
+/// Largest linked design-system `README.md` inlined into the prompt, in bytes.
+const LINKED_README_MAX_BYTES: usize = 6 * 1024;
+
+/// The linked design system's `README.md` (its rules and component list),
+/// bounded to [`LINKED_README_MAX_BYTES`]; `None` when there is no readable,
+/// non-empty README.
+fn linked_readme(folder: &SafePath) -> Option<String> {
+	let path = RelativePath::try_new("README.md").ok()?;
+	let metadata = filesystem::regular_metadata_under(folder, &path).ok()?;
+	if !metadata.is_file() {
+		return None;
+	}
+	let bytes = filesystem::read_prefix_under(folder, &path, LINKED_README_MAX_BYTES).ok()?;
+	let truncated = metadata.len() > bytes.len() as u64;
+	let text = String::from_utf8_lossy(&bytes).trim().to_string();
+	if text.is_empty() {
+		return None;
+	}
+	Some(if truncated {
+		format!("{text}\n(README truncated; read the rest with `read_file`)")
+	} else {
+		text
+	})
+}
 
 /// Builds the injected `## Linked artifacts` section for an artifact chat:
 /// one block per outgoing link that is mounted as a folder (the linked design
 /// systems at `/design_system/`), with a names-only file index under the
-/// read-only mount, capped. Empty string when the artifact has no live
-/// outgoing links, or when the chat has no artifact at all. File contents are
-/// never inlined; the model reads on demand through `read_file`.
+/// read-only mount plus the system's `README.md` rules, capped. Empty string
+/// when the artifact has no live outgoing links, or when the chat has no
+/// artifact at all. Other file contents are never inlined; the model reads on
+/// demand through `read_file`.
 fn linked_artifacts_section(
 	db: &Database,
 	data_dir: &DataDir,
@@ -767,6 +792,11 @@ fn linked_artifacts_section(
 			if entries.len() >= LINKED_ARTIFACTS_MAX_ENTRIES {
 				section.push_str("\n(index truncated)");
 			}
+		}
+
+		if let Some(readme) = linked_readme(&artifact.folder) {
+			section.push_str("\n\n#### README.md\n\n");
+			section.push_str(&readme);
 		}
 	}
 	if section.chars().count() > LINKED_ARTIFACTS_MAX_CHARS {

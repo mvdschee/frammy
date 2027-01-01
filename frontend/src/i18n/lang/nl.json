@@ -250,7 +250,9 @@
         "hidePreview": "Voorbeeld verbergen",
         "showPreview": "Voorbeeld tonen",
         "fullscreenPreview": "Schermvullend",
-        "exitFullscreen": "Schermvullend sluiten"
+        "exitFullscreen": "Schermvullend sluiten",
+        "galleryBack": "Terug naar alle kaarten",
+        "galleryOpen": "{title} openen"
     },
     "groups": {
         "new": "Nieuwe groep",

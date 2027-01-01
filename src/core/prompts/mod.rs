@@ -36,33 +36,61 @@ pub fn artifact_section(kind: ArtifactKind) -> &'static str {
 
 /// Added for a design artifact: the files under `/artifact/` are rendered as
 /// a live preview, so the model edits them in place under the preview's
-/// sandbox rules.
+/// sandbox rules; a linked design system is read-only and copied in.
 pub const DESIGN_STUDIO: &str = "## Design studio\n\nThe files under `/artifact/` are this \
 	design's and are shown as a live preview next to the conversation. Change the existing \
 	files in place instead of rewriting them from scratch, and keep asset paths relative. \
-	The preview blocks network access: no CDN or external assets or fonts, and no inline \
-	scripts — put JavaScript in external relative `.js` files. Before presenting a change, \
-	check the rendered page with `render_preview` when that tool is available and fix what \
-	looks wrong.";
+	When a design system is linked at `/design_system/` (read-only): read its `README.md` \
+	and `tokens.css` first, build with its tokens and component classes, and copy any file \
+	you need into `/artifact/` — the preview serves only this design's folder. The preview \
+	blocks network access except Google Fonts: a stylesheet link to \
+	`https://fonts.googleapis.com` loads (the fonts come from fonts.gstatic.com), and no \
+	other CDN or external asset does. Inline scripts and relative `.js` files both run in \
+	the preview. Before presenting a change, check the rendered page with `render_preview` \
+	when that tool is available and fix what looks wrong.";
 
 /// Added for a design-system artifact: `/design_system/` holds the design
-/// system's plain files (tokens, components, guidelines), edited the same
-/// way; designs linked to it read them read-only.
+/// system's files in a fixed layout the studio gallery reads from
+/// `manifest.json`; designs linked to it read them read-only.
 pub const DESIGN_SYSTEM_STUDIO: &str = "## Design system\n\nThis artifact is a design system: \
-	the files under `/design_system/` hold the token, component and guideline files other \
-	designs build on; designs linked to it read them read-only. Keep the layout plain files \
-	and keep asset paths relative; when a tokens file defines custom properties or variables, \
-	keep new values consistent with the existing naming. The preview blocks network access: \
-	no CDN or external assets or fonts, and no inline scripts — put JavaScript in external \
-	relative `.js` files. Before presenting a change, check the rendered page with \
-	`render_preview` when that tool is available and fix what looks wrong.";
+	the files under `/design_system/` are what other designs build on, and designs linked \
+	to it read them read-only. Keep this layout and keep every asset path relative:\n\n\
+	`/design_system/`\n\
+	- `README.md` — the system in plain rules: colour with contrast limits, type, space, \
+	shapes, states, motion, content rules, fonts, and what the system avoids.\n\
+	- `tokens.css` — every design token as a CSS custom property, each with a comment saying \
+	where it is used and where it must not be.\n\
+	- `components/bundle.css` — component styles, motion values and browser surfaces (focus \
+	ring, selection, scrollbars), as plain classes on plain HTML.\n\
+	- `components/bundle.js` — only behaviour that needs script (state, keyboard, canvas).\n\
+	- `components/<Name>/README.md` — when to use the component, its markup and classes, \
+	states, accessibility, and what not to do.\n\
+	- `components/<Name>/preview.html` — a real render of that component with its states.\n\
+	- `preview/<group>.html` — one specimen page per component group.\n\
+	- `index.html` — the overview: the system laid out as real pages, not a wall of \
+	swatches.\n\
+	- `manifest.json` — the card index the studio gallery reads: `name` and `cards` of \
+	`{file, title, group, summary, height}`; `file` is relative to the system root and \
+	`height` is the card frame's pixel height, like \
+	{\"name\": \"Brand\", \"cards\": [{\"file\": \"index.html\", \"title\": \"Overview\", \
+	\"group\": \"Overview\", \"height\": 900}, {\"file\": \"components/Button/preview.html\", \
+	\"title\": \"Button\", \"group\": \"Actions\", \"summary\": \"Square outlined button\", \
+	\"height\": 200}]}. Keep it in step when you add a component or page.\n\n\
+	Keep components framework-free: plain CSS classes and markup, no vendored runtime unless \
+	the system genuinely needs one. Fonts load from Google Fonts only, through a stylesheet \
+	link to `https://fonts.googleapis.com` (the fonts come from fonts.gstatic.com); no other \
+	CDN or external asset loads, and inline scripts and relative `.js` files both run in the \
+	preview. Before presenting a change, check the pages with `render_preview` when that tool \
+	is available and fix what looks wrong.";
 
 /// Introduces the linked-artifacts index in the chat system prompt: one
-/// block per outgoing link with its file names/paths only. Contents stay on
-/// disk, read on demand with `read_file` through the read-only mount.
+/// block per outgoing link with its file names/paths, plus the linked design
+/// system's `README.md` rules. Other contents stay on disk, read on demand
+/// with `read_file` through the read-only mount.
 pub const LINKED_ARTIFACTS_PREAMBLE: &str = "The artifacts linked to this one, each with its \
-	files under a read-only folder. The index does not carry file contents: when a linked \
-	artifact's content is needed, read the file with `read_file` using its path below.";
+	files under a read-only folder. A linked design system's `README.md` carries its rules \
+	and is included with its index; for any other file, read it with `read_file` using its \
+	path below.";
 
 /// Cross-chat tools (`chat_search`, `chat_read`): strict rules on when not to
 /// use them. Placed in the system prompt whenever those tools are offered, so

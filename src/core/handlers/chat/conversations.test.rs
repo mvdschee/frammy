@@ -1150,7 +1150,7 @@ fn create_design_system(
 }
 
 #[test]
-fn the_prompt_injects_linked_artifact_indexes_without_contents() -> Result<()> {
+fn the_prompt_injects_linked_artifact_indexes_and_readme_without_other_contents() -> Result<()> {
 	let (db, dir) = open_db("frammy-conversations-test-linked-prompt")?;
 	let data_dir = data_dir_for(&dir)?;
 	let user = seed_user(&db, UserId::new());
@@ -1165,6 +1165,11 @@ fn the_prompt_injects_linked_artifact_indexes_without_contents() -> Result<()> {
 		"tokens/colors.css",
 		b":root { --brand: #123456; }",
 	)?;
+	write_test_file(
+		system_folder.as_ref().as_str(),
+		"README.md",
+		b"Rules: square corners only, one accent per page.",
+	)?;
 
 	let conversation =
 		create_conversation(&db, user, create_conversation_payload(Some(design.id))?)?;
@@ -1175,9 +1180,62 @@ fn the_prompt_injects_linked_artifact_indexes_without_contents() -> Result<()> {
 	assert!(prompt.contains("/design_system/tokens/colors.css"), "{prompt}");
 	assert!(!prompt.contains("Artifact id:"), "{prompt}");
 	assert!(!prompt.contains("read_linked_artifact"), "{prompt}");
-	// names and paths only: no file contents are inlined
+	// the system's README rules travel with the index; other contents stay on disk
+	assert!(prompt.contains("#### README.md"), "{prompt}");
+	assert!(prompt.contains("one accent per page"), "{prompt}");
 	assert!(!prompt.contains("--brand"), "{prompt}");
 	Ok(())
+}
+
+#[test]
+fn a_linked_readme_is_capped_and_a_missing_one_falls_back_to_names_only() -> Result<()> {
+	let (db, dir) = open_db("frammy-conversations-test-linked-readme-cap")?;
+	let data_dir = data_dir_for(&dir)?;
+	let user = seed_user(&db, UserId::new());
+	let limits = crate::core::models::config::StorageLimits::defaults();
+
+	let design = create_design(&db, &data_dir, &limits, user, "Landing page")?;
+	let system = create_design_system(&db, &data_dir, &limits, user, "Brand system")?;
+	add_artifact_link(&db, user, design.id, system.id)?;
+	let root = artifact_dir(&data_dir, user, system.id)?;
+	let root = root.as_ref().as_str();
+
+	// no README yet: the index alone, nothing inlined
+	let section = linked_artifacts_section(&db, &data_dir, user, design.id)?;
+	assert!(!section.contains("#### README.md"), "{section}");
+
+	// oversized README: cut at the cap with a note pointing at the read tool
+	let mut big = String::from("rule\n");
+	while big.len() < super::LINKED_README_MAX_BYTES * 2 {
+		big.push_str("rule\n");
+	}
+	write_test_file(root, "README.md", big.as_bytes())?;
+	let section = linked_artifacts_section(&db, &data_dir, user, design.id)?;
+	assert!(section.contains("#### README.md"), "{section}");
+	assert!(section.contains("(README truncated; read the rest with `read_file`)"), "{section}");
+	Ok(())
+}
+
+#[test]
+fn the_design_system_prompt_carries_the_file_contract() {
+	let section = prompts::artifact_section(ArtifactKind::DesignSystem);
+	for name in [
+		"README.md",
+		"tokens.css",
+		"components/bundle.css",
+		"components/bundle.js",
+		"components/<Name>/README.md",
+		"components/<Name>/preview.html",
+		"preview/<group>.html",
+		"index.html",
+		"manifest.json",
+		"fonts.googleapis.com",
+	] {
+		assert!(section.contains(name), "missing {name}: {section}");
+	}
+	let design = prompts::artifact_section(ArtifactKind::Design);
+	assert!(design.contains("/design_system/"), "{design}");
+	assert!(!design.contains("manifest.json"), "{design}");
 }
 
 #[test]

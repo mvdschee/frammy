@@ -193,6 +193,7 @@
                 v-if="showArtifactPreview && artifactId"
                 :artifact-id="artifactId"
                 :title="artifactTitle"
+                :kind="artifactKind"
                 :messages="messages"
                 :rounds="stream.rounds"
                 :streaming="stream.active"
@@ -230,7 +231,7 @@ import { useRoute, useRouter } from "vue-router";
 import ModelPicker from "@/shared/components/ModelPicker.vue";
 import CompactButton from "@/features/chat/components/CompactButton.vue";
 import ArtifactPreview from "@/features/chat/components/ArtifactPreview.vue";
-import { getArtifact } from "@/features/artifacts/api/artifacts";
+import { getArtifact, type ArtifactKind } from "@/features/artifacts/api/artifacts";
 import { useSettings, type ModelSettings } from "@/features/settings/api/userSettings";
 import { useProjects } from "@/features/projects/composables/useProjects";
 import Composer from "../components/Composer.vue";
@@ -320,6 +321,7 @@ const projectName = computed(() => {
     return project?.title ?? t("projects.projectFallback");
 });
 const artifactTitle = ref("");
+const artifactKind = ref<ArtifactKind | null>(null);
 const mobileView = ref<"chat" | "preview">("chat");
 const previewClosed = ref(false);
 
@@ -371,12 +373,16 @@ const drag = ref<{ startX: number; startWidth: number } | null>(null);
 
 const previewStyle = computed(() => (previewWidth.value ? { "--studio-width": `${previewWidth.value}px` } : undefined));
 
-// The preview header's title comes from the artifact; a failed lookup has no
-// kind to name, so it falls back to a neutral label.
-async function refreshArtifactTitle(id: string): Promise<void> {
+// The preview header's title and the preview's layout (a design system shows
+// its card gallery) come from the artifact; a failed lookup falls back to a
+// neutral label.
+async function refreshArtifact(id: string): Promise<void> {
     try {
         const artifact = await getArtifact(id);
-        if (artifactId.value === id) artifactTitle.value = artifact.title;
+        if (artifactId.value === id) {
+            artifactTitle.value = artifact.title;
+            artifactKind.value = artifact.kind;
+        }
     } catch {
         if (artifactId.value === id) artifactTitle.value = t("artifacts.artifactFallback");
     }
@@ -388,7 +394,8 @@ watch(
         mobileView.value = "chat";
         previewClosed.value = false;
         artifactTitle.value = "";
-        if (id) void refreshArtifactTitle(id);
+        artifactKind.value = null;
+        if (id) void refreshArtifact(id);
     },
     { immediate: true },
 );
@@ -399,7 +406,7 @@ watch(
     () => activeConversation.value?.title ?? null,
     (title) => {
         const id = artifactId.value;
-        if (title && id) void refreshArtifactTitle(id);
+        if (title && id) void refreshArtifact(id);
     },
 );
 
