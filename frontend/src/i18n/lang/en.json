@@ -250,9 +250,7 @@
         "hidePreview": "Hide preview",
         "showPreview": "Show preview",
         "fullscreenPreview": "Fullscreen",
-        "exitFullscreen": "Exit fullscreen",
-        "galleryBack": "Back to all cards",
-        "galleryOpen": "Open {title}"
+        "exitFullscreen": "Exit fullscreen"
     },
     "groups": {
         "new": "New group",

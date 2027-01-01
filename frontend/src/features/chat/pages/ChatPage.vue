@@ -373,9 +373,9 @@ const drag = ref<{ startX: number; startWidth: number } | null>(null);
 
 const previewStyle = computed(() => (previewWidth.value ? { "--studio-width": `${previewWidth.value}px` } : undefined));
 
-// The preview header's title and the preview's layout (a design system shows
-// its card gallery) come from the artifact; a failed lookup falls back to a
-// neutral label.
+// The preview header's title and the preview's entry point (a design system
+// loads the stitched studio document) come from the artifact; a failed lookup
+// falls back to a neutral label.
 async function refreshArtifact(id: string): Promise<void> {
     try {
         const artifact = await getArtifact(id);

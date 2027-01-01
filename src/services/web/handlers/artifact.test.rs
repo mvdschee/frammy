@@ -267,6 +267,43 @@ async fn preview_content_types_match_extension() -> crate::Result<()> {
 }
 
 #[tokio::test]
+async fn preview_serves_the_stitched_studio_document() -> crate::Result<()> {
+	let fx = fixture().await?;
+	fx.write(
+		"manifest.json",
+		br#"{"name":"Brand","cards":[{"file":"index.html","title":"Overview","group":"Overview"},{"file":"preview/a.html","title":"Actions","group":"Foundations"}]}"#,
+	)?;
+	fx.write("tokens.css", b":root{}")?;
+	fx.write("components/bundle.js", b"1;")?;
+	fx.write(
+		"index.html",
+		b"<!doctype html><html><head><link rel=\"stylesheet\" href=\"tokens.css\"></head>\
+			<body><h1>One</h1></body></html>",
+	)?;
+	fx.write(
+		"preview/a.html",
+		b"<!doctype html><html><head><link rel=\"stylesheet\" href=\"../tokens.css\">\
+			<style>html,body{margin:0}</style></head><body><h1>Two</h1>\
+			<script src=\"../components/bundle.js\"></script></body></html>",
+	)?;
+
+	let (status, headers, body) = call(&fx.app, fx.preview_request("__studio.html?t=1")?).await?;
+	assert_eq!(status, StatusCode::OK);
+	assert_eq!(header(&headers, "content-type").as_deref(), Some("text/html"));
+	assert_eq!(header(&headers, "cache-control").as_deref(), Some("no-store"));
+	assert_eq!(header(&headers, "content-security-policy").as_deref(), Some(PREVIEW_CSP));
+	assert!(header(&headers, "x-frame-options").is_none());
+
+	let html = String::from_utf8(body).map_err(|e| crate::Error::Config(e.to_string()))?;
+	assert!(html.contains("id=\"ds-section-0\""));
+	assert!(html.contains("id=\"ds-section-1\""));
+	// the shared stylesheet is emitted once for both cards
+	assert_eq!(html.matches("href=\"tokens.css\"").count(), 1);
+	assert_eq!(html.matches("src=\"components/bundle.js\"").count(), 1);
+	Ok(())
+}
+
+#[tokio::test]
 async fn preview_rejects_traversal_symlinks_and_directory_listing() -> crate::Result<()> {
 	let fx = fixture().await?;
 	fx.write("index.html", b"<h1>ok</h1>")?;

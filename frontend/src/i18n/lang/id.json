@@ -250,9 +250,7 @@
         "hidePreview": "Sembunyikan pratinjau",
         "showPreview": "Tampilkan pratinjau",
         "fullscreenPreview": "Layar penuh",
-        "exitFullscreen": "Keluar dari layar penuh",
-        "galleryBack": "Kembali ke semua kartu",
-        "galleryOpen": "Buka {title}"
+        "exitFullscreen": "Keluar dari layar penuh"
     },
     "groups": {
         "new": "Grup baru",

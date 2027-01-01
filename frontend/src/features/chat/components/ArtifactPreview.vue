@@ -1,19 +1,6 @@
 <template>
     <section class="artifact-preview" :class="{ expanded }">
         <header class="preview-bar">
-            <button
-                v-if="galleryNavigation"
-                class="action"
-                type="button"
-                :aria-label="t('artifacts.galleryBack')"
-                :title="t('artifacts.galleryBack')"
-                @click="backToGallery"
-            >
-                <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
-                    <path d="M19 12H5" />
-                    <path d="M12 19l-7-7 7-7" />
-                </svg>
-            </button>
             <span class="preview-title">{{ title }}</span>
             <div class="preview-actions">
                 <button
@@ -60,38 +47,9 @@
                 </button>
             </div>
         </header>
-        <div class="preview-body" :class="{ gallery: showGallery }">
-            <div v-if="showGallery" class="gallery">
-                <section v-for="group in cardGroups" :key="group.name" class="gallery-group">
-                    <h2 class="gallery-group-name">{{ group.name }}</h2>
-                    <div class="gallery-cards">
-                        <div v-for="card in group.cards" :key="card.file" class="card">
-                            <div class="card-head">
-                                <span class="card-title">{{ card.title }}</span>
-                                <span v-if="card.summary" class="card-summary">{{ card.summary }}</span>
-                            </div>
-                            <div class="card-frame" :style="{ height: `${cardHeight(card)}px` }">
-                                <iframe
-                                    class="card-document"
-                                    :src="cardSrc(card.file)"
-                                    :title="card.title"
-                                    sandbox="allow-scripts allow-forms allow-popups"
-                                    loading="lazy"
-                                    tabindex="-1"
-                                ></iframe>
-                                <button
-                                    class="card-open"
-                                    type="button"
-                                    :aria-label="t('artifacts.galleryOpen').replace('{title}', card.title)"
-                                    @click="openCard(card.file)"
-                                ></button>
-                            </div>
-                        </div>
-                    </div>
-                </section>
-            </div>
+        <div class="preview-body">
             <iframe
-                v-else-if="frameSrc"
+                v-if="frameSrc"
                 ref="frameEl"
                 class="preview-frame"
                 :src="frameSrc"
@@ -110,12 +68,6 @@
 <script lang="ts" setup>
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { mintPreviewToken, revokePreviewToken, type ArtifactKind } from "@/features/artifacts/api/artifacts";
-import {
-    DEFAULT_CARD_HEIGHT,
-    fetchManifest,
-    type DesignSystemManifest,
-    type ManifestCard,
-} from "@/features/artifacts/lib/manifest";
 import type { Message } from "@/features/chat/api/chat";
 import type { StreamRound } from "@/features/chat/composables/useChat";
 import { parseToolCalls } from "../lib/turn";
@@ -124,9 +76,10 @@ import { t } from "@/i18n";
 // The live preview half of the studio: serves the artifact's index.html in an
 // opaque-origin sandboxed iframe and reloads it (cache-busted) whenever the
 // assistant changes files, a turn finishes, the window regains focus, or the
-// user presses reload. A design system with a valid manifest.json shows a
-// card gallery instead: one sandboxed frame per card, and a card opens its
-// page in the full panel.
+// user presses reload. A design system loads the stitched studio document
+// (`__studio.html`): the backend renders every manifest card into one page
+// with its own section nav, so the panel keeps a single iframe and each
+// shared stylesheet/script is fetched once.
 const props = withDefaults(
     defineProps<{
         artifactId: string;
@@ -146,9 +99,6 @@ const RELOAD_DEBOUNCE_MS = 300;
 
 const frameEl = ref<HTMLIFrameElement | null>(null);
 const baseUrl = ref<string | null>(null);
-const manifest = ref<DesignSystemManifest | null>(null);
-const view = ref<"gallery" | "page">("gallery");
-const pageFile = ref<string | null>(null);
 const loading = ref(true);
 const expanded = ref(false);
 const bust = ref(Date.now());
@@ -158,42 +108,11 @@ let operations: Promise<void> = Promise.resolve();
 let opQueued = false;
 let mounted = false;
 
-const showGallery = computed(() => manifest.value !== null && view.value === "gallery");
-const galleryNavigation = computed(() => manifest.value !== null && view.value === "page");
 const frameSrc = computed(() => {
-    if (!baseUrl.value || showGallery.value) return null;
-    return `${baseUrl.value}${pageFile.value ?? "index.html"}?t=${bust.value}`;
+    if (!baseUrl.value) return null;
+    const file = props.kind === "design_system" ? "__studio.html" : "index.html";
+    return `${baseUrl.value}${file}?t=${bust.value}`;
 });
-// Cards grouped by `group`, groups in first-appearance order.
-const cardGroups = computed(() => {
-    const groups: { name: string; cards: ManifestCard[] }[] = [];
-    for (const card of manifest.value?.cards ?? []) {
-        const group = groups.find((entry) => entry.name === card.group);
-        if (group) group.cards.push(card);
-        else groups.push({ name: card.group, cards: [card] });
-    }
-    return groups;
-});
-
-function cardSrc(file: string): string {
-    return `${baseUrl.value ?? ""}${file}?t=${bust.value}`;
-}
-
-function cardHeight(card: ManifestCard): number {
-    return card.height ?? DEFAULT_CARD_HEIGHT;
-}
-
-function openCard(file: string): void {
-    pageFile.value = file;
-    view.value = "page";
-    loading.value = true;
-}
-
-function backToGallery(): void {
-    pageFile.value = null;
-    view.value = "gallery";
-    loading.value = false;
-}
 
 // A stable key for every file-mutating tool call seen in the persisted history
 // or the active stream; any change means the files may have changed.
@@ -259,7 +178,6 @@ function scheduleSync(): void {
 async function syncToken(): Promise<void> {
     if (!shouldShow()) {
         baseUrl.value = null;
-        manifest.value = null;
         loading.value = true;
         if (mintedId !== null) {
             const id = mintedId;
@@ -288,31 +206,7 @@ async function syncToken(): Promise<void> {
     // A hide/switch queued behind this op will revoke and clear the base URL.
     if (!shouldShow() || props.artifactId !== desired) return;
     bust.value = Math.max(Date.now(), bust.value + 1);
-    const base = `/api/v1/artifacts/${desired}/preview/${encodeURIComponent(token)}/`;
-
-    if (props.kind === "design_system") {
-        // Read the card index before mounting any frame, so the plain
-        // index.html view never flashes ahead of the gallery.
-        const loaded = await fetchManifest(base, bust.value);
-        if (!shouldShow() || props.artifactId !== desired) return;
-        if (loaded) {
-            manifest.value = loaded;
-            baseUrl.value = base;
-            if (pageFile.value !== null && !loaded.cards.some((card) => card.file === pageFile.value)) {
-                pageFile.value = null;
-                view.value = "gallery";
-            }
-            if (showGallery.value) loading.value = false;
-            return;
-        }
-        // No usable manifest: fall back to the plain index.html view.
-        manifest.value = null;
-        pageFile.value = null;
-        view.value = "gallery";
-    } else {
-        manifest.value = null;
-    }
-    baseUrl.value = base;
+    baseUrl.value = `/api/v1/artifacts/${desired}/preview/${encodeURIComponent(token)}/`;
 }
 
 function scheduleReload(): void {
@@ -364,29 +258,26 @@ watch(
 );
 
 // A different artifact in the same slot revokes the old token and loads a
-// fresh document (or gallery).
+// fresh document.
 watch(
     () => props.artifactId,
     () => {
         cancelPending();
         baseUrl.value = null;
-        manifest.value = null;
-        view.value = "gallery";
-        pageFile.value = null;
         loading.value = true;
         scheduleSync();
     },
 );
 
 // The artifact lookup that carries the kind can land after the first token
-// sync; a design system then switches to its gallery. A null kind behaves
-// like a plain design, so only a real change re-syncs.
+// sync; a design system then switches from index.html to the stitched studio
+// document. A null kind behaves like a plain design, so only a real change
+// re-syncs.
 watch(
     () => props.kind,
     (kind, was) => {
         if ((kind ?? "design") === (was ?? "design")) return;
         cancelPending();
-        manifest.value = null;
         scheduleSync();
     },
 );
@@ -532,103 +423,6 @@ onUnmounted(() => {
     height: 100%;
     border: none;
     background: #fff;
-}
-
-.preview-body.gallery {
-    overflow-y: auto;
-    background: var(--bg);
-}
-
-.gallery {
-    display: flex;
-    flex-direction: column;
-    gap: 1.25rem;
-    padding: 1rem;
-}
-
-.gallery-group {
-    display: flex;
-    flex-direction: column;
-    gap: 0.5rem;
-}
-
-.gallery-group-name {
-    margin: 0;
-    color: var(--muted);
-    font-size: 0.72rem;
-    font-weight: 600;
-    letter-spacing: 0.05em;
-    text-transform: uppercase;
-}
-
-.gallery-cards {
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(17rem, 1fr));
-    gap: 0.75rem;
-}
-
-.card {
-    display: flex;
-    flex-direction: column;
-    min-width: 0;
-    overflow: hidden;
-    border: 1px solid var(--border);
-    border-radius: 0.6rem;
-    background: var(--raised);
-}
-
-.card-head {
-    display: flex;
-    flex-direction: column;
-    gap: 0.1rem;
-    padding: 0.55rem 0.7rem;
-    border-bottom: 1px solid var(--border);
-}
-
-.card-title {
-    font-size: 0.82rem;
-    font-weight: 600;
-}
-
-.card-summary {
-    display: -webkit-box;
-    overflow: hidden;
-    color: var(--muted);
-    font-size: 0.76rem;
-    line-height: 1.35;
-    -webkit-box-orient: vertical;
-    -webkit-line-clamp: 2;
-}
-
-.card-frame {
-    position: relative;
-    background: #fff;
-}
-
-.card-document {
-    display: block;
-    width: 100%;
-    height: 100%;
-    border: none;
-    background: #fff;
-    pointer-events: none;
-}
-
-.card-open {
-    position: absolute;
-    inset: 0;
-    border: none;
-    background: none;
-    cursor: pointer;
-
-    &:hover {
-        box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--accent) 55%, transparent);
-    }
-
-    &:focus-visible {
-        outline: 2px solid var(--accent);
-        outline-offset: -2px;
-    }
 }
 
 .loading {

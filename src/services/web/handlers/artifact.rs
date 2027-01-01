@@ -1,7 +1,7 @@
 use crate::{
 	Error,
 	core::{
-		handlers::artifact::artifacts as core_artifacts,
+		handlers::artifact::{artifacts as core_artifacts, studio as core_studio},
 		models::{
 			artifact::artifacts::{
 				ArtifactId, ArtifactLinkPayload, BulkArtifactPayload, CreateArtifactPayload,
@@ -272,13 +272,20 @@ fn serve_preview(
 	artifact_id: ArtifactId,
 	raw_path: &str,
 ) -> Response {
-	let response = match core_artifacts::load_preview_file(
-		&state.db,
-		&state.data_dir,
-		user_id,
-		artifact_id,
-		raw_path,
-	) {
+	// The design system's studio document is generated, not a file on disk:
+	// the reserved path is intercepted before the regular file lookup.
+	let loaded = if raw_path.trim_start_matches('/') == core_studio::STUDIO_DOCUMENT_PATH {
+		core_studio::load_studio_document(&state.db, &state.data_dir, user_id, artifact_id)
+	} else {
+		core_artifacts::load_preview_file(
+			&state.db,
+			&state.data_dir,
+			user_id,
+			artifact_id,
+			raw_path,
+		)
+	};
+	let response = match loaded {
 		Ok(file) => (
 			[
 				(header::CONTENT_TYPE, file.media_type.as_str().to_string()),

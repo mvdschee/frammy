@@ -50,7 +50,7 @@ pub const DESIGN_STUDIO: &str = "## Design studio\n\nThe files under `/artifact/
 	when that tool is available and fix what looks wrong.";
 
 /// Added for a design-system artifact: `/design_system/` holds the design
-/// system's files in a fixed layout the studio gallery reads from
+/// system's files in a fixed layout the studio stitches into one page from
 /// `manifest.json`; designs linked to it read them read-only.
 pub const DESIGN_SYSTEM_STUDIO: &str = "## Design system\n\nThis artifact is a design system: \
 	the files under `/design_system/` are what other designs build on, and designs linked \
@@ -69,19 +69,26 @@ pub const DESIGN_SYSTEM_STUDIO: &str = "## Design system\n\nThis artifact is a d
 	- `preview/<group>.html` — one specimen page per component group.\n\
 	- `index.html` — the overview: the system laid out as real pages, not a wall of \
 	swatches.\n\
-	- `manifest.json` — the card index the studio gallery reads: `name` and `cards` of \
-	`{file, title, group, summary, height}`; `file` is relative to the system root and \
-	`height` is the card frame's pixel height, like \
-	{\"name\": \"Brand\", \"cards\": [{\"file\": \"index.html\", \"title\": \"Overview\", \
-	\"group\": \"Overview\", \"height\": 900}, {\"file\": \"components/Button/preview.html\", \
-	\"title\": \"Button\", \"group\": \"Actions\", \"summary\": \"Square outlined button\", \
-	\"height\": 200}]}. Keep it in step when you add a component or page.\n\n\
+	- `manifest.json` — the index the studio reads: `name` and `cards` of \
+	`{file, title, group, summary}`, `file` relative to the system root. The studio \
+	stitches every card into one page: one section per card (the title and summary as its \
+	header, the card's `<body>` inlined in its place), grouped by `group` — groups in \
+	first-appearance order, cards in manifest order within a group, and the side nav \
+	follows that same order. Each card is still a normal full page: its stylesheet links \
+	and scripts are collected once for the whole document and its own `<style>` is scoped \
+	to its section. Like {\"name\": \"Brand\", \"cards\": [{\"file\": \"index.html\", \
+	\"title\": \"Overview\", \"group\": \"Overview\", \"summary\": \"The system at a \
+	glance\"}, {\"file\": \"components/Button/preview.html\", \"title\": \"Button\", \
+	\"group\": \"Actions\", \"summary\": \"Square outlined button\"}]}. Keep it in step when \
+	you add a component or page.\n\n\
 	Keep components framework-free: plain CSS classes and markup, no vendored runtime unless \
 	the system genuinely needs one. Fonts load from Google Fonts only, through a stylesheet \
 	link to `https://fonts.googleapis.com` (the fonts come from fonts.gstatic.com); no other \
 	CDN or external asset loads, and inline scripts and relative `.js` files both run in the \
 	preview. Before presenting a change, check the pages with `render_preview` when that tool \
-	is available and fix what looks wrong.";
+	is available and fix what looks wrong. Check one page at a time: each card file renders \
+	standalone, so render the card you changed with the `height` that fits it (the viewport \
+	is capped at 2560 px per side and captures the viewport, not the full page).";
 
 /// Introduces the linked-artifacts index in the chat system prompt: one
 /// block per outgoing link with its file names/paths, plus the linked design

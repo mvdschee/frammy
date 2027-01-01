@@ -65,6 +65,18 @@ shared fullscreen viewer with download; filenames derive from the blob type.
 build, languages registered explicitly) → DOMPurify. Keep sanitization last;
 never render raw provider output.
 
+## Studio preview
+
+`ArtifactPreview.vue` is the live preview half of the studio: one sandboxed
+iframe (no `allow-same-origin`, like the library thumbnails) pointed at
+`index.html`, or at the reserved `__studio.html` path for a `design_system`
+artifact, where the backend renders all manifest cards into one stitched page
+with its own section nav. It reloads (cache-busted, 300 ms debounce) when a
+mutating tool call (`write_file`, `edit_file`) appears, when a turn finishes,
+on window focus, and on the reload button. Mint, load and revoke are
+serialized so a hide/switch never races a late mint; hiding revokes the token
+and clears the frame.
+
 ## Model switching
 
 `ModelPicker` (`shared/components/`) changes the model/effort of a

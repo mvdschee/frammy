@@ -29,6 +29,18 @@ artifact mark instead of the dot.
   preview and library thumbnails revoke on hide/unmount/tab background and
   re-mint when shown again, so a copied URL stops working once the preview is
   no longer on screen.
+- `__studio.html` is a reserved preview path served by the route
+  (`core/handlers/artifact/studio.rs`), never a file in the artifact folder.
+  For a design system it stitches the `manifest.json` cards into one page —
+  cards grouped by `group` (groups in first-appearance order, manifest order
+  within a group) with the side nav following the same order, one section per
+  card, stylesheet links and scripts emitted once, each card's `<style>`
+  scoped to its section — and
+  falls back to `index.html` when there is no usable manifest. The studio
+  panel loads it in a single iframe so the preview route serves one document
+  instead of one frame per card (each frame refetched the shared assets and
+  tripped the asset rate limit); the library thumbnail still uses
+  `index.html`.
 - Clicking a card opens the latest linked chat, or starts one when none is
   linked. The card menu has "New chat" (always a fresh linked chat), rename
   (inline PATCH), and delete (confirmed; unlinks chats, chats remain).
