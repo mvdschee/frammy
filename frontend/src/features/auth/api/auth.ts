@@ -70,7 +70,24 @@ export async function logout(): Promise<void> {
     await requestVoid("/auth/logout", { method: "POST" });
 }
 
+// The refresh token is one-time use and the cookie is shared by every tab, so
+// two rotations must never overlap: the server treats a consumed token shown
+// again as replay and revokes the session. Concurrent callers in this tab
+// share one call, and a Web Lock serializes tabs. Web Locks needs a secure
+// context; plain HTTP falls back to the uncoordinated call.
+let refreshing: Promise<void> | null = null;
+
 /** Rotates both cookies; no body — the refresh_token cookie does the work. */
-export async function refresh(): Promise<void> {
-    await requestVoid("/auth/refresh", { method: "POST" });
+export function refresh(): Promise<void> {
+    refreshing ??= rotate().finally(() => (refreshing = null));
+    return refreshing;
+}
+
+async function rotate(): Promise<void> {
+    const call = () => requestVoid("/auth/refresh", { method: "POST" });
+    if (typeof navigator.locks === "undefined") {
+        await call();
+        return;
+    }
+    await navigator.locks.request("auth-refresh", call);
 }
