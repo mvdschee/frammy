@@ -47,15 +47,23 @@
                 </button>
             </div>
         </header>
-        <div class="preview-body">
+        <div class="preview-body" :class="{ 'canvas-body': showCanvas }">
+            <DesignCanvas
+                v-if="showCanvas && canvas && baseUrl"
+                :artifact-id="artifactId"
+                :base-url="baseUrl"
+                :bust="bust"
+                :canvas="canvas"
+                @loaded="loading = false"
+            />
             <iframe
-                v-if="frameSrc"
+                v-else-if="frameSrc"
                 ref="frameEl"
                 class="preview-frame"
                 :src="frameSrc"
                 :title="title"
                 sandbox="allow-scripts allow-forms allow-popups"
-                @load="loading = false"
+                @load="onFrameLoad"
             ></iframe>
             <div v-if="loading" class="loading" role="status">
                 <span class="spinner" aria-hidden="true"></span>
@@ -67,19 +75,33 @@
 
 <script lang="ts" setup>
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
-import { mintPreviewToken, revokePreviewToken, type ArtifactKind } from "@/features/artifacts/api/artifacts";
+import {
+    getPreviewCanvas,
+    mintPreviewToken,
+    revokePreviewToken,
+    type ArtifactKind,
+    type CanvasDocument,
+} from "@/features/artifacts/api/artifacts";
 import type { Message } from "@/features/chat/api/chat";
 import type { StreamRound } from "@/features/chat/composables/useChat";
+import DesignCanvas from "./DesignCanvas.vue";
 import { parseToolCalls } from "../lib/turn";
 import { t } from "@/i18n";
 
 // The live preview half of the studio: serves the artifact's index.html in an
-// opaque-origin sandboxed iframe and reloads it (cache-busted) whenever the
-// assistant changes files, a turn finishes, the window regains focus, or the
+// opaque-origin sandboxed iframe and reloads it (cache-busted) when the
+// assistant changes files, when a tab or page is returned to, or when the
 // user presses reload. A design system loads the stitched studio document
 // (`__studio.html`): the backend renders every manifest card into one page
 // with its own section nav, so the panel keeps a single iframe and each
-// shared stylesheet/script is fetched once.
+// shared stylesheet/script is fetched once. A design with a usable
+// `canvas.json` loads its artboards as a pannable/zoomable canvas
+// (`DesignCanvas.vue`) using the reserved `__canvas.json` document; designs
+// without one keep the single index.html frame. Switching between the chat
+// and preview views keeps the loaded frames alive, so only a real file change
+// (or leaving the page/tab) reloads them. A reload restores the scroll offset
+// of the single preview frame and the canvas keeps its own camera in
+// `DesignCanvas.vue`, so the user returns to the place they left.
 const props = withDefaults(
     defineProps<{
         artifactId: string;
@@ -96,9 +118,12 @@ const emit = defineEmits<{ close: [] }>();
 
 const MUTATING_TOOLS = new Set(["write_file", "edit_file"]);
 const RELOAD_DEBOUNCE_MS = 300;
+const SCROLL_STORAGE_PREFIX = "frammy.preview.scroll.";
+const SCROLL_SAVE_DEBOUNCE_MS = 150;
 
 const frameEl = ref<HTMLIFrameElement | null>(null);
 const baseUrl = ref<string | null>(null);
+const canvas = ref<CanvasDocument | null>(null);
 const loading = ref(true);
 const expanded = ref(false);
 const bust = ref(Date.now());
@@ -107,34 +132,111 @@ let mintedId: string | null = null;
 let operations: Promise<void> = Promise.resolve();
 let opQueued = false;
 let mounted = false;
+// The mutating tool-call signature the currently loaded frames were built
+// from; a different signature means the files changed since.
+let loadedMutations = "";
+let pendingScroll: { id: string; x: number; y: number } | null = null;
+let scrollTimer: ReturnType<typeof setTimeout> | null = null;
+
+const showCanvas = computed(
+    () => (props.kind ?? "design") === "design" && canvas.value !== null && baseUrl.value !== null,
+);
 
 const frameSrc = computed(() => {
     if (!baseUrl.value) return null;
-    const file = props.kind === "design_system" ? "__studio.html" : "index.html";
-    return `${baseUrl.value}${file}?t=${bust.value}`;
+    if (props.kind === "design_system") return `${baseUrl.value}__studio.html?t=${bust.value}&scroll=1`;
+    if (canvas.value) return null;
+    return `${baseUrl.value}index.html?t=${bust.value}&scroll=1`;
 });
 
+// The preview frame is opaque-origin, so its scroll offset travels through the
+// preview route's bridge script; it is stored per artifact and restored on the
+// frame's next load, so reloading or leaving and returning lands where the
+// user was reading.
+function scrollKey(id: string): string {
+    return `${SCROLL_STORAGE_PREFIX}${id}`;
+}
+
+function readScroll(id: string): { x: number; y: number } {
+    let raw: string | null = null;
+    try {
+        raw = sessionStorage.getItem(scrollKey(id));
+    } catch {
+        return { x: 0, y: 0 };
+    }
+    if (!raw) return { x: 0, y: 0 };
+    try {
+        const value = JSON.parse(raw) as Partial<{ x: number; y: number }>;
+        return {
+            x: typeof value.x === "number" && Number.isFinite(value.x) ? Math.max(0, value.x) : 0,
+            y: typeof value.y === "number" && Number.isFinite(value.y) ? Math.max(0, value.y) : 0,
+        };
+    } catch {
+        return { x: 0, y: 0 };
+    }
+}
+
+function writeScroll(id: string, x: number, y: number): void {
+    try {
+        sessionStorage.setItem(scrollKey(id), JSON.stringify({ x, y }));
+    } catch {
+        // Private mode or quota: restoring the offset is best effort.
+    }
+}
+
+function flushScrollSave(): void {
+    if (scrollTimer !== null) {
+        clearTimeout(scrollTimer);
+        scrollTimer = null;
+    }
+    if (!pendingScroll) return;
+    writeScroll(pendingScroll.id, pendingScroll.x, pendingScroll.y);
+    pendingScroll = null;
+}
+
+function queueScrollSave(id: string, x: number, y: number): void {
+    pendingScroll = { id, x: Math.max(0, x), y: Math.max(0, y) };
+    if (scrollTimer !== null) return;
+    scrollTimer = setTimeout(flushScrollSave, SCROLL_SAVE_DEBOUNCE_MS);
+}
+
+function onFrameLoad(): void {
+    loading.value = false;
+    const frame = frameEl.value;
+    if (!frame?.contentWindow) return;
+    const position = readScroll(props.artifactId);
+    if (position.x <= 0 && position.y <= 0) return;
+    frame.contentWindow.postMessage({ type: "frammy:preview-restore-scroll", x: position.x, y: position.y }, "*");
+}
+
 // A stable key for every file-mutating tool call seen in the persisted history
-// or the active stream; any change means the files may have changed.
-function mutationKeys(): string {
-    const keys: string[] = [];
+// or the active stream. Call ids stay the same when a live round settles into
+// the persisted message, so a call counts once instead of reloading again when
+// the stream commits. The running pseudo-key is gone: the call's id arrives
+// with the settled call and the turn-end check covers files written after it.
+function mutationIds(): string {
+    const ids: string[] = [];
+    const seen = new Set<string>();
+    const add = (id: string): void => {
+        if (seen.has(id)) return;
+        seen.add(id);
+        ids.push(id);
+    };
     for (const message of props.messages) {
         for (const call of parseToolCalls(message.tool_calls_json)) {
-            if (MUTATING_TOOLS.has(call.name)) keys.push(`m:${message.id}:${call.id}`);
+            if (MUTATING_TOOLS.has(call.name)) add(call.id);
         }
     }
-    props.rounds.forEach((round, index) => {
-        let runningNamed = false;
+    for (const round of props.rounds) {
         for (const call of round.toolCalls) {
-            if (!MUTATING_TOOLS.has(call.name)) continue;
-            keys.push(`r:${index}:${call.id}`);
-            if (call.name === round.runningToolName) runningNamed = true;
+            if (MUTATING_TOOLS.has(call.name)) add(call.id);
         }
-        if (round.toolRunning && round.runningToolName && MUTATING_TOOLS.has(round.runningToolName) && !runningNamed) {
-            keys.push(`r:${index}:running`);
-        }
-    });
-    return keys.join("|");
+    }
+    return ids.join("|");
+}
+
+function hasPendingMutations(): boolean {
+    return mutationIds() !== loadedMutations;
 }
 
 function cancelPending(): void {
@@ -144,8 +246,12 @@ function cancelPending(): void {
     }
 }
 
-function shouldShow(): boolean {
-    return mounted && props.active && document.visibilityState === "visible";
+// Loading needs the component mounted and the browser tab visible. The panel's
+// own visibility (`props.active`) does not unload the preview: swapping between
+// chat and preview or collapsing the panel keeps the frames alive so returning
+// to them does not flash a reload.
+function canLoad(): boolean {
+    return mounted && document.visibilityState === "visible";
 }
 
 function enqueue(op: () => Promise<void>): void {
@@ -174,10 +280,11 @@ function scheduleSync(): void {
 
 // The preview iframe authenticates with the short-lived token in the URL
 // path, so relative assets inherit it; mint a fresh one right before each
-// load, and revoke it whenever the preview stops being shown.
+// load, and revoke it when the tab hides or the preview unmounts.
 async function syncToken(): Promise<void> {
-    if (!shouldShow()) {
+    if (!canLoad()) {
         baseUrl.value = null;
+        canvas.value = null;
         loading.value = true;
         if (mintedId !== null) {
             const id = mintedId;
@@ -194,6 +301,7 @@ async function syncToken(): Promise<void> {
         await revoke(old);
     }
 
+    loadedMutations = mutationIds();
     loading.value = true;
     let token = "";
     try {
@@ -203,10 +311,24 @@ async function syncToken(): Promise<void> {
         loading.value = false;
         return;
     }
-    // A hide/switch queued behind this op will revoke and clear the base URL.
-    if (!shouldShow() || props.artifactId !== desired) return;
-    bust.value = Math.max(Date.now(), bust.value + 1);
-    baseUrl.value = `/api/v1/artifacts/${desired}/preview/${encodeURIComponent(token)}/`;
+    // A tab hide/switch queued behind this op will revoke and clear the base URL.
+    if (!canLoad() || props.artifactId !== desired) return;
+
+    const base = `/api/v1/artifacts/${desired}/preview/${encodeURIComponent(token)}/`;
+    const nextBust = Math.max(Date.now(), bust.value + 1);
+    // undefined keeps the current canvas on a failed fetch, so a transient
+    // error never swaps a design's canvas for its fallback page; null means
+    // the design has no usable canvas.json and falls back to index.html.
+    let nextCanvas: CanvasDocument | null | undefined;
+    try {
+        nextCanvas = props.kind === "design_system" ? null : await getPreviewCanvas(desired, token, nextBust);
+    } catch {
+        nextCanvas = undefined;
+    }
+    if (!canLoad() || props.artifactId !== desired) return;
+    bust.value = nextBust;
+    if (nextCanvas !== undefined) canvas.value = nextCanvas;
+    baseUrl.value = base;
 }
 
 function scheduleReload(): void {
@@ -245,15 +367,18 @@ watch(expanded, (open) => {
     else window.removeEventListener("keydown", onKey);
 });
 
-watch(mutationKeys, (keys) => {
-    if (keys) scheduleReload();
+watch(mutationIds, () => {
+    if (!hasPendingMutations()) return;
+    if (props.active) scheduleReload();
 });
 
-// Turn finished: persisted history and files are both settled.
+// A finished turn settles persisted history and files; reload only when the
+// files actually changed since the last load, so a plain text reply leaves the
+// preview alone.
 watch(
     () => props.streaming,
     (now, was) => {
-        if (was && !now) scheduleReload();
+        if (was && !now && hasPendingMutations() && props.active) scheduleReload();
     },
 );
 
@@ -264,6 +389,7 @@ watch(
     () => {
         cancelPending();
         baseUrl.value = null;
+        canvas.value = null;
         loading.value = true;
         scheduleSync();
     },
@@ -282,28 +408,38 @@ watch(
     },
 );
 
-// Visibility changes (panel closed on wide, toggled away on narrow): hide
-// revokes and clears; showing again mints and loads.
+// Showing the panel again picks up changes made while it was hidden once,
+// instead of reloading on every chat/preview swap.
 watch(
     () => props.active,
-    () => {
-        cancelPending();
-        scheduleSync();
+    (active) => {
+        if (active && hasPendingMutations()) scheduleReload();
     },
 );
 
 // Message-capable shell for the Phase 5 studio bridge: only messages whose
 // source is our own iframe are accepted. The opaque origin reports
-// `event.origin` as "null", so the source is the check.
+// `event.origin` as "null", so the source is the check. The preview bridge's
+// scroll reports also arrive here.
 function onMessage(event: MessageEvent): void {
     if (event.source !== frameEl.value?.contentWindow) return;
+    const data = event.data as { type?: string; x?: number; y?: number } | null;
+    if (
+        data &&
+        typeof data === "object" &&
+        data.type === "frammy:preview-scroll" &&
+        typeof data.x === "number" &&
+        typeof data.y === "number"
+    ) {
+        queueScrollSave(props.artifactId, data.x, data.y);
+        return;
+    }
     // Phase 5 handles preview booted / props metadata / render errors here;
     // unknown messages are ignored for now.
 }
 
 onMounted(() => {
     mounted = true;
-    window.addEventListener("focus", scheduleReload);
     window.addEventListener("message", onMessage);
     document.addEventListener("visibilitychange", onVisibility);
     scheduleSync();
@@ -311,11 +447,11 @@ onMounted(() => {
 
 onUnmounted(() => {
     mounted = false;
-    window.removeEventListener("focus", scheduleReload);
     window.removeEventListener("message", onMessage);
     document.removeEventListener("visibilitychange", onVisibility);
     window.removeEventListener("keydown", onKey);
     cancelPending();
+    flushScrollSave();
     enqueue(async () => {
         if (mintedId !== null) {
             const id = mintedId;
@@ -415,6 +551,10 @@ onUnmounted(() => {
     flex: 1;
     min-height: 0;
     background: #fff;
+
+    &.canvas-body {
+        background: var(--bg);
+    }
 }
 
 .preview-frame {

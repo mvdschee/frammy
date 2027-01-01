@@ -250,7 +250,12 @@
         "hidePreview": "Hide preview",
         "showPreview": "Show preview",
         "fullscreenPreview": "Fullscreen",
-        "exitFullscreen": "Exit fullscreen"
+        "exitFullscreen": "Exit fullscreen",
+        "canvasArtboards": "Artboards",
+        "canvasPan": "Pan canvas",
+        "canvasZoomIn": "Zoom in",
+        "canvasZoomOut": "Zoom out",
+        "canvasFit": "Fit artboards"
     },
     "groups": {
         "new": "New group",

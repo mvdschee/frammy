@@ -305,6 +305,111 @@ async fn preview_serves_the_stitched_studio_document() -> crate::Result<()> {
 }
 
 #[tokio::test]
+async fn preview_serves_the_canvas_document() -> crate::Result<()> {
+	let fx = fixture().await?;
+	fx.write(
+		"canvas.json",
+		br#"{"artboards":[{"file":"pages/home.html","title":"Home","x":0,"y":-40,"w":1440,"h":900},{"file":"missing.html"}],"annotations":[{"x":1520,"y":-300,"w":240,"text":"Directions","kind":"title1"}]}"#,
+	)?;
+	fx.write("pages/home.html", b"<!doctype html><h1>home</h1>")?;
+
+	let (status, headers, body) = call(&fx.app, fx.preview_request("__canvas.json?t=1")?).await?;
+	assert_eq!(status, StatusCode::OK);
+	assert_eq!(header(&headers, "content-type").as_deref(), Some("application/json"));
+	assert_eq!(header(&headers, "cache-control").as_deref(), Some("no-store"));
+	assert_eq!(header(&headers, "content-security-policy").as_deref(), Some(PREVIEW_CSP));
+	assert!(header(&headers, "x-frame-options").is_none());
+
+	let json: Value = serde_json::from_slice(&body).map_err(|e| {
+		crate::Error::Config(format!(
+			"bad canvas response: {}",
+			crate::utils::json_error_location(&e)
+		))
+	})?;
+	let artboards = json["artboards"]
+		.as_array()
+		.ok_or_else(|| crate::Error::Config("canvas response has no artboards".to_string()))?;
+	assert_eq!(artboards.len(), 1);
+	assert_eq!(artboards[0]["file"], "pages/home.html");
+	assert_eq!(artboards[0]["title"], "Home");
+	assert_eq!(artboards[0]["y"], -40);
+	assert_eq!(artboards[0]["w"], 1440);
+	assert_eq!(json["annotations"][0]["text"], "Directions");
+
+	// the artboard page itself is served through the same token path
+	let (status, headers, body) = call(&fx.app, fx.preview_request("pages/home.html?t=2")?).await?;
+	assert_eq!(status, StatusCode::OK);
+	assert_eq!(header(&headers, "content-type").as_deref(), Some("text/html"));
+	assert_eq!(body, b"<!doctype html><h1>home</h1>");
+	Ok(())
+}
+
+#[tokio::test]
+async fn preview_pages_receive_the_bridge_only_when_requested() -> crate::Result<()> {
+	let fx = fixture().await?;
+	fx.write("pages/home.html", b"<!doctype html><body><h1>home</h1></body></html>")?;
+	fx.write("style.css", b"body{}")?;
+
+	// a plain preview request (and any other query flags) stays untouched
+	for path in ["pages/home.html", "pages/home.html?t=1", "pages/home.html?t=1&other=1"] {
+		let (status, _, body) = call(&fx.app, fx.preview_request(path)?).await?;
+		assert_eq!(status, StatusCode::OK, "{path}");
+		assert_eq!(body, b"<!doctype html><body><h1>home</h1></body></html>", "{path}");
+	}
+
+	// canvas frames opt into the wheel/gesture relay, injected before </body>
+	let (status, _, body) =
+		call(&fx.app, fx.preview_request("pages/home.html?t=1&canvas=1")?).await?;
+	assert_eq!(status, StatusCode::OK);
+	let html = String::from_utf8(body).map_err(|e| crate::Error::Config(e.to_string()))?;
+	assert!(html.starts_with("<!doctype html><body><h1>home</h1><script>"));
+	assert!(html.ends_with("</script></body></html>"));
+	assert!(html.contains("frammy:canvas-wheel"));
+	assert!(html.contains("frammy:preview-scroll"));
+
+	// the single preview frame opts into the scroll relay with its own flag
+	let (status, _, body) =
+		call(&fx.app, fx.preview_request("pages/home.html?t=1&scroll=1")?).await?;
+	assert_eq!(status, StatusCode::OK);
+	let html = String::from_utf8(body).map_err(|e| crate::Error::Config(e.to_string()))?;
+	assert!(html.starts_with("<!doctype html><body><h1>home</h1><script>"));
+	assert!(html.ends_with("</script></body></html>"));
+	assert!(html.contains("frammy:preview-scroll"));
+	assert!(html.contains("frammy:preview-restore-scroll"));
+
+	// a page without a body tag gets the script appended after its content
+	fx.write("fragment.html", b"<h1>fragment</h1>")?;
+	let (status, _, body) = call(&fx.app, fx.preview_request("fragment.html?canvas=1")?).await?;
+	assert_eq!(status, StatusCode::OK);
+	let html = String::from_utf8(body).map_err(|e| crate::Error::Config(e.to_string()))?;
+	assert!(html.starts_with("<h1>fragment</h1><script>"));
+
+	// non-HTML files are never rewritten
+	let (status, _, body) = call(&fx.app, fx.preview_request("style.css?canvas=1")?).await?;
+	assert_eq!(status, StatusCode::OK);
+	assert_eq!(body, b"body{}");
+	Ok(())
+}
+
+#[tokio::test]
+async fn preview_canvas_is_not_found_without_a_canvas_file() -> crate::Result<()> {
+	let fx = fixture().await?;
+	fx.write("index.html", b"<!doctype html><h1>plain</h1>")?;
+
+	let (status, headers, _) = call(&fx.app, fx.preview_request("__canvas.json?t=1")?).await?;
+	assert_eq!(status, StatusCode::NOT_FOUND);
+	assert_eq!(header(&headers, "content-security-policy").as_deref(), Some(PREVIEW_CSP));
+	assert!(header(&headers, "x-frame-options").is_none());
+
+	// the canvas path is behind the same preview token as every other file
+	let (status, _, _) =
+		call(&fx.app, fx.preview_request_with(fx.artifact_id, "not-a-token", "__canvas.json")?)
+			.await?;
+	assert_eq!(status, StatusCode::UNAUTHORIZED);
+	Ok(())
+}
+
+#[tokio::test]
 async fn preview_rejects_traversal_symlinks_and_directory_listing() -> crate::Result<()> {
 	let fx = fixture().await?;
 	fx.write("index.html", b"<h1>ok</h1>")?;

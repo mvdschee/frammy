@@ -250,7 +250,12 @@
         "hidePreview": "Sembunyikan pratinjau",
         "showPreview": "Tampilkan pratinjau",
         "fullscreenPreview": "Layar penuh",
-        "exitFullscreen": "Keluar dari layar penuh"
+        "exitFullscreen": "Keluar dari layar penuh",
+        "canvasArtboards": "Artboard",
+        "canvasPan": "Geser kanvas",
+        "canvasZoomIn": "Perbesar",
+        "canvasZoomOut": "Perkecil",
+        "canvasFit": "Sesuaikan artboard"
     },
     "groups": {
         "new": "Grup baru",

@@ -71,11 +71,30 @@ never render raw provider output.
 iframe (no `allow-same-origin`, like the library thumbnails) pointed at
 `index.html`, or at the reserved `__studio.html` path for a `design_system`
 artifact, where the backend renders all manifest cards into one stitched page
-with its own section nav. It reloads (cache-busted, 300 ms debounce) when a
-mutating tool call (`write_file`, `edit_file`) appears, when a turn finishes,
-on window focus, and on the reload button. Mint, load and revoke are
-serialized so a hide/switch never races a late mint; hiding revokes the token
-and clears the frame.
+with its own section nav. A design with a usable `canvas.json` instead loads
+its canvas document from the reserved `__canvas.json` path and renders
+`DesignCanvas.vue`: artboards from the canvas laid out at their x/y/w/h on a
+pannable/zoomable stage, each a live page in its own sandboxed iframe at the
+same preview-token base URL, with annotations as text notes on the stage, the
+pages in a compact popout menu over the stage on every screen size, and a
+pan/zoom/fit toolbar. Canvas frames opt
+into the preview route's wheel bridge (`?canvas=1`), so trackpad zoom over an
+artboard zooms the canvas instead of the browser page. A design without
+`canvas.json` (404 from `__canvas.json`) keeps the single `index.html` frame;
+a failed metadata fetch keeps the current view. It reloads (cache-busted,
+300 ms debounce) only when a new file-mutating tool call (`write_file`,
+`edit_file`) changes the files, when a turn ends with changes since the last
+load, when the tab is returned to, or on the reload button; switching between
+the chat and preview views keeps the loaded frames alive and a plain text
+reply leaves the preview alone. The canvas re-fetches the layout with the same
+token and keeps the camera when the artboard layout is unchanged. A reload or
+remount restores where the user left off: the single preview frame reports its
+scroll offset through the bridge (`?scroll=1`) and gets it restored on its
+next load, and the canvas stores its camera (center + zoom + active page) per
+artifact in `sessionStorage`, keyed to the layout so a layout change falls
+back to a fit. Mint, load and revoke are serialized so a hide/switch never
+races a late mint; leaving the tab or unmounting revokes the token and clears
+the canvas and frame.
 
 ## Model switching
 

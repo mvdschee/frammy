@@ -250,7 +250,12 @@
         "hidePreview": "Voorbeeld verbergen",
         "showPreview": "Voorbeeld tonen",
         "fullscreenPreview": "Schermvullend",
-        "exitFullscreen": "Schermvullend sluiten"
+        "exitFullscreen": "Schermvullend sluiten",
+        "canvasArtboards": "Artboards",
+        "canvasPan": "Canvas verplaatsen",
+        "canvasZoomIn": "Inzoomen",
+        "canvasZoomOut": "Uitzoomen",
+        "canvasFit": "Artboards passend maken"
     },
     "groups": {
         "new": "Nieuwe groep",

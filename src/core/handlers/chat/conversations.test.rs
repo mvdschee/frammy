@@ -1255,6 +1255,26 @@ fn the_design_system_prompt_carries_the_file_contract() {
 }
 
 #[test]
+fn the_design_prompt_carries_the_canvas_contract() {
+	let design = prompts::artifact_section(ArtifactKind::Design);
+	for name in [
+		"canvas.json",
+		"\"artboards\"",
+		"\"file\"",
+		"\"title\"",
+		"\"x\"",
+		"\"w\"",
+		"\"annotations\"",
+		"\"title1\"",
+		"index.html",
+		"render_preview",
+	] {
+		assert!(design.contains(name), "missing {name}: {design}");
+	}
+	assert!(!design.contains("manifest.json"), "{design}");
+}
+
+#[test]
 fn a_chat_without_live_outgoing_links_gets_no_linked_section() -> Result<()> {
 	let (db, dir) = open_db("frammy-conversations-test-linked-absent")?;
 	let data_dir = data_dir_for(&dir)?;

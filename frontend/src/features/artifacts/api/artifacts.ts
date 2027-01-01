@@ -103,3 +103,47 @@ export async function revokePreviewToken(id: string): Promise<void> {
     const res = await fetchAuthed(`/api/v1/artifacts/${id}/preview-token`, { method: "DELETE" });
     if (!res.ok) throw new Error(`API /artifacts/${id}/preview-token: ${res.status}`);
 }
+
+// One artboard on a design's canvas, positioned in CSS pixels relative to the
+// canvas origin; `file` is a page path relative to the artifact root.
+export interface CanvasArtboard {
+    file: string;
+    title: string;
+    x: number;
+    y: number;
+    w: number;
+    h: number;
+}
+
+// One text annotation laid out on a design's canvas.
+export interface CanvasAnnotation {
+    x: number;
+    y: number;
+    w?: number;
+    maxW?: number;
+    text: string;
+    kind?: string;
+}
+
+// The parsed canvas document served at the preview route's `__canvas.json`.
+export interface CanvasDocument {
+    artboards: CanvasArtboard[];
+    annotations: CanvasAnnotation[];
+}
+
+/**
+ * Fetches a design's parsed canvas document through its preview token.
+ * Resolves `null` when the design has no usable `canvas.json` (the studio then
+ * keeps its single `index.html` frame).
+ */
+export async function getPreviewCanvas(id: string, token: string, bust: number): Promise<CanvasDocument | null> {
+    // foxguard: ignore[js/no-ssrf]
+    // browser API client; the app's own same-origin preview route with the preview token
+    const res = await fetch(`/api/v1/artifacts/${id}/preview/${encodeURIComponent(token)}/__canvas.json?t=${bust}`, {
+        cache: "no-store",
+    });
+    if (res.status === 404) return null;
+    if (!res.ok) throw new Error(`API /artifacts/${id}/preview canvas: ${res.status}`);
+    const body = (await res.json()) as CanvasDocument;
+    return body.artboards.length ? body : null;
+}

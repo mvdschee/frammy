@@ -46,8 +46,20 @@ pub const DESIGN_STUDIO: &str = "## Design studio\n\nThe files under `/artifact/
 	blocks network access except Google Fonts: a stylesheet link to \
 	`https://fonts.googleapis.com` loads (the fonts come from fonts.gstatic.com), and no \
 	other CDN or external asset does. Inline scripts and relative `.js` files both run in \
-	the preview. Before presenting a change, check the rendered page with `render_preview` \
-	when that tool is available and fix what looks wrong.";
+	the preview. When a design has more than one page, add a `canvas.json` at the artifact \
+	root listing its artboards, and the studio lays them out on a pannable, zoomable canvas \
+	instead of showing `index.html` alone: like {\"artboards\": [{\"file\": \"home.html\", \
+	\"title\": \"Home\", \"x\": 0, \"y\": 0, \"w\": 1440, \"h\": 900}, {\"file\": \
+	\"player.html\", \"title\": \"Player\", \"x\": 1520, \"y\": 0, \"w\": 1440, \"h\": \
+	900}], \"annotations\": [{\"x\": 1520, \"y\": -60, \"text\": \"Player states\", \
+	\"kind\": \"title1\"}]}. `file` is relative to the artifact root and each artboard is a \
+	normal standalone page; x, y, w and h are CSS pixels — the artboard's viewport size, \
+	with a clear gap between artboards. `annotations` is optional: short text notes placed \
+	on the canvas at x/y, `w` caps the width and `kind` `title1` renders as a heading. Keep \
+	`index.html` as the main page — it stays the preview fallback and the library \
+	thumbnail — and keep `canvas.json` in step when you add or move a page. Before \
+	presenting a change, check each page you changed with `render_preview` when that tool is \
+	available — pass that page's `path` for an artboard — and fix what looks wrong.";
 
 /// Added for a design-system artifact: `/design_system/` holds the design
 /// system's files in a fixed layout the studio stitches into one page from

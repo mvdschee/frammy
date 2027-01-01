@@ -5,7 +5,9 @@
 //! loads one document instead of one frame per card, and stops refetching the
 //! shared assets for every card.
 
-use super::artifacts::{PreviewFile, artifact_dir, load_owned_artifact, load_preview_file};
+use super::artifacts::{
+	PreviewFile, artifact_dir, bounded_trimmed, load_owned_artifact, load_preview_file,
+};
 use crate::{
 	Result,
 	core::{
@@ -88,18 +90,6 @@ newtype!(
 impl StudioSummary {
 	fn try_new(raw: &str) -> Option<Self> {
 		bounded_trimmed(raw, CARD_SUMMARY_MAX_CHARS).map(Self)
-	}
-}
-
-/// Trims, rejects empty, and cuts to `max_chars` on a character boundary.
-fn bounded_trimmed(raw: &str, max_chars: usize) -> Option<String> {
-	let trimmed = raw.trim();
-	if trimmed.is_empty() {
-		return None;
-	}
-	match trimmed.char_indices().nth(max_chars) {
-		Some((cut, _)) => Some(trimmed[..cut].trim_end().to_string()),
-		None => Some(trimmed.to_string()),
 	}
 }
 

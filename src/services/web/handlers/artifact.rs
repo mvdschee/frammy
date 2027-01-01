@@ -2,12 +2,13 @@ use crate::{
 	Error,
 	core::{
 		handlers::artifact::{
-			artifacts as core_artifacts, studio as core_studio, thumbnails as core_thumbnails,
+			artifacts as core_artifacts, canvas as core_canvas, studio as core_studio,
+			thumbnails as core_thumbnails,
 		},
 		models::{
 			artifact::artifacts::{
 				ArtifactId, ArtifactLinkPayload, BulkArtifactPayload, CreateArtifactPayload,
-				UpdateArtifactPayload,
+				PreviewMediaType, UpdateArtifactPayload,
 			},
 			auth::{Claims, UserId},
 		},
@@ -22,7 +23,7 @@ use crate::{
 };
 use axum::{
 	Extension, Json,
-	extract::{Path, State},
+	extract::{Path, RawQuery, State},
 	http::{StatusCode, header},
 	response::{IntoResponse, Response},
 };
@@ -35,6 +36,79 @@ use tokio::task::spawn_blocking;
 /// day of browser caching is fine, so a stale card image is an accepted
 /// trade-off for skipping repeated image requests.
 const THUMBNAIL_CACHE_CONTROL: &str = "private, max-age=43200";
+
+/// Injected into previewed HTML pages that opt in: artboard frames
+/// (`?canvas=1`) and the single preview frame (`?scroll=1`). The page is
+/// sandboxed without same-origin access, so it cannot stop a trackpad pinch
+/// from zooming the app, hand its wheel events to the canvas, or hand its
+/// scroll offset to the studio; it posts them to the parent instead and
+/// restores the scroll offset when asked. Messages are only relayed, never
+/// trusted: the receiving component checks the source window is one of its
+/// own frames.
+const PREVIEW_BRIDGE_SCRIPT: &str = r#"<script>(function () {
+  var host = window.parent;
+  if (!host || host === window) return;
+  function post(data) {
+    try { host.postMessage(data, "*"); } catch (error) {}
+  }
+  var lastX = -1;
+  var lastY = -1;
+  window.addEventListener("scroll", function () {
+    var x = window.scrollX;
+    var y = window.scrollY;
+    if (x === lastX && y === lastY) return;
+    lastX = x;
+    lastY = y;
+    post({ type: "frammy:preview-scroll", x: x, y: y });
+  }, { passive: true, capture: true });
+  window.addEventListener("message", function (event) {
+    var data = event.data;
+    if (!data || typeof data !== "object" || data.type !== "frammy:preview-restore-scroll") return;
+    if (typeof data.x !== "number" || typeof data.y !== "number") return;
+    var attempts = 0;
+    function apply() {
+      window.scrollTo(data.x, data.y);
+      attempts += 1;
+      if (attempts < 10 && (window.scrollX !== data.x || window.scrollY !== data.y)) {
+        setTimeout(apply, 100);
+      }
+    }
+    apply();
+  });
+  if (!new URLSearchParams(window.location.search).has("canvas")) return;
+  window.addEventListener("wheel", function (event) {
+    event.preventDefault();
+    post({
+      type: "frammy:canvas-wheel",
+      deltaY: event.deltaY,
+      deltaMode: event.deltaMode,
+      ctrlKey: event.ctrlKey,
+      clientX: event.clientX,
+      clientY: event.clientY
+    });
+  }, { passive: false, capture: true });
+  var lastScale = null;
+  window.addEventListener("gesturestart", function (event) {
+    event.preventDefault();
+    lastScale = 1;
+  });
+  window.addEventListener("gesturechange", function (event) {
+    event.preventDefault();
+    if (lastScale === null) lastScale = 1;
+    var factor = event.scale / lastScale;
+    lastScale = event.scale;
+    post({
+      type: "frammy:canvas-gesture",
+      factor: factor,
+      clientX: event.clientX,
+      clientY: event.clientY
+    });
+  });
+  window.addEventListener("gestureend", function (event) {
+    event.preventDefault();
+    lastScale = null;
+  });
+})();</script>"#;
 
 pub async fn create_artifact_handler(
 	State(state): State<HttpServerState>,
@@ -259,10 +333,13 @@ pub async fn get_artifact_preview_handler(
 	State(state): State<HttpServerState>,
 	Extension(grant): Extension<PreviewGrant>,
 	Path((artifact_id, _token, raw_path)): Path<(ArtifactId, String, String)>,
+	RawQuery(query): RawQuery,
 ) -> Response {
 	tracing::trace!("GET /api/v1/artifacts/{artifact_id}/preview");
 
-	serve_preview(&state, grant.user_id, artifact_id, &raw_path)
+	let preview_bridge =
+		query_has_flag(query.as_deref(), "canvas") || query_has_flag(query.as_deref(), "scroll");
+	serve_preview(&state, grant.user_id, artifact_id, &raw_path, preview_bridge)
 }
 
 /// The empty-path preview (`/preview/{token}` and `/preview/{token}/` serve
@@ -274,7 +351,7 @@ pub async fn get_artifact_preview_index_handler(
 ) -> Response {
 	tracing::trace!("GET /api/v1/artifacts/{artifact_id}/preview");
 
-	serve_preview(&state, grant.user_id, artifact_id, "")
+	serve_preview(&state, grant.user_id, artifact_id, "", false)
 }
 
 fn serve_preview(
@@ -282,11 +359,16 @@ fn serve_preview(
 	user_id: UserId,
 	artifact_id: ArtifactId,
 	raw_path: &str,
+	preview_bridge: bool,
 ) -> Response {
-	// The design system's studio document is generated, not a file on disk:
-	// the reserved path is intercepted before the regular file lookup.
-	let loaded = if raw_path.trim_start_matches('/') == core_studio::STUDIO_DOCUMENT_PATH {
+	// The design system's studio document and the design canvas document are
+	// generated, not files on disk: the reserved paths are intercepted before
+	// the regular file lookup.
+	let path = raw_path.trim_start_matches('/');
+	let loaded = if path == core_studio::STUDIO_DOCUMENT_PATH {
 		core_studio::load_studio_document(&state.db, &state.data_dir, user_id, artifact_id)
+	} else if path == core_canvas::CANVAS_DOCUMENT_PATH {
+		core_canvas::load_canvas_document(&state.db, &state.data_dir, user_id, artifact_id)
 	} else {
 		core_artifacts::load_preview_file(
 			&state.db,
@@ -297,18 +379,56 @@ fn serve_preview(
 		)
 	};
 	let response = match loaded {
-		Ok(file) => (
-			[
-				(header::CONTENT_TYPE, file.media_type.as_str().to_string()),
-				(header::CACHE_CONTROL, "no-store".to_string()),
-			],
-			file.bytes,
-		)
-			.into_response(),
+		Ok(mut file) => {
+			if preview_bridge && file.media_type == PreviewMediaType::Html {
+				file.bytes = inject_preview_bridge(file.bytes);
+			}
+			(
+				[
+					(header::CONTENT_TYPE, file.media_type.as_str().to_string()),
+					(header::CACHE_CONTROL, "no-store".to_string()),
+				],
+				file.bytes,
+			)
+				.into_response()
+		},
 		Err(e) => map_error(e),
 	};
 
 	preview_response(response)
+}
+
+/// Whether a raw query string carries `name=1`, the opt-in preview frames use
+/// for the bridge script.
+fn query_has_flag(query: Option<&str>, name: &str) -> bool {
+	let Some(query) = query else {
+		return false;
+	};
+	query.split('&').any(
+		|pair| matches!(pair.split_once('='), Some((key, value)) if key == name && value == "1"),
+	)
+}
+
+/// Inserts the preview bridge script before `</body>` (or at the end when the
+/// page has no body tag). Invalid UTF-8 is returned untouched.
+fn inject_preview_bridge(bytes: Vec<u8>) -> Vec<u8> {
+	let Ok(html) = std::str::from_utf8(&bytes) else {
+		return bytes;
+	};
+	let lower = html.to_ascii_lowercase();
+	let mut out = String::with_capacity(html.len() + PREVIEW_BRIDGE_SCRIPT.len());
+	match lower.rfind("</body") {
+		Some(index) => {
+			out.push_str(&html[..index]);
+			out.push_str(PREVIEW_BRIDGE_SCRIPT);
+			out.push_str(&html[index..]);
+		},
+		None => {
+			out.push_str(html);
+			out.push_str(PREVIEW_BRIDGE_SCRIPT);
+		},
+	}
+	out.into_bytes()
 }
 
 /// GET /api/v1/artifacts/{id}/thumbnail — the artifact's stored card image,

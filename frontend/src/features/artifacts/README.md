@@ -36,8 +36,10 @@ artifact mark instead of the dot.
 - Only one preview token is live per artifact (`jti` checked against the
   in-memory cache): a fresh mint invalidates the previous token, and
   `DELETE /artifacts/{id}/preview-token` revokes it immediately. The studio
-  preview revokes on hide/unmount/tab background and re-mints when shown again,
-  so a copied URL stops working once the preview is no longer on screen.
+  preview revokes on tab background/unmount and re-mints when shown again, so
+  a copied URL stops working once the preview is no longer on screen; hiding
+  the panel behind a view switch keeps the loaded frames alive instead of
+  reloading them.
 - `__studio.html` is a reserved preview path served by the route
   (`core/handlers/artifact/studio.rs`), never a file in the artifact folder.
   For a design system it stitches the `manifest.json` cards into one page —
@@ -49,6 +51,21 @@ artifact mark instead of the dot.
   panel loads it in a single iframe so the preview route serves one document
   instead of one frame per card (each frame refetched the shared assets and
   tripped the asset rate limit); the library thumbnail captures `index.html`.
+- `__canvas.json` is the other reserved preview path
+  (`core/handlers/artifact/canvas.rs`), never a file in the artifact folder.
+  It parses a design's optional `canvas.json` (artboards with `file`, `x`,
+  `y`, `w`, `h`, `title`; text annotations; `$preview` as the default
+  artboard size when `w`/`h` are missing) with hard bounds, keeps only
+  artboards whose file exists, and serves the result as JSON. Missing or
+  unusable canvas reads as 404, so the studio keeps the single `index.html`
+  preview. The studio's canvas view renders the artboards as sandboxed
+  iframes in the app origin (a preview document is opaque-origin and could
+  not frame the artboards under the preview CSP), and the canvas frames
+  reuse the same preview token as every other page. The preview route injects
+  a small bridge script into HTML files only when the query carries
+  `canvas=1` (artboard frames: wheel/gesture relay, so trackpad zoom over an
+  artboard zooms the canvas instead of the browser page) or `scroll=1` (the
+  single preview frame: scroll offset relay and restore after a reload).
 - Clicking a card opens the latest linked chat, or starts one when none is
   linked. The card menu has "New chat" (always a fresh linked chat), rename
   (inline PATCH), and delete (confirmed; unlinks chats, chats remain).

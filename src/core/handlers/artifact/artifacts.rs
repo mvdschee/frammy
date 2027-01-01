@@ -509,6 +509,19 @@ pub fn load_preview_file(
 	})
 }
 
+/// Trims, rejects empty, and cuts to `max_chars` on a character boundary.
+/// Shared by the tolerant document parsers (`studio`, `canvas`).
+pub(super) fn bounded_trimmed(raw: &str, max_chars: usize) -> Option<String> {
+	let trimmed = raw.trim();
+	if trimmed.is_empty() {
+		return None;
+	}
+	match trimmed.char_indices().nth(max_chars) {
+		Some((cut, _)) => Some(trimmed[..cut].trim_end().to_string()),
+		None => Some(trimmed.to_string()),
+	}
+}
+
 #[cfg(test)]
 #[path = "artifacts.test.rs"]
 mod test;
