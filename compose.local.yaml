@@ -8,19 +8,20 @@
 # All hardened settings from compose.yaml (read-only root, seccomp profile,
 # dropped capabilities) still apply.
 services:
-  frammy:
-    build:
-      context: .
-      dockerfile: .docker/Dockerfile
-    image: frammy:local
-    environment:
-      # The local model provider (OpenAI-compatible): inside Docker Desktop,
-      # host.docker.internal is the machine running the container. Adjust the
-      # port to your server: LM Studio serves on 1234, Ollama on 11434.
-      - LOCAL_MODELS_URL=http://host.docker.internal:1234/v1
-    volumes:
-      # The dev state lives in ./.data. Docker Desktop creates it on first
-      # start; on a Linux host create it first and hand it to the container
-      # user, or the nonroot process cannot write:
-      #   mkdir -p .data && sudo chown 65532:65532 .data
-      - ./.data:/app/data
+   frammy:
+      build:
+         context: .
+         dockerfile: .docker/Dockerfile
+      image: frammy:local
+      environment:
+         # The local model provider (OpenAI-compatible): inside Docker Desktop,
+         # host.docker.internal is the machine running the container. Adjust the
+         # port to your server: LM Studio serves on 1234, Ollama on 11434.
+         - LOCAL_MODELS_URL=http://host.docker.internal:1234/v1
+         - RUST_LOG=frammy=trace,tower_http=trace
+      volumes:
+         # The dev state lives in ./.data. Docker Desktop creates it on first
+         # start; on a Linux host create it first and hand it to the container
+         # user, or the nonroot process cannot write:
+         #   mkdir -p .data && sudo chown 65532:65532 .data
+         - ./.data:/app/data
