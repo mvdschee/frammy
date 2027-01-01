@@ -1067,10 +1067,10 @@ fn escaped(text: &str) -> String {
 const SHELL_CSS: &str = r#"html { background: #15140f; }
 body { margin: 0; background: #15140f; color: #efeeea; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; font-size: 14px; line-height: 1.5; -webkit-font-smoothing: antialiased; }
 .ds-shell { display: grid; grid-template-columns: 13.5rem minmax(0, 1fr); align-items: start; min-height: 100vh; }
-.ds-nav { position: sticky; top: 0; max-height: 100vh; overflow-y: auto; display: flex; flex-direction: column; gap: 1px; padding: 1rem 0.6rem 1.5rem; background: #1b1a18; border-right: 1px solid #2e2c29; }
-.ds-nav-name { display: block; padding: 0.35rem 0.5rem 0.7rem; color: #efeeea; font-size: 0.95rem; font-weight: 600; text-decoration: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.ds-nav-group { margin: 0.9rem 0 0.25rem; padding: 0 0.5rem; color: #8e8b86; font-size: 0.68rem; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; }
-.ds-nav-item { display: block; padding: 0.32rem 0.5rem; border-radius: 0.4rem; color: #b9b5ad; font-size: 0.82rem; text-decoration: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ds-nav { position: sticky; top: 0; box-sizing: border-box; height: 100vh; overflow-y: auto; display: flex; flex-direction: column; gap: 1px; padding: 1rem 0.6rem 1.5rem; background: #1b1a18; border-right: 1px solid #2e2c29; }
+.ds-nav-name { display: block; flex-shrink: 0; padding: 0.35rem 0.5rem 0.7rem; color: #efeeea; font-size: 0.95rem; font-weight: 600; text-decoration: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ds-nav-group { margin: 0.9rem 0 0.25rem; padding: 0 0.5rem; color: #8e8b86; font-size: 0.68rem; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; flex-shrink: 0; }
+.ds-nav-item { display: block; flex-shrink: 0; padding: 0.32rem 0.5rem; border-radius: 0.4rem; color: #b9b5ad; font-size: 0.82rem; text-decoration: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ds-nav-item:hover { background: rgba(255, 255, 255, 0.06); color: #efeeea; }
 .ds-nav-item[aria-current="true"] { background: rgba(112, 52, 209, 0.24); color: #efeeea; }
 .ds-nav-item:focus-visible { outline: 2px solid #b9a2f2; outline-offset: 2px; }
@@ -1092,10 +1092,9 @@ body { margin: 0; background: #15140f; color: #efeeea; font-family: system-ui, -
   .ds-bar-chevron { flex-shrink: 0; width: 1rem; height: 1rem; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; transition: transform 0.15s ease; }
   .ds-bar-toggle[aria-expanded="true"] .ds-bar-chevron { transform: rotate(180deg); }
   .ds-scrim:not([hidden]) { display: block; position: fixed; inset: 0; z-index: 15; background: rgba(0, 0, 0, 0.45); }
-  .ds-nav { display: none; position: fixed; z-index: 20; top: 3.35rem; left: 0.6rem; width: max-content; max-width: calc(100vw - 1.2rem); max-height: 70vh; overflow-y: auto; border: 1px solid #2e2c29; border-radius: 0.75rem; background: #1b1a18; padding: 0.55rem 1.1rem 0.8rem 0.85rem; box-shadow: 0 18px 40px rgba(0, 0, 0, 0.5); }
+  .ds-nav { display: none; position: fixed; z-index: 20; top: 3.35rem; left: 0.6rem; width: max-content; max-width: calc(100vw - 1.2rem); height: auto; max-height: 70vh; overflow-y: auto; border: 1px solid #2e2c29; border-radius: 0.75rem; background: #1b1a18; padding: 0.55rem 1.1rem 0.8rem 0.85rem; box-shadow: 0 18px 40px rgba(0, 0, 0, 0.5); }
   .ds-nav[data-open="true"] { display: flex; }
   .ds-nav-name { display: none; }
-  .ds-nav-group, .ds-nav-item { flex-shrink: 0; }
   .ds-main { padding: 0.9rem; gap: 0.9rem; }
   .ds-section { scroll-margin-top: 4rem; }
 }

@@ -541,8 +541,9 @@ const stageStyle = computed(() => ({
 }));
 
 // Artboard labels stay a constant screen size, so they scale back against the
-// canvas zoom.
-const titleStyle = computed(() => ({ transform: `scale(${1 / camera.k})` }));
+// canvas zoom, but never past their own canvas size: zooming out must not
+// grow a label upward into the annotation space above the artboard.
+const titleStyle = computed(() => ({ transform: `scale(${Math.min(1, 1 / camera.k)})` }));
 
 function artboardStyle(artboard: CanvasArtboard): Record<string, string> {
     return {
@@ -834,6 +835,9 @@ onUnmounted(() => {
 
 .canvas-note {
     position: absolute;
+    // The stage has no width of its own, so shrink-to-fit would wrap every
+    // note at its longest word; a note only wraps when `w` or `maxW` caps it.
+    width: max-content;
     margin: 0;
     color: var(--muted);
     font-size: 14px;
