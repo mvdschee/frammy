@@ -9,6 +9,10 @@ if reviewing here are some rules that are commonly mistaken by agents and they s
 - Files the image needs at runtime from the host (seccomp profile) live in `.docker/` next to the Dockerfile, and `compose.yaml` points there.
 - Release notes follow `docs/codebase/release-rules.md`: one screen, user-visible changes only, no novel.
 
+## rules design system
+
+- a design system leads with its rules and foundations, not showpiece pages: the overview holds the concept and general rules (what is part of the design and what is not allowed), then fonts, colour and colour combinations, spacing, shadows, corners, layouts, sizes, and only then components. include a section only when the system actually defines it — no placeholders.
+
 ## rules backend (/src)
 
 - logs attribute users by redacted email, never by user id: wherever code holds a `User`, `UserRow`, or `Caller`, log `email.redacted()` (`ma***@***le.org`, see `Email::redacted`); background jobs that hold only a `UserId` resolve once via `auth::redacted_email(db, user_id)` and reuse that string for every line of the run. User ids stay in the database; `TASK_RUNS_RECENT` style admin views join `users` to show the email instead.

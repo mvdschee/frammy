@@ -53,11 +53,26 @@ pub const DESIGN_STUDIO: &str = "## Design studio\n\nThe files under `/artifact/
 /// system's files in a fixed layout the studio stitches into one page from
 /// `manifest.json`; designs linked to it read them read-only.
 pub const DESIGN_SYSTEM_STUDIO: &str = "## Design system\n\nThis artifact is a design system: \
-	the files under `/design_system/` are what other designs build on, and designs linked \
-	to it read them read-only. Keep this layout and keep every asset path relative:\n\n\
+	the files under `/design_system/` are the rules other designs build on, and designs linked \
+	to it read them read-only. A design system leads with its rules and foundations, not with \
+	showpiece pages. Present and index it in this order, and leave out any part the system \
+	does not define rather than adding a placeholder:\n\n\
+	1. Overview — the concept, then the general rules: what is part of the design and what is \
+	not allowed.\n\
+	2. Fonts — families, roles and scale.\n\
+	3. Colour — each palette with its colours, and which colours group or combine together.\n\
+	4. Spacing.\n\
+	5. Shadows.\n\
+	6. Corners (radius).\n\
+	7. Layouts.\n\
+	8. Sizes.\n\
+	9. Components, after the foundations.\n\n\
+	States, motion or content rules go between sizes and components, only when the system \
+	actually defines them. Keep this layout and keep every asset path relative:\n\n\
 	`/design_system/`\n\
-	- `README.md` — the system in plain rules: colour with contrast limits, type, space, \
-	shapes, states, motion, content rules, fonts, and what the system avoids.\n\
+	- `README.md` — the system in plain rules, in the same order: concept and general rules, \
+	fonts, colour with contrast limits, spacing, shadows, corners, layouts, sizes, any states, \
+	motion or content rules the system defines, then the components.\n\
 	- `tokens.css` — every design token as a CSS custom property, each with a comment saying \
 	where it is used and where it must not be.\n\
 	- `components/bundle.css` — component styles, motion values and browser surfaces (focus \
@@ -66,20 +81,25 @@ pub const DESIGN_SYSTEM_STUDIO: &str = "## Design system\n\nThis artifact is a d
 	- `components/<Name>/README.md` — when to use the component, its markup and classes, \
 	states, accessibility, and what not to do.\n\
 	- `components/<Name>/preview.html` — a real render of that component with its states.\n\
-	- `preview/<group>.html` — one specimen page per component group.\n\
-	- `index.html` — the overview: the system laid out as real pages, not a wall of \
-	swatches.\n\
+	- `preview/<group>.html` — one specimen page per foundation and component group, ordered \
+	as above.\n\
+	- `index.html` — the overview: the concept and the general rules — what is part of the \
+	design and what is not allowed. Not a wall of swatches and not a showcase; the foundations \
+	and components follow it.\n\
 	- `manifest.json` — the index the studio reads: `name` and `cards` of \
-	`{file, title, group, summary}`, `file` relative to the system root. The studio \
+	`{file, title, group, summary}`, `file` relative to the system root, listed in the order \
+	above — overview, foundations, then components. The studio \
 	stitches every card into one page: one section per card (the title and summary as its \
 	header, the card's `<body>` inlined in its place), grouped by `group` — groups in \
 	first-appearance order, cards in manifest order within a group, and the side nav \
 	follows that same order. Each card is still a normal full page: its stylesheet links \
 	and scripts are collected once for the whole document and its own `<style>` is scoped \
 	to its section. Like {\"name\": \"Brand\", \"cards\": [{\"file\": \"index.html\", \
-	\"title\": \"Overview\", \"group\": \"Overview\", \"summary\": \"The system at a \
-	glance\"}, {\"file\": \"components/Button/preview.html\", \"title\": \"Button\", \
-	\"group\": \"Actions\", \"summary\": \"Square outlined button\"}]}. Keep it in step when \
+	\"title\": \"Overview\", \"group\": \"Overview\", \"summary\": \"The concept and the \
+	general rules\"}, {\"file\": \"preview/fonts.html\", \"title\": \"Fonts\", \"group\": \
+	\"Foundations\", \"summary\": \"Families, roles and scale\"}, {\"file\": \
+	\"components/Button/preview.html\", \"title\": \"Button\", \"group\": \"Actions\", \
+	\"summary\": \"Square outlined button\"}]}. Keep it in step when \
 	you add a component or page.\n\n\
 	Keep components framework-free: plain CSS classes and markup, no vendored runtime unless \
 	the system genuinely needs one. Fonts load from Google Fonts only, through a stylesheet \

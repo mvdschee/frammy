@@ -1233,6 +1233,22 @@ fn the_design_system_prompt_carries_the_file_contract() {
 	] {
 		assert!(section.contains(name), "missing {name}: {section}");
 	}
+	// The contract lists the parts in the order the system is laid out in.
+	let mut rest = section;
+	for name in [
+		"Overview",
+		"Fonts",
+		"Colour",
+		"Spacing",
+		"Shadows",
+		"Corners",
+		"Layouts",
+		"Sizes",
+		"Components",
+	] {
+		let at = rest.find(name).unwrap_or_else(|| panic!("missing {name} in order: {section}"));
+		rest = &rest[at + name.len()..];
+	}
 	let design = prompts::artifact_section(ArtifactKind::Design);
 	assert!(design.contains("/design_system/"), "{design}");
 	assert!(!design.contains("manifest.json"), "{design}");
