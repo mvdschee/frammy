@@ -17,3 +17,4 @@ Frammy's docs cover how the product works (still work in progress so expect some
 
 - [Frontend UI guide](codebase/frontend-ui.md)
 - [Review rules](codebase/review-rules.md)
+- [Release rules](codebase/release-rules.md)

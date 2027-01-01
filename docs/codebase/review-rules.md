@@ -7,6 +7,7 @@ if reviewing here are some rules that are commonly mistaken by agents and they s
 - run `make check` and `cargo test` for backend changes. foxguard issues in `test.rs` can be ignored and can be added with `foxguard baseline` this should never be used to fix issues normale code.
 - Container hardening comes from a hardened base image (like reverse-proxy does), never from hand-rolled steps in the Dockerfile (`useradd`, downloaded archives, symlinks, `chown`/`chmod`).
 - Files the image needs at runtime from the host (seccomp profile) live in `.docker/` next to the Dockerfile, and `compose.yaml` points there.
+- Release notes follow `docs/codebase/release-rules.md`: one screen, user-visible changes only, no novel.
 
 ## rules backend (/src)
 
