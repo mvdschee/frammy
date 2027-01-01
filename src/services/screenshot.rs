@@ -1,14 +1,16 @@
-//! Headless-browser screenshots for the `render_preview` tool, using
-//! `chrome-headless-shell` (Blink, the same engine as the preview iframe).
-//! The browser runs as a one-shot CLI over a local `file://` page inside the
-//! [`crate::services::sandbox`] bubblewrap sandbox (network off, only the
-//! page's workspace read-only and a scratch directory writable), with a
-//! viewport, a timeout and a byte cap.
+//! Headless-browser screenshots for the `render_preview` tool and artifact
+//! card thumbnails, using `chrome-headless-shell` (Blink, the same engine as
+//! the preview iframe). The browser runs as a one-shot CLI inside the
+//! [`crate::services::sandbox`] bubblewrap sandbox (only the page's workspace
+//! read-only and a scratch directory writable) with a viewport, a timeout and
+//! a byte cap. For one capture a loopback server serves the workspace under
+//! [`crate::services::preview::PREVIEW_CSP`] — the same policy as the live
+//! preview — so pages load webfonts and nothing else external.
 
 use crate::{
 	Error, Result,
 	core::{
-		handlers::filesystem::ConfinedDir,
+		handlers::filesystem::{self, ConfinedDir},
 		models::{
 			chat::conversations::MediaType,
 			filesystem::{RelativePath, SafePath},
@@ -18,6 +20,7 @@ use crate::{
 	services::{
 		image_processing,
 		limits::BlockingGate,
+		preview,
 		sandbox::{self, SandboxOutcome, SandboxRoots, SandboxSpec},
 	},
 };
@@ -28,7 +31,6 @@ use std::{
 	sync::{Arc, OnceLock},
 	time::Duration,
 };
-use url::Url;
 use uuid::Uuid;
 
 /// Default viewport for `render_preview`, matching the spike measurements.
@@ -134,7 +136,10 @@ fn capture_with(
 	width: ScreenshotWidth,
 	height: ScreenshotHeight,
 ) -> Result<Screenshot> {
-	let page_url = file_url(page)?;
+	let page_relative = filesystem::relative_to(root, page)
+		.map_err(|_| Error::Chat("preview page must be inside the workspace".to_string()))?;
+	let server = preview::CaptureServer::start(root, &page_relative)?;
+	let page_url = server.page_url().to_string();
 	let temp = TempDir::create()?;
 	let profile = SafePath::new(&temp.absolute("profile"))
 		.map_err(|e| Error::Chat(format!("screenshot profile path: {e}")))?;
@@ -144,24 +149,34 @@ fn capture_with(
 	// foxguard: ignore[rs/no-path-traversal]
 	// the workspace is a validated SafePath and the temp directory a fresh
 	// UUID dir under the process temp dir; both bind at their real paths
-	// because the page's file:// URL names that path
+	// because the sandboxed Chrome reads the workspace at that path
 	let readonly = vec![(PathBuf::from(root.as_str()), PathBuf::from(root.as_str()))];
 	let spec = SandboxSpec {
 		roots: SandboxRoots::new(
 			vec![(PathBuf::from(temp.base.as_str()), PathBuf::from(temp.base.as_str()))],
 			[readonly, browser_roots(browser)].concat(),
 		)?,
-		// The namespace already unshares the network; the Chrome flags stay
-		// as the second layer. Chrome's renderer sandbox creates user
-		// namespaces of its own, so `disable_userns` stays off here.
-		network: false,
+		// Network is shared so Chrome can reach the one-shot loopback capture
+		// server and the two Google Fonts hosts the preview CSP allows; the
+		// resolver and proxy flags below are the second layer.
+		network: true,
 		// foxguard: ignore[rs/no-path-traversal]
 		// the temp directory is a fresh UUID dir under the process temp dir
 		chdir: PathBuf::from(temp.base.as_str()),
 		disable_userns: false,
 	};
-	let argv = browser_command(&browser.binary, &page_url, &output, &profile, width, height);
-	require_success(&sandbox::run(spec, argv, TIMEOUT)?)?;
+	let argv = browser_command(
+		&browser.binary,
+		&page_url,
+		&output,
+		&profile,
+		width,
+		height,
+		&server.bypass_host(),
+	);
+	let outcome = sandbox::run(spec, argv, TIMEOUT);
+	drop(server);
+	require_success(&outcome?)?;
 	read_screenshot(&temp)
 }
 
@@ -206,19 +221,6 @@ fn read_screenshot(temp: &TempDir) -> Result<Screenshot> {
 	Ok(Screenshot {
 		png,
 	})
-}
-
-/// The `file://` URL for a page. `DATA_DIR` is always resolved to an absolute
-/// path by config, and the page was verified through its confined workspace
-/// handle before this call; the URL constructor percent-encodes spaces and
-/// reserved characters.
-fn file_url(page: &SafePath) -> Result<String> {
-	if !page.as_str().starts_with('/') {
-		return Err(Error::Chat("preview page path must be absolute".to_string()));
-	}
-	Url::from_file_path(page.as_str())
-		.map(|url| url.to_string())
-		.map_err(|_| Error::Chat("cannot build a file URL for the preview page".to_string()))
 }
 
 /// A unique scratch directory for one screenshot (output file and the
@@ -351,11 +353,15 @@ fn find_binary(path_var: Option<&str>, standard: &[&str]) -> Option<PathBuf> {
 // --- Command ---
 
 /// The Chrome arguments for one screenshot, executed by the sandbox runner.
-/// The flag-based network containment stays as the second layer inside the
-/// namespace that already unshares the network: no DNS, no proxy-free
-/// HTTP(S) (loopback included), no background services. All requests go to
-/// a dead proxy, so even raw-IP targets cannot be reached; the file:// page
-/// itself needs no network.
+/// The second-layer network containment allows only the one-shot loopback
+/// capture server and the two Google Fonts hosts the preview CSP permits:
+/// everything else has no DNS (`~NOTFOUND`, apart from the two font hosts and
+/// the capture server's numeric `127.0.0.1` host, which Chrome resolves even
+/// for the exempted loopback port) and every other HTTP(S) request — loopback
+/// included — goes to a dead proxy. The capture server's own responses carry
+/// the preview CSP, which is the first layer (`connect-src 'none'`,
+/// `default-src 'none'`, only the font origins allowed). All Chrome flags stay
+/// as the second layer inside the namespace.
 fn browser_command(
 	binary: &Path,
 	page_url: &str,
@@ -363,6 +369,7 @@ fn browser_command(
 	profile: &SafePath,
 	width: ScreenshotWidth,
 	height: ScreenshotHeight,
+	capture_server: &str,
 ) -> Vec<String> {
 	vec![
 		// foxguard: ignore[rs/no-command-injection]
@@ -373,9 +380,13 @@ fn browser_command(
 		format!("--window-size={},{}", width.value(), height.value()),
 		"--hide-scrollbars".to_string(),
 		format!("--user-data-dir={}", profile.as_str()),
-		"--host-resolver-rules=MAP * ~NOTFOUND".to_string(),
+		"--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE fonts.googleapis.com, EXCLUDE \
+		 fonts.gstatic.com, EXCLUDE 127.0.0.1"
+			.to_string(),
 		"--proxy-server=http://127.0.0.1:9".to_string(),
-		"--proxy-bypass-list=<-loopback>".to_string(),
+		format!(
+			"--proxy-bypass-list=<-loopback>;{capture_server};fonts.googleapis.com;fonts.gstatic.com"
+		),
 		"--disable-background-networking".to_string(),
 		"--disable-component-update".to_string(),
 		"--disable-default-apps".to_string(),

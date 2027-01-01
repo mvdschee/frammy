@@ -208,6 +208,26 @@ pub fn list_regular_files_from(
 	Ok(files)
 }
 
+/// Modification time of the newest regular file under an already-open
+/// directory handle; dot entries and symlinks are skipped like
+/// [`list_regular_files_from`], and a directory without regular files is
+/// `None`.
+pub fn newest_regular_modified_from(
+	dir: &ConfinedDir,
+	max_entries: usize,
+) -> Result<Option<DateTime<Utc>>> {
+	let files = list_regular_files_from(dir, max_entries)?;
+	let mut newest: Option<DateTime<Utc>> = None;
+	for (relative, _) in files {
+		let modified = dir.modified(&relative)?;
+		newest = Some(match newest {
+			Some(current) => current.max(modified),
+			None => modified,
+		});
+	}
+	Ok(newest)
+}
+
 /// Serves a regular file confined under `base`: validates `raw_path` as a
 /// relative path, reads the file (symlinks and non-regular files rejected,
 /// size checked before reading), and sniffs its media type. The filename is

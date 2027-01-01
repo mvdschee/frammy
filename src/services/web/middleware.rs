@@ -13,7 +13,10 @@ use crate::{
 		},
 	},
 	repository::db::Database,
-	services::web::{HttpServerState, handlers::auth::JWT_COOKIE, rate_limit},
+	services::{
+		preview::PREVIEW_CSP,
+		web::{HttpServerState, handlers::auth::JWT_COOKIE, rate_limit},
+	},
 };
 use axum::{
 	Json, Router,
@@ -140,25 +143,6 @@ pub struct PreviewFrame;
 /// unsafe-inline style because some libs inject style tags.
 const APP_CSP: &str = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; \
 	img-src 'self' data: blob:; connect-src 'self'; frame-ancestors 'none'";
-
-/// Artifact preview CSP (04 designs, v1): generated pages run in an opaque
-/// sandbox, cannot call the API or reach the network, and are frameable only
-/// by our own origin. `style-src 'unsafe-inline'` covers inline `style=""`
-/// attributes and `<style>` blocks, and `script-src` allows inline scripts so
-/// chat-shared single-file mockups (no external bundle) still run in the
-/// sandbox; `connect-src 'none'` keeps every such page off the network. The
-/// one network exception is Google Fonts: `style-src` may load their CSS
-/// (fonts.googleapis.com) and `font-src` their font files (fonts.gstatic.com),
-/// so designs can use webfonts; nothing else external is reachable. The
-/// `sandbox` directive mirrors the frontend iframe's sandbox attribute so a
-/// direct navigation to the preview URL (not only a framed embed) still runs
-/// the model-generated page in an opaque origin.
-const PREVIEW_CSP: &str = "default-src 'none'; script-src 'self' 'unsafe-inline'; \
-	style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; \
-	img-src 'self' data: blob:; font-src 'self' data: blob: https://fonts.gstatic.com; \
-	media-src 'self' data: blob:; connect-src 'none'; \
-	form-action 'none'; base-uri 'none'; frame-ancestors 'self'; \
-	sandbox allow-scripts allow-forms allow-popups";
 
 /// HSTS is sent only when the deployment's allowed origins are all https,
 /// i.e. behind a TLS terminator with an explicit HTTPS deployment policy.

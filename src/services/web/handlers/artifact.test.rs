@@ -1,3 +1,4 @@
+use super::THUMBNAIL_CACHE_CONTROL;
 use crate::{
 	core::{
 		handlers::{
@@ -501,6 +502,98 @@ async fn preview_route_is_frameable_and_other_routes_keep_global_headers() -> cr
 	assert_eq!(status, StatusCode::OK);
 	assert_eq!(header(&headers, "x-frame-options").as_deref(), Some("DENY"));
 	assert_eq!(header(&headers, "content-security-policy").as_deref(), Some(APP_CSP));
+	Ok(())
+}
+
+// --- Artifact thumbnails ---
+
+fn set_artifact_mtime(fx: &Fixture, name: &str, secs: u64) -> crate::Result<()> {
+	let path = format!("{}/{name}", fx.folder);
+	let file = std::fs::File::options().write(true).open(path)?;
+	file.set_modified(std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(secs))?;
+	Ok(())
+}
+
+#[tokio::test]
+async fn thumbnail_serves_a_fresh_stored_png_with_half_day_cache() -> crate::Result<()> {
+	let fx = fixture().await?;
+	fx.write("index.html", b"<h1>design</h1>")?;
+	fx.write(".thumbnail.png", b"stored-png")?;
+	set_artifact_mtime(&fx, "index.html", 1_000)?;
+	set_artifact_mtime(&fx, ".thumbnail.png", 2_000)?;
+
+	let uri = format!("/api/v1/artifacts/{}/thumbnail", fx.artifact_id);
+	let (status, headers, body) = call(&fx.app, get_request(&uri, Some(&fx.cookie))?).await?;
+	assert_eq!(status, StatusCode::OK);
+	assert_eq!(header(&headers, "content-type").as_deref(), Some("image/png"));
+	assert_eq!(header(&headers, "cache-control").as_deref(), Some(THUMBNAIL_CACHE_CONTROL));
+	assert_eq!(body, b"stored-png");
+
+	// HEAD gets the same headers without a body.
+	let head = Request::builder()
+		.method("HEAD")
+		.uri(&uri)
+		.header("cookie", &fx.cookie)
+		.extension(connect_info())
+		.body(Body::empty())
+		.map_err(|e| crate::Error::Config(e.to_string()))?;
+	let (status, headers, body) = call(&fx.app, head).await?;
+	assert_eq!(status, StatusCode::OK);
+	assert_eq!(header(&headers, "content-type").as_deref(), Some("image/png"));
+	assert_eq!(header(&headers, "cache-control").as_deref(), Some(THUMBNAIL_CACHE_CONTROL));
+	assert!(body.is_empty());
+	Ok(())
+}
+
+#[tokio::test]
+async fn thumbnail_stale_without_a_page_is_not_found() -> crate::Result<()> {
+	let fx = fixture().await?;
+	fx.write(".thumbnail.png", b"stale-png")?;
+	fx.write("style.css", b"body{}")?;
+	set_artifact_mtime(&fx, ".thumbnail.png", 1_000)?;
+	set_artifact_mtime(&fx, "style.css", 2_000)?;
+
+	let uri = format!("/api/v1/artifacts/{}/thumbnail", fx.artifact_id);
+	let (status, headers, body) = call(&fx.app, get_request(&uri, Some(&fx.cookie))?).await?;
+	assert_eq!(status, StatusCode::NOT_FOUND);
+	assert_eq!(header(&headers, "cache-control").as_deref(), Some("no-store"));
+	assert_ne!(body, b"stale-png");
+	Ok(())
+}
+
+#[tokio::test]
+async fn thumbnail_is_not_found_for_empty_foreign_deleted_and_unauthenticated() -> crate::Result<()>
+{
+	let fx = fixture().await?;
+	let uri = format!("/api/v1/artifacts/{}/thumbnail", fx.artifact_id);
+
+	let (status, headers, body) = call(&fx.app, get_request(&uri, Some(&fx.cookie))?).await?;
+	assert_eq!(status, StatusCode::NOT_FOUND);
+	assert_eq!(header(&headers, "cache-control").as_deref(), Some("no-store"));
+	assert!(body.is_empty());
+
+	let (status, _, _) = call(&fx.app, get_request(&uri, None)?).await?;
+	assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+	let other = seed_user(&fx.state.db, UserId::new());
+	let foreign = create_artifact(
+		&fx.state.db,
+		&fx.state.data_dir,
+		&crate::core::models::config::StorageLimits::defaults(),
+		other,
+		design_payload("Theirs")?,
+	)?;
+	let foreign_folder = artifact_dir(&fx.state.data_dir, other, foreign.id)?;
+	write_test_file(foreign_folder.as_ref().as_str(), "index.html", b"<h1>theirs</h1>")?;
+	write_test_file(foreign_folder.as_ref().as_str(), ".thumbnail.png", b"theirs-png")?;
+	let foreign_uri = format!("/api/v1/artifacts/{}/thumbnail", foreign.id);
+	let (status, _, body) = call(&fx.app, get_request(&foreign_uri, Some(&fx.cookie))?).await?;
+	assert_eq!(status, StatusCode::NOT_FOUND);
+	assert_ne!(body, b"theirs-png");
+
+	delete_artifact(&fx.state.db, fx.user_id, fx.artifact_id)?;
+	let (status, _, _) = call(&fx.app, get_request(&uri, Some(&fx.cookie))?).await?;
+	assert_eq!(status, StatusCode::NOT_FOUND);
 	Ok(())
 }
 

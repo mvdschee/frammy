@@ -22,6 +22,15 @@ fn preview_assets_get_the_burst_tier() {
 }
 
 #[test]
+fn artifact_thumbnail_gets_the_asset_tier() {
+	assert_eq!(tier("GET", "/artifacts/{id}/thumbnail").preset(), Limit::Asset.preset());
+	assert_eq!(
+		tier("HEAD", "/artifacts/{id}/thumbnail").preset(),
+		tier("GET", "/artifacts/{id}/thumbnail").preset()
+	);
+}
+
+#[test]
 fn head_serves_the_get_route_and_shares_its_rule() {
 	assert_eq!(
 		tier("HEAD", "/artifacts/{id}/preview/{token}/{*path}").preset(),
@@ -135,6 +144,7 @@ fn every_registered_route_has_an_explicit_tier() {
 		("GET", "/artifacts/{id}/links"),
 		("POST", "/artifacts/{id}/links"),
 		("DELETE", "/artifacts/{id}/links/{to_id}"),
+		("GET", "/artifacts/{id}/thumbnail"),
 		("POST", "/artifacts/{id}/preview-token"),
 		("DELETE", "/artifacts/{id}/preview-token"),
 		("POST", "/projects"),

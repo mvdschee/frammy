@@ -1,12 +1,15 @@
 use super::*;
-use crate::{Error, Result, utils::TestDir};
+use crate::{
+	Error, Result,
+	utils::{TestDir, write_test_file},
+};
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use image::{DynamicImage, ImageFormat, Rgb, RgbImage};
 use std::{
 	collections::HashMap,
 	fs,
 	io::{Cursor, ErrorKind, Write},
-	net::TcpListener,
+	net::{TcpListener, TcpStream, ToSocketAddrs},
 	os::unix::fs::PermissionsExt,
 	sync::{
 		Arc,
@@ -14,6 +17,7 @@ use std::{
 	},
 	thread,
 };
+use url::Url;
 
 /// A real 1x1 transparent PNG so the image sniffer recognises the bytes.
 const PNG_B64: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
@@ -161,26 +165,43 @@ fn find_binary_searches_path_then_standard_paths() -> Result<()> {
 }
 
 #[test]
-fn browser_command_keeps_the_sandbox_and_network_blocked() -> Result<()> {
+fn browser_command_allows_only_the_capture_server_and_font_hosts() -> Result<()> {
 	let output = SafePath::new("/tmp/render-test/screenshot.png")?;
 	let profile = SafePath::new("/tmp/render-test/profile")?;
 	let width = ScreenshotWidth::try_new(640)?;
 	let height = ScreenshotHeight::try_new(480)?;
 	let binary = Path::new("/bin/true");
 
-	let args = browser_command(binary, "file:///tmp/index.html", &output, &profile, width, height);
+	let args = browser_command(
+		binary,
+		"http://127.0.0.1:41000/index.html",
+		&output,
+		&profile,
+		width,
+		height,
+		"127.0.0.1:41000",
+	);
 	assert!(args.contains(&"--screenshot=/tmp/render-test/screenshot.png".to_string()));
 	assert!(args.contains(&"--window-size=640,480".to_string()));
 	assert!(args.contains(&"--hide-scrollbars".to_string()));
 	assert!(args.contains(&"--user-data-dir=/tmp/render-test/profile".to_string()));
-	// untrusted model-written pages stay offline: no DNS, all HTTP(S) through
-	// a dead proxy (loopback included) — the second layer inside the sandbox
-	// namespace that already unshares the network
-	assert!(args.contains(&"--host-resolver-rules=MAP * ~NOTFOUND".to_string()));
+	// untrusted model-written pages still have no DNS or proxy route anywhere
+	// except the one-shot capture server and the Google Fonts hosts the
+	// preview CSP allows
+	assert!(
+		args.contains(
+			&"--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE \
+		fonts.googleapis.com, EXCLUDE fonts.gstatic.com, EXCLUDE 127.0.0.1"
+				.to_string()
+		)
+	);
 	assert!(args.contains(&"--proxy-server=http://127.0.0.1:9".to_string()));
-	assert!(args.contains(&"--proxy-bypass-list=<-loopback>".to_string()));
+	assert!(args.contains(
+		&"--proxy-bypass-list=<-loopback>;127.0.0.1:41000;fonts.googleapis.com;fonts.gstatic.com"
+			.to_string()
+	));
 	assert!(args.contains(&"--disable-dev-shm-usage".to_string()));
-	assert_eq!(args.last().map(String::as_str), Some("file:///tmp/index.html"));
+	assert_eq!(args.last().map(String::as_str), Some("http://127.0.0.1:41000/index.html"));
 	// Chrome keeps its own sandbox inside the bubblewrap namespace
 	assert!(!args.iter().any(|arg| arg == "--no-sandbox"));
 	Ok(())
@@ -251,15 +272,14 @@ fn require_success_maps_sandbox_outcomes_to_screenshot_errors() -> Result<()> {
 }
 
 #[test]
-fn file_url_percent_encodes_the_page_name() -> Result<()> {
+fn capture_page_url_percent_encodes_the_page_name() -> Result<()> {
 	let dir = TestDir::named("frammy-screenshot-url")?;
-	let page_path = dir.path().join("my page.html");
-	fs::write(&page_path, "<h1>hello</h1>")?;
-	let page = SafePath::new(&page_path.to_string_lossy())?;
-
-	let url = file_url(&page)?;
-	assert!(url.starts_with("file:///"));
-	assert!(url.ends_with("my%20page.html"));
+	write_test_file(&dir.path_str(), "site/my page.html", b"<h1>hello</h1>")?;
+	let root = filesystem::safe_path(&dir.path_str(), "site")?;
+	let page = RelativePath::try_new("my page.html")?;
+	let server = preview::CaptureServer::start(&root, &page)?;
+	assert!(server.page_url().starts_with("http://127.0.0.1:"));
+	assert!(server.page_url().ends_with("/my%20page.html"));
 	Ok(())
 }
 
@@ -339,8 +359,9 @@ fn chrome_canary_cannot_load_a_file_outside_the_workspace() -> Result<()> {
 	)?;
 	let pixel = pixel_at(&shot.png, 50, 50)?;
 	// Inside the bubblewrap sandbox the outside file does not exist: only
-	// the workspace (read-only) and the scratch dir are mounted. The test
-	// fails loudly if the sandbox ever starts leaking outside files again.
+	// the workspace (read-only) and the scratch dir are mounted, and the
+	// capture server only serves that workspace. The test fails loudly if
+	// the sandbox ever starts leaking outside files again.
 	assert_ne!(
 		pixel,
 		[255, 0, 0],
@@ -407,13 +428,58 @@ fn chrome_canary_cannot_reach_a_loopback_http_endpoint() -> Result<()> {
 	let _ = server.join();
 	result?;
 
-	// The sandbox namespace unshares the network, and the dead proxy and
-	// resolver rules stay as the second layer: no request can reach a
-	// loopback HTTP endpoint.
+	// The capture server serves only its own workspace under the preview CSP,
+	// and the dead proxy and resolver rules block every other endpoint: no
+	// request can reach a loopback HTTP endpoint.
 	assert_eq!(
 		hits.load(Ordering::SeqCst),
 		0,
 		"a loopback HTTP endpoint was reached from inside the sandbox"
+	);
+	Ok(())
+}
+
+/// Whether the test runner can reach Google Fonts over HTTPS. The font
+/// canary below skips when it cannot, so offline machines stay green.
+fn google_fonts_reachable() -> bool {
+	let Ok(addrs) = "fonts.googleapis.com:443".to_socket_addrs() else {
+		return false;
+	};
+	addrs.into_iter().any(|addr| TcpStream::connect_timeout(&addr, Duration::from_secs(2)).is_ok())
+}
+
+#[test]
+fn chrome_canary_loads_google_fonts_stylesheet() -> Result<()> {
+	let Some(browser) = canary_browser() else {
+		return Ok(());
+	};
+	if !google_fonts_reachable() {
+		eprintln!("skipping Google Fonts canary: fonts.googleapis.com is unreachable");
+		return Ok(());
+	}
+	let dir = TestDir::named("frammy-screenshot-canary-fonts")?;
+	let workspace = dir.child("workspace")?;
+	let page_path = workspace.join("index.html");
+	fs::write(
+		&page_path,
+		"<!doctype html><style>body{margin:0;height:100vh}</style>\
+		 <link rel=\"stylesheet\" href=\"https://fonts.googleapis.com/css2?family=Roboto&display=block\" \
+		 onload=\"document.body.style.background='#00ff00'\" \
+		 onerror=\"document.body.style.background='#ff0000'\">",
+	)?;
+	let page = SafePath::new(&page_path.to_string_lossy())?;
+	let root = SafePath::new(&workspace.to_string_lossy())?;
+	let shot = capture_with(
+		&browser,
+		&page,
+		&root,
+		ScreenshotWidth::try_new(200)?,
+		ScreenshotHeight::try_new(200)?,
+	)?;
+	let pixel = pixel_at(&shot.png, 100, 100)?;
+	assert!(
+		pixel[1] > 200 && pixel[0] < 50 && pixel[2] < 50,
+		"the preview-allowed Google Fonts stylesheet did not load: {pixel:?}"
 	);
 	Ok(())
 }

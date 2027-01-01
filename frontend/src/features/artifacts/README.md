@@ -12,23 +12,32 @@ chats-and-tasks list shows only chats; a chat with `artifact_id` gets the
 artifact mark instead of the dot.
 
 - Cards come from `GET /artifacts` (`latest_conversation_id` included). The
-  thumbnail is the preview route
-  (`/api/v1/artifacts/{id}/preview/{token}/index.html`) in a sandboxed iframe
-  (no `allow-same-origin`), scaled down and click-through.
-- The preview route is authenticated by a short-lived token in the URL path,
-  minted by `POST /artifacts/{id}/preview-token` (ownership-checked, 2 min,
-  bound to the artifact id). The token segment precedes the file tree so
-  relative assets inherit it. A cookie does not work reliably here: the opaque
-  sandbox makes asset requests cross-site, and Firefox omits even
+  thumbnail is a stored screenshot served as a plain cookie-authenticated
+  image: `/api/v1/artifacts/{id}/thumbnail` via the shared
+  `components/ArtifactThumbnail.vue` (`<img loading="lazy">`, no token, no
+  iframe). The server keeps one `.thumbnail.png` (a reserved hidden file) in
+  the artifact folder and captures `index.html` at 960×600 under the preview
+  CSP when the file is missing or older than the newest non-hidden source
+  file; otherwise it serves the stored PNG straight from disk without starting
+  a browser. Response caching is half a day (`Cache-Control: private,
+  max-age=43200`) because the card is an identifying preview, not an accuracy
+  display. A missing page, browser or sandbox returns 404 and the card keeps
+  its `artifacts.previewEmpty` placeholder.
+- The preview route
+  (`/api/v1/artifacts/{id}/preview/{token}/...`) is still used by the studio
+  live preview, unchanged, and is authenticated by a short-lived token in the
+  URL path, minted by `POST /artifacts/{id}/preview-token` (ownership-checked,
+  2 min, bound to the artifact id). The token segment precedes the file tree
+  so relative assets inherit it. A cookie does not work reliably here: the
+  opaque sandbox makes asset requests cross-site, and Firefox omits even
   `SameSite=None` cookies from those subresources. Mint a token before probing
-  or loading the iframe; artifact JS can read it, so the scope stays read-only
-  and short-lived.
+  or loading the studio iframe; artifact JS can read it, so the scope stays
+  read-only and short-lived.
 - Only one preview token is live per artifact (`jti` checked against the
   in-memory cache): a fresh mint invalidates the previous token, and
   `DELETE /artifacts/{id}/preview-token` revokes it immediately. The studio
-  preview and library thumbnails revoke on hide/unmount/tab background and
-  re-mint when shown again, so a copied URL stops working once the preview is
-  no longer on screen.
+  preview revokes on hide/unmount/tab background and re-mints when shown again,
+  so a copied URL stops working once the preview is no longer on screen.
 - `__studio.html` is a reserved preview path served by the route
   (`core/handlers/artifact/studio.rs`), never a file in the artifact folder.
   For a design system it stitches the `manifest.json` cards into one page —
@@ -39,8 +48,7 @@ artifact mark instead of the dot.
   falls back to `index.html` when there is no usable manifest. The studio
   panel loads it in a single iframe so the preview route serves one document
   instead of one frame per card (each frame refetched the shared assets and
-  tripped the asset rate limit); the library thumbnail still uses
-  `index.html`.
+  tripped the asset rate limit); the library thumbnail captures `index.html`.
 - Clicking a card opens the latest linked chat, or starts one when none is
   linked. The card menu has "New chat" (always a fresh linked chat), rename
   (inline PATCH), and delete (confirmed; unlinks chats, chats remain).

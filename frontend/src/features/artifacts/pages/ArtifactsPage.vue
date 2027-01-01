@@ -46,22 +46,15 @@
             <ul v-if="artifacts.length > 0" class="grid">
                 <li v-for="a in artifacts" :key="a.id" class="card">
                     <div class="thumb">
-                        <iframe
-                            v-if="previewOk[a.id]"
-                            class="thumb-frame"
-                            :src="previewUrl(a)"
-                            sandbox="allow-scripts allow-forms allow-popups"
-                            tabindex="-1"
-                            aria-hidden="true"
-                            loading="lazy"
-                        ></iframe>
-                        <div v-else class="thumb-placeholder" aria-hidden="true">
-                            <svg class="icon" viewBox="0 0 24 24">
-                                <rect x="3" y="3" width="18" height="18" rx="3" />
-                                <path d="M3 9h18M9 21V9" />
-                            </svg>
-                            <span>{{ t("artifacts.previewEmpty") }}</span>
-                        </div>
+                        <ArtifactThumbnail :artifact-id="a.id">
+                            <div class="thumb-placeholder" aria-hidden="true">
+                                <svg class="icon" viewBox="0 0 24 24">
+                                    <rect x="3" y="3" width="18" height="18" rx="3" />
+                                    <path d="M3 9h18M9 21V9" />
+                                </svg>
+                                <span>{{ t("artifacts.previewEmpty") }}</span>
+                            </div>
+                        </ArtifactThumbnail>
                         <button class="thumb-open" :aria-label="a.title" @click="onOpen(a)"></button>
                     </div>
                     <div class="card-body">
@@ -153,7 +146,7 @@
             v-model="linksOpen"
             :artifact-id="linksArtifact?.id ?? null"
             :artifact-title="linksArtifact?.title ?? ''"
-            @changed="enqueue(loadArtifacts)"
+            @changed="loadArtifacts"
         />
     </main>
 </template>
@@ -166,21 +159,20 @@ import { formatDate } from "@/shared/utils";
 import { toastError, toastUndo } from "@/shared/composables/useToast";
 import { useArtifactChat } from "@/shared/composables/useArtifactChat";
 import ArtifactLinkDialog from "@/features/artifacts/components/ArtifactLinkDialog.vue";
+import ArtifactThumbnail from "@/features/artifacts/components/ArtifactThumbnail.vue";
 import {
     createArtifact,
     deleteArtifact,
     listArtifacts,
-    mintPreviewToken,
     restoreArtifacts,
-    revokePreviewToken,
     updateArtifact,
 } from "@/features/artifacts/api/artifacts";
 import type { ArtifactKind, ArtifactListItem } from "@/features/artifacts/api/artifacts";
 
-// The artifacts library: one card per artifact with a live preview thumbnail.
-// Clicking a card opens its latest linked chat or starts a new one; the card
-// menu starts a fresh chat, renames, or deletes the artifact (chats stay,
-// unlinked). Delete is a soft delete with a 15-second undo toast; the server
+// The artifacts library: one card per artifact with a stored screenshot
+// thumbnail. Clicking a card opens its latest linked chat or starts a new one;
+// the card menu starts a fresh chat, renames, or deletes the artifact (chats
+// stay, unlinked). Delete is a soft delete with a 15-second undo toast; the server
 // keeps the artifact for 24 hours before its purge.
 const router = useRouter();
 const lang = useLang();
@@ -201,92 +193,11 @@ const newMenuOpen = ref(false);
 const editing = ref<string | null>(null);
 const editValue = ref("");
 const renameInput = ref<HTMLInputElement | null>(null);
-// Whether `index.html` exists: an empty folder would load the 404 body into
-// the thumbnail, so a HEAD probe decides between the iframe and a placeholder.
-const previewOk = ref<Record<string, boolean>>({});
-const previewTokens = ref<Record<string, string>>({});
-let pageMounted = false;
-let operations: Promise<void> = Promise.resolve();
-
-function enqueue(op: () => Promise<void>): void {
-    operations = operations.then(op).catch(() => undefined);
-}
-
-async function revoke(id: string): Promise<void> {
-    try {
-        await revokePreviewToken(id);
-    } catch {
-        // Best effort: the token also expires shortly anyway.
-    }
-}
-
-function previewUrl(artifact: ArtifactListItem): string {
-    const token = previewTokens.value[artifact.id] ?? "";
-    return `/api/v1/artifacts/${artifact.id}/preview/${encodeURIComponent(token)}/index.html?t=${encodeURIComponent(artifact.updated_at)}`;
-}
-
-// Serialized with the hide/unmount revokes so ordering can never leave a
-// stale token live or kill a newer one.
-function checkPreview(artifact: ArtifactListItem): void {
-    enqueue(async () => {
-        let ok = false;
-        let token = "";
-        try {
-            // The preview route is authenticated by the path token, so mint
-            // one before probing or loading the frame.
-            token = await mintPreviewToken(artifact.id);
-            if (!pageMounted || document.visibilityState === "hidden") {
-                await revoke(artifact.id);
-                return;
-            }
-            previewTokens.value = { ...previewTokens.value, [artifact.id]: token };
-            const res = await fetch(previewUrl(artifact), { method: "HEAD", credentials: "same-origin" });
-            ok = res.ok;
-        } catch {
-            ok = false;
-        }
-        if (!pageMounted) {
-            if (token) await revoke(artifact.id);
-            return;
-        }
-        if (!ok) {
-            // Nothing is displayed for an empty/failed artifact, so don't
-            // leave its token live.
-            await revoke(artifact.id);
-            const tokens = { ...previewTokens.value };
-            delete tokens[artifact.id];
-            previewTokens.value = tokens;
-        }
-        previewOk.value = { ...previewOk.value, [artifact.id]: ok };
-    });
-}
-
-function revokeAllPreviewTokens(): void {
-    enqueue(async () => {
-        for (const id of Object.keys(previewTokens.value)) {
-            await revoke(id);
-        }
-    });
-}
-
-// Leaving the library or backgrounding the tab revokes the live tokens;
-// returning mints fresh ones and refreshes the thumbnails.
-function onVisibility(): void {
-    if (document.visibilityState === "hidden") {
-        enqueue(async () => {
-            for (const artifact of artifacts.value) await revoke(artifact.id);
-        });
-    } else {
-        for (const artifact of artifacts.value) checkPreview(artifact);
-    }
-}
 
 async function loadArtifacts(): Promise<void> {
     loadFailed.value = false;
     try {
         artifacts.value = await listArtifacts();
-        if (!pageMounted) return;
-        for (const artifact of artifacts.value) checkPreview(artifact);
     } catch {
         loadFailed.value = true;
     }
@@ -317,7 +228,6 @@ async function onNewArtifact(kind: ArtifactKind): Promise<void> {
         const artifact = await createArtifact({ title: t(titleKey), kind });
         const item: ArtifactListItem = { ...artifact, latest_conversation_id: null };
         artifacts.value = [item, ...artifacts.value];
-        previewOk.value = { ...previewOk.value, [item.id]: false };
         await onOpen(item);
     } catch {
         toastError("artifacts.createFailed");
@@ -389,7 +299,6 @@ function submitRename(id: string): void {
         .then((updated) => {
             const merged = { ...current, ...updated };
             artifacts.value = artifacts.value.map((a) => (a.id === id ? merged : a));
-            checkPreview(merged);
         })
         .catch(() => toastError("artifacts.renameFailed"));
 }
@@ -398,12 +307,6 @@ async function onDelete(artifact: ArtifactListItem): Promise<void> {
     try {
         await deleteArtifact(artifact.id);
         artifacts.value = artifacts.value.filter((a) => a.id !== artifact.id);
-        const tokens = { ...previewTokens.value };
-        delete tokens[artifact.id];
-        previewTokens.value = tokens;
-        const okMap = { ...previewOk.value };
-        delete okMap[artifact.id];
-        previewOk.value = okMap;
         if (failedArtifact.value?.id === artifact.id) failedArtifact.value = null;
         // The server unlinks the artifact's chats; refresh so their local
         // artifact_id clears (the chats themselves stay).
@@ -425,7 +328,6 @@ async function restoreAndReinsert(removed: ArtifactListItem): Promise<void> {
         // The list order is the server's `updated_at DESC`; a deleted
         // artifact kept its timestamp, so this puts it back in place.
         artifacts.value = [...artifacts.value, removed].sort((a, b) => b.updated_at.localeCompare(a.updated_at));
-        checkPreview(removed);
     } catch {
         toastError("artifacts.restoreFailed");
     }
@@ -439,16 +341,11 @@ function closeMenus(event: MouseEvent): void {
 }
 
 onMounted(() => {
-    pageMounted = true;
     document.addEventListener("click", closeMenus);
-    document.addEventListener("visibilitychange", onVisibility);
     void loadArtifacts();
 });
 onUnmounted(() => {
-    pageMounted = false;
     document.removeEventListener("click", closeMenus);
-    document.removeEventListener("visibilitychange", onVisibility);
-    revokeAllPreviewTokens();
 });
 </script>
 
@@ -647,21 +544,6 @@ onUnmounted(() => {
         width: 1.4rem;
         height: 1.4rem;
     }
-}
-
-// A desktop-sized viewport scaled down to a thumbnail; pointer events stay off
-// so clicks fall through to the overlay button.
-.thumb-frame {
-    position: absolute;
-    top: 0;
-    left: 0;
-    width: 400%;
-    height: 400%;
-    border: none;
-    background: #fff;
-    transform: scale(0.25);
-    transform-origin: top left;
-    pointer-events: none;
 }
 
 .thumb-open {

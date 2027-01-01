@@ -1,7 +1,9 @@
 use crate::{
 	Error,
 	core::{
-		handlers::artifact::{artifacts as core_artifacts, studio as core_studio},
+		handlers::artifact::{
+			artifacts as core_artifacts, studio as core_studio, thumbnails as core_thumbnails,
+		},
 		models::{
 			artifact::artifacts::{
 				ArtifactId, ArtifactLinkPayload, BulkArtifactPayload, CreateArtifactPayload,
@@ -13,7 +15,9 @@ use crate::{
 	services::web::{
 		HttpServerState,
 		extractors::AppJson,
-		middleware::{PreviewGrant, map_error, preview_response, preview_token_cache_key},
+		middleware::{
+			PreviewGrant, internal_error, map_error, preview_response, preview_token_cache_key,
+		},
 	},
 };
 use axum::{
@@ -24,6 +28,13 @@ use axum::{
 };
 use serde::Serialize;
 use serde_json::json;
+use std::sync::Arc;
+use tokio::task::spawn_blocking;
+
+/// Card thumbnails are identifying previews, not accuracy displays: half a
+/// day of browser caching is fine, so a stale card image is an accepted
+/// trade-off for skipping repeated image requests.
+const THUMBNAIL_CACHE_CONTROL: &str = "private, max-age=43200";
 
 pub async fn create_artifact_handler(
 	State(state): State<HttpServerState>,
@@ -298,6 +309,41 @@ fn serve_preview(
 	};
 
 	preview_response(response)
+}
+
+/// GET /api/v1/artifacts/{id}/thumbnail — the artifact's stored card image,
+/// captured on request when missing or stale. Ownership failures map as
+/// usual; a missing folder/page, no browser or sandbox, and capture failures
+/// all return an empty, uncached 404 so the card keeps its placeholder.
+pub async fn get_artifact_thumbnail_handler(
+	State(state): State<HttpServerState>,
+	Extension(claims): Extension<Claims>,
+	Path(artifact_id): Path<ArtifactId>,
+) -> Response {
+	tracing::trace!("GET /api/v1/artifacts/{artifact_id}/thumbnail");
+
+	let db = Arc::clone(&state.db);
+	let data_dir = Arc::clone(&state.data_dir);
+	let limits = Arc::clone(&state.limits);
+	let user_id = claims.sub;
+	let loaded = match spawn_blocking(move || {
+		core_thumbnails::load_or_capture_thumbnail(&db, &data_dir, &limits, user_id, artifact_id)
+	})
+	.await
+	{
+		Ok(result) => result,
+		Err(error) => return internal_error("artifact thumbnail task", &error),
+	};
+
+	match loaded {
+		Ok(Some(thumbnail)) => (
+			[(header::CONTENT_TYPE, "image/png"), (header::CACHE_CONTROL, THUMBNAIL_CACHE_CONTROL)],
+			thumbnail.png,
+		)
+			.into_response(),
+		Ok(None) => (StatusCode::NOT_FOUND, [(header::CACHE_CONTROL, "no-store")]).into_response(),
+		Err(e) => map_error(e),
+	}
 }
 
 #[cfg(test)]

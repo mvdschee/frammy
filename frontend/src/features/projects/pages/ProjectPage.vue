@@ -80,12 +80,79 @@
 
                         <section class="recents">
                             <h2>{{ t("projects.recents") }}</h2>
-                            <p v-if="projectChats.length === 0" class="empty">{{ t("projects.noRecents") }}</p>
+                            <p v-if="recentChats.length === 0" class="empty">{{ t("projects.noRecents") }}</p>
                             <ul v-else>
-                                <li v-for="c in projectChats" :key="c.id">
-                                    <button class="recent" @click="openChat(c.id)">
-                                        <span class="recent-title">{{ c.title || c.model }}</span>
-                                        <span class="recent-date">{{ formatDate(c.updated_at, lang) }}</span>
+                                <li v-for="row in recentChats" :key="row.chat.id">
+                                    <button class="recent" @click="openChat(row.chat.id)">
+                                        <span
+                                            v-if="row.chat.artifact_id"
+                                            class="chat-mark"
+                                            :title="t('artifacts.linkedChat')"
+                                        >
+                                            <svg
+                                                v-if="row.artifact?.kind === 'design_system'"
+                                                class="icon"
+                                                viewBox="0 0 24 24"
+                                                aria-hidden="true"
+                                            >
+                                                <path
+                                                    d="M12 21a9 9 0 1 1 9-9c0 2-1.5 3.2-3 3.2h-1.6a1.9 1.9 0 0 0-1.4 3.1c.3.4.5.8.5 1.2 0 .8-.7 1.5-1.5 1.5z"
+                                                />
+                                                <circle
+                                                    cx="7.5"
+                                                    cy="10.5"
+                                                    r="0.55"
+                                                    style="fill: currentColor; stroke: none"
+                                                />
+                                                <circle
+                                                    cx="12"
+                                                    cy="7.5"
+                                                    r="0.55"
+                                                    style="fill: currentColor; stroke: none"
+                                                />
+                                                <circle
+                                                    cx="16.5"
+                                                    cy="10.5"
+                                                    r="0.55"
+                                                    style="fill: currentColor; stroke: none"
+                                                />
+                                            </svg>
+                                            <svg v-else class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                                                <rect x="3" y="3" width="18" height="18" rx="3" />
+                                                <path d="M3 9h18M9 21V9" />
+                                            </svg>
+                                        </span>
+                                        <span
+                                            v-else-if="row.chat.private"
+                                            class="chat-mark private-mark"
+                                            :title="t('chat.private')"
+                                        >
+                                            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                                                <path d="M12 2v20" />
+                                                <path d="M3.3 7l17.4 10" />
+                                                <path d="M20.7 7L3.3 17" />
+                                            </svg>
+                                        </span>
+                                        <span v-else class="chat-mark" aria-hidden="true">
+                                            <span class="dot"></span>
+                                        </span>
+                                        <span v-if="row.artifact" class="recent-thumb" aria-hidden="true">
+                                            <ArtifactThumbnail :artifact-id="row.artifact.id">
+                                                <span class="thumb-placeholder">
+                                                    <svg class="icon" viewBox="0 0 24 24">
+                                                        <rect x="3" y="3" width="18" height="18" rx="3" />
+                                                        <path d="M3 9h18M9 21V9" />
+                                                    </svg>
+                                                </span>
+                                            </ArtifactThumbnail>
+                                        </span>
+                                        <span class="recent-main">
+                                            <span class="recent-title">{{ row.chat.title || row.chat.model }}</span>
+                                            <span v-if="row.artifact" class="recent-artifact">
+                                                {{ t(kindLabel[row.artifact.kind]) }} · {{ row.artifact.title }}
+                                            </span>
+                                        </span>
+                                        <span class="recent-date">{{ formatDate(row.chat.updated_at, lang) }}</span>
                                     </button>
                                 </li>
                             </ul>
@@ -190,6 +257,8 @@ import StatusNote from "@/shared/components/StatusNote.vue";
 import ConfirmDialog from "@/shared/components/ConfirmDialog.vue";
 import Composer from "@/features/chat/components/Composer.vue";
 import { useProjectChat } from "@/shared/composables/useProjectChat";
+import ArtifactThumbnail from "@/features/artifacts/components/ArtifactThumbnail.vue";
+import { listArtifacts, type ArtifactKind, type ArtifactListItem } from "@/features/artifacts/api/artifacts";
 import { downloadProjectFile, listProjectFiles, uploadProjectFile, type ProjectFileEntry } from "../api/projects";
 import { useProjects } from "../composables/useProjects";
 
@@ -203,6 +272,31 @@ const { conversations, stream, model, effort, startProjectChat, clearPendingCont
 const projectId = computed(() => String(route.params.id ?? ""));
 const project = computed(() => projects.value.find((p) => p.id === projectId.value) ?? null);
 const projectChats = computed(() => conversations.value.filter((c) => c.project_id === projectId.value));
+
+// The kind label under a recent chat's title for its linked artifact.
+const kindLabel: Record<ArtifactKind, string> = {
+    design: "artifacts.kindDesign",
+    design_system: "artifacts.kindDesignSystem",
+};
+
+// Artifact metadata for the recents rows (kind, title); the thumbnails are
+// the same stored screenshots the library cards use.
+const artifacts = ref<Record<string, ArtifactListItem>>({});
+const recentChats = computed(() =>
+    projectChats.value.map((chat) => ({
+        chat,
+        artifact: chat.artifact_id ? (artifacts.value[chat.artifact_id] ?? null) : null,
+    })),
+);
+
+async function loadArtifacts(): Promise<void> {
+    try {
+        const all = await listArtifacts();
+        artifacts.value = Object.fromEntries(all.map((a) => [a.id, a]));
+    } catch {
+        // Chat marks fall back to the design icon; previews stay empty.
+    }
+}
 
 const notFound = ref(false);
 const menuOpen = ref(false);
@@ -249,6 +343,7 @@ async function load(): Promise<void> {
     }
     void loadConversations().catch(() => undefined);
     void loadFiles();
+    void loadArtifacts();
 }
 
 async function loadFiles(): Promise<void> {
@@ -653,8 +748,7 @@ onUnmounted(() => document.removeEventListener("click", closeMenus));
     .recent {
         display: flex;
         align-items: center;
-        justify-content: space-between;
-        gap: 0.8rem;
+        gap: 0.7rem;
         width: 100%;
         padding: 0.75rem 0.35rem;
         border: none;
@@ -669,11 +763,85 @@ onUnmounted(() => document.removeEventListener("click", closeMenus));
         }
     }
 
+    // The chat's kind: artifact link first, then private, then a plain dot.
+    .chat-mark {
+        display: grid;
+        place-items: center;
+        flex-shrink: 0;
+        width: 1.05rem;
+        color: var(--muted);
+
+        .icon {
+            width: 0.95rem;
+            height: 0.95rem;
+        }
+
+        .dot {
+            width: 0.45rem;
+            height: 0.45rem;
+            border: 1px solid var(--muted);
+            border-radius: 50%;
+        }
+
+        &.private-mark {
+            color: var(--text);
+
+            .icon {
+                width: 1.1rem;
+                height: 1.1rem;
+                stroke-width: 2.6;
+            }
+        }
+    }
+
+    // The linked artifact at a glance: its stored screenshot thumb, then its
+    // kind and title under the chat's title.
+    .recent-thumb {
+        position: relative;
+        flex-shrink: 0;
+        width: 4.5rem;
+        aspect-ratio: 16 / 10;
+        overflow: hidden;
+        border: 1px solid var(--border);
+        border-radius: 0.35rem;
+        background: var(--bg);
+    }
+
+    .thumb-placeholder {
+        position: absolute;
+        inset: 0;
+        display: grid;
+        place-items: center;
+        color: var(--muted);
+
+        .icon {
+            width: 1rem;
+            height: 1rem;
+        }
+    }
+
+    .recent-main {
+        display: flex;
+        flex-direction: column;
+        gap: 0.1rem;
+        flex: 1;
+        min-width: 0;
+    }
+
     .recent-title {
         min-width: 0;
         overflow: hidden;
         text-overflow: ellipsis;
         white-space: nowrap;
+    }
+
+    .recent-artifact {
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        color: var(--muted);
+        font-size: 0.8rem;
     }
 
     .recent-date {

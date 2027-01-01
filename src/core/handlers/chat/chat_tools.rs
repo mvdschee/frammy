@@ -1192,8 +1192,8 @@ fn render_preview(
 	dir.regular_metadata(&resolved.relative)
 		.map_err(|e| Error::Chat(format!("cannot render {path}: {e}")))?;
 
-	// Lexical join for the browser's file URL only: the page was already
-	// verified as a regular file through the confined handle above.
+	// Lexical join inside the workspace root; the page was already verified as
+	// a regular file through the confined handle above.
 	let real = filesystem::safe_path(resolved.root.as_str(), resolved.relative.as_str())?;
 	let shot = screenshot::capture(&real, &resolved.root, width, height)?;
 

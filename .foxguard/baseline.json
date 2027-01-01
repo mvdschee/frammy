@@ -290,10 +290,10 @@
       "line": 26
     },
     {
-      "fingerprint": "1e1fbf80a4db62f22c63d533ab44ffcbda99908fe1468235ec20929dd36de3a4",
+      "fingerprint": "425a5c5e2504c5f5e53826d1e825e0ca341daa6d8b950e238f00997529ed7379",
       "rule_id": "rs/no-path-traversal",
       "file": "src/services/screenshot.test.rs",
-      "line": 303
+      "line": 323
     },
     {
       "fingerprint": "1ae25d7a86295216bb4fee82e74f203e1ec4c696e1e17e5e8386c92337a61112",
@@ -344,16 +344,16 @@
       "line": 52
     },
     {
-      "fingerprint": "3fa98d7f308d6fe2cd95434da27dc1bdced60f487ab379ccd5b96048ea2d0fd0",
+      "fingerprint": "7470d6e7df3859ab2a5cf3a785281ff34fc5f70b66446f19e6b99e0207f69c77",
       "rule_id": "rs/no-unwrap-in-lib",
       "file": "src/services/web/handlers/artifact.test.rs",
-      "line": 35
+      "line": 36
     },
     {
-      "fingerprint": "73333254ff388e21de28967708381937d83a2aa4bf04c37fca46db08202c84c9",
+      "fingerprint": "b91c79ad5dddf486fadbbe4cbcbf2c69173243d878c2e31bfa36d789433385e5",
       "rule_id": "rs/no-unwrap-in-lib",
       "file": "src/services/web/handlers/artifact.test.rs",
-      "line": 42
+      "line": 43
     },
     {
       "fingerprint": "217e01ec52e90d3e25bce3885861129e2992b0416e74f63611e67e98a85a132e",

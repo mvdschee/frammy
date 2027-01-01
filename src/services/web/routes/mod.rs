@@ -141,6 +141,7 @@ pub fn artifact_routes(limits: &StorageLimits) -> Router<HttpServerState> {
 		patch "/artifacts/{id}" => artifact::update_artifact_handler,
 		delete "/artifacts/{id}" => artifact::delete_artifact_handler,
 		get "/artifacts/{id}/links" => artifact::list_artifact_links_handler,
+		get "/artifacts/{id}/thumbnail" => artifact::get_artifact_thumbnail_handler,
 		post "/artifacts/{id}/links" => artifact::add_artifact_link_handler,
 		delete "/artifacts/{id}/links/{to_id}" => artifact::remove_artifact_link_handler,
 		post "/artifacts/{id}/preview-token" => artifact::get_artifact_preview_token_handler,

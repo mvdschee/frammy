@@ -41,8 +41,9 @@ pub(crate) enum Limit {
 	Minimal,
 	/// Local static reads loaded in whole batches per view: the artifact
 	/// preview page plus every relative asset on each iframe load/reload, the
-	/// preview-token mint that precedes them, and one iframe per card in the
-	/// artifact library (all asset paths share the route-pattern bucket).
+	/// preview-token mint that precedes them, and one thumbnail image request
+	/// per library/project card (captured on miss, replacing the per-card
+	/// iframe asset burst; all asset paths share the route-pattern bucket).
 	/// 100/min.
 	Asset,
 }
@@ -172,12 +173,14 @@ pub(crate) fn policy_for(method: &str, path: &str) -> Option<RoutePolicy> {
 		},
 		// Artifact preview: the studio iframe loads the page plus every
 		// relative asset on each view and reload — automatic, many local reads
-		// per view, and the library renders one iframe preview per card. The
-		// token segment precedes index.html and every asset. The token mint and
-		// revoke ride the same burst around each load/teardown.
+		// per view. The token segment precedes index.html and every asset. The
+		// token mint and revoke ride the same burst around each load/teardown.
+		// Card thumbnails: one image per library/project card, captured on a
+		// miss or stale source and served from disk otherwise.
 		("GET", "/artifacts/{id}/preview/{token}")
 		| ("GET", "/artifacts/{id}/preview/{token}/")
 		| ("GET", "/artifacts/{id}/preview/{token}/{*path}")
+		| ("GET", "/artifacts/{id}/thumbnail")
 		| ("POST" | "DELETE", "/artifacts/{id}/preview-token") => {
 			policy(Limit::Asset, BodyLimit::Json)
 		},
