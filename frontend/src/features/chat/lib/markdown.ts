@@ -1,5 +1,5 @@
 import { marked } from "marked";
-import type { Tokens } from "marked";
+import type { RendererObject, Tokens } from "marked";
 import DOMPurify from "dompurify";
 import hljs from "highlight.js/lib/core";
 import bash from "highlight.js/lib/languages/bash";
@@ -88,9 +88,18 @@ function codeBlockHtml(code: string, lang: string): string {
     );
 }
 
-const renderer = {
+const renderer: RendererObject = {
     code(token: Tokens.Code): string {
         return codeBlockHtml(token.text, token.lang?.match(/^\S*/)?.[0] ?? "");
+    },
+    // Tables scroll sideways instead of squeezing their columns: the wrapper
+    // is the scroll box, the table keeps a readable minimum width.
+    table(token: Tokens.Table): string {
+        const header = token.header.map((cell) => this.tablecell(cell)).join("");
+        const rows = token.rows.map((row) => row.map((cell) => this.tablecell(cell)).join(""));
+        const head = this.tablerow({ text: header });
+        const body = rows.length > 0 ? `<tbody>${rows.map((text) => this.tablerow({ text })).join("")}</tbody>` : "";
+        return `<div class="table-scroll"><table><thead>${head}</thead>${body}</table></div>`;
     },
 };
 

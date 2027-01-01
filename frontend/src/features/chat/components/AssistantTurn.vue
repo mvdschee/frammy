@@ -702,13 +702,20 @@ function onContentClick(event: MouseEvent) {
         }
     }
 
-    :deep(table) {
-        border-collapse: collapse;
+    // Tables never squeeze to fit: the wrapper scrolls sideways and the table
+    // keeps a readable minimum width.
+    :deep(.table-scroll) {
         margin: 0.6rem 0;
+        overflow-x: auto;
 
         &:last-child {
             margin-bottom: 0;
         }
+    }
+
+    :deep(table) {
+        border-collapse: collapse;
+        min-width: 32rem;
     }
 
     :deep(th),

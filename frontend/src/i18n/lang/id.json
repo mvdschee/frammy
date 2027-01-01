@@ -16,7 +16,6 @@
         "addMenu": "Tambah",
         "attachRemove": "Hapus",
         "designSystemsEmpty": "Belum ada design system.",
-        "designSystemsNeedArtifact": "Pilih atau buat desain terlebih dahulu, lalu tautkan design system.",
         "openLinkedSystem": "Buka design system ini",
         "attachTooLarge": "Berkas dibatasi hingga 25 MB.",
         "attachLimit": "Anda dapat menambahkan hingga 4 berkas per pesan.",
@@ -209,7 +208,7 @@
         "resize": "Ubah ukuran sidebar"
     },
     "artifacts": {
-        "libraryTitle": "Artefak Anda",
+        "libraryTitle": "Pustaka",
         "newDesign": "Desain baru",
         "defaultTitle": "Desain tanpa judul",
         "kindDesign": "Desain",

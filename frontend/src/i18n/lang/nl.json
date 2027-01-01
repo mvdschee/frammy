@@ -16,7 +16,6 @@
         "addMenu": "Toevoegen",
         "attachRemove": "Verwijderen",
         "designSystemsEmpty": "Nog geen design-systemen.",
-        "designSystemsNeedArtifact": "Kies of maak eerst een design en koppel daarna een design-systeem.",
         "openLinkedSystem": "Dit design-systeem openen",
         "attachTooLarge": "Bestanden mogen maximaal 25 MB zijn.",
         "attachLimit": "Je kunt maximaal 4 bestanden per bericht toevoegen.",
@@ -209,7 +208,7 @@
         "resize": "Grootte zijbalk aanpassen"
     },
     "artifacts": {
-        "libraryTitle": "Je artefacten",
+        "libraryTitle": "Bibliotheek",
         "newDesign": "Nieuw ontwerp",
         "defaultTitle": "Naamloos ontwerp",
         "kindDesign": "Ontwerp",

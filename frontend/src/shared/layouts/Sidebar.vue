@@ -218,7 +218,35 @@
                                         class="artifact-mark"
                                         :title="t('artifacts.linkedChat')"
                                     >
-                                        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                                        <svg
+                                            v-if="artifactKinds[c.artifact_id] === 'design_system'"
+                                            class="icon"
+                                            viewBox="0 0 24 24"
+                                            aria-hidden="true"
+                                        >
+                                            <path
+                                                d="M12 21a9 9 0 1 1 9-9c0 2-1.5 3.2-3 3.2h-1.6a1.9 1.9 0 0 0-1.4 3.1c.3.4.5.8.5 1.2 0 .8-.7 1.5-1.5 1.5z"
+                                            />
+                                            <circle
+                                                cx="7.5"
+                                                cy="10.5"
+                                                r="0.55"
+                                                style="fill: currentColor; stroke: none"
+                                            />
+                                            <circle
+                                                cx="12"
+                                                cy="7.5"
+                                                r="0.55"
+                                                style="fill: currentColor; stroke: none"
+                                            />
+                                            <circle
+                                                cx="16.5"
+                                                cy="10.5"
+                                                r="0.55"
+                                                style="fill: currentColor; stroke: none"
+                                            />
+                                        </svg>
+                                        <svg v-else class="icon" viewBox="0 0 24 24" aria-hidden="true">
                                             <rect x="3" y="3" width="18" height="18" rx="3" />
                                             <path d="M3 9h18M9 21V9" />
                                         </svg>
@@ -394,6 +422,7 @@ import { useChat } from "@/features/chat/composables/useChat";
 import { useGroups } from "@/features/groups/composables/useGroups";
 import { useProjects } from "@/features/projects/composables/useProjects";
 import { useAuth } from "@/features/auth/composables/useAuth";
+import { listArtifacts, type ArtifactKind } from "@/features/artifacts/api/artifacts";
 import type { Conversation } from "@/features/chat/api/chat";
 import MoveDialog from "@/features/chat/components/MoveDialog.vue";
 import { t } from "@/i18n";
@@ -460,6 +489,26 @@ const moveOpen = ref(false);
 const moveConversationId = ref<string | null>(null);
 
 const onArtifactsPage = computed(() => route.path.startsWith("/artifacts"));
+
+// Artifact kinds for the sidebar's artifact mark. Kinds never change, so the
+// map is fetched only when a chat links an artifact it does not know yet; a
+// failed lookup leaves the design mark as the fallback.
+const artifactKinds = ref<Record<string, ArtifactKind>>({});
+let artifactKindsLoading = false;
+async function loadArtifactKinds(): Promise<void> {
+    const missing = conversations.value.some((c) => c.artifact_id && !(c.artifact_id in artifactKinds.value));
+    if (!missing || artifactKindsLoading) return;
+    artifactKindsLoading = true;
+    try {
+        const all = await listArtifacts();
+        artifactKinds.value = Object.fromEntries(all.map((a) => [a.id, a.kind]));
+    } catch {
+        // keep the design mark
+    } finally {
+        artifactKindsLoading = false;
+    }
+}
+watch(conversations, () => void loadArtifactKinds(), { immediate: true });
 const onProjectsPage = computed(() => route.path.startsWith("/projects"));
 
 interface Section {

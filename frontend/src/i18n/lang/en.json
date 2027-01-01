@@ -16,7 +16,6 @@
         "addMenu": "Add",
         "attachRemove": "Remove",
         "designSystemsEmpty": "No design systems yet.",
-        "designSystemsNeedArtifact": "Pick or create a design first, then link a design system to it.",
         "openLinkedSystem": "Open this design system",
         "attachTooLarge": "Files are limited to 25 MB.",
         "attachLimit": "You can add up to 4 files per message.",
@@ -209,7 +208,7 @@
         "resize": "Resize sidebar"
     },
     "artifacts": {
-        "libraryTitle": "Your artifacts",
+        "libraryTitle": "Library",
         "newDesign": "New design",
         "defaultTitle": "Untitled design",
         "kindDesign": "Design",

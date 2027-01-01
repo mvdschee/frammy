@@ -15,10 +15,10 @@
             <p v-if="!loadFailed && projects.length === 0" class="empty">{{ t("projects.empty") }}</p>
 
             <ul v-if="projects.length > 0" class="grid">
-                <li v-for="p in projects" :key="p.id" class="card">
+                <li v-for="p in projects" :key="p.id" class="card" @click="openProject(p.id)">
                     <div class="card-body">
                         <div class="card-info">
-                            <form v-if="editing === p.id" class="edit" @submit.prevent="submitRename(p.id)">
+                            <form v-if="editing === p.id" class="edit" @submit.prevent="submitRename(p.id)" @click.stop>
                                 <input
                                     ref="renameInput"
                                     v-model="editValue"
@@ -29,7 +29,7 @@
                                 />
                             </form>
                             <template v-else>
-                                <button class="card-title" @click="openProject(p.id)">{{ p.title }}</button>
+                                <button class="card-title">{{ p.title }}</button>
                                 <p v-if="p.description" class="description">{{ p.description }}</p>
                                 <p class="meta">{{ formatDate(p.updated_at, lang) }}</p>
                             </template>
@@ -292,6 +292,7 @@ onUnmounted(() => document.removeEventListener("click", closeMenus));
     border-radius: 0.75rem;
     background: var(--raised);
     transition: border-color 0.15s;
+    cursor: pointer;
 
     &:hover {
         border-color: color-mix(in oklab, var(--accent) 55%, var(--border));

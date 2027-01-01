@@ -365,7 +365,8 @@ const filePreviewVisible = computed(
 );
 
 const PREVIEW_MIN = 320;
-const THREAD_MIN = 320;
+// The chat keeps enough width for readable text and its under-row (~24rem).
+const THREAD_MIN = 384;
 const previewWidth = ref<number | null>(null);
 const pageWidth = ref(0);
 const previewMax = computed(() => Math.max(PREVIEW_MIN, pageWidth.value - THREAD_MIN));
@@ -1059,25 +1060,17 @@ async function onModelChange(next: { provider: string; model: string; effort: st
 
 .under-row {
     display: flex;
+    // Disclaimer on the left and selector on the right while both fit; when
+    // they don't, the selector takes the top row and the disclaimer wraps
+    // underneath it.
+    flex-wrap: wrap-reverse;
     align-items: baseline;
     justify-content: space-between;
-    gap: 1rem;
+    gap: 0.15rem 1rem;
     margin-top: 0.3rem;
 
-    // Narrow screens: picker row first, disclaimer underneath at full width
-    @media all and (max-width: variables.$s) {
-        flex-wrap: wrap;
-        flex-direction: row-reverse;
-        row-gap: 0.15rem;
-
-        > :last-child {
-            order: 1;
-            margin-left: auto;
-        }
-
-        .disclaimer {
-            order: 2;
-        }
+    > :last-child {
+        margin-left: auto;
     }
 }
 
