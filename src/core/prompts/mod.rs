@@ -5,9 +5,15 @@ use crate::core::models::artifact::artifacts::ArtifactKind;
 pub mod tools;
 
 /// Per-conversation system prompt, prepended to every chat run.
-pub const SYSTEM: &str = "The workspace is your private workbench; the user cannot see or \
-	browse it. Anything the user should see goes through the chat: write it in your reply, or \
-	share the file with `share_file`.";
+pub const SYSTEM: &str = "The chat filesystem is your private workbench; the user cannot \
+	see or browse it. Anything the user should see goes through the chat: write it in your \
+	reply, or share the file with `share_file`. The Files section lists where files live.";
+
+/// Introduces the Files section in the chat system prompt; the mount lines
+/// under it come from the chat's virtual filesystem.
+pub const FILES_PREAMBLE: &str = "Paths are the chat's filesystem, shared by every file \
+	tool. Read wherever a file lives; write only under read/write paths — read-only paths \
+	refuse writes instead of redirecting.";
 
 /// Instruction hierarchy, prepended to every chat run: system rules outrank
 /// user messages, which outrank retrieved content. Tool output from web and
@@ -28,31 +34,35 @@ pub fn artifact_section(kind: ArtifactKind) -> &'static str {
 	}
 }
 
-/// Added for a design artifact: the files are rendered as a live preview, so
-/// the model edits them in place under the preview's sandbox rules.
-pub const DESIGN_STUDIO: &str = "## Design studio\n\nThe files of this design are shown \
-	as a live preview next to the conversation. Change the existing files in place instead of \
-	rewriting them from scratch, and keep asset paths relative. The preview blocks network \
-	access: no CDN or external assets or fonts, and no inline scripts — put JavaScript in \
-	external relative `.js` files. Before presenting a change, check the rendered page with \
-	`render_preview` when that tool is available and fix what looks wrong.";
+/// Added for a design artifact: the files under `/artifact/` are rendered as
+/// a live preview, so the model edits them in place under the preview's
+/// sandbox rules.
+pub const DESIGN_STUDIO: &str = "## Design studio\n\nThe files under `/artifact/` are this \
+	design's and are shown as a live preview next to the conversation. Change the existing \
+	files in place instead of rewriting them from scratch, and keep asset paths relative. \
+	The preview blocks network access: no CDN or external assets or fonts, and no inline \
+	scripts — put JavaScript in external relative `.js` files. Before presenting a change, \
+	check the rendered page with `render_preview` when that tool is available and fix what \
+	looks wrong.";
 
-/// Added for a design-system artifact: the folder is the design system's
-/// plain files (tokens, components, guidelines), edited the same way.
+/// Added for a design-system artifact: `/design_system/` holds the design
+/// system's plain files (tokens, components, guidelines), edited the same
+/// way; designs linked to it read them read-only.
 pub const DESIGN_SYSTEM_STUDIO: &str = "## Design system\n\nThis artifact is a design system: \
-	its folder holds the token, component and guideline files other designs build on. Keep the \
-	layout plain files and keep asset paths relative; when a tokens file defines custom \
-	properties or variables, keep new values consistent with the existing naming. The preview \
-	blocks network access: no CDN or external assets or fonts, and no inline scripts — put \
-	JavaScript in external relative `.js` files. Before presenting a change, check the rendered \
-	page with `render_preview` when that tool is available and fix what looks wrong.";
+	the files under `/design_system/` hold the token, component and guideline files other \
+	designs build on; designs linked to it read them read-only. Keep the layout plain files \
+	and keep asset paths relative; when a tokens file defines custom properties or variables, \
+	keep new values consistent with the existing naming. The preview blocks network access: \
+	no CDN or external assets or fonts, and no inline scripts — put JavaScript in external \
+	relative `.js` files. Before presenting a change, check the rendered page with \
+	`render_preview` when that tool is available and fix what looks wrong.";
 
 /// Introduces the linked-artifacts index in the chat system prompt: one
 /// block per outgoing link with its file names/paths only. Contents stay on
-/// disk, read on demand through `read_linked_artifact`.
-pub const LINKED_ARTIFACTS_PREAMBLE: &str = "The artifacts linked to this one, each with a \
-	file index (names and paths only). The index does not carry file contents: when a linked \
-	artifact's content is needed, read the file with `read_linked_artifact`.";
+/// disk, read on demand with `read_file` through the read-only mount.
+pub const LINKED_ARTIFACTS_PREAMBLE: &str = "The artifacts linked to this one, each with its \
+	files under a read-only folder. The index does not carry file contents: when a linked \
+	artifact's content is needed, read the file with `read_file` using its path below.";
 
 /// Cross-chat tools (`chat_search`, `chat_read`): strict rules on when not to
 /// use them. Placed in the system prompt whenever those tools are offered, so
@@ -63,19 +73,21 @@ pub const CROSS_CHAT_TOOLS: &str = "## Earlier chats\n\n`chat_search` and `chat_
 	per turn unless the user pushes back, and read only clearly relevant chats. Prefer chats on \
 	this artifact, then the same project or group.";
 
-/// Project chat prompt: the file-tool workspace is the project's shared folder.
-pub const PROJECT_SHARED_WORKSPACE: &str = "The workspace is this project's shared folder: \
+/// Project chat prompt: the file tools write to the project's shared folder
+/// at `/project/`.
+pub const PROJECT_SHARED_WORKSPACE: &str = "`/project/` is this project's shared folder: \
 	every chat in the project reads and writes the same files, so read a file again before \
 	relying on it when another chat may have changed it.";
 
-/// Artifact-linked chat inside a project: the file tools work in the artifact
-/// folder, so the project's shared files stay read-only from this chat.
-pub const PROJECT_READONLY_FILES: &str = "The workspace is the artifact's folder. The \
-	project's shared files are read-only from this chat: use `read_project_file` to read one.";
+/// Artifact-linked chat inside a project: the project's shared folder is
+/// mounted read-only at `/project/`.
+pub const PROJECT_READONLY_FILES: &str = "The files under `/project/` are the project's \
+	shared folder, read-only from this chat because it works in an artifact: read them with \
+	`read_file`; writes are refused.";
 
 /// Introduces the project files index in the system prompt.
-pub const PROJECT_FILES_PREAMBLE: &str =
-	"Files in the project's shared folder; read one when the conversation touches it.";
+pub const PROJECT_FILES_PREAMBLE: &str = "Files in the project's shared folder at `/project/`; \
+	read one with `read_file` when the conversation touches it.";
 
 /// Asks the compacting model for a short conversation title from the user's
 /// first message.

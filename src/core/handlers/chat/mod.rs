@@ -10,3 +10,4 @@ pub mod diff;
 pub mod groups;
 pub mod model_verification;
 pub mod stream_hub;
+pub mod virtual_fs;

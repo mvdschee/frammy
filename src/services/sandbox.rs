@@ -30,40 +30,64 @@ const POLL: Duration = Duration::from_millis(20);
 /// `bwrap` install locations checked after `PATH`.
 const BWRAP_STANDARD_PATHS: &[&str] = &["/usr/bin/bwrap", "/usr/local/bin/bwrap"];
 
-/// The folders the sandboxed command may see: writable roots bound
-/// read-write at their real paths, so paths and files the command creates
-/// are the same inside and outside the sandbox, and readonly mounts as
-/// (source, destination) pairs — source is the folder in the running
-/// container, destination where it appears inside the sandbox. Everything
-/// else is not hidden behind a permission, it does not exist.
+/// The folders the sandboxed command may see, as (source, destination) pairs
+/// bound read-write or read-only. The source is the folder in the running
+/// container, the destination where it appears inside the sandbox; most
+/// callers bind at the real path (source == destination), the bash tool maps
+/// the chat's virtual mount folders at `/attachments`, `/project`,
+/// `/artifact` and `/design_system`. Everything else is not hidden behind a
+/// permission, it does not exist.
 #[derive(Debug, Clone)]
 pub struct SandboxRoots {
-	pub writable: Vec<PathBuf>,
+	pub writable: Vec<(PathBuf, PathBuf)>,
 	pub readonly: Vec<(PathBuf, PathBuf)>,
 }
 
 impl SandboxRoots {
-	/// Validates the roots: absolute, not the filesystem root, and no root
-	/// that contains another root — a parent bind would expose everything
-	/// below it, including sibling tool roots.
-	pub fn new(writable: Vec<PathBuf>, readonly: Vec<(PathBuf, PathBuf)>) -> Result<Self> {
-		let mut all = Vec::new();
-		for path in writable.iter().chain(readonly.iter().map(|(source, _)| source)) {
-			validate_root(path)?;
-			if !all.contains(path) {
-				all.push(path.clone());
-			}
-		}
-		for (_, destination) in &readonly {
+	/// Validates the roots: absolute, not the filesystem root, and no writable
+	/// root that contains another root — a parent bind would expose everything
+	/// below it, including sibling tool roots. A read-only root nested under a
+	/// writable one is allowed only when it is also mounted read-only back over
+	/// that path inside the writable destination, so the nested folder is
+	/// narrowed instead of exposed writable through the parent bind.
+	pub fn new(
+		writable: Vec<(PathBuf, PathBuf)>,
+		readonly: Vec<(PathBuf, PathBuf)>,
+	) -> Result<Self> {
+		for (source, destination) in writable.iter().chain(readonly.iter()) {
+			validate_root(source)?;
 			validate_root(destination)?;
 		}
-		for outer in &all {
-			for inner in &all {
-				if outer != inner && inner.starts_with(outer) {
+		for (index, (outer_source, outer_dest)) in writable.iter().enumerate() {
+			for (other_index, (other_source, _)) in writable.iter().enumerate() {
+				if index != other_index
+					&& other_source != outer_source
+					&& other_source.starts_with(outer_source)
+				{
 					return Err(Error::Chat(format!(
 						"sandbox root {} is inside sandbox root {}, which would expose everything below it",
-						inner.display(),
-						outer.display(),
+						other_source.display(),
+						outer_source.display(),
+					)));
+				}
+			}
+			for (inner_source, _) in &readonly {
+				if inner_source == outer_source || !inner_source.starts_with(outer_source) {
+					continue;
+				}
+				let exposed = match inner_source.strip_prefix(outer_source) {
+					Ok(relative) => outer_dest.join(relative),
+					Err(_) => continue,
+				};
+				let narrowed = readonly
+					.iter()
+					.any(|(source, destination)| source == inner_source && destination == &exposed);
+				if !narrowed {
+					return Err(Error::Chat(format!(
+						"sandbox readonly root {} is inside writable root {} and is not bound read-only over {}",
+						inner_source.display(),
+						outer_source.display(),
+						exposed.display(),
 					)));
 				}
 			}
@@ -166,9 +190,10 @@ fn discover() -> std::result::Result<PathBuf, SandboxError> {
 
 /// Builds the full `bwrap` argument list for one run: an empty root with
 /// only the system directories, an executable tmpfs `/tmp` (for
-/// `python3 -m venv` scripts), the tool roots bound at their real paths and
-/// the command. Root ancestors are created with `--dir` because the root is
-/// otherwise empty.
+/// `python3 -m venv` scripts), the tool roots bound at their destinations
+/// (writable first, then read-only so a narrowing overlay shadows the parent
+/// bind) and the command. Ancestors of the destinations are created with
+/// `--dir` because the root is otherwise empty.
 pub fn argv(spec: &SandboxSpec, bwrap: &Path, command: &[String]) -> Vec<String> {
 	// --unshare-user is explicit even though unprivileged bwrap creates a
 	// user namespace anyway: --disable-userns only accepts an explicitly
@@ -231,7 +256,7 @@ pub fn argv(spec: &SandboxSpec, bwrap: &Path, command: &[String]) -> Vec<String>
 		.roots
 		.writable
 		.iter()
-		.map(|path| (path, path, false))
+		.map(|(source, destination)| (source, destination, false))
 		.chain(spec.roots.readonly.iter().map(|(source, dest)| (source, dest, true)))
 		.collect();
 	let mut dirs: Vec<String> = Vec::new();

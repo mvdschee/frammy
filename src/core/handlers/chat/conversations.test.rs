@@ -16,14 +16,16 @@ use crate::{
 			},
 			chat::{
 				attachments,
+				chat_tools::{self, ToolContext, ToolOutput},
 				conversations::{
 					create_conversation, delete_conversation, delete_conversations_bulk,
 					get_messages, list_conversations, list_trashed, load_owned_conversation,
-					load_workspace_file, restore_conversations_bulk, tool_roots,
-					update_conversation, workspace_dir,
+					load_workspace_file, restore_conversations_bulk, update_conversation,
+					workspace_dir,
 				},
 				groups as group_handlers,
 				stream_hub::StreamRegistry,
+				virtual_fs::{Access, MountPoint, VirtualFs},
 			},
 			filesystem as fs_handlers,
 			memory::memories,
@@ -55,6 +57,7 @@ use crate::{
 			settings::{AllowedModel, InstanceSettings},
 			user_settings::{SystemInstruction, UserSettings},
 		},
+		prompts,
 	},
 	repository::{
 		db::{Database, DbValue},
@@ -64,7 +67,7 @@ use crate::{
 			CONVERSATIONS_UPDATE_TITLE, MEMORY_PROGRESS_UPSERT, MESSAGES_INSERT,
 		},
 	},
-	services::providers::{ChatContent, ChatPart},
+	services::providers::{ChatContent, ChatPart, ToolCall},
 	utils::{TestDir, seed_openrouter_settings, seed_user, write_test_file},
 };
 use chrono::Utc;
@@ -645,7 +648,7 @@ fn png() -> Result<Vec<u8>> {
 }
 
 #[test]
-fn tool_roots_follow_the_artifact_link() -> Result<()> {
+fn virtual_fs_mounts_follow_the_artifact_link() -> Result<()> {
 	let (db, dir) = open_db("frammy-conversations-test-tool-roots")?;
 	let data_dir = data_dir_for(&dir)?;
 	let user = seed_user(&db, UserId::new());
@@ -659,31 +662,41 @@ fn tool_roots_follow_the_artifact_link() -> Result<()> {
 	let linked = create_conversation(&db, user, create_conversation_payload(Some(artifact.id))?)?;
 	let plain = create_conversation(&db, user, create_conversation_payload(None)?)?;
 
-	// linked chat: file tools work in the artifact folder, attachments stay in
-	// the conversation workspace
-	let (workspace, attachments) = tool_roots(&db, &data_dir, user, &linked)?;
+	// linked chat: / is the chat workspace, /attachments its uploads
+	// (read-only) and /artifact the design folder
+	let fs = VirtualFs::for_conversation(&db, &data_dir, user, &linked)?;
 	let artifact_folder = artifact_dir(&data_dir, user, artifact.id)?;
-	assert_eq!(workspace.as_ref().as_str(), artifact_folder.as_ref().as_str());
 	let linked_workspace = workspace_dir(&data_dir, user, linked.id)?;
-	assert_eq!(attachments.as_str(), linked_workspace.as_str());
+	assert_eq!(fs.root().as_str(), linked_workspace.as_str());
+	assert_eq!(
+		fs.mount(MountPoint::Attachments).expect("attachments").root.as_str(),
+		format!("{}/attachments", linked_workspace.as_str())
+	);
+	assert_eq!(
+		fs.mount(MountPoint::Artifact).expect("artifact").root.as_str(),
+		artifact_folder.as_ref().as_str()
+	);
+	assert_eq!(fs.mount(MountPoint::Artifact).expect("artifact").access, Access::ReadWrite);
 
-	// plain chat: unchanged, both roots are the conversation workspace
-	let (workspace, attachments) = tool_roots(&db, &data_dir, user, &plain)?;
+	// plain chat: root and attachments only
+	let fs = VirtualFs::for_conversation(&db, &data_dir, user, &plain)?;
 	let plain_workspace = workspace_dir(&data_dir, user, plain.id)?;
-	assert_eq!(workspace.as_ref().as_str(), plain_workspace.as_str());
-	assert_eq!(attachments.as_str(), plain_workspace.as_str());
+	assert_eq!(fs.root().as_str(), plain_workspace.as_str());
+	assert!(fs.mount(MountPoint::Artifact).is_none());
 
-	// deleting the artifact unlinks the chat: the tools fall back to its own
-	// workspace again
+	// deleting the artifact unlinks the chat: /artifact is gone and the path
+	// falls through to the chat root
 	delete_artifact(&db, user, artifact.id)?;
 	let unlinked = list_conversations(&db, user)?
 		.into_iter()
 		.find(|c| c.id == linked.id)
 		.expect("linked chat");
 	assert_eq!(unlinked.artifact_id, None);
-	let (workspace, attachments) = tool_roots(&db, &data_dir, user, &unlinked)?;
-	assert_eq!(workspace.as_ref().as_str(), linked_workspace.as_str());
-	assert_eq!(attachments.as_str(), linked_workspace.as_str());
+	let fs = VirtualFs::for_conversation(&db, &data_dir, user, &unlinked)?;
+	assert!(fs.mount(MountPoint::Artifact).is_none());
+	let resolved =
+		fs.resolve(&crate::core::handlers::filesystem::validate_relative("artifact/index.html")?)?;
+	assert_eq!(resolved.point, MountPoint::Root);
 	Ok(())
 }
 
@@ -709,7 +722,6 @@ fn workspace_file_route_serves_artifact_files_for_linked_chats() -> Result<()> {
 
 	let conversation_workspace = workspace_dir(&data_dir, user, linked.id)?;
 	let chat_folder = conversation_workspace.as_str();
-	// a same-named file in the conversation workspace must not win while linked
 	write_test_file(chat_folder, "index.html", b"<h1>chat</h1>")?;
 	write_test_file(chat_folder, "notes.txt", b"only in the chat")?;
 
@@ -719,7 +731,7 @@ fn workspace_file_route_serves_artifact_files_for_linked_chats() -> Result<()> {
 		&crate::core::models::config::StorageLimits::defaults(),
 		user,
 		linked.id,
-		"assets/app.css",
+		"artifact/assets/app.css",
 	)?;
 	assert_eq!(file.bytes, b"body{color:red}");
 	assert_eq!(file.filename, "app.css");
@@ -732,7 +744,7 @@ fn workspace_file_route_serves_artifact_files_for_linked_chats() -> Result<()> {
 		&crate::core::models::config::StorageLimits::defaults(),
 		user,
 		linked.id,
-		"index.html",
+		"artifact/index.html",
 	)?;
 	assert_eq!(file.bytes, b"<h1>artifact</h1>");
 
@@ -742,19 +754,39 @@ fn workspace_file_route_serves_artifact_files_for_linked_chats() -> Result<()> {
 		&crate::core::models::config::StorageLimits::defaults(),
 		user,
 		linked.id,
-		"pix.png",
+		"artifact/pix.png",
 	)?;
 	assert_eq!(file.media_type, ServeMediaType::Png);
 	assert!(file.media_type.inline_render());
 
-	// a file that only exists in the conversation workspace is not served
-	let err = load_workspace_file(
+	// the chat root still serves the chat's own files
+	let file = load_workspace_file(
+		&db,
+		&data_dir,
+		&crate::core::models::config::StorageLimits::defaults(),
+		user,
+		linked.id,
+		"index.html",
+	)?;
+	assert_eq!(file.bytes, b"<h1>chat</h1>");
+	let file = load_workspace_file(
 		&db,
 		&data_dir,
 		&crate::core::models::config::StorageLimits::defaults(),
 		user,
 		linked.id,
 		"notes.txt",
+	)?;
+	assert_eq!(file.bytes, b"only in the chat");
+
+	// a path inside /artifact that does not exist is not served
+	let err = load_workspace_file(
+		&db,
+		&data_dir,
+		&crate::core::models::config::StorageLimits::defaults(),
+		user,
+		linked.id,
+		"artifact/notes.txt",
 	);
 	assert!(matches!(err, Err(Error::NotFound(_))));
 
@@ -800,9 +832,14 @@ fn workspace_file_route_rejects_traversal_symlinks_and_foreign_chats() -> Result
 	let escape_path = format!("{}/{escape_rel}", data_dir.as_str());
 	std::os::unix::fs::symlink(&escape_path, format!("{folder}/link.txt"))?;
 
-	for raw_path in
-		["../escape.txt", "assets/../../escape.txt", "link.txt", "assets", "missing.html"]
-	{
+	for raw_path in [
+		"../escape.txt",
+		"artifact/assets/../../escape.txt",
+		"artifact/link.txt",
+		"artifact/assets",
+		"artifact/missing.html",
+		"escape.txt",
+	] {
 		let err = load_workspace_file(
 			&db,
 			&data_dir,
@@ -833,7 +870,7 @@ fn workspace_file_route_rejects_traversal_symlinks_and_foreign_chats() -> Result
 		&crate::core::models::config::StorageLimits::defaults(),
 		user,
 		other_chat.id,
-		"index.html",
+		"artifact/index.html",
 	);
 	assert!(matches!(err, Err(Error::NotFound(_))));
 	Ok(())
@@ -984,6 +1021,10 @@ fn the_system_prompt_orders_sections_from_general_to_specific() -> Result<()> {
 	let prompt = build_system_prompt(&db, &data_dir, user, &conversation)?;
 
 	let order = [
+		"## Files",
+		"- / — files this chat creates (read/write)",
+		"- /attachments/ — files the user uploaded to this chat (read-only)",
+		"- /project/ — the project's shared folder (read/write)",
 		"## Earlier chats",
 		"## User instruction",
 		"be brief",
@@ -993,7 +1034,7 @@ fn the_system_prompt_orders_sections_from_general_to_specific() -> Result<()> {
 		"## Project instruction",
 		"use Dutch",
 		"## Project files",
-		"notes.txt",
+		"/project/notes.txt",
 	];
 	let mut last = 0;
 	for needle in order {
@@ -1001,6 +1042,72 @@ fn the_system_prompt_orders_sections_from_general_to_specific() -> Result<()> {
 		assert!(at >= last, "{needle} should come after the earlier section");
 		last = at;
 	}
+	Ok(())
+}
+
+#[test]
+fn the_files_section_lists_each_mount_for_the_chat_links() -> Result<()> {
+	let (db, dir) = open_db("frammy-conversations-test-files-prompt")?;
+	let data_dir = data_dir_for(&dir)?;
+	let user = seed_user(&db, UserId::new());
+	let limits = crate::core::models::config::StorageLimits::defaults();
+	let project = create_project(&db, &data_dir, &limits, user, "Voorra")?;
+	let design = create_design(&db, &data_dir, &limits, user, "Landing page")?;
+	let system = create_design_system(&db, &data_dir, &limits, user, "Brand system")?;
+	add_artifact_link(&db, user, design.id, system.id)?;
+
+	// plain chat: the chat root and its read-only uploads only
+	let plain = create_conversation(&db, user, create_conversation_payload(None)?)?;
+	let prompt = build_system_prompt(&db, &data_dir, user, &plain)?;
+	assert!(prompt.contains("## Files"), "{prompt}");
+	assert!(prompt.contains("- / — files this chat creates (read/write)"), "{prompt}");
+	assert!(
+		prompt.contains("- /attachments/ — files the user uploaded to this chat (read-only)"),
+		"{prompt}"
+	);
+	assert!(!prompt.contains("- /project/"), "{prompt}");
+	assert!(!prompt.contains("- /artifact/"), "{prompt}");
+	assert!(!prompt.contains("- /design_system/"), "{prompt}");
+
+	// project chat: /project is read/write
+	let in_project = create_conversation(
+		&db,
+		user,
+		conversation_payload_filed(None, Some(Container::Project(project.id)))?,
+	)?;
+	let prompt = build_system_prompt(&db, &data_dir, user, &in_project)?;
+	assert!(prompt.contains("- /project/ — the project's shared folder (read/write)"), "{prompt}");
+	assert!(prompt.contains(prompts::PROJECT_SHARED_WORKSPACE), "{prompt}");
+
+	// design chat: /artifact read/write and the linked /design_system read-only
+	let design_chat =
+		create_conversation(&db, user, create_conversation_payload(Some(design.id))?)?;
+	let prompt = build_system_prompt(&db, &data_dir, user, &design_chat)?;
+	assert!(prompt.contains("- /artifact/ — this design's files (read/write)"), "{prompt}");
+	assert!(
+		prompt.contains("- /design_system/ — the design system's files (read-only)"),
+		"{prompt}"
+	);
+
+	// design system chat: its own /design_system is read/write
+	let system_chat =
+		create_conversation(&db, user, create_conversation_payload(Some(system.id))?)?;
+	let prompt = build_system_prompt(&db, &data_dir, user, &system_chat)?;
+	assert!(
+		prompt.contains("- /design_system/ — the design system's files (read/write)"),
+		"{prompt}"
+	);
+	assert!(!prompt.contains("- /artifact/"), "{prompt}");
+
+	// design chat inside a project: /project is read-only
+	let in_both = create_conversation(
+		&db,
+		user,
+		conversation_payload_filed(Some(design.id), Some(Container::Project(project.id)))?,
+	)?;
+	let prompt = build_system_prompt(&db, &data_dir, user, &in_both)?;
+	assert!(prompt.contains("- /project/ — the project's shared folder (read-only)"), "{prompt}");
+	assert!(prompt.contains(prompts::PROJECT_READONLY_FILES), "{prompt}");
 	Ok(())
 }
 
@@ -1065,8 +1172,9 @@ fn the_prompt_injects_linked_artifact_indexes_without_contents() -> Result<()> {
 
 	assert!(prompt.contains("## Linked artifacts"), "{prompt}");
 	assert!(prompt.contains("Brand system (design_system)"), "{prompt}");
-	assert!(prompt.contains(&format!("Artifact id: {}", system.id)), "{prompt}");
-	assert!(prompt.contains("tokens/colors.css"), "{prompt}");
+	assert!(prompt.contains("/design_system/tokens/colors.css"), "{prompt}");
+	assert!(!prompt.contains("Artifact id:"), "{prompt}");
+	assert!(!prompt.contains("read_linked_artifact"), "{prompt}");
 	// names and paths only: no file contents are inlined
 	assert!(!prompt.contains("--brand"), "{prompt}");
 	Ok(())
@@ -1139,15 +1247,12 @@ fn the_linked_artifacts_section_truncates_the_file_index() -> Result<()> {
 		write_test_file(&root2, &format!("{long_name}-{index}.css"), b"body {}")?;
 	}
 	let section = linked_artifacts_section(&db, &data_dir, user, design2.id)?;
-	assert!(
-		section.contains("(index truncated; read a file with `read_linked_artifact`)"),
-		"{section}"
-	);
+	assert!(section.contains("(index truncated; read a file with `read_file`)"), "{section}");
 	Ok(())
 }
 
 #[test]
-fn tool_roots_prefer_artifact_then_project_then_chat_workspace() -> Result<()> {
+fn virtual_fs_mounts_project_and_artifact_together() -> Result<()> {
 	let (db, dir) = open_db("frammy-conversations-test-project-roots")?;
 	let data_dir = data_dir_for(&dir)?;
 	let user = seed_user(&db, UserId::new());
@@ -1180,16 +1285,25 @@ fn tool_roots_prefer_artifact_then_project_then_chat_workspace() -> Result<()> {
 	let project_folder = project_handlers::project_dir(&data_dir, user, project.id)?;
 	let artifact_folder = artifact_dir(&data_dir, user, artifact.id)?;
 
-	// project chat: the shared project folder is the workspace
-	let (workspace, _) = tool_roots(&db, &data_dir, user, &in_project)?;
-	assert_eq!(workspace.as_ref().as_str(), project_folder.as_ref().as_str());
+	// project chat: /project is the shared folder, read/write
+	let fs = VirtualFs::for_conversation(&db, &data_dir, user, &in_project)?;
+	let project_mount = fs.mount(MountPoint::Project).expect("project mount");
+	assert_eq!(project_mount.root.as_str(), project_folder.as_ref().as_str());
+	assert_eq!(project_mount.access, Access::ReadWrite);
+	assert_eq!(fs.primary_mount().point, MountPoint::Project);
 
-	// artifact + project: the artifact folder wins; the project folder stays
-	// reachable through the read-only project files root
-	let (workspace, _) = tool_roots(&db, &data_dir, user, &in_both)?;
-	assert_eq!(workspace.as_ref().as_str(), artifact_folder.as_ref().as_str());
+	// artifact + project: /artifact is read/write and primary, /project stays
+	// reachable read-only
+	let fs = VirtualFs::for_conversation(&db, &data_dir, user, &in_both)?;
+	let project_mount = fs.mount(MountPoint::Project).expect("project mount");
+	assert_eq!(project_mount.root.as_str(), project_folder.as_ref().as_str());
+	assert_eq!(project_mount.access, Access::ReadOnly);
+	let artifact_mount = fs.mount(MountPoint::Artifact).expect("artifact mount");
+	assert_eq!(artifact_mount.root.as_str(), artifact_folder.as_ref().as_str());
+	assert_eq!(artifact_mount.access, Access::ReadWrite);
+	assert_eq!(fs.primary_mount().point, MountPoint::Artifact);
 
-	// workspace file route follows the project workspace
+	// workspace file route follows the virtual path
 	write_test_file(project_folder.as_ref().as_str(), "notes.txt", b"shared")?;
 	let file = load_workspace_file(
 		&db,
@@ -1197,20 +1311,38 @@ fn tool_roots_prefer_artifact_then_project_then_chat_workspace() -> Result<()> {
 		&crate::core::models::config::StorageLimits::defaults(),
 		user,
 		in_project.id,
-		"notes.txt",
+		"project/notes.txt",
+	)?;
+	assert_eq!(file.bytes, b"shared");
+	let file = load_workspace_file(
+		&db,
+		&data_dir,
+		&crate::core::models::config::StorageLimits::defaults(),
+		user,
+		in_both.id,
+		"project/notes.txt",
 	)?;
 	assert_eq!(file.bytes, b"shared");
 
-	// deleting the project falls back to the conversation workspace
+	// deleting the project removes the mount: /project falls through to the
+	// chat root, where no such file exists
 	project_handlers::delete_project(&db, user, project.id)?;
 	let after = list_conversations(&db, user)?
 		.into_iter()
 		.find(|c| c.id == in_project.id)
 		.expect("project chat");
 	assert_eq!(after.container, Container::Unfiled);
-	let (workspace, _) = tool_roots(&db, &data_dir, user, &after)?;
-	let chat_workspace = workspace_dir(&data_dir, user, in_project.id)?;
-	assert_eq!(workspace.as_ref().as_str(), chat_workspace.as_str());
+	let fs = VirtualFs::for_conversation(&db, &data_dir, user, &after)?;
+	assert!(fs.mount(MountPoint::Project).is_none());
+	let err = load_workspace_file(
+		&db,
+		&data_dir,
+		&crate::core::models::config::StorageLimits::defaults(),
+		user,
+		in_project.id,
+		"project/notes.txt",
+	);
+	assert!(matches!(err, Err(Error::NotFound(_))));
 	Ok(())
 }
 
@@ -1590,8 +1722,8 @@ async fn attachment_insert_is_transactional_and_reverts_finalized_names() -> Res
 		0
 	);
 	let pending_rel = fs_handlers::validate_relative(&format!(
-		"workspaces/{}/attachments/{}",
-		conversation.id, pending.id
+		"workspaces/{}/attachments/.pending/notes.md",
+		conversation.id
 	))?;
 	assert!(fs_handlers::exists_under(&user_root, &pending_rel)?);
 
@@ -1622,6 +1754,16 @@ async fn attachment_insert_is_transactional_and_reverts_finalized_names() -> Res
 		1
 	);
 	assert!(!fs_handlers::exists_under(&user_root, &pending_rel)?);
+	let stored_rel = fs_handlers::validate_relative(&format!(
+		"workspaces/{}/attachments/notes.md",
+		conversation.id
+	))?;
+	assert!(fs_handlers::exists_under(&user_root, &stored_rel)?);
+	let named_rows = db.count(
+		"SELECT count(*) FROM message_attachments WHERE conversation_id = ?1 AND file_name = ?2",
+		&[DbValue::Text(conversation.id.to_string()), DbValue::Text("notes.md".to_string())],
+	)?;
+	assert_eq!(named_rows, 1);
 
 	// 4) a transaction failure after finalization reverts the renamed file back
 	// to pending and leaves no message or attachment rows.
@@ -1651,8 +1793,8 @@ async fn attachment_insert_is_transactional_and_reverts_finalized_names() -> Res
 	);
 	assert!(late.is_err());
 	let pending_rel2 = fs_handlers::validate_relative(&format!(
-		"workspaces/{}/attachments/{}",
-		second.id, pending2.id
+		"workspaces/{}/attachments/.pending/notes.md",
+		second.id
 	))?;
 	assert!(fs_handlers::exists_under(&user_root, &pending_rel2)?);
 	assert_eq!(
@@ -1662,6 +1804,89 @@ async fn attachment_insert_is_transactional_and_reverts_finalized_names() -> Res
 		)?,
 		0
 	);
+	Ok(())
+}
+
+#[tokio::test]
+async fn an_uploaded_preview_html_is_readable_at_its_attachment_path() -> Result<()> {
+	let (db, dir) = open_db("frammy-conversations-test-upload-path")?;
+	let data_dir = data_dir_for(&dir)?;
+	let user = seed_user(&db, UserId::new());
+	let limits = crate::core::models::config::StorageLimits::defaults();
+	let artifact = create_design(&db, &data_dir, &limits, user, "Landing page")?;
+	let conversation =
+		create_conversation(&db, user, create_conversation_payload(Some(artifact.id))?)?;
+	let content = b"<!-- @dsCard group=\"Banner\" height=612 -->\n<h1>preview</h1>".to_vec();
+
+	// upload keeps the original name and extension; no id in the stored name
+	let saved = attachments::upload_attachment(
+		&db,
+		&data_dir,
+		&limits,
+		user,
+		conversation.id,
+		Some(UploadFileName::try_new("preview.html")?),
+		content.clone(),
+	)
+	.await?;
+	assert_eq!(saved.file_name.as_ref().map(|n| n.as_str()), Some("preview.html"));
+
+	let storage = UserStorage::for_user(&data_dir, user, &limits)?;
+	let message = Message::try_new_text(conversation.id, ChatRole::User, "use this".to_string())?;
+	insert_user_message_with_attachments(
+		&db,
+		&storage,
+		&limits,
+		user,
+		&message,
+		Some(vec![AttachmentInput {
+			id: saved.id,
+			file_name: saved.file_name.clone(),
+		}]),
+	)?;
+
+	// the agent reads it at /attachments/preview.html from a design chat
+	let fs = VirtualFs::for_conversation(&db, &data_dir, user, &conversation)?;
+	let tool_ctx = ToolContext {
+		fs,
+		memories: memories::memories_dir(&data_dir, user)?,
+		storage_root: fs_handlers::safe_path(data_dir.as_str(), &user.to_string())?,
+		search: None,
+		user_id: user,
+		db: None,
+		artifact_id: Some(artifact.id),
+		project_id: None,
+		group_id: None,
+		conversation_id: conversation.id,
+		conversation_private: crate::core::models::chat::conversations::Private::new(false),
+		limits,
+	};
+	let read = ToolCall {
+		id: "call-1".to_string(),
+		name: "read_file".to_string(),
+		arguments_json: r#"{"path":"/attachments/preview.html"}"#.to_string(),
+	};
+	match chat_tools::execute_tool(&read, &tool_ctx)? {
+		ToolOutput::Text(text) => {
+			assert_eq!(text, String::from_utf8_lossy(&content));
+		},
+		ToolOutput::Image(_) => return Err(Error::Chat("expected text output".to_string())),
+	}
+	let listing = ToolCall {
+		id: "call-2".to_string(),
+		name: "list_files".to_string(),
+		arguments_json: "{}".to_string(),
+	};
+	match chat_tools::execute_tool(&listing, &tool_ctx)? {
+		ToolOutput::Text(text) => {
+			assert!(text.contains("attachments/preview.html"), "{text}");
+			assert!(text.contains("artifact/"), "{text}");
+		},
+		ToolOutput::Image(_) => return Err(Error::Chat("expected text output".to_string())),
+	}
+	// the prompt names the same path the tools resolve
+	let stored = attachments::load_attachment(&db, &data_dir, &limits, user, saved.id)?;
+	assert_eq!(stored.bytes, content);
 	Ok(())
 }
 
@@ -1712,6 +1937,8 @@ fn history_inlines_images_only_for_the_current_message_within_budget() -> Result
 				.collect::<Vec<_>>()
 				.join("\n");
 			assert!(text.contains("call view_image with the path"));
+			assert!(text.contains("/attachments/photo.jpg"), "{text}");
+			assert!(text.contains("read_file at \"/attachments/notes.md\""), "{text}");
 			assert!(text.contains("not inlined in history"));
 		},
 		_ => return Err(Error::Chat("expected multimodal older message".to_string())),
@@ -1723,8 +1950,8 @@ fn history_inlines_images_only_for_the_current_message_within_budget() -> Result
 	let big_id = AttachmentId::new();
 	let message = Message::try_new_text(conversation.id, ChatRole::User, "new".to_string())?;
 	let attachment_dir = format!("{user}/workspaces/{}/attachments", conversation.id);
-	write_test_file(data_dir.as_str(), &format!("{attachment_dir}/{small_id}.jpg"), b"small")?;
-	let big_rel = fs_handlers::validate_relative(&format!("{attachment_dir}/{big_id}.jpg"))?;
+	write_test_file(data_dir.as_str(), &format!("{attachment_dir}/small.jpg"), b"small")?;
+	let big_rel = fs_handlers::validate_relative(&format!("{attachment_dir}/big.jpg"))?;
 	let big_path = fs_handlers::safe_path(data_dir.as_str(), big_rel.as_str())?;
 	let big_file = std::fs::File::create(big_path.as_str())?;
 	big_file.set_len(attachments::INLINE_IMAGE_MAX_BYTES + 1)?;

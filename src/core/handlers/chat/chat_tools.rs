@@ -2,13 +2,13 @@ use crate::{
 	Error, Result,
 	core::{
 		handlers::{
-			chat::{attachments, conversations, cross_chat},
+			chat::{attachments, conversations, cross_chat, virtual_fs},
 			filesystem::{self, ConfinedDir, EntryKind},
 			memory::memories,
 			storage::{Quota, UserStorage},
 		},
 		models::{
-			artifact::artifacts::{ArtifactId, LinkedArtifact},
+			artifact::artifacts::ArtifactId,
 			auth::UserId,
 			chat::{
 				bash::{BashCommand, BashTimeout},
@@ -20,7 +20,7 @@ use crate::{
 				},
 			},
 			config::StorageLimits,
-			filesystem::{ConversationPath, RelativePath, ReplaceAll, SafePath, ToolWorkspace},
+			filesystem::{RelativePath, ReplaceAll, SafePath},
 			memory::memories::{MemoryContent, MemoryPath},
 			project::projects::ProjectId,
 		},
@@ -40,12 +40,15 @@ use crate::{
 	utils::json_error_location,
 };
 use serde_json::Value;
-use std::{path::PathBuf, sync::Arc};
+use std::{
+	path::{Path, PathBuf},
+	sync::Arc,
+};
 
 /// Max tool-call rounds per user message, so a looping model cannot spin.
 /// Building a design takes many file edits in a row, so the bound is
 /// generous while still capping a runaway loop.
-pub const MAX_TOOL_ROUNDS: usize = 48;
+pub const MAX_TOOL_ROUNDS: usize = 128;
 
 /// Memory jobs only touch a handful of memory files; the tighter bound keeps
 /// a looping extraction cheap.
@@ -64,10 +67,6 @@ const SEARCH_MAX_RESULTS: u8 = 5;
 /// Cap on the markdown characters `web_fetch` returns, so one page cannot
 /// flood the context.
 const FETCH_MAX_CHARS: usize = 50_000;
-/// Where the read-only project folder is mounted inside the `bash` sandbox
-/// when the chat works in an artifact folder (the project folder itself is
-/// never at this path, so there is no overlap).
-const PROJECT_FILES_MOUNT: &str = "/project";
 
 /// What one tool produced for the model: text, or text plus an image the
 /// model should see (a multimodal tool result). Image bytes always travel
@@ -77,27 +76,20 @@ pub enum ToolOutput {
 	Image(ToolImage),
 }
 
-/// The confined directories tools work in: the workspace the file tools work
-/// in (the linked artifact's folder, the project's shared folder, or the
-/// conversation's own workspace), the conversation workspace where user
-/// attachments stay (`view_image` falls back to it), the account's memory
-/// tree (the `save_memory` tool's base), and the account's root directory
-/// (the quota check's ceiling).
+/// The sandbox the tools work in: the chat's virtual filesystem (`/` is the
+/// chat workspace, with `/attachments`, `/project`, `/artifact` and
+/// `/design_system` mounted from the chat's links), the account's memory tree
+/// (the `save_memory` tool's base), and the account's root directory (the
+/// quota check's ceiling).
 /// `search` is the registered search provider; `None` means web search is off
 /// or the user has no key, and the web tools are not offered at all.
 /// `db` is the account's store for the cross-chat tools; `user_id` scopes
 /// every query to the caller (another user's chats never leak).
 /// `artifact_id`, `project_id` and `group_id` identify this chat's links so
-/// `chat_search` can prefer (or narrow to) related chats. `project_files` is
-/// the project's shared folder when the chat works in another workspace
-/// (artifact inside a project), so `read_project_file` can read it read-only.
-/// `linked_artifacts` holds the chat artifact's outgoing links (owned,
-/// non-deleted, capped), so `read_linked_artifact` can read into them
-/// read-only; empty when the chat has no artifact or no live outgoing links.
+/// `chat_search` can prefer (or narrow to) related chats.
 #[derive(Clone)]
 pub struct ToolContext {
-	pub workspace: ToolWorkspace,
-	pub attachments: ConversationPath,
+	pub fs: virtual_fs::VirtualFs,
 	pub memories: SafePath,
 	pub storage_root: SafePath,
 	pub search: Option<RegisteredSearchProvider>,
@@ -106,8 +98,6 @@ pub struct ToolContext {
 	pub artifact_id: Option<ArtifactId>,
 	pub project_id: Option<ProjectId>,
 	pub group_id: Option<GroupId>,
-	pub project_files: Option<SafePath>,
-	pub linked_artifacts: Vec<LinkedArtifact>,
 	/// The conversation the tool round runs in; `chat_read` refuses private
 	/// conversations other than this one.
 	pub conversation_id: ConversationId,
@@ -119,25 +109,14 @@ pub struct ToolContext {
 	pub limits: StorageLimits,
 }
 
-/// Tools offered to the model, in a stable order. Path tools are scoped to
-/// the session workspace; `save_memory` to the account's memory tree; the
-/// read-only project file tool appears when the project folder is not already
-/// the workspace; the read-only linked-artifact tool appears when the chat's
-/// artifact has live outgoing links; the web tools appear only when a search
-/// provider is configured; the cross-chat tools when the account store is
-/// reachable.
+/// Tools offered to the model, in a stable order. Path tools work in the
+/// chat's virtual filesystem; `save_memory` in the account's memory tree; the
+/// web tools appear only when a search provider is configured; the cross-chat
+/// tools when the account store is reachable.
 pub fn registered_tools(ctx: &ToolContext) -> Vec<ToolDef> {
 	let mut tools = workspace_tools();
 
 	tools.extend(memory_tools());
-
-	if ctx.project_files.is_some() {
-		tools.extend(read_project_file_tool());
-	}
-
-	if !ctx.linked_artifacts.is_empty() {
-		tools.extend(read_linked_artifact_tool());
-	}
 
 	if ctx.search.is_some() {
 		tools.extend(web_tools());
@@ -253,7 +232,7 @@ fn workspace_tools() -> Vec<ToolDef> {
 				"properties": {
 					"path": {
 						"type": "string",
-						"description": "Optional subdirectory to list; defaults to the workspace root."
+						"description": "Optional folder to list; defaults to /."
 					}
 				},
 				"additionalProperties": false
@@ -267,7 +246,7 @@ fn workspace_tools() -> Vec<ToolDef> {
 				"properties": {
 					"path": {
 						"type": "string",
-						"description": "File path relative to the workspace root."
+						"description": "Path in the chat filesystem (see the Files section)."
 					}
 				},
 				"required": ["path"],
@@ -282,7 +261,7 @@ fn workspace_tools() -> Vec<ToolDef> {
 				"properties": {
 					"path": {
 						"type": "string",
-						"description": "File path relative to the workspace root."
+						"description": "Path in a writable folder of the chat filesystem."
 					},
 					"content": {
 						"type": "string",
@@ -301,7 +280,7 @@ fn workspace_tools() -> Vec<ToolDef> {
 				"properties": {
 					"path": {
 						"type": "string",
-						"description": "Workspace path."
+						"description": "Path in the chat filesystem."
 					},
 					"old_string": {
 						"type": "string",
@@ -347,7 +326,7 @@ fn workspace_tools() -> Vec<ToolDef> {
 				"properties": {
 					"path": {
 						"type": "string",
-						"description": "Image file path relative to the workspace root."
+						"description": "Image path in the chat filesystem."
 					}
 				},
 				"required": ["path"],
@@ -362,7 +341,7 @@ fn workspace_tools() -> Vec<ToolDef> {
 				"properties": {
 					"path": {
 						"type": "string",
-						"description": "Page path."
+						"description": "Page path in the chat filesystem."
 					},
 					"width": {
 						"type": "integer",
@@ -384,7 +363,7 @@ fn workspace_tools() -> Vec<ToolDef> {
 				"properties": {
 					"path": {
 						"type": "string",
-						"description": "File path relative to the workspace root."
+						"description": "File path in the chat filesystem."
 					}
 				},
 				"required": ["path"],
@@ -392,51 +371,6 @@ fn workspace_tools() -> Vec<ToolDef> {
 			}),
 		},
 	]
-}
-
-/// The read-only project file tool, offered to artifact-linked project chats
-/// whose workspace is the artifact folder rather than the project folder.
-fn read_project_file_tool() -> Vec<ToolDef> {
-	vec![ToolDef {
-		name: "read_project_file".to_string(),
-		description: prompts::tools::READ_PROJECT_FILE_TOOL.to_string(),
-		parameters: serde_json::json!({
-			"type": "object",
-			"properties": {
-				"path": {
-					"type": "string",
-					"description": "File path relative to the project's shared folder root."
-				}
-			},
-			"required": ["path"],
-			"additionalProperties": false
-		}),
-	}]
-}
-
-/// The read-only linked-artifact file tool, offered when the chat's artifact
-/// has live outgoing links. Keyed by artifact id so it works for any future
-/// relationship, not just design systems.
-fn read_linked_artifact_tool() -> Vec<ToolDef> {
-	vec![ToolDef {
-		name: "read_linked_artifact".to_string(),
-		description: prompts::tools::READ_LINKED_ARTIFACT_TOOL.to_string(),
-		parameters: serde_json::json!({
-			"type": "object",
-			"properties": {
-				"artifact_id": {
-					"type": "string",
-					"description": "Artifact id from the Linked artifacts section."
-				},
-				"path": {
-					"type": "string",
-					"description": "File path relative to that artifact's folder root."
-				}
-			},
-			"required": ["artifact_id", "path"],
-			"additionalProperties": false
-		}),
-	}]
 }
 
 /// The memory tools alone (`read_memory`, `save_memory`, `delete_memory`),
@@ -532,15 +466,6 @@ pub fn execute_tool(call: &ToolCall, ctx: &ToolContext) -> Result<ToolOutput> {
 			arg_dimension(&args, "height", screenshot::DEFAULT_HEIGHT, ScreenshotHeight::try_new)?,
 		),
 		"share_file" => share_file(ctx, require_relative(&args, "path")?),
-		"read_project_file" => {
-			read_project_file(ctx, require_relative(&args, "path")?).map(ToolOutput::Text)
-		},
-		"read_linked_artifact" => read_linked_artifact(
-			ctx,
-			require_artifact_id(&args, "artifact_id")?,
-			require_relative(&args, "path")?,
-		)
-		.map(ToolOutput::Text),
 		"chat_search" => {
 			chat_search(ctx, &require_string_arg(&args, "query")?, arg_artifact_only(&args)?)
 		},
@@ -736,14 +661,6 @@ fn require_conversation_id(args: &Value, key: &str) -> Result<ConversationId> {
 		.map_err(|_| Error::Chat(format!("tool argument {key} is not a valid conversation id")))
 }
 
-/// Parses the `read_linked_artifact` artifact id argument; it must be a
-/// canonical uuid before it is matched against the resolved links.
-fn require_artifact_id(args: &Value, key: &str) -> Result<ArtifactId> {
-	let raw = require_string_arg(args, key)?;
-	ArtifactId::parse(raw.trim())
-		.map_err(|_| Error::Chat(format!("tool argument {key} is not a valid artifact id")))
-}
-
 /// Parses the optional `limit` for `chat_read`, defaulting to the bounded
 /// default and validating through `ChatReadLimit::try_new`.
 fn arg_read_limit(args: &Value) -> Result<ChatReadLimit> {
@@ -827,57 +744,43 @@ fn get_current_time() -> Result<String> {
 	Ok(chrono::Utc::now().to_rfc3339())
 }
 
+/// Lists the virtual filesystem under `relative` (the root when absent). The
+/// root shows every mount folder and recurses into each mount; a mount or
+/// subdirectory lists only that subtree. Dot entries (pending upload holds,
+/// OS files) never appear.
 fn list_files(ctx: &ToolContext, relative: Option<RelativePath>) -> Result<String> {
 	let start = relative.unwrap_or(RelativePath::root());
-	let label = if start.as_str().is_empty() {
-		"."
-	} else {
-		start.as_str()
-	};
-	let root = ConfinedDir::open_trusted(ctx.workspace.as_ref())
-		.map_err(|e| Error::Chat(format!("cannot list {label}: {e}")))?;
-	let start_dir =
-		root.open_dir(&start).map_err(|e| Error::Chat(format!("cannot list {label}: {e}")))?;
-
 	let mut entries = Vec::new();
-	// (open directory handle, its path relative to the workspace root)
-	let mut stack = vec![(start_dir, start.as_str().to_string())];
-	while let Some((dir, prefix)) = stack.pop() {
-		let listed = dir.entries().map_err(|e| Error::Chat(format!("cannot list {label}: {e}")))?;
-		for entry in listed {
-			// symlinks are an escape hatch out of a confined directory
-			if matches!(entry.kind, EntryKind::Symlink | EntryKind::Other) {
-				continue;
+	if start.as_str().is_empty() {
+		let shadowed: Vec<&str> =
+			ctx.fs.mounts().iter().filter_map(|mount| mount.point.segment()).collect();
+		for mount in ctx.fs.mounts() {
+			let prefix = mount.point.segment().unwrap_or("");
+			if !prefix.is_empty() {
+				entries.push(format!("{prefix}/"));
 			}
-
-			let name = if prefix.is_empty() {
-				entry.name.as_str().to_string()
+			let skip = if mount.point == virtual_fs::MountPoint::Root {
+				shadowed.as_slice()
 			} else {
-				format!("{prefix}/{}", entry.name.as_str())
+				&[]
 			};
-
-			match entry.kind {
-				EntryKind::Dir => {
-					entries.push(format!("{name}/"));
-					let child = dir
-						.open_dir(&entry.name)
-						.map_err(|e| Error::Chat(format!("cannot list: {e}")))?;
-					stack.push((child, name));
-				},
-				EntryKind::File => entries.push(name),
-				EntryKind::Symlink | EntryKind::Other => {},
-			}
-
-			if entries.len() >= LIST_MAX_ENTRIES {
-				return Ok(format!(
-					"{} entries (list truncated)\n{}",
-					entries.len(),
-					entries.join("\n")
-				));
-			}
+			walk_mount(mount, &RelativePath::root(), prefix, skip, &mut entries)?;
 		}
+	} else {
+		let label = start.as_str();
+		let resolved = ctx.fs.resolve(&start)?;
+		let mount = virtual_fs::Mount {
+			point: resolved.point,
+			root: resolved.root,
+			access: resolved.access,
+		};
+		walk_mount(&mount, &resolved.relative, start.as_str(), &[], &mut entries)
+			.map_err(|e| Error::Chat(format!("cannot list {label}: {e}")))?;
 	}
 
+	if entries.len() >= LIST_MAX_ENTRIES {
+		return Ok(format!("{} entries (list truncated)\n{}", entries.len(), entries.join("\n")));
+	}
 	if entries.is_empty() {
 		return Ok("(empty workspace)".to_string());
 	}
@@ -886,67 +789,92 @@ fn list_files(ctx: &ToolContext, relative: Option<RelativePath>) -> Result<Strin
 	Ok(entries.join("\n"))
 }
 
-fn read_file(ctx: &ToolContext, relative: RelativePath) -> Result<String> {
-	read_text_file(ctx.workspace.as_ref(), &relative)
+/// Walks one mount's real directory under `start`, labelling entries with the
+/// virtual `prefix`. Entries named in `skip` (at the prefix root only) are
+/// hidden because another mount owns that path.
+fn walk_mount(
+	mount: &virtual_fs::Mount,
+	start: &RelativePath,
+	prefix: &str,
+	skip: &[&str],
+	entries: &mut Vec<String>,
+) -> Result<()> {
+	let Some(root) = ConfinedDir::try_open_trusted(&mount.root)? else {
+		return Ok(());
+	};
+	let start_dir = root.open_dir(start)?;
+	// (open directory handle, its path relative to the virtual root)
+	let mut stack = vec![(start_dir, prefix.to_string())];
+	while let Some((dir, path_prefix)) = stack.pop() {
+		if entries.len() >= LIST_MAX_ENTRIES {
+			break;
+		}
+		for entry in dir.entries()? {
+			if entries.len() >= LIST_MAX_ENTRIES {
+				break;
+			}
+			let entry_name = entry.name.as_str();
+			if entry_name.starts_with('.') {
+				continue;
+			}
+			if matches!(entry.kind, EntryKind::Symlink | EntryKind::Other) {
+				continue;
+			}
+			if path_prefix.is_empty() && skip.contains(&entry_name) {
+				continue;
+			}
+			let name = if path_prefix.is_empty() {
+				entry_name.to_string()
+			} else {
+				format!("{path_prefix}/{entry_name}")
+			};
+			match entry.kind {
+				EntryKind::Dir => {
+					entries.push(format!("{name}/"));
+					let child = dir.open_dir(&entry.name)?;
+					stack.push((child, name));
+				},
+				EntryKind::File => entries.push(name),
+				EntryKind::Symlink | EntryKind::Other => {},
+			}
+		}
+	}
+	Ok(())
 }
 
-/// Reads one UTF-8 text file from a confined root, capped at
-/// [`READ_MAX_BYTES`]; shared by the workspace `read_file` and the read-only
-/// project `read_project_file`.
-fn read_text_file(base: &SafePath, relative: &RelativePath) -> Result<String> {
-	let dir = ConfinedDir::open_trusted(base)
-		.map_err(|e| Error::Chat(format!("cannot read {relative}: {e}")))?;
+fn read_file(ctx: &ToolContext, path: RelativePath) -> Result<String> {
+	let resolved = ctx.fs.resolve(&path)?;
+	read_text_file(&resolved.root, &resolved.relative, &path)
+}
 
-	if !dir.exists(relative).map_err(|e| Error::Chat(format!("cannot read {relative}: {e}")))? {
-		return Err(Error::Chat(format!("{relative} does not exist")));
+/// Reads one UTF-8 text file from a confined mount root, capped at
+/// [`READ_MAX_BYTES`]; `path` is the virtual path used in error messages.
+fn read_text_file(base: &SafePath, file: &RelativePath, path: &RelativePath) -> Result<String> {
+	let dir = ConfinedDir::open_trusted(base)
+		.map_err(|e| Error::Chat(format!("cannot read {path}: {e}")))?;
+
+	if !dir.exists(file).map_err(|e| Error::Chat(format!("cannot read {path}: {e}")))? {
+		return Err(Error::Chat(format!("{path} does not exist")));
 	}
 
-	let metadata = dir
-		.regular_metadata(relative)
-		.map_err(|e| Error::Chat(format!("cannot read {relative}: {e}")))?;
+	let metadata =
+		dir.regular_metadata(file).map_err(|e| Error::Chat(format!("cannot read {path}: {e}")))?;
 
 	if metadata.len() > READ_MAX_BYTES as u64 {
 		return Err(Error::Chat(format!(
-			"{relative} is {} bytes, over the {READ_MAX_BYTES}-byte read limit",
+			"{path} is {} bytes, over the {READ_MAX_BYTES}-byte read limit",
 			metadata.len()
 		)));
 	}
 
 	let bytes = dir
-		.read_bounded(relative, READ_MAX_BYTES as u64)
-		.map_err(|e| Error::Chat(format!("cannot read {relative}: {e}")))?;
+		.read_bounded(file, READ_MAX_BYTES as u64)
+		.map_err(|e| Error::Chat(format!("cannot read {path}: {e}")))?;
 
-	String::from_utf8(bytes).map_err(|_| Error::Chat(format!("{relative} is not valid UTF-8")))
+	String::from_utf8(bytes).map_err(|_| Error::Chat(format!("{path} is not valid UTF-8")))
 }
 
-/// Reads a file from the project's shared folder, read-only, for chats whose
-/// workspace is elsewhere (artifact-linked project chats).
-fn read_project_file(ctx: &ToolContext, relative: RelativePath) -> Result<String> {
-	let base = ctx
-		.project_files
-		.as_ref()
-		.ok_or_else(|| Error::Chat("project files are not available in this chat".to_string()))?;
-	read_text_file(base, &relative)
-}
-
-/// Reads a file from one of the chat artifact's linked artifacts, read-only.
-/// The id must be one of the links resolved for this chat: unknown,
-/// unlinked or invalid ids read as a tool error, so the model cannot probe
-/// other artifacts' folders.
-fn read_linked_artifact(
-	ctx: &ToolContext,
-	artifact_id: ArtifactId,
-	relative: RelativePath,
-) -> Result<String> {
-	let linked = ctx
-		.linked_artifacts
-		.iter()
-		.find(|artifact| artifact.id == artifact_id)
-		.ok_or_else(|| Error::Chat("artifact is not linked to this chat".to_string()))?;
-	read_text_file(&linked.folder, &relative)
-}
-
-fn write_file(ctx: &ToolContext, relative: RelativePath, content: &str) -> Result<String> {
+fn write_file(ctx: &ToolContext, path: RelativePath, content: &str) -> Result<String> {
 	if content.len() > WRITE_MAX_BYTES {
 		return Err(Error::Chat(format!(
 			"content is {} bytes, over the {WRITE_MAX_BYTES}-byte write limit",
@@ -954,32 +882,33 @@ fn write_file(ctx: &ToolContext, relative: RelativePath, content: &str) -> Resul
 		)));
 	}
 
+	let resolved = ctx.fs.resolve_writable(&path)?;
 	let storage = UserStorage::from_root(
 		ctx.user_id,
 		ctx.storage_root.clone(),
 		Quota::from_limits(&ctx.limits),
 	);
-	let workspace_rel = storage
-		.relative_to(ctx.workspace.as_ref())
-		.map_err(|e| Error::Chat(format!("cannot write {relative}: {e}")))?;
-	let target = workspace_rel
-		.join(&relative)
-		.map_err(|e| Error::Chat(format!("cannot write {relative}: {e}")))?;
+	let mount_rel = storage
+		.relative_to(&resolved.root)
+		.map_err(|e| Error::Chat(format!("cannot write {path}: {e}")))?;
+	let target = mount_rel
+		.join(&resolved.relative)
+		.map_err(|e| Error::Chat(format!("cannot write {path}: {e}")))?;
 
 	storage
 		.with_lock(|guard| guard.write_file(&target, content.as_bytes()))
-		.map_err(|e| Error::Chat(format!("cannot write {relative}: {e}")))?;
+		.map_err(|e| Error::Chat(format!("cannot write {path}: {e}")))?;
 
-	Ok(format!("wrote {relative} ({} bytes)", content.len()))
+	Ok(format!("wrote {path} ({} bytes)", content.len()))
 }
 
-/// Replaces an exact string in an existing workspace file. The file and
+/// Replaces an exact string in an existing writable file. The file and
 /// `old_string` must exist; without `replace_all` the match must be unique.
 /// The resulting file obeys the same byte cap and 0600 permission as
 /// `write_file`.
 fn edit_file(
 	ctx: &ToolContext,
-	relative: RelativePath,
+	path: RelativePath,
 	old_string: &str,
 	new_string: &str,
 	replace_all: ReplaceAll,
@@ -988,44 +917,43 @@ fn edit_file(
 		return Err(Error::Chat("old_string must not be empty".to_string()));
 	}
 
+	let resolved = ctx.fs.resolve_writable(&path)?;
 	let storage = UserStorage::from_root(
 		ctx.user_id,
 		ctx.storage_root.clone(),
 		Quota::from_limits(&ctx.limits),
 	);
-	let workspace_rel = storage
-		.relative_to(ctx.workspace.as_ref())
-		.map_err(|e| Error::Chat(format!("cannot read {relative}: {e}")))?;
-	let target = workspace_rel
-		.join(&relative)
-		.map_err(|e| Error::Chat(format!("cannot read {relative}: {e}")))?;
+	let mount_rel = storage
+		.relative_to(&resolved.root)
+		.map_err(|e| Error::Chat(format!("cannot read {path}: {e}")))?;
+	let target = mount_rel
+		.join(&resolved.relative)
+		.map_err(|e| Error::Chat(format!("cannot read {path}: {e}")))?;
+	let file = resolved.relative.clone();
 
 	let updated = storage
 		.with_lock(|guard| -> Result<String> {
-			let workspace = guard
+			let mount = guard
 				.dir()
-				.open_dir(&workspace_rel)
-				.map_err(|e| Error::Chat(format!("cannot read {relative}: {e}")))?;
-			if !workspace
-				.exists(&relative)
-				.map_err(|e| Error::Chat(format!("cannot read {relative}: {e}")))?
-			{
-				return Err(Error::Chat(format!("{relative} does not exist")));
+				.open_dir(&mount_rel)
+				.map_err(|e| Error::Chat(format!("cannot read {path}: {e}")))?;
+			if !mount.exists(&file).map_err(|e| Error::Chat(format!("cannot read {path}: {e}")))? {
+				return Err(Error::Chat(format!("{path} does not exist")));
 			}
 
-			let bytes = workspace
-				.read_bounded(&relative, WRITE_MAX_BYTES as u64)
-				.map_err(|e| Error::Chat(format!("cannot read {relative}: {e}")))?;
+			let bytes = mount
+				.read_bounded(&file, WRITE_MAX_BYTES as u64)
+				.map_err(|e| Error::Chat(format!("cannot read {path}: {e}")))?;
 			let content = String::from_utf8(bytes)
-				.map_err(|_| Error::Chat(format!("{relative} is not valid UTF-8")))?;
+				.map_err(|_| Error::Chat(format!("{path} is not valid UTF-8")))?;
 
 			let matches = content.matches(old_string).count();
 			if matches == 0 {
-				return Err(Error::Chat(format!("old_string not found in {relative}")));
+				return Err(Error::Chat(format!("old_string not found in {path}")));
 			}
 			if matches > 1 && !replace_all.value() {
 				return Err(Error::Chat(format!(
-					"old_string matches {matches} times in {relative}; make it unique or set replace_all"
+					"old_string matches {matches} times in {path}; make it unique or set replace_all"
 				)));
 			}
 
@@ -1062,15 +990,15 @@ fn edit_file(
 
 			guard
 				.write_file(&target, updated.as_bytes())
-				.map_err(|e| Error::Chat(format!("cannot write {relative}: {e}")))?;
+				.map_err(|e| Error::Chat(format!("cannot write {path}: {e}")))?;
 			Ok(updated)
 		})
 		.map_err(|e| match e {
 			Error::Chat(_) => e,
-			other => Error::Chat(format!("cannot write {relative}: {other}")),
+			other => Error::Chat(format!("cannot write {path}: {other}")),
 		})?;
 
-	Ok(format!("edited {relative} ({} bytes)", updated.len()))
+	Ok(format!("edited {path} ({} bytes)", updated.len()))
 }
 
 /// Reads one memory file in full, by its validated path. The counterpart to
@@ -1095,30 +1023,57 @@ fn delete_memory(storage: &UserStorage, path: MemoryPath) -> Result<String> {
 	Ok(format!("deleted memory {deleted}"))
 }
 
-/// Runs a shell command inside the bubblewrap sandbox. The chat's tool
-/// workspace is the working directory, writable; a project's shared folder
-/// (an artifact chat inside a project) is mounted read-only at
-/// [`PROJECT_FILES_MOUNT`]. Everything else is unmounted, so a command
-/// cannot reach the store, other users' folders or frammy's own processes;
-/// the network stays on for pip and npm.
+/// Runs a shell command inside the bubblewrap sandbox, mirroring the chat's
+/// virtual mounts: the chat root is the working directory (relative paths are
+/// the chat's `/` files), writable, and every other mount is bound at its
+/// virtual path — `/attachments` read-only, `/project`, `/artifact` and
+/// `/design_system` with the access the Files section lists. A read-only
+/// folder inside the chat root (the attachments folder) is also bound
+/// read-only over its real path, so relative paths cannot bypass it.
+/// Everything else is unmounted, so a command cannot reach the store, other
+/// users' folders or frammy's own processes; the network stays on for pip
+/// and npm.
 fn bash(ctx: &ToolContext, command: BashCommand, timeout: BashTimeout) -> Result<ToolOutput> {
 	// foxguard: ignore[rs/no-path-traversal]
-	// the workspace is a validated ToolWorkspace path; the sandbox binds it
-	// at its real path
-	let workspace = PathBuf::from(ctx.workspace.as_ref().as_str());
-	let readonly = match &ctx.project_files {
-		Some(project) => {
-			// foxguard: ignore[rs/no-path-traversal]
-			// the project folder is a validated SafePath and the destination
-			// the compile-time PROJECT_FILES_MOUNT constant
-			vec![(PathBuf::from(project.as_str()), PathBuf::from(PROJECT_FILES_MOUNT))]
-		},
-		None => Vec::new(),
-	};
+	// mount roots are validated SafePath values; the chat root is bound at
+	// its real path (the working directory) and every other mount at its
+	// virtual destination
+	let cwd = PathBuf::from(ctx.fs.root().as_str());
+	let mut writable: Vec<(PathBuf, PathBuf)> = vec![(cwd.clone(), cwd.clone())];
+	let mut readonly: Vec<(PathBuf, PathBuf)> = Vec::new();
+	for mount in ctx.fs.mounts() {
+		let Some(segment) = mount.point.segment() else {
+			continue;
+		};
+		// a folder that does not exist yet has nothing to mount; the file tools
+		// create it on first write
+		if ConfinedDir::try_open_trusted(&mount.root)?.is_none() {
+			continue;
+		}
+		// foxguard: ignore[rs/no-path-traversal]
+		// validated SafePath root mapped to a compile-time mount segment
+		let source = PathBuf::from(mount.root.as_str());
+		// foxguard: ignore[rs/no-path-traversal]
+		// the destination is a fixed virtual mount path from a compile-time
+		// segment (attachments, project, artifact, design_system)
+		let destination = PathBuf::from(format!("/{segment}"));
+		if mount.access.can_write() {
+			writable.push((source, destination));
+			continue;
+		}
+		if source.starts_with(&cwd) && source != cwd {
+			let narrowed = match source.strip_prefix(&cwd) {
+				Ok(relative) => cwd.join(relative),
+				Err(_) => source.clone(),
+			};
+			readonly.push((source.clone(), narrowed));
+		}
+		readonly.push((source, destination));
+	}
 	let spec = SandboxSpec {
-		roots: SandboxRoots::new(vec![workspace.clone()], readonly)?,
+		roots: SandboxRoots::new(writable, readonly)?,
 		network: true,
-		chdir: workspace,
+		chdir: cwd,
 		// A shell command cannot create user namespaces of its own.
 		disable_userns: true,
 	};
@@ -1169,110 +1124,116 @@ fn format_bash(outcome: &SandboxOutcome) -> String {
 	text
 }
 
-/// Reads an image file from the workspace and returns it as an image part
-/// the model can see. Only bytes that sniff to a known media type are
-/// accepted; text files should go through `read_file`.
-fn view_image(ctx: &ToolContext, relative: RelativePath) -> Result<ToolOutput> {
-	let map_err = |e: Error| Error::Chat(format!("cannot read {relative}: {e}"));
-	let workspace = ConfinedDir::try_open_trusted(ctx.workspace.as_ref()).map_err(map_err)?;
-	let dir = match workspace {
-		Some(dir) if dir.exists(&relative).map_err(map_err)? => dir,
-		_ => {
-			let attachments = ConfinedDir::try_open_trusted(&ctx.attachments).map_err(map_err)?;
-			let Some(dir) = attachments else {
-				return Err(Error::Chat(format!("{relative} does not exist")));
-			};
-			if !dir.exists(&relative).map_err(map_err)? {
-				return Err(Error::Chat(format!("{relative} does not exist")));
-			}
-			dir
-		},
-	};
+/// Reads an image file from the chat's virtual filesystem and returns it as
+/// an image part the model can see. Only bytes that sniff to a known media
+/// type are accepted; text files should go through `read_file`.
+fn view_image(ctx: &ToolContext, path: RelativePath) -> Result<ToolOutput> {
+	let map_err = |e: Error| Error::Chat(format!("cannot read {path}: {e}"));
+	let resolved = ctx.fs.resolve(&path)?;
+	let dir = ConfinedDir::open_trusted(&resolved.root).map_err(map_err)?;
+	if !dir.exists(&resolved.relative).map_err(map_err)? {
+		return Err(Error::Chat(format!("{path} does not exist")));
+	}
 
-	let metadata = dir.regular_metadata(&relative).map_err(map_err)?;
+	let metadata = dir.regular_metadata(&resolved.relative).map_err(map_err)?;
 
 	if metadata.len() > IMAGE_MAX_BYTES {
 		return Err(Error::Chat(format!(
-			"{relative} is {} bytes, over the {IMAGE_MAX_BYTES}-byte image limit",
+			"{path} is {} bytes, over the {IMAGE_MAX_BYTES}-byte image limit",
 			metadata.len()
 		)));
 	}
 
-	let bytes = dir.read_bounded(&relative, IMAGE_MAX_BYTES).map_err(map_err)?;
+	let bytes = dir.read_bounded(&resolved.relative, IMAGE_MAX_BYTES).map_err(map_err)?;
 
 	let media_type = image_processing::sniff(&bytes)
-		.ok_or_else(|| Error::Chat(format!("{relative} is not an image file")))?;
+		.ok_or_else(|| Error::Chat(format!("{path} is not an image file")))?;
 
 	Ok(ToolOutput::Image(ToolImage::try_new(
 		media_type,
 		bytes,
-		format!("image loaded: {relative} ({})", media_type.as_str()),
+		format!("image loaded: {path} ({})", media_type.as_str()),
 	)?))
 }
 
-/// Renders a workspace page to a PNG the model can see, using the local
-/// `chrome-headless-shell`. The page
-/// must be an existing regular file; the default is `index.html`. In an
-/// artifact chat the tool workspace is the artifact folder, so this renders
-/// the design preview.
+/// Renders a page in the chat's virtual filesystem to a PNG the model can
+/// see, using the local `chrome-headless-shell`. The page must be an existing
+/// regular file; the default is `index.html` in the chat's primary work
+/// folder (its artifact, its design system, a writable project folder, or
+/// the chat root).
 fn render_preview(
 	ctx: &ToolContext,
 	page: Option<RelativePath>,
 	width: ScreenshotWidth,
 	height: ScreenshotHeight,
 ) -> Result<ToolOutput> {
-	let relative = match page {
+	let path = match page {
 		Some(path) if !path.as_str().is_empty() => path,
-		_ => filesystem::validate_relative("index.html")
-			.map_err(|e| Error::Chat(format!("default preview page: {e}")))?,
+		_ => {
+			let primary = ctx.fs.primary_mount();
+			let raw = match primary.point.segment() {
+				Some(segment) => format!("{segment}/index.html"),
+				None => "index.html".to_string(),
+			};
+			filesystem::validate_relative(&raw)
+				.map_err(|e| Error::Chat(format!("default preview page: {e}")))?
+		},
 	};
-	let dir = ConfinedDir::open_trusted(ctx.workspace.as_ref())
-		.map_err(|e| Error::Chat(format!("cannot render {relative}: {e}")))?;
+	let resolved = ctx.fs.resolve(&path)?;
+	let dir = ConfinedDir::open_trusted(&resolved.root)
+		.map_err(|e| Error::Chat(format!("cannot render {path}: {e}")))?;
 
-	if !dir.exists(&relative).map_err(|e| Error::Chat(format!("cannot render {relative}: {e}")))? {
-		return Err(Error::Chat(format!("{relative} does not exist")));
+	if !dir
+		.exists(&resolved.relative)
+		.map_err(|e| Error::Chat(format!("cannot render {path}: {e}")))?
+	{
+		return Err(Error::Chat(format!("{path} does not exist")));
 	}
-	dir.regular_metadata(&relative)
-		.map_err(|e| Error::Chat(format!("cannot render {relative}: {e}")))?;
+	dir.regular_metadata(&resolved.relative)
+		.map_err(|e| Error::Chat(format!("cannot render {path}: {e}")))?;
 
 	// Lexical join for the browser's file URL only: the page was already
 	// verified as a regular file through the confined handle above.
-	let path = filesystem::safe_path(ctx.workspace.as_ref().as_str(), relative.as_str())?;
-	let shot = screenshot::capture(&path, ctx.workspace.as_ref(), width, height)?;
+	let real = filesystem::safe_path(resolved.root.as_str(), resolved.relative.as_str())?;
+	let shot = screenshot::capture(&real, &resolved.root, width, height)?;
 
 	Ok(ToolOutput::Image(ToolImage::try_new(
 		MediaType::Png,
 		shot.png,
-		format!("screenshot of {relative} ({}x{})", width.value(), height.value()),
+		format!("screenshot of {path} ({}x{})", width.value(), height.value()),
 	)?))
 }
 
-/// Shares a workspace file with the user as a file card in the chat. The
-/// card is rendered by the frontend from the tool call itself (path +
-/// conversation), so the result is a void confirmation: no URL or metadata
-/// for the model to echo into its reply. Bytes are served on request by the
-/// workspace-file route, never to the model.
-fn share_file(ctx: &ToolContext, relative: RelativePath) -> Result<ToolOutput> {
-	let dir = ConfinedDir::open_trusted(ctx.workspace.as_ref())
-		.map_err(|e| Error::Chat(format!("cannot read {relative}: {e}")))?;
+/// Shares a file from the chat's virtual filesystem with the user as a file
+/// card in the chat. The card is rendered by the frontend from the tool call
+/// itself (path + conversation), so the result is a void confirmation: no
+/// URL or metadata for the model to echo into its reply. Bytes are served on
+/// request by the workspace-file route, never to the model.
+fn share_file(ctx: &ToolContext, path: RelativePath) -> Result<ToolOutput> {
+	let resolved = ctx.fs.resolve(&path)?;
+	let dir = ConfinedDir::open_trusted(&resolved.root)
+		.map_err(|e| Error::Chat(format!("cannot read {path}: {e}")))?;
 
-	if !dir.exists(&relative).map_err(|e| Error::Chat(format!("cannot read {relative}: {e}")))? {
-		return Err(Error::Chat(format!("{relative} does not exist")));
+	if !dir
+		.exists(&resolved.relative)
+		.map_err(|e| Error::Chat(format!("cannot read {path}: {e}")))?
+	{
+		return Err(Error::Chat(format!("{path} does not exist")));
 	}
 
 	let metadata = dir
-		.regular_metadata(&relative)
-		.map_err(|e| Error::Chat(format!("cannot read {relative}: {e}")))?;
+		.regular_metadata(&resolved.relative)
+		.map_err(|e| Error::Chat(format!("cannot read {path}: {e}")))?;
 	let size = metadata.len();
 
 	if size > ctx.limits.max_upload_bytes as u64 {
 		return Err(Error::Chat(format!(
-			"{relative} is {size} bytes, over the {}-byte share limit",
+			"{path} is {size} bytes, over the {}-byte share limit",
 			ctx.limits.max_upload_bytes
 		)));
 	}
 
-	let name = relative.as_str();
+	let name = resolved.relative.as_str();
 	let filename = name.rsplit('/').next().unwrap_or(name);
 
 	// void URL-wise: the card is rendered from the tool call; the model only

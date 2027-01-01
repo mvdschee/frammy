@@ -20,6 +20,11 @@ dev-ui:
 dev:
 	RUST_LOG=frammy=trace,tower_http=trace watchexec -q -c -w src --exts rs --restart "cargo run"
 
+# Builds the local image fresh and runs it with the compose override: state in
+# ./.data and the local model provider on the host (see compose.local.yaml).
+preview:
+	docker compose -f compose.yaml -f compose.local.yaml up --build
+
 # tags the version in Cargo.toml and pushes it, which starts release.yml
 VERSION := $(shell sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
 

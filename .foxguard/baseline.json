@@ -266,28 +266,28 @@
       "line": 339
     },
     {
-      "fingerprint": "53491a1976673740960fff4f33160016d008cdd29bce9ec6c874ea9c01589d06",
+      "fingerprint": "f325c529301b45dd71b2f74c1c68fe0a367677c6f3f5a667ab83d340797f5ff2",
       "rule_id": "rs/no-unwrap-in-lib",
       "file": "src/services/sandbox.test.rs",
       "line": 15
     },
     {
-      "fingerprint": "5591a0e8ca39802cef96f3d17de076a6b443bce8156d0dfef4c129e38c66065a",
+      "fingerprint": "6ebaa99b696ac16e084186d2be1620019ef2cc125e7baa5fa87c8a3bf11cdc46",
       "rule_id": "rs/no-path-traversal",
       "file": "src/services/sandbox.test.rs",
-      "line": 19
+      "line": 21
     },
     {
-      "fingerprint": "9aee470cfc93ee79281287e84dd22fa9261a5d419b0d960a78189c053c0181ea",
+      "fingerprint": "a6c10b884bedc7c705b047ff94129b873b7244e62c597ef168b493e07aba93bb",
       "rule_id": "rs/no-path-traversal",
       "file": "src/services/sandbox.test.rs",
-      "line": 19
+      "line": 21
     },
     {
-      "fingerprint": "ccdd99525dad052d2707cce4b399d1ffed462c7e4bea6602cca7006945e8eb14",
+      "fingerprint": "d1bb821582f27462cbbe76b9b5a65aad21490c3cadb667d375b49cf3f61a93a9",
       "rule_id": "rs/no-path-traversal",
       "file": "src/services/sandbox.test.rs",
-      "line": 24
+      "line": 26
     },
     {
       "fingerprint": "1e1fbf80a4db62f22c63d533ab44ffcbda99908fe1468235ec20929dd36de3a4",

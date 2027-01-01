@@ -248,14 +248,14 @@ async fn foreign_accounts_are_denied_and_leave_owner_data_intact() -> Result<()>
 		b"hello".to_vec(),
 	)
 	.await?;
-	let (size, media_type) = finalize_pending(
+	let (size, media_type, stored_name) = finalize_pending(
 		&data_dir,
 		&crate::core::models::config::StorageLimits::defaults(),
 		owner,
 		conversation.id,
-		saved.id,
-		Some(&upload_name),
+		saved.file_name.as_ref(),
 	)?;
+	assert_eq!(stored_name.as_str(), "notes.md");
 	db.execute(
 		ATTACHMENTS_INSERT,
 		vec![

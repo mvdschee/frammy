@@ -14,6 +14,7 @@ use crate::{
 					EST_CHARS_PER_TOKEN, get_compacted_history, hard_cap_check, note_return,
 				},
 				groups as group_handlers,
+				virtual_fs::VirtualFs,
 			},
 			filesystem::{self},
 			memory::memories,
@@ -27,8 +28,8 @@ use crate::{
 		models::{
 			TITLE_MAX_CHARS,
 			artifact::artifacts::{
-				ArtifactId, LinkedArtifact, MAX_LINKED_INJECTED, MintedPreviewToken, PreviewToken,
-				VerifiedPreviewToken,
+				ArtifactId, ArtifactKind, LinkedArtifact, MAX_LINKED_INJECTED, MintedPreviewToken,
+				PreviewToken, VerifiedPreviewToken,
 			},
 			auth::{Caller, JwtId, JwtSecret, SessionVersion, UnixSeconds, User, UserId},
 			chat::{
@@ -42,7 +43,7 @@ use crate::{
 				},
 			},
 			config::{DataDir, LocalModelsUrl, StorageLimits},
-			filesystem::{ConversationPath, RelativePath, SafePath, ToolWorkspace},
+			filesystem::{ConversationPath, RelativePath, SafePath, UploadFileName},
 			lifecycle::{PurgeGeneration, PurgeTarget},
 			settings::ZeroRetention,
 			usage::TaskType,
@@ -518,16 +519,12 @@ fn insert_user_message_with_attachments(
 	storage.with_lock(|guard| {
 		let revert =
 			|guard: &mut StorageGuard,
-			 finalized: &[(&AttachmentInput, StoredBytes, ServeMediaType)]| {
-				for (input, _, media_type) in finalized {
-					let pending = attachments::pending_relative(message.conversation_id, input.id);
-					let finalized_path = attachments::attachment_relative(
-						message.conversation_id,
-						input.id,
-						*media_type,
-					);
-					if let (Ok(pending), Ok(finalized_path)) = (pending, finalized_path) {
-						let _ = guard.move_file(&finalized_path, &pending);
+			 finalized: &[(&AttachmentInput, StoredBytes, ServeMediaType, UploadFileName)]| {
+				for (_, _, _, file_name) in finalized {
+					let pending = attachments::pending_relative(message.conversation_id, file_name);
+					let stored = attachments::stored_relative(message.conversation_id, file_name);
+					if let (Ok(pending), Ok(stored)) = (pending, stored) {
+						let _ = guard.move_file_creating_parents(&stored, &pending);
 					}
 				}
 			};
@@ -538,10 +535,11 @@ fn insert_user_message_with_attachments(
 				guard,
 				limits,
 				message.conversation_id,
-				input.id,
 				input.file_name.as_ref(),
 			) {
-				Ok((size, media_type)) => finalized.push((input, size, media_type)),
+				Ok((size, media_type, file_name)) => {
+					finalized.push((input, size, media_type, file_name))
+				},
 				Err(e) => {
 					revert(guard, &finalized);
 					return Err(match e {
@@ -557,7 +555,7 @@ fn insert_user_message_with_attachments(
 
 		let inserted = db.with_immediate_transaction(|tx| -> Result<()> {
 			insert_message_tx(tx, user_id, message)?;
-			for (input, size, media_type) in &finalized {
+			for (input, size, media_type, file_name) in &finalized {
 				let linked = tx.execute(
 					schemas::ATTACHMENTS_INSERT,
 					params_from_iter(vec![
@@ -568,13 +566,7 @@ fn insert_user_message_with_attachments(
 						DbValue::Integer(size.value() as i64),
 						DbValue::Text(message.created_at.to_rfc3339()),
 						DbValue::Text(media_type.as_str().to_string()),
-						DbValue::Text(
-							input
-								.file_name
-								.as_ref()
-								.map(|n| n.as_str().to_string())
-								.unwrap_or_default(),
-						),
+						DbValue::Text(file_name.as_str().to_string()),
 					]),
 				)?;
 				if linked != 1 {
@@ -617,7 +609,6 @@ pub fn to_chat_message(
 	} else {
 		ChatContent::Text(m.content.clone())
 	};
-
 	Ok(ChatMessage {
 		role: m.role.into(),
 		content,
@@ -638,17 +629,16 @@ fn user_multimodal_parts(
 	let mut parts = vec![ChatPart::Text(m.content.clone())];
 	if !inline_images {
 		for attachment in &m.attachments {
-			// Images are loadable on demand via `view_image` — the note
-			// must say that, or the model reads it as "you can never see
-			// this" and refuses even after it has loaded the image.
+			// Paths point at the stored upload under /attachments; images are
+			// loadable on demand via `view_image`, text files via `read_file`.
+			let path = attachments::virtual_path(attachment)?;
 			let reason = match attachment.media_type.image_type() {
 				Some(_) => format!(
-					"contents are not inlined in history; call view_image with the path \
-					 \"attachments/{}.{}\" to see it",
-					attachment.id,
-					attachment.media_type.ext()
+					"contents are not inlined in history; call view_image with the path \"{path}\" to see it"
 				),
-				None => "contents are not inlined in history".to_string(),
+				None => format!(
+					"contents are not inlined in history; read it with read_file at \"{path}\""
+				),
 			};
 			parts.push(ChatPart::Text(attachments::attachment_reference(attachment, &reason)));
 		}
@@ -725,10 +715,6 @@ struct ReplyContext {
 	/// Boot-time storage limits, threaded through from the web state so file
 	/// writes and attachment finalization enforce the operator's quotas.
 	limits: StorageLimits,
-	/// The conversation artifact's outgoing links, resolved once with the
-	/// system prompt so the injected index and the `read_linked_artifact`
-	/// tool always agree.
-	linked_artifacts: Vec<LinkedArtifact>,
 }
 
 // --- Linked-artifact injection ---
@@ -739,17 +725,22 @@ const LINKED_ARTIFACTS_MAX_ENTRIES: usize = 200;
 const LINKED_ARTIFACTS_MAX_CHARS: usize = 32 * 1024;
 
 /// Builds the injected `## Linked artifacts` section for an artifact chat:
-/// one block per outgoing link (title, kind and a names-only file index),
-/// capped. Empty string when the artifact has no live outgoing links, or
-/// when the chat has no artifact at all. File contents are never inlined;
-/// the model reads on demand through `read_linked_artifact`.
+/// one block per outgoing link that is mounted as a folder (the linked design
+/// systems at `/design_system/`), with a names-only file index under the
+/// read-only mount, capped. Empty string when the artifact has no live
+/// outgoing links, or when the chat has no artifact at all. File contents are
+/// never inlined; the model reads on demand through `read_file`.
 fn linked_artifacts_section(
 	db: &Database,
 	data_dir: &DataDir,
 	user_id: UserId,
 	artifact_id: ArtifactId,
 ) -> Result<String> {
-	let linked = artifact_handlers::resolve_linked_artifacts(db, data_dir, user_id, artifact_id)?;
+	let linked: Vec<LinkedArtifact> =
+		artifact_handlers::resolve_linked_artifacts(db, data_dir, user_id, artifact_id)?
+			.into_iter()
+			.filter(|artifact| artifact.kind == ArtifactKind::DesignSystem)
+			.collect();
 	if linked.is_empty() {
 		return Ok(String::new());
 	}
@@ -761,16 +752,17 @@ fn linked_artifacts_section(
 		section.push_str(artifact.title.as_str());
 		section.push_str(" (");
 		section.push_str(artifact.kind.as_str());
-		section.push_str(")\n\nArtifact id: ");
-		section.push_str(&artifact.id.to_string());
-		section.push_str("\n\n");
+		section.push_str(")\n\n/design_system/\n");
 
 		let entries =
 			filesystem::list_regular_files(&artifact.folder, LINKED_ARTIFACTS_MAX_ENTRIES)?;
 		if entries.is_empty() {
 			section.push_str("(no files)");
 		} else {
-			let paths: Vec<&str> = entries.iter().map(|(path, _)| path.as_str()).collect();
+			let paths: Vec<String> = entries
+				.iter()
+				.map(|(path, _)| format!("/design_system/{}", path.as_str()))
+				.collect();
 			section.push_str(&paths.join("\n"));
 			if entries.len() >= LINKED_ARTIFACTS_MAX_ENTRIES {
 				section.push_str("\n(index truncated)");
@@ -780,13 +772,14 @@ fn linked_artifacts_section(
 	if section.chars().count() > LINKED_ARTIFACTS_MAX_CHARS {
 		let cut: String = section.chars().take(LINKED_ARTIFACTS_MAX_CHARS).collect();
 		section = cut;
-		section.push_str("\n\n(index truncated; read a file with `read_linked_artifact`)");
+		section.push_str("\n\n(index truncated; read a file with `read_file`)");
 	}
 	Ok(section)
 }
 
 /// Builds the per-send system prompt, ordered from general to specific: the
-/// workspace/artifact base prompt, cross-chat tool guidance, the account
+/// chat/artifact base prompt, instruction hierarchy, the virtual filesystem's
+/// mounts, cross-chat tool guidance, linked-artifact indexes, the account
 /// instruction and memories, then the project's context, instruction and
 /// files. Injected at send time, never stored as a message.
 fn build_system_prompt(
@@ -812,11 +805,19 @@ fn build_system_prompt(
 	system_prompt.push_str("\n\n");
 	system_prompt.push_str(prompts::INSTRUCTION_HIERARCHY);
 
+	// The chat's virtual filesystem: the same mounts the file tools resolve,
+	// so the prompt always describes what the tools actually do.
+	let fs = VirtualFs::for_conversation(db, data_dir, user_id, conversation)?;
+	system_prompt.push_str("\n\n## Files\n\n");
+	system_prompt.push_str(prompts::FILES_PREAMBLE);
+	system_prompt.push_str("\n\n");
+	system_prompt.push_str(&fs.prompt_section());
+
 	system_prompt.push_str("\n\n");
 	system_prompt.push_str(prompts::CROSS_CHAT_TOOLS);
 
-	// Linked artifacts (any kind): one light index per outgoing link; the
-	// contents stay on disk, read on demand through `read_linked_artifact`.
+	// Linked artifacts: one light index per outgoing link; the contents stay
+	// on disk, read on demand through `read_file`.
 	if let Some(artifact_id) = conversation.artifact_id {
 		let section = linked_artifacts_section(db, data_dir, user_id, artifact_id)?;
 		if !section.is_empty() {
@@ -882,7 +883,8 @@ fn build_system_prompt(
 			system_prompt.push_str("\n\n## Project files\n\n");
 			system_prompt.push_str(prompts::PROJECT_FILES_PREAMBLE);
 			system_prompt.push_str("\n\n");
-			system_prompt.push_str(&files.join("\n"));
+			let paths: Vec<String> = files.iter().map(|path| format!("/project/{path}")).collect();
+			system_prompt.push_str(&paths.join("\n"));
 		}
 	}
 
@@ -1001,12 +1003,6 @@ pub async fn send_message(
 	.map_err(|e| Error::Chat(format!("prepare chat history: {e}")))??;
 
 	let system_prompt = build_system_prompt(&db, &data_dir, user_id, &conversation)?;
-	let linked_artifacts = match conversation.artifact_id {
-		Some(artifact_id) => {
-			artifact_handlers::resolve_linked_artifacts(&db, &data_dir, user_id, artifact_id)?
-		},
-		None => Vec::new(),
-	};
 	messages.insert(0, ChatMessage::system(system_prompt));
 
 	let untitled = conversation.title.as_deref().is_none_or(|t| t.trim().is_empty());
@@ -1039,7 +1035,6 @@ pub async fn send_message(
 		conversation,
 		local_models_url,
 		limits,
-		linked_artifacts,
 	};
 
 	spawn_reply_loop(ctx.clone(), data_dir, provider, messages, Arc::clone(&hub));
@@ -1074,16 +1069,17 @@ fn spawn_reply_loop(
 			conversation,
 			zero_retention,
 			limits,
-			linked_artifacts,
 			..
 		} = ctx;
 		let conversation_id = conversation.id;
 
-		let (workspace, attachments_root) = match tool_roots(&db, &data_dir, user_id, &conversation)
-		{
-			Ok(roots) => roots,
+		let fs = match VirtualFs::for_conversation(&db, &data_dir, user_id, &conversation) {
+			Ok(fs) => fs,
 			Err(e) => {
-				tracing::error!("workspace path for conversation {conversation_id}: {}", e.label());
+				tracing::error!(
+					"filesystem roots for conversation {conversation_id}: {}",
+					e.label()
+				);
 				hub.emit(ReplyEvent::Failed(ReplyError::WorkspaceUnavailable));
 				hub.finish_one();
 				return;
@@ -1101,7 +1097,7 @@ fn spawn_reply_loop(
 		};
 		let storage =
 			UserStorage::from_root(user_id, storage_root.clone(), Quota::from_limits(&limits));
-		if let Err(e) = ensure_workspace(&storage, workspace.as_ref()) {
+		if let Err(e) = ensure_workspace(&storage, fs.root()) {
 			tracing::error!("workspace setup for conversation {conversation_id}: {}", e.label());
 			hub.emit(ReplyEvent::Failed(ReplyError::WorkspaceUnavailable));
 			hub.finish_one();
@@ -1118,42 +1114,16 @@ fn spawn_reply_loop(
 			},
 		};
 
-		let project_id = conversation.container.project();
-		let group_id = conversation.container.group();
-		// Artifact-linked chats in a project keep the artifact folder as their
-		// workspace; the project's shared folder stays readable through
-		// `read_project_file`, offered only when it is not already the workspace.
-		let project_files = match (project_id, conversation.artifact_id) {
-			(Some(project_id), Some(_)) => {
-				match project_handlers::project_dir(&data_dir, user_id, project_id) {
-					Ok(folder) => Some(folder.as_ref().clone()),
-					Err(e) => {
-						tracing::error!(
-							"project path for conversation {conversation_id}: {}",
-							e.label()
-						);
-						hub.emit(ReplyEvent::Failed(ReplyError::WorkspaceUnavailable));
-						hub.finish_one();
-						return;
-					},
-				}
-			},
-			_ => None,
-		};
-
 		let tool_ctx = chat_tools::ToolContext {
-			workspace,
-			attachments: attachments_root,
+			fs,
 			memories: memories_root,
 			storage_root,
 			search: build_search_provider(&db, user_id),
 			user_id,
 			db: Some(Arc::clone(&db)),
 			artifact_id: conversation.artifact_id,
-			project_id,
-			group_id,
-			project_files,
-			linked_artifacts,
+			project_id: conversation.container.project(),
+			group_id: conversation.container.group(),
 			conversation_id,
 			conversation_private: conversation.private,
 			limits,
@@ -1603,41 +1573,12 @@ pub(crate) fn workspace_relative(
 	RelativePath::try_new(&format!("{user_id}/workspaces/{conversation_id}"))
 }
 
-/// The file-tool workspace and attachments root for a conversation: a chat
-/// linked to an artifact works in the artifact folder, a chat in a project in
-/// the project's shared folder, a plain chat in its own workspace. Attachments
-/// always stay in the conversation workspace, returned alongside so
-/// `view_image` can still find them from an artifact chat.
-pub(crate) fn tool_roots(
-	db: &Database,
-	data_dir: &DataDir,
-	user_id: UserId,
-	conversation: &Conversation,
-) -> Result<(ToolWorkspace, ConversationPath)> {
-	let attachments = workspace_dir(data_dir, user_id, conversation.id)?;
-	let workspace: ToolWorkspace = match conversation.artifact_id {
-		Some(artifact_id) => {
-			let artifact = artifact_handlers::load_owned_artifact(db, user_id, artifact_id)?;
-			artifact_handlers::artifact_dir(data_dir, user_id, artifact.id)?.into()
-		},
-		None => match conversation.container.project() {
-			Some(project_id) => {
-				project_handlers::project_dir(data_dir, user_id, project_id)?.into()
-			},
-			None => attachments.clone().into(),
-		},
-	};
-	Ok((workspace, attachments))
-}
-
-/// Loads one workspace file for serving to its owner. Ownership first
-/// (another user's conversation reads as not found), then the raw URL path is
-/// validated into a `RelativePath`, confined under the workspace by
-/// `safe_path`, and read through `read_regular_file` (symlinks and
-/// non-regular files rejected, size checked before reading). A chat linked to
-/// an artifact serves the artifact folder instead of its own workspace, like
-/// the file tools. Every failure reads as not found, so the endpoint cannot
-/// leak what exists.
+/// Loads one virtual filesystem file for serving to its owner. Ownership
+/// first (another user's conversation reads as not found), then the raw URL
+/// path is validated into a `RelativePath`, resolved onto its mount by the
+/// chat's [`VirtualFs`], and read through confined helpers (symlinks and
+/// non-regular files rejected, size checked before reading). Every failure
+/// reads as not found, so the endpoint cannot leak what exists.
 pub fn load_workspace_file(
 	db: &Database,
 	data_dir: &DataDir,
@@ -1649,11 +1590,17 @@ pub fn load_workspace_file(
 	let not_found = || Error::NotFound("file not found".to_string());
 
 	let conversation = load_owned_conversation(db, user_id, conversation_id)?;
-	let (workspace, _) =
-		tool_roots(db, data_dir, user_id, &conversation).map_err(|_| not_found())?;
+	let fs = VirtualFs::for_conversation(db, data_dir, user_id, &conversation)
+		.map_err(|_| not_found())?;
+	let path = filesystem::validate_relative(raw_path).map_err(|_| not_found())?;
+	let resolved = fs.resolve(&path).map_err(|_| not_found())?;
 
-	filesystem::serve_file_under(workspace.as_ref(), raw_path, limits.max_upload_bytes as u64)
-		.map_err(|_| not_found())
+	filesystem::serve_file_under(
+		&resolved.root,
+		resolved.relative.as_str(),
+		limits.max_upload_bytes as u64,
+	)
+	.map_err(|_| not_found())
 }
 
 /// Audience claim that separates workspace preview tokens from session access

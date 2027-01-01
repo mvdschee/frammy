@@ -8,14 +8,18 @@
 pub const GET_CURRENT_TIME_TOOL: &str = "Returns the current UTC time in RFC 3339 format.";
 
 /// Description of the `list_files` tool.
-pub const LIST_FILES_TOOL: &str = "Lists workspace files and directories recursively.";
+pub const LIST_FILES_TOOL: &str = "Lists files in the chat's filesystem recursively. `/` \
+	shows the root and every mounted folder (`/attachments/`, `/project/`, …).";
 
 /// Description of the `read_file` tool.
-pub const READ_FILE_TOOL: &str = "Reads a UTF-8 text file from the workspace (max 64 KiB).";
+pub const READ_FILE_TOOL: &str = "Reads a UTF-8 text file from the chat's filesystem (max 64 \
+	KiB). Use the paths from the Files section, e.g. `example.html` or \
+	`/attachments/example.html`.";
 
 /// Description of the `write_file` tool.
-pub const WRITE_FILE_TOOL: &str = "Creates or overwrites a UTF-8 text file in the workspace (max \
-	256 KiB), creating parent directories.";
+pub const WRITE_FILE_TOOL: &str = "Creates or overwrites a UTF-8 text file in a writable \
+	folder of the chat's filesystem (max 256 KiB), creating parent directories. Read-only \
+	mounts refuse writes.";
 
 /// Description of the `edit_file` tool.
 pub const EDIT_FILE_TOOL: &str = "Edits an existing file by replacing exact text. `old_string` \
@@ -24,30 +28,25 @@ pub const EDIT_FILE_TOOL: &str = "Edits an existing file by replacing exact text
 /// Description of the `bash` tool: terse, but names the interpreters and
 /// versions installed in the sandbox image (so the model never guesses)
 /// and the running rules.
-pub const BASH_TOOL: &str = "Runs a shell command (`sh -c`) in the sandboxed workspace. Available: \
+pub const BASH_TOOL: &str = "Runs a shell command (`sh -c`) in the sandbox. Available: \
 	python3 3.13.5 (pip needs a venv), node 20.19.2, npm 11.21.3, and the usual shell utilities. \
-	Project files (when present) are read-only at /project. Network is on. No CPU or memory \
+	The working directory is the chat root (its relative paths are the chat's `/` files); the \
+	mounted folders appear at their virtual paths — /attachments/ read-only, /project/, \
+	/artifact/ and /design_system/ as the Files section lists. Network is on. No CPU or memory \
 	limits: keep commands small.";
 
 /// Description of the `view_image` tool.
-pub const VIEW_IMAGE_TOOL: &str = "Loads a workspace image (e.g. a user attachment) so you can \
-	see it again after it left your context.";
+pub const VIEW_IMAGE_TOOL: &str = "Loads an image from the chat's filesystem (e.g. a user upload \
+	at `/attachments/photo.png`) so you can see it again after it left your context.";
 
 /// Description of the `render_preview` tool.
-pub const RENDER_PREVIEW_TOOL: &str = "Renders a workspace page (default `index.html`) to a PNG \
-	screenshot. Check a design after editing.";
+pub const RENDER_PREVIEW_TOOL: &str = "Renders a page in the chat's filesystem to a PNG \
+	screenshot; the default is `index.html` in the primary work folder. Check a design after \
+	editing.";
 
 /// Description of the `share_file` tool.
-pub const SHARE_FILE_TOOL: &str = "Gives a workspace file to the user in the chat as a file card.";
-
-/// Description of the `read_project_file` tool.
-pub const READ_PROJECT_FILE_TOOL: &str =
-	"Reads a UTF-8 text file from the project's shared folder (max 64 KiB).";
-
-/// Description of the `read_linked_artifact` tool.
-pub const READ_LINKED_ARTIFACT_TOOL: &str = "Reads a UTF-8 text file from a linked artifact's \
-	folder (max 64 KiB). The Linked artifacts section is only a file index: use this when \
-	you need the content behind it.";
+pub const SHARE_FILE_TOOL: &str = "Gives a file from the chat's filesystem to the user in the \
+	chat as a file card.";
 
 /// Description of the `chat_search` tool.
 pub const CHAT_SEARCH_TOOL: &str = "Searches the user's other chats by title and last assistant \

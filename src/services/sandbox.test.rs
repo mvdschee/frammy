@@ -13,7 +13,9 @@ fn spec_with_userns(
 ) -> SandboxSpec {
 	SandboxSpec {
 		roots: SandboxRoots::new(
-			writable.iter().map(PathBuf::from).collect(),
+			// foxguard: ignore[rs/no-path-traversal]
+			// test fixture paths come from fixed literals in this module
+			writable.iter().map(|path| (PathBuf::from(path), PathBuf::from(path))).collect(),
 			readonly
 				.iter()
 				.map(|(source, dest)| (PathBuf::from(source), PathBuf::from(dest)))
@@ -105,6 +107,63 @@ fn argv_binds_readonly_roots_at_their_destination() {
 }
 
 #[test]
+fn argv_binds_a_writable_root_at_its_virtual_destination() {
+	let built = argv(
+		&SandboxSpec {
+			roots: SandboxRoots::new(
+				vec![
+					(PathBuf::from(CONVERSATION), PathBuf::from(CONVERSATION)),
+					(PathBuf::from(PROJECT), PathBuf::from("/project")),
+				],
+				vec![],
+			)
+			.unwrap(),
+			network: true,
+			chdir: PathBuf::from(CONVERSATION),
+			disable_userns: true,
+		},
+		Path::new("/usr/bin/bwrap"),
+		&["/bin/sh".to_string()],
+	);
+	let binds = bind_args(&built);
+	assert!(binds.contains(&(false, PROJECT.to_string(), "/project".to_string())));
+	// the chat root stays bound at its real path too (cwd)
+	assert!(binds.contains(&(false, CONVERSATION.to_string(), CONVERSATION.to_string())));
+}
+
+#[test]
+fn argv_applies_a_readonly_narrowing_overlay_after_the_writable_parent() {
+	let attachments = format!("{CONVERSATION}/attachments");
+	let built = argv(
+		&SandboxSpec {
+			roots: SandboxRoots::new(
+				vec![(PathBuf::from(CONVERSATION), PathBuf::from(CONVERSATION))],
+				vec![
+					(PathBuf::from(&attachments), PathBuf::from(&attachments)),
+					(PathBuf::from(&attachments), PathBuf::from("/attachments")),
+				],
+			)
+			.unwrap(),
+			network: true,
+			chdir: PathBuf::from(CONVERSATION),
+			disable_userns: true,
+		},
+		Path::new("/usr/bin/bwrap"),
+		&["/bin/sh".to_string()],
+	);
+	let binds = bind_args(&built);
+	let wide = binds
+		.iter()
+		.position(|bind| !bind.0 && bind.1 == CONVERSATION && bind.2 == CONVERSATION)
+		.expect("chat root bind");
+	let narrow = binds
+		.iter()
+		.position(|bind| bind.0 && bind.1 == attachments && bind.2 == attachments)
+		.expect("narrowing bind");
+	assert!(wide < narrow, "the read-only overlay must be mounted after the parent bind");
+}
+
+#[test]
 fn argv_never_binds_the_store() {
 	for (_, source, _) in bind_args(&argv(
 		&spec(&[CONVERSATION], &[(PROJECT, PROJECT)], true),
@@ -180,16 +239,49 @@ fn argv_omits_the_network_when_off() {
 
 #[test]
 fn roots_may_not_contain_other_roots() {
+	// a writable root containing another writable root is refused
 	assert!(
 		SandboxRoots::new(
-			vec![PathBuf::from("/data/u1")],
-			vec![(PathBuf::from(CONVERSATION), PathBuf::from(CONVERSATION))]
+			vec![
+				(PathBuf::from("/data/u1"), PathBuf::from("/data/u1")),
+				(PathBuf::from(CONVERSATION), PathBuf::from(CONVERSATION)),
+			],
+			vec![]
+		)
+		.is_err()
+	);
+	// a read-only folder nested in a writable root is refused unless it is
+	// also bound read-only back over the path the parent exposes
+	assert!(
+		SandboxRoots::new(
+			vec![(PathBuf::from(CONVERSATION), PathBuf::from(CONVERSATION))],
+			vec![(
+				PathBuf::from(format!("{CONVERSATION}/attachments")),
+				PathBuf::from("/attachments")
+			)]
 		)
 		.is_err()
 	);
 	assert!(
 		SandboxRoots::new(
-			vec![PathBuf::from(CONVERSATION)],
+			vec![(PathBuf::from(CONVERSATION), PathBuf::from(CONVERSATION))],
+			vec![
+				(
+					PathBuf::from(format!("{CONVERSATION}/attachments")),
+					PathBuf::from(format!("{CONVERSATION}/attachments"))
+				),
+				(
+					PathBuf::from(format!("{CONVERSATION}/attachments")),
+					PathBuf::from("/attachments")
+				),
+			]
+		)
+		.is_ok()
+	);
+	// separate writable and read-only roots are fine
+	assert!(
+		SandboxRoots::new(
+			vec![(PathBuf::from(CONVERSATION), PathBuf::from(CONVERSATION))],
 			vec![(PathBuf::from(PROJECT), PathBuf::from(PROJECT))]
 		)
 		.is_ok()
@@ -198,8 +290,14 @@ fn roots_may_not_contain_other_roots() {
 
 #[test]
 fn roots_must_be_absolute_and_not_the_root() {
-	assert!(SandboxRoots::new(vec![PathBuf::from("data/u1/workspaces/c1")], Vec::new()).is_err());
-	assert!(SandboxRoots::new(vec![PathBuf::from("/")], Vec::new()).is_err());
+	assert!(
+		SandboxRoots::new(
+			vec![(PathBuf::from("data/u1/workspaces/c1"), PathBuf::from("data/u1/workspaces/c1"))],
+			Vec::new()
+		)
+		.is_err()
+	);
+	assert!(SandboxRoots::new(vec![(PathBuf::from("/"), PathBuf::from("/"))], Vec::new()).is_err());
 	assert!(
 		SandboxRoots::new(Vec::new(), vec![(PathBuf::from(PROJECT), PathBuf::from("project"))])
 			.is_err()

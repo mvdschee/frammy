@@ -81,28 +81,40 @@ async fn text_file_attachments_are_stored_named_and_inlined() -> Result<()> {
 	assert_eq!(saved.media_type, ServeMediaType::Text);
 	assert_eq!(saved.file_name.as_ref().map(|n| n.as_str()), Some("notes.md"));
 
-	let (size, media_type) = finalize_pending(
+	let (size, media_type, stored_name) = finalize_pending(
 		&data_dir,
 		&crate::core::models::config::StorageLimits::defaults(),
 		user,
 		conversation.id,
-		saved.id,
 		Some(&name),
 	)?;
 	assert_eq!(media_type, ServeMediaType::Text);
+	assert_eq!(stored_name.as_str(), "notes.md");
+	assert!(
+		stored_path_for_test(&data_dir, user, conversation.id, "notes.md")?
+			.as_str()
+			.ends_with("/attachments/notes.md")
+	);
+	assert!(
+		std::path::Path::new(
+			stored_path_for_test(&data_dir, user, conversation.id, "notes.md")?.as_str()
+		)
+		.exists()
+	);
 	let attachment = MessageAttachment::try_new(
 		ChatMessageId::new(),
 		saved.id,
 		user,
 		conversation.id,
-		Some(name),
+		Some(stored_name),
 		size,
 		media_type,
 	)?;
 	let prompt = file_prompt(&data_dir, &attachment)?;
-	assert!(
-		prompt.contains(&format!("Attached file: notes.md (text/plain, {} bytes)", text.len()))
-	);
+	assert!(prompt.contains(&format!(
+		"Attached file: /attachments/notes.md (text/plain, {} bytes)",
+		text.len()
+	)));
 	assert!(prompt.contains("# Title\n\nhello"));
 	Ok(())
 }
@@ -125,12 +137,11 @@ async fn binary_file_attachments_are_metadata_only() -> Result<()> {
 	.await?;
 	assert_eq!(saved.media_type, ServeMediaType::Pdf);
 
-	let (size, media_type) = finalize_pending(
+	let (size, media_type, stored_name) = finalize_pending(
 		&data_dir,
 		&crate::core::models::config::StorageLimits::defaults(),
 		user,
 		conversation.id,
-		saved.id,
 		Some(&name),
 	)?;
 	assert_eq!(media_type, ServeMediaType::Pdf);
@@ -139,12 +150,12 @@ async fn binary_file_attachments_are_metadata_only() -> Result<()> {
 		saved.id,
 		user,
 		conversation.id,
-		Some(name),
+		Some(stored_name),
 		size,
 		media_type,
 	)?;
 	let prompt = file_prompt(&data_dir, &attachment)?;
-	assert!(prompt.contains("Attached file: report.pdf (application/pdf"));
+	assert!(prompt.contains("Attached file: /attachments/report.pdf (application/pdf"));
 	assert!(prompt.contains("Binary file contents are not included."));
 	Ok(())
 }
@@ -172,19 +183,183 @@ async fn image_attachments_still_use_the_image_pipeline() -> Result<()> {
 	assert_eq!(saved.media_type, ServeMediaType::Jpeg);
 	// the stored size is the post-processing (re-encoded) size, which is what
 	// the quota accounted for and what the file on disk holds
-	let pending_path = attachment_path_for_test(&data_dir, user, conversation.id, saved.id)?;
+	let pending_path = pending_path_for_test(&data_dir, user, conversation.id, "pixel.png")?;
 	let pending = std::fs::metadata(pending_path.as_str())?;
 	assert_eq!(saved.size.value(), pending.len());
+	assert_eq!(saved.file_name.as_ref().map(|name| name.as_str()), Some("pixel.png"));
 
-	let (_, media_type) = finalize_pending(
+	let (_, media_type, stored_name) = finalize_pending(
 		&data_dir,
 		&crate::core::models::config::StorageLimits::defaults(),
 		user,
 		conversation.id,
-		saved.id,
 		saved.file_name.as_ref(),
 	)?;
 	assert_eq!(media_type, ServeMediaType::Jpeg);
+	// the upload name and extension stay as uploaded under /attachments
+	assert_eq!(stored_name.as_str(), "pixel.png");
+	assert!(!std::path::Path::new(pending_path.as_str()).exists());
+	let stored = stored_path_for_test(&data_dir, user, conversation.id, "pixel.png")?;
+	assert!(std::path::Path::new(stored.as_str()).exists());
+	Ok(())
+}
+
+#[tokio::test]
+async fn upload_names_are_preserved_and_numbered_on_collision() -> Result<()> {
+	let (db, data_dir, _dir) = open_store("frammy-attachments-test-numbering")?;
+	let user = seed_user(&db, UserId::new());
+	let conversation = create_chat(&db, user)?;
+	let limits = crate::core::models::config::StorageLimits::defaults();
+	let name = UploadFileName::try_new("preview.html")?;
+
+	// the upload name and extension are kept exactly, with no id prefix
+	let first = upload_attachment(
+		&db,
+		&data_dir,
+		&limits,
+		user,
+		conversation.id,
+		Some(name.clone()),
+		b"<h1>one</h1>".to_vec(),
+	)
+	.await?;
+	assert_eq!(first.file_name.as_ref().map(|n| n.as_str()), Some("preview.html"));
+	let pending = pending_path_for_test(&data_dir, user, conversation.id, "preview.html")?;
+	assert!(std::path::Path::new(pending.as_str()).exists());
+
+	// a second upload of the same name is numbered before the extension
+	let second = upload_attachment(
+		&db,
+		&data_dir,
+		&limits,
+		user,
+		conversation.id,
+		Some(name.clone()),
+		b"<h1>two</h1>".to_vec(),
+	)
+	.await?;
+	assert_eq!(second.file_name.as_ref().map(|n| n.as_str()), Some("preview-2.html"));
+
+	let (size1, media_type, name1) =
+		finalize_pending(&data_dir, &limits, user, conversation.id, first.file_name.as_ref())?;
+	let (size2, _, name2) =
+		finalize_pending(&data_dir, &limits, user, conversation.id, second.file_name.as_ref())?;
+	assert_eq!(name1.as_str(), "preview.html");
+	assert_eq!(name2.as_str(), "preview-2.html");
+	let stored1 = stored_path_for_test(&data_dir, user, conversation.id, "preview.html")?;
+	let stored2 = stored_path_for_test(&data_dir, user, conversation.id, "preview-2.html")?;
+	assert_eq!(std::fs::read(stored1.as_str())?, b"<h1>one</h1>");
+	assert_eq!(std::fs::read(stored2.as_str())?, b"<h1>two</h1>");
+
+	// a finalized file also counts as taken: the next upload numbers past both
+	let third = upload_attachment(
+		&db,
+		&data_dir,
+		&limits,
+		user,
+		conversation.id,
+		Some(name),
+		b"<h1>three</h1>".to_vec(),
+	)
+	.await?;
+	assert_eq!(third.file_name.as_ref().map(|n| n.as_str()), Some("preview-3.html"));
+
+	// the stored name is what the model sees at send time
+	let attachment = MessageAttachment::try_new(
+		ChatMessageId::new(),
+		second.id,
+		user,
+		conversation.id,
+		Some(name2),
+		size2,
+		ServeMediaType::Text,
+	)?;
+	let prompt = file_prompt(&data_dir, &attachment)?;
+	assert!(prompt.contains("Attached file: /attachments/preview-2.html"), "{prompt}");
+	assert!(prompt.contains("<h1>two</h1>"), "{prompt}");
+	let reference = super::attachment_reference(&attachment, "older");
+	assert!(reference.starts_with("Attached file: /attachments/preview-2.html"), "{reference}");
+	assert_eq!(size1.value(), 12);
+	Ok(())
+}
+
+#[tokio::test]
+async fn unnamed_image_uploads_get_an_attachment_name_and_numbering() -> Result<()> {
+	use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
+	let png = BASE64
+		.decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==")
+		.map_err(|e| Error::Config(e.to_string()))?;
+	let (db, data_dir, _dir) = open_store("frammy-attachments-test-unnamed")?;
+	let user = seed_user(&db, UserId::new());
+	let conversation = create_chat(&db, user)?;
+	let limits = crate::core::models::config::StorageLimits::defaults();
+
+	let first =
+		upload_attachment(&db, &data_dir, &limits, user, conversation.id, None, png.clone())
+			.await?;
+	assert_eq!(first.file_name.as_ref().map(|n| n.as_str()), Some("attachment.jpg"));
+	let second =
+		upload_attachment(&db, &data_dir, &limits, user, conversation.id, None, png).await?;
+	assert_eq!(second.file_name.as_ref().map(|n| n.as_str()), Some("attachment-2.jpg"));
+
+	// sending without a name still finds the single unnamed pending upload
+	let (_, _, name) = finalize_pending(&data_dir, &limits, user, conversation.id, None)?;
+	assert_eq!(name.as_str(), "attachment.jpg");
+	let stored = stored_path_for_test(&data_dir, user, conversation.id, "attachment.jpg")?;
+	assert!(std::path::Path::new(stored.as_str()).exists());
+	Ok(())
+}
+
+#[tokio::test]
+async fn hidden_upload_names_are_rejected_and_long_names_trim_when_numbered() -> Result<()> {
+	let (db, data_dir, _dir) = open_store("frammy-attachments-test-name-rules")?;
+	let user = seed_user(&db, UserId::new());
+	let conversation = create_chat(&db, user)?;
+	let limits = crate::core::models::config::StorageLimits::defaults();
+
+	// a dot-leading name would collide with the hidden pending folder and the
+	// file tools skip dot entries, so it is refused at upload
+	for raw in [".pending", ".env"] {
+		let rejected = upload_attachment(
+			&db,
+			&data_dir,
+			&limits,
+			user,
+			conversation.id,
+			Some(UploadFileName::try_new(raw)?),
+			b"hidden".to_vec(),
+		)
+		.await;
+		assert!(matches!(rejected, Err(Error::Upload(_))), "{raw}");
+	}
+
+	// a long name still numbers within the 255-character upload cap
+	let long = format!("{}.css", "a".repeat(250));
+	assert_eq!(long.chars().count(), 254);
+	let first = upload_attachment(
+		&db,
+		&data_dir,
+		&limits,
+		user,
+		conversation.id,
+		Some(UploadFileName::try_new(&long)?),
+		b"body{}".to_vec(),
+	)
+	.await?;
+	let second = upload_attachment(
+		&db,
+		&data_dir,
+		&limits,
+		user,
+		conversation.id,
+		Some(UploadFileName::try_new(&long)?),
+		b"body{}".to_vec(),
+	)
+	.await?;
+	let trimmed = second.file_name.as_ref().map(|n| n.as_str().to_string()).expect("name");
+	assert!(trimmed.chars().count() <= 255, "{trimmed}");
+	assert!(trimmed.ends_with("-2.css"), "{trimmed}");
+	assert_eq!(first.file_name.as_ref().map(|n| n.as_str()), Some(long.as_str()));
 	Ok(())
 }
 
@@ -227,37 +402,35 @@ async fn pending_uploads_are_swept_only_when_old_and_unsent() -> Result<()> {
 	let user = seed_user(&db, UserId::new());
 	let conversation = create_chat(&db, user)?;
 	let name = UploadFileName::try_new("notes.md")?;
+	let limits = crate::core::models::config::StorageLimits::defaults();
 
 	let pending = upload_attachment(
 		&db,
 		&data_dir,
-		&crate::core::models::config::StorageLimits::defaults(),
+		&limits,
 		user,
 		conversation.id,
 		Some(name.clone()),
 		b"draft".to_vec(),
 	)
 	.await?;
-	// a sent attachment is finalized with an extension and must survive
+	assert_eq!(pending.file_name.as_ref().map(|n| n.as_str()), Some("notes.md"));
+	// same name while it is still pending: numbered so both can be sent
 	let sent = upload_attachment(
 		&db,
 		&data_dir,
-		&crate::core::models::config::StorageLimits::defaults(),
+		&limits,
 		user,
 		conversation.id,
-		Some(name.clone()),
+		Some(name),
 		b"sent".to_vec(),
 	)
 	.await?;
-	finalize_pending(
-		&data_dir,
-		&crate::core::models::config::StorageLimits::defaults(),
-		user,
-		conversation.id,
-		sent.id,
-		Some(&name),
-	)?;
-	// a model-written file that is not an attachment id must survive too
+	assert_eq!(sent.file_name.as_ref().map(|n| n.as_str()), Some("notes-2.md"));
+	let (_, _, sent_name) =
+		finalize_pending(&data_dir, &limits, user, conversation.id, sent.file_name.as_ref())?;
+	assert_eq!(sent_name.as_str(), "notes-2.md");
+	// a model-written file in the attachments folder must survive too
 	let folder = filesystem::safe_path(
 		data_dir.as_str(),
 		&format!("{user}/workspaces/{}/attachments", conversation.id),
@@ -265,26 +438,11 @@ async fn pending_uploads_are_swept_only_when_old_and_unsent() -> Result<()> {
 	write_test_file(folder.as_str(), "keep.txt", b"keep")?;
 
 	let future = chrono::Utc::now() + chrono::Duration::minutes(1);
-	assert_eq!(
-		sweep_pending(
-			&data_dir,
-			&crate::core::models::config::StorageLimits::defaults(),
-			user,
-			conversation.id,
-			future
-		)?,
-		1
-	);
+	assert_eq!(sweep_pending(&data_dir, &limits, user, conversation.id, future)?, 1);
 
-	let pending_path = filesystem::safe_path(
-		data_dir.as_str(),
-		&format!("{user}/workspaces/{}/attachments/{}", conversation.id, pending.id),
-	)?;
+	let pending_path = pending_path_for_test(&data_dir, user, conversation.id, "notes.md")?;
 	assert!(!std::path::Path::new(pending_path.as_str()).exists());
-	let sent_path = filesystem::safe_path(
-		data_dir.as_str(),
-		&format!("{user}/workspaces/{}/attachments/{}.txt", conversation.id, sent.id),
-	)?;
+	let sent_path = stored_path_for_test(&data_dir, user, conversation.id, "notes-2.md")?;
 	assert!(std::path::Path::new(sent_path.as_str()).exists());
 	assert!(std::path::Path::new(folder.as_str()).join("keep.txt").exists());
 
@@ -293,38 +451,18 @@ async fn pending_uploads_are_swept_only_when_old_and_unsent() -> Result<()> {
 	let fresh = upload_attachment(
 		&db,
 		&data_dir,
-		&crate::core::models::config::StorageLimits::defaults(),
+		&limits,
 		user,
 		conversation.id,
-		Some(name),
+		Some(UploadFileName::try_new("notes.md")?),
 		b"new".to_vec(),
 	)
 	.await?;
+	assert_eq!(fresh.file_name.as_ref().map(|n| n.as_str()), Some("notes.md"));
 	let past = chrono::Utc::now() - chrono::Duration::hours(1);
-	assert_eq!(
-		sweep_pending(
-			&data_dir,
-			&crate::core::models::config::StorageLimits::defaults(),
-			user,
-			conversation.id,
-			past
-		)?,
-		0
-	);
-	assert_eq!(
-		sweep_pending(
-			&data_dir,
-			&crate::core::models::config::StorageLimits::defaults(),
-			user,
-			conversation.id,
-			future
-		)?,
-		1
-	);
-	let fresh_path = filesystem::safe_path(
-		data_dir.as_str(),
-		&format!("{user}/workspaces/{}/attachments/{}", conversation.id, fresh.id),
-	)?;
+	assert_eq!(sweep_pending(&data_dir, &limits, user, conversation.id, past)?, 0);
+	assert_eq!(sweep_pending(&data_dir, &limits, user, conversation.id, future)?, 1);
+	let fresh_path = pending_path_for_test(&data_dir, user, conversation.id, "notes.md")?;
 	assert!(!std::path::Path::new(fresh_path.as_str()).exists());
 	Ok(())
 }
@@ -400,8 +538,7 @@ async fn pending_attachment_count_is_bounded() -> Result<()> {
 		&crate::core::models::config::StorageLimits::defaults(),
 		user,
 		conversation.id,
-		uploaded[0].id,
-		Some(&name),
+		uploaded[0].file_name.as_ref(),
 	)?;
 	upload_attachment(
 		&db,
@@ -421,42 +558,22 @@ async fn sweep_pending_continues_past_the_first_page() -> Result<()> {
 	let (db, data_dir, _dir) = open_store("frammy-attachments-test-sweep-pages")?;
 	let user = seed_user(&db, UserId::new());
 	let conversation = create_chat(&db, user)?;
-	let name = UploadFileName::try_new("notes.md")?;
+	let limits = crate::core::models::config::StorageLimits::defaults();
 
-	// 1100 kept entries sort before the pending upload's UUID name; an
-	// early-stopping 1000-entry sweep would never reach the pending file.
+	// 1100 old pending files: an early-stopping 1000-entry sweep would leave
+	// the rest behind.
 	let folder = filesystem::safe_path(
 		data_dir.as_str(),
-		&format!("{user}/workspaces/{}/attachments", conversation.id),
+		&format!("{user}/workspaces/{}/attachments/.pending", conversation.id),
 	)?;
 	std::fs::create_dir_all(folder.as_str())?;
 	for i in 0..1100 {
-		std::fs::write(format!("{}/!keep-{i:04}.txt", folder.as_str()), b"keep")?;
+		std::fs::write(format!("{}/old-{i:04}.txt", folder.as_str()), b"old")?;
 	}
-	let pending = upload_attachment(
-		&db,
-		&data_dir,
-		&crate::core::models::config::StorageLimits::defaults(),
-		user,
-		conversation.id,
-		Some(name),
-		b"old".to_vec(),
-	)
-	.await?;
 
 	let future = chrono::Utc::now() + chrono::Duration::minutes(1);
-	assert_eq!(
-		sweep_pending(
-			&data_dir,
-			&crate::core::models::config::StorageLimits::defaults(),
-			user,
-			conversation.id,
-			future
-		)?,
-		1
-	);
-	let pending_path = attachment_path_for_test(&data_dir, user, conversation.id, pending.id)?;
-	assert!(!std::path::Path::new(pending_path.as_str()).exists());
+	assert_eq!(sweep_pending(&data_dir, &limits, user, conversation.id, future)?, 1100);
+	assert!(!std::path::Path::new(folder.as_str()).exists());
 	Ok(())
 }
 
@@ -466,49 +583,39 @@ async fn stored_reads_are_bounded_by_metadata_and_finalize_reads_only_a_prefix()
 	let user = seed_user(&db, UserId::new());
 	let conversation = create_chat(&db, user)?;
 	let name = UploadFileName::try_new("photo.png")?;
+	let limits = crate::core::models::config::StorageLimits::defaults();
 
 	let saved = upload_attachment(
 		&db,
 		&data_dir,
-		&crate::core::models::config::StorageLimits::defaults(),
+		&limits,
 		user,
 		conversation.id,
-		Some(name),
+		Some(name.clone()),
 		vec![0u8; 4],
 	)
 	.await?;
-	let folder = filesystem::safe_path(
-		data_dir.as_str(),
-		&format!("{user}/workspaces/{}/attachments", conversation.id),
-	)?;
-	std::fs::create_dir_all(folder.as_str())?;
-	let pending_path = format!("{}/{}", folder.as_str(), saved.id);
-	let file = std::fs::File::create(&pending_path)?;
+	let pending_path = pending_path_for_test(&data_dir, user, conversation.id, "photo.png")?;
+	let file = std::fs::File::create(pending_path.as_str())?;
 	file.set_len(filesystem::MAX_UPLOAD_BYTES as u64 + 1)?;
 
 	// finalization rejects the oversized sparse pending file from metadata,
 	// without reading it in full
-	let rejected = finalize_pending(
-		&data_dir,
-		&crate::core::models::config::StorageLimits::defaults(),
-		user,
-		conversation.id,
-		saved.id,
-		None,
-	);
+	let rejected =
+		finalize_pending(&data_dir, &limits, user, conversation.id, saved.file_name.as_ref());
 	assert!(matches!(rejected, Err(Error::Upload(_))));
-	assert!(std::path::Path::new(&pending_path).exists());
+	assert!(std::path::Path::new(pending_path.as_str()).exists());
 
 	// the bounded stored read also refuses from metadata alone
-	let stored_path = format!("{}/{}.png", folder.as_str(), saved.id);
-	let stored_file = std::fs::File::create(&stored_path)?;
+	let stored = stored_path_for_test(&data_dir, user, conversation.id, "photo.png")?;
+	let stored_file = std::fs::File::create(stored.as_str())?;
 	stored_file.set_len(filesystem::MAX_UPLOAD_BYTES as u64 + 1)?;
 	let attachment = MessageAttachment::try_new(
 		ChatMessageId::new(),
 		saved.id,
 		user,
 		conversation.id,
-		None,
+		Some(name),
 		size_from_u64(filesystem::MAX_UPLOAD_BYTES as u64 + 1),
 		ServeMediaType::Png,
 	)?;
@@ -520,15 +627,27 @@ fn size_from_u64(value: u64) -> crate::core::models::chat::conversations::Stored
 	crate::core::models::chat::conversations::StoredBytes::new(value)
 }
 
-fn attachment_path_for_test(
+fn pending_path_for_test(
 	data_dir: &DataDir,
 	user: UserId,
 	conversation: ConversationId,
-	id: crate::core::models::chat::conversations::AttachmentId,
+	file_name: &str,
 ) -> Result<SafePath> {
 	filesystem::safe_path(
 		data_dir.as_str(),
-		&format!("{user}/workspaces/{conversation}/attachments/{id}"),
+		&format!("{user}/workspaces/{conversation}/attachments/.pending/{file_name}"),
+	)
+}
+
+fn stored_path_for_test(
+	data_dir: &DataDir,
+	user: UserId,
+	conversation: ConversationId,
+	file_name: &str,
+) -> Result<SafePath> {
+	filesystem::safe_path(
+		data_dir.as_str(),
+		&format!("{user}/workspaces/{conversation}/attachments/{file_name}"),
 	)
 }
 
@@ -549,14 +668,14 @@ async fn attachment_reads_go_through_the_owned_live_conversation() -> Result<()>
 		b"hello".to_vec(),
 	)
 	.await?;
-	let (size, media_type) = finalize_pending(
+	let (size, media_type, stored_name) = finalize_pending(
 		&data_dir,
 		&crate::core::models::config::StorageLimits::defaults(),
 		owner,
 		conversation.id,
-		saved.id,
-		Some(&name),
+		saved.file_name.as_ref(),
 	)?;
+	assert_eq!(stored_name.as_str(), "notes.md");
 
 	let message_id = ChatMessageId::new();
 	let now = chrono::Utc::now().to_rfc3339();

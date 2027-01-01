@@ -546,10 +546,12 @@ pub struct Message {
 	pub attachments: Vec<MessageAttachment>,
 }
 
-/// One file attached to a message. `id` is also the stored file's name (with
-/// the media type's extension) in the conversation's workspace; `size` is
-/// the stored byte count. Images are shown inline and sent as image parts;
-/// other files keep their `file_name` and are sent as text or metadata.
+/// One file attached to a message. Its stored file lives at
+/// `attachments/{file_name}` in the conversation workspace (the chat's
+/// `/attachments` mount): `file_name` is the stored name chosen at upload
+/// (the upload name, numbered on collision), and `size` is the stored byte
+/// count. Images are shown inline and sent as image parts; other files keep
+/// their name and are sent as text or metadata.
 #[derive(Clone, Serialize, Deserialize)]
 pub struct MessageAttachment {
 	pub message_id: ChatMessageId,
@@ -940,8 +942,9 @@ impl<'de> Deserialize<'de> for BulkConversationPayload {
 #[derive(Debug, Clone, Deserialize)]
 pub struct AttachmentInput {
 	pub id: AttachmentId,
-	/// The original upload name, echoed back from the upload response; file
-	/// attachments need it for the stored extension and model metadata.
+	/// The stored name, echoed back from the upload response; the pending
+	/// file is found under it and every attachment needs it for its stored
+	/// name and model metadata.
 	#[serde(default)]
 	pub file_name: Option<UploadFileName>,
 }

@@ -2,17 +2,20 @@ use crate::{
 	Error, Result,
 	core::{
 		handlers::{
-			chat::chat_tools::{
-				ToolContext, ToolOutput, WRITE_MAX_BYTES, execute_tool, registered_tools,
+			chat::{
+				chat_tools::{
+					ToolContext, ToolOutput, WRITE_MAX_BYTES, execute_tool, registered_tools,
+				},
+				virtual_fs::{Access, Mount, MountPoint, VirtualFs},
 			},
 			filesystem,
 		},
 		models::{
-			artifact::artifacts::{ArtifactId, ArtifactKind, ArtifactTitle, LinkedArtifact},
+			artifact::artifacts::ArtifactId,
 			auth::UserId,
-			chat::conversations::{ConversationId, MediaType},
+			chat::conversations::{ConversationId, MediaType, Private},
 			config::DataDir,
-			filesystem::{ArtifactPath, ConversationPath, SafePath, ToolWorkspace},
+			filesystem::{RelativePath, SafePath},
 		},
 	},
 	repository::db::{Database, DbValue},
@@ -42,9 +45,17 @@ fn call(name: &str, arguments: serde_json::Value) -> ToolCall {
 	}
 }
 
+fn mount(point: MountPoint, base: &str, relative: &str, access: Access) -> Result<Mount> {
+	Ok(Mount {
+		point,
+		root: filesystem::safe_path(base, relative)?,
+		access,
+	})
+}
+
 /// A context under a fresh temp dir: the conversation workspace always exists,
-/// and the file-tool workspace is either the artifact folder or that same
-/// conversation workspace.
+/// with `/attachments` read-only; `linked` adds the design folder at
+/// `/artifact` read-write.
 fn context(dir: &TestDir, linked: bool) -> Result<ToolContext> {
 	let base = dir.path_str();
 	let workspace_dir = filesystem::safe_path(&base, "user/workspaces/chat")?;
@@ -52,15 +63,26 @@ fn context(dir: &TestDir, linked: bool) -> Result<ToolContext> {
 	filesystem::create_root_dir(&workspace_dir)?;
 	filesystem::create_root_dir(&artifact_dir)?;
 
-	let workspace: ToolWorkspace = if linked {
-		ArtifactPath::try_new(artifact_dir)?.into()
-	} else {
-		ConversationPath::try_new(workspace_dir.clone())?.into()
-	};
+	let mut mounts = vec![
+		mount(MountPoint::Root, &base, "user/workspaces/chat", Access::ReadWrite)?,
+		mount(
+			MountPoint::Attachments,
+			&base,
+			"user/workspaces/chat/attachments",
+			Access::ReadOnly,
+		)?,
+	];
+	if linked {
+		mounts.push(mount(
+			MountPoint::Artifact,
+			&base,
+			"user/artifacts/design",
+			Access::ReadWrite,
+		)?);
+	}
 
 	Ok(ToolContext {
-		workspace,
-		attachments: ConversationPath::try_new(workspace_dir)?,
+		fs: VirtualFs::try_new(mounts)?,
 		memories: filesystem::safe_path(&base, "user/memories")?,
 		storage_root: filesystem::safe_path(&base, "user")?,
 		search: None,
@@ -69,12 +91,44 @@ fn context(dir: &TestDir, linked: bool) -> Result<ToolContext> {
 		artifact_id: linked.then(ArtifactId::new),
 		project_id: None,
 		group_id: None,
-		project_files: None,
-		linked_artifacts: Vec::new(),
 		conversation_id: ConversationId::new(),
-		conversation_private: crate::core::models::chat::conversations::Private::new(false),
+		conversation_private: Private::new(false),
 		limits: crate::core::models::config::StorageLimits::defaults(),
 	})
+}
+
+/// Adds a project mount to the context's filesystem (read-write or read-only).
+fn with_project(ctx: &ToolContext, dir: &TestDir, access: Access) -> Result<ToolContext> {
+	let base = dir.path_str();
+	filesystem::create_root_dir(&filesystem::safe_path(&base, "user/projects/shared")?)?;
+	let mut mounts: Vec<Mount> = ctx
+		.fs
+		.mounts()
+		.iter()
+		.filter(|mount| mount.point != MountPoint::Project)
+		.cloned()
+		.collect();
+	mounts.push(mount(MountPoint::Project, &base, "user/projects/shared", access)?);
+	let mut ctx = ctx.clone();
+	ctx.fs = VirtualFs::try_new(mounts)?;
+	Ok(ctx)
+}
+
+/// Adds a linked design system mount at `/design_system` to the context.
+fn with_design_system(ctx: &ToolContext, dir: &TestDir, access: Access) -> Result<ToolContext> {
+	let base = dir.path_str();
+	filesystem::create_root_dir(&filesystem::safe_path(&base, "user/artifacts/system")?)?;
+	let mut mounts: Vec<Mount> = ctx
+		.fs
+		.mounts()
+		.iter()
+		.filter(|mount| mount.point != MountPoint::DesignSystem)
+		.cloned()
+		.collect();
+	mounts.push(mount(MountPoint::DesignSystem, &base, "user/artifacts/system", access)?);
+	let mut ctx = ctx.clone();
+	ctx.fs = VirtualFs::try_new(mounts)?;
+	Ok(ctx)
 }
 
 fn exists(dir: &TestDir, relative: &str) -> Result<bool> {
@@ -103,47 +157,70 @@ fn tool_error(result: Result<ToolOutput>) -> Result<String> {
 }
 
 #[test]
-fn linked_tools_work_in_the_artifact_folder() -> Result<()> {
+fn linked_tools_work_across_the_virtual_mounts() -> Result<()> {
 	let dir = TestDir::named("frammy-chat-tools-test-linked")?;
 	let ctx = context(&dir, true)?;
 
-	// writes and reads land in the artifact folder, not the conversation workspace
+	// the chat root holds the chat's own files
 	let out = text(execute_tool(
 		&call(
 			"write_file",
 			json!({
 				"path": "index.html",
-				"content": "<h1>studio</h1>"
+				"content": "<h1>chat</h1>"
 			}),
 		),
 		&ctx,
 	)?)?;
 	assert!(out.contains("wrote index.html"));
+	assert!(exists(&dir, "user/workspaces/chat/index.html")?);
+	assert!(!exists(&dir, "user/artifacts/design/index.html")?);
+
+	// /artifact resolves to the linked design folder
+	let out = text(execute_tool(
+		&call(
+			"write_file",
+			json!({
+				"path": "artifact/index.html",
+				"content": "<h1>studio</h1>"
+			}),
+		),
+		&ctx,
+	)?)?;
+	assert!(out.contains("wrote artifact/index.html"));
 	assert!(exists(&dir, "user/artifacts/design/index.html")?);
-	assert!(!exists(&dir, "user/workspaces/chat/index.html")?);
 
 	execute_tool(
 		&call(
 			"write_file",
 			json!({
-				"path": "assets/app.css",
+				"path": "artifact/assets/app.css",
 				"content": "body { color: red; }"
 			}),
 		),
 		&ctx,
 	)?;
-	let listing = text(execute_tool(&call("list_files", json!({})), &ctx)?)?;
-	assert_eq!(listing, "assets/\nassets/app.css\nindex.html");
+	let listing = text(execute_tool(&call("list_files", json!({"path": "artifact"})), &ctx)?)?;
+	assert_eq!(listing, "artifact/assets/\nartifact/assets/app.css\nartifact/index.html");
 
-	let read = text(execute_tool(&call("read_file", json!({"path": "index.html"})), &ctx)?)?;
+	let read =
+		text(execute_tool(&call("read_file", json!({"path": "artifact/index.html"})), &ctx)?)?;
 	assert_eq!(read, "<h1>studio</h1>");
-	let nested = text(execute_tool(&call("read_file", json!({"path": "assets/app.css"})), &ctx)?)?;
+	let nested =
+		text(execute_tool(&call("read_file", json!({"path": "artifact/assets/app.css"})), &ctx)?)?;
 	assert_eq!(nested, "body { color: red; }");
 
-	let shared = text(execute_tool(&call("share_file", json!({"path": "index.html"})), &ctx)?)?;
+	let shared =
+		text(execute_tool(&call("share_file", json!({"path": "artifact/index.html"})), &ctx)?)?;
 	assert!(shared.contains("shared index.html"));
 
-	// traversal above the workspace root is rejected before any filesystem access
+	// the root listing shows the mount folders and recurses into them
+	let listing = text(execute_tool(&call("list_files", json!({})), &ctx)?)?;
+	assert!(listing.contains("attachments/"), "{listing}");
+	assert!(listing.contains("artifact/index.html"), "{listing}");
+	assert!(listing.contains("index.html"), "{listing}");
+
+	// traversal above the virtual root is rejected before any filesystem access
 	write_under(&dir, "user/workspaces/chat/secret.txt", b"secret")?;
 	let err =
 		execute_tool(&call("read_file", json!({"path": "../workspaces/chat/secret.txt"})), &ctx);
@@ -183,29 +260,41 @@ fn unlinked_tools_still_work_in_the_conversation_workspace() -> Result<()> {
 	let read = text(execute_tool(&call("read_file", json!({"path": "notes.txt"})), &ctx)?)?;
 	assert_eq!(read, "plain chat");
 	let listing = text(execute_tool(&call("list_files", json!({})), &ctx)?)?;
-	assert_eq!(listing, "notes.txt");
+	assert_eq!(listing, "attachments/\nnotes.txt");
+	// the attachments mount is read-only
+	let message = tool_error(execute_tool(
+		&call(
+			"write_file",
+			json!({
+				"path": "attachments/notes.txt",
+				"content": "nope"
+			}),
+		),
+		&ctx,
+	))?;
+	assert!(message.contains("read-only"), "{message}");
 	Ok(())
 }
 
 #[test]
-fn view_image_resolves_workspace_images_and_falls_back_to_attachments() -> Result<()> {
+fn view_image_resolves_every_mount() -> Result<()> {
 	let dir = TestDir::named("frammy-chat-tools-test-view-image")?;
 	let ctx = context(&dir, true)?;
 	let bytes = png()?;
 
-	// an artifact image resolves in the artifact workspace first
+	// a design image resolves in the artifact folder
 	write_under(&dir, "user/artifacts/design/logo.png", &bytes)?;
-	let image = execute_tool(&call("view_image", json!({"path": "logo.png"})), &ctx)?;
+	let image = execute_tool(&call("view_image", json!({"path": "artifact/logo.png"})), &ctx)?;
 	match image {
 		ToolOutput::Image(image) => {
 			assert_eq!(image.media_type(), MediaType::Png);
 			assert_eq!(image.data(), bytes.as_slice());
-			assert!(image.note().contains("logo.png"));
+			assert!(image.note().contains("artifact/logo.png"));
 		},
 		ToolOutput::Text(_) => return Err(Error::Chat("expected an image output".to_string())),
 	}
 
-	// a conversation attachment stays reachable through the attachments root
+	// a conversation attachment resolves through /attachments
 	write_under(&dir, "user/workspaces/chat/attachments/photo.png", &bytes)?;
 	let image = execute_tool(&call("view_image", json!({"path": "attachments/photo.png"})), &ctx)?;
 	match image {
@@ -217,7 +306,7 @@ fn view_image_resolves_workspace_images_and_falls_back_to_attachments() -> Resul
 		ToolOutput::Text(_) => return Err(Error::Chat("expected an image output".to_string())),
 	}
 
-	// missing in both roots is the normal does-not-exist tool error
+	// missing in every mount is the normal does-not-exist tool error
 	let missing = execute_tool(&call("view_image", json!({"path": "missing.png"})), &ctx);
 	assert!(matches!(missing, Err(Error::Chat(_))));
 	Ok(())
@@ -268,7 +357,7 @@ fn edit_file_replaces_a_unique_match() -> Result<()> {
 	assert_eq!(read, "<h1>updated</h1>\n<p>hello</p>");
 
 	// same 0600 permission rule as write_file
-	let path = filesystem::safe_path(&dir.path_str(), "user/artifacts/design/index.html")?;
+	let path = filesystem::safe_path(&dir.path_str(), "user/workspaces/chat/index.html")?;
 	let mode = fs::metadata(path.as_str())?.permissions().mode() & 0o777;
 	assert_eq!(mode, 0o600);
 	Ok(())
@@ -501,16 +590,18 @@ fn render_preview_validates_its_page_before_touching_a_browser() -> Result<()> {
 	let pages = filesystem::safe_path(&dir.path_str(), "user/artifacts/design/pages")?;
 	filesystem::create_root_dir(&pages)?;
 	let message =
-		tool_error(execute_tool(&call("render_preview", json!({"path": "pages"})), &ctx))?;
+		tool_error(execute_tool(&call("render_preview", json!({"path": "artifact/pages"})), &ctx))?;
 	assert!(message.contains("not a regular file"));
 
-	// a symlink pointing out of the workspace is rejected
+	// a symlink pointing out of the mount is rejected
 	let secret = filesystem::safe_path(&dir.path_str(), "user/workspaces/chat/secret.html")?;
 	write_test_file(&dir.path_str(), "user/workspaces/chat/secret.html", b"secret")?;
 	let link = filesystem::safe_path(&dir.path_str(), "user/artifacts/design/link.html")?;
 	std::os::unix::fs::symlink(secret.as_str(), link.as_str())?;
-	let message =
-		tool_error(execute_tool(&call("render_preview", json!({"path": "link.html"})), &ctx))?;
+	let message = tool_error(execute_tool(
+		&call("render_preview", json!({"path": "artifact/link.html"})),
+		&ctx,
+	))?;
 	assert!(message.contains("is a symlink"));
 
 	// traversal is rejected at argument parse time
@@ -543,13 +634,14 @@ fn render_preview_returns_a_png_when_a_browser_is_available() -> Result<()> {
 		&call(
 			"write_file",
 			json!({
-				"path": "index.html",
+				"path": "artifact/index.html",
 				"content": "<!doctype html><body style=\"background:#eee\"><h1>studio</h1></body>"
 			}),
 		),
 		&ctx,
 	)?;
 
+	// the default page is index.html in the chat's primary work folder
 	let output =
 		match execute_tool(&call("render_preview", json!({"width": 320, "height": 200})), &ctx) {
 			Ok(output) => output,
@@ -561,7 +653,7 @@ fn render_preview_returns_a_png_when_a_browser_is_available() -> Result<()> {
 	match output {
 		ToolOutput::Image(image) => {
 			assert_eq!(image.media_type(), MediaType::Png);
-			assert!(image.note().contains("index.html"));
+			assert!(image.note().contains("artifact/index.html"));
 			let decoded =
 				image::load_from_memory(image.data()).map_err(|e| Error::Image(e.to_string()))?;
 			assert_eq!(decoded.dimensions(), (320, 200));
@@ -607,7 +699,8 @@ fn file_tools_reject_symlinks() -> Result<()> {
 	std::os::unix::fs::symlink(secret.as_str(), link.as_str())?;
 
 	// reading a symlink is rejected, and it does not appear in the listing
-	let message = tool_error(execute_tool(&call("read_file", json!({"path": "link.txt"})), &ctx))?;
+	let message =
+		tool_error(execute_tool(&call("read_file", json!({"path": "artifact/link.txt"})), &ctx))?;
 	assert!(message.contains("is a symlink"));
 	let listing = text(execute_tool(&call("list_files", json!({})), &ctx)?)?;
 	assert!(!listing.contains("link.txt"));
@@ -617,7 +710,7 @@ fn file_tools_reject_symlinks() -> Result<()> {
 		&call(
 			"write_file",
 			json!({
-				"path": "link.txt",
+				"path": "artifact/link.txt",
 				"content": "changed"
 			}),
 		),
@@ -641,7 +734,7 @@ fn file_writes_enforce_the_account_storage_quota() -> Result<()> {
 		&call(
 			"write_file",
 			json!({
-				"path": "index.html",
+				"path": "artifact/index.html",
 				"content": "a"
 			}),
 		),
@@ -656,7 +749,7 @@ fn file_writes_enforce_the_account_storage_quota() -> Result<()> {
 		&call(
 			"write_file",
 			json!({
-				"path": "extra.html",
+				"path": "artifact/extra.html",
 				"content": "x"
 			}),
 		),
@@ -670,7 +763,7 @@ fn file_writes_enforce_the_account_storage_quota() -> Result<()> {
 		&call(
 			"edit_file",
 			json!({
-				"path": "index.html",
+				"path": "artifact/index.html",
 				"old_string": "a",
 				"new_string": "b"
 			}),
@@ -683,7 +776,7 @@ fn file_writes_enforce_the_account_storage_quota() -> Result<()> {
 		&call(
 			"edit_file",
 			json!({
-				"path": "index.html",
+				"path": "artifact/index.html",
 				"old_string": "b",
 				"new_string": "bc"
 			}),
@@ -695,52 +788,82 @@ fn file_writes_enforce_the_account_storage_quota() -> Result<()> {
 }
 
 #[test]
-fn project_file_tool_reads_the_project_folder_without_writes() -> Result<()> {
+fn project_mount_reads_everywhere_and_writes_only_without_an_artifact() -> Result<()> {
 	let dir = TestDir::named("frammy-chat-tools-test-project-file")?;
-	let mut ctx = context(&dir, true)?;
-	let has_project_tool = |ctx: &ToolContext| {
-		registered_tools(ctx).iter().any(|tool| tool.name == "read_project_file")
-	};
-
-	// not offered until the project folder is handed in as a separate root
-	assert!(!has_project_tool(&ctx));
-
-	let project_dir = filesystem::safe_path(&dir.path_str(), "user/projects/voorra")?;
+	let base = context(&dir, false)?;
+	let read_only_design = context(&dir, true)?;
+	let project_dir = filesystem::safe_path(&dir.path_str(), "user/projects/shared")?;
 	filesystem::create_root_dir(&project_dir)?;
 	write_test_file(project_dir.as_str(), "notes.txt", b"project notes")?;
-	ctx.project_files = Some(project_dir.clone());
-	assert!(has_project_tool(&ctx));
 
-	let read = text(execute_tool(&call("read_project_file", json!({"path": "notes.txt"})), &ctx)?)?;
+	// a plain project chat reads and writes /project
+	let project_chat = with_project(&base, &dir, Access::ReadWrite)?;
+	let read = text(execute_tool(
+		&call("read_file", json!({"path": "project/notes.txt"})),
+		&project_chat,
+	)?)?;
 	assert_eq!(read, "project notes");
-
-	// the regular file tools stay in the artifact workspace; nothing is written
-	// into the project folder through them
 	execute_tool(
 		&call(
 			"write_file",
 			json!({
-				"path": "design.html",
+				"path": "project/added.txt",
+				"content": "from the chat"
+			}),
+		),
+		&project_chat,
+	)?;
+	assert!(exists(&dir, "user/projects/shared/added.txt")?);
+
+	// an artifact-linked project chat reads /project read-only
+	let design_chat = with_project(&read_only_design, &dir, Access::ReadOnly)?;
+	let read = text(execute_tool(
+		&call("read_file", json!({"path": "project/notes.txt"})),
+		&design_chat,
+	)?)?;
+	assert_eq!(read, "project notes");
+	let message = tool_error(execute_tool(
+		&call(
+			"write_file",
+			json!({
+				"path": "project/nope.txt",
+				"content": "nope"
+			}),
+		),
+		&design_chat,
+	))?;
+	assert!(message.contains("read-only"), "{message}");
+	assert!(!exists(&dir, "user/projects/shared/nope.txt")?);
+
+	// the design folder stays writable under /artifact
+	execute_tool(
+		&call(
+			"write_file",
+			json!({
+				"path": "artifact/design.html",
 				"content": "<h1>artifact</h1>"
 			}),
 		),
-		&ctx,
+		&design_chat,
 	)?;
 	assert!(exists(&dir, "user/artifacts/design/design.html")?);
-	assert!(!exists(&dir, "user/projects/voorra/design.html")?);
+	assert!(!exists(&dir, "user/projects/shared/design.html")?);
 
-	// traversal out of the project folder is rejected
-	let err = execute_tool(
-		&call("read_project_file", json!({"path": "../artifacts/design/design.html"})),
-		&ctx,
-	);
+	// traversal out of the project mount is rejected
+	let err =
+		execute_tool(&call("read_file", json!({"path": "../artifact/design.html"})), &design_chat);
 	assert!(matches!(err, Err(Error::Chat(_))));
 
-	// without the project root the tool errors clearly
-	ctx.project_files = None;
+	// without a project mount the path falls through to the chat root
 	let message =
-		tool_error(execute_tool(&call("read_project_file", json!({"path": "notes.txt"})), &ctx))?;
-	assert!(message.contains("not available in this chat"));
+		tool_error(execute_tool(&call("read_file", json!({"path": "project/notes.txt"})), &base))?;
+	assert!(message.contains("does not exist"), "{message}");
+
+	// the old prefixed read tools are gone: /project and /design_system read
+	// through read_file
+	let names: Vec<String> = registered_tools(&design_chat).into_iter().map(|t| t.name).collect();
+	assert!(!names.iter().any(|name| name == "read_project_file"), "{names:?}");
+	assert!(!names.iter().any(|name| name == "read_linked_artifact"), "{names:?}");
 	Ok(())
 }
 
@@ -871,7 +994,6 @@ fn tool_registry_has_required_metadata() -> Result<()> {
 	let groups = vec![
 		super::workspace_tools(),
 		super::memory_tools(),
-		super::read_project_file_tool(),
 		super::web_tools(),
 		super::cross_chat_tools(),
 	];
@@ -954,7 +1076,7 @@ fn bash_output_is_formatted_with_stderr_and_exit_code() -> Result<()> {
 }
 
 #[test]
-fn bash_runs_in_the_workspace_when_bwrap_is_available() -> Result<()> {
+fn bash_runs_in_the_chat_root_when_bwrap_is_available() -> Result<()> {
 	if !sandbox::available() {
 		// bubblewrap is Linux-only; skipped on macOS dev machines.
 		return Ok(());
@@ -969,22 +1091,97 @@ fn bash_runs_in_the_workspace_when_bwrap_is_available() -> Result<()> {
 	assert!(out.contains("hi"), "{out}");
 	assert!(out.contains("exit code: 0"), "{out}");
 
-	// the write lands in the real workspace folder, not only inside the sandbox
+	// the write lands in the real chat root, not only inside the sandbox
 	assert!(exists(&dir, "user/workspaces/chat/made-by-bash.txt")?);
 	Ok(())
 }
 
 #[test]
-fn bash_mounts_project_files_readonly_when_bwrap_is_available() -> Result<()> {
+fn bash_mounts_the_virtual_folders_when_bwrap_is_available() -> Result<()> {
+	if !sandbox::available() {
+		return Ok(());
+	}
+	let dir = TestDir::named("frammy-chat-tools-test-bash-mounts")?;
+	let artifact = context(&dir, true)?;
+	write_test_file(&dir.path_str(), "user/projects/shared/notes.txt", b"project\n")?;
+	write_test_file(&dir.path_str(), "user/artifacts/design/index.html", b"<h1>design</h1>")?;
+	write_test_file(&dir.path_str(), "user/artifacts/system/tokens.css", b":root{}")?;
+	write_test_file(
+		&dir.path_str(),
+		"user/workspaces/chat/attachments/preview.html",
+		b"<h1>upload</h1>",
+	)?;
+	let ctx = with_project(&artifact, &dir, Access::ReadWrite)?;
+	let ctx = with_design_system(&ctx, &dir, Access::ReadOnly)?;
+
+	// the cwd is the chat root: relative writes land there
+	let out = text(execute_tool(&call("bash", json!({"command": "echo root > cwd.txt"})), &ctx)?)?;
+	assert!(out.contains("exit code: 0"), "{out}");
+	assert!(exists(&dir, "user/workspaces/chat/cwd.txt")?);
+
+	// /project is writable when the chat is not linked to an artifact
+	let project_chat = context(&dir, false)?;
+	let project_ctx = with_project(&project_chat, &dir, Access::ReadWrite)?;
+	let out = text(execute_tool(
+		&call(
+			"bash",
+			json!({"command": "cat /project/notes.txt && echo more >> /project/notes.txt"}),
+		),
+		&project_ctx,
+	)?)?;
+	assert!(out.contains("project"), "{out}");
+	assert!(out.contains("exit code: 0"), "{out}");
+	assert_eq!(
+		std::fs::read_to_string(format!("{}/user/projects/shared/notes.txt", dir.path_str()))?,
+		"project\nmore\n"
+	);
+
+	// /artifact is writable, and /design_system is read-only from a design
+	let out = text(execute_tool(
+		&call(
+			"bash",
+			json!({"command": "cat /artifact/index.html && echo new > /artifact/from-bash.txt && cat /design_system/tokens.css"}),
+		),
+		&ctx,
+	)?)?;
+	assert!(out.contains("<h1>design</h1>"), "{out}");
+	assert!(out.contains(":root{}"), "{out}");
+	assert!(out.contains("exit code: 0"), "{out}");
+	assert!(exists(&dir, "user/artifacts/design/from-bash.txt")?);
+	let out = text(execute_tool(
+		&call("bash", json!({"command": "touch /design_system/nope 2>&1"})),
+		&ctx,
+	)?)?;
+	assert!(!out.contains("exit code: 0"), "{out}");
+
+	// /attachments is read-only at its virtual path and through the real path
+	// inside the writable chat root (relative ./attachments too)
+	let out = text(execute_tool(
+		&call("bash", json!({"command": "cat /attachments/preview.html"})),
+		&ctx,
+	)?)?;
+	assert!(out.contains("<h1>upload</h1>"), "{out}");
+	for command in [
+		"touch /attachments/nope 2>&1",
+		"touch ./attachments/nope 2>&1",
+		"touch attachments/nope 2>&1",
+	] {
+		let out = text(execute_tool(&call("bash", json!({"command": command})), &ctx)?)?;
+		assert!(!out.contains("exit code: 0"), "{command}: {out}");
+	}
+	assert!(!exists(&dir, "user/workspaces/chat/attachments/nope")?);
+	Ok(())
+}
+
+#[test]
+fn bash_mounts_project_readonly_in_an_artifact_chat_when_bwrap_is_available() -> Result<()> {
 	if !sandbox::available() {
 		return Ok(());
 	}
 	let dir = TestDir::named("frammy-chat-tools-test-bash-project")?;
-	filesystem::create_root_dir(&filesystem::safe_path(&dir.path_str(), "user/projects/shared")?)?;
+	let artifact = context(&dir, true)?;
 	write_test_file(&dir.path_str(), "user/projects/shared/notes.txt", b"project\n")?;
-
-	let mut ctx = context(&dir, true)?;
-	ctx.project_files = Some(filesystem::safe_path(&dir.path_str(), "user/projects/shared")?);
+	let ctx = with_project(&artifact, &dir, Access::ReadOnly)?;
 
 	let out =
 		text(execute_tool(&call("bash", json!({"command": "cat /project/notes.txt"})), &ctx)?)?;
@@ -1093,73 +1290,46 @@ fn chat_read_refuses_a_private_conversation_from_another_chat() -> Result<()> {
 	Ok(())
 }
 
-// --- Linked artifacts ---
+// --- Design system mount ---
 
 #[test]
-fn read_linked_artifact_reads_only_linked_folders() -> Result<()> {
+fn design_system_mount_is_reachable_and_read_only_in_a_design_chat() -> Result<()> {
 	let dir = TestDir::named("frammy-chat-tools-test-read-linked")?;
-	let mut ctx = context(&dir, true)?;
-	let linked_id = ArtifactId::new();
-	let folder = filesystem::safe_path(&dir.path_str(), "user/artifacts/system")?;
-	filesystem::create_root_dir(&folder)?;
+	let ctx = with_design_system(&context(&dir, true)?, &dir, Access::ReadOnly)?;
 	write_under(&dir, "user/artifacts/system/tokens.css", b":root { --brand: 1px; }")?;
-	ctx.linked_artifacts = vec![LinkedArtifact {
-		id: linked_id,
-		title: ArtifactTitle::try_new("Brand system")?,
-		kind: ArtifactKind::DesignSystem,
-		folder,
-	}];
 
-	// offered when links are resolved, not otherwise
-	assert!(registered_tools(&ctx).iter().any(|t| t.name == "read_linked_artifact"));
-
-	// a linked file reads
-	let out = text(execute_tool(
-		&call(
-			"read_linked_artifact",
-			json!({"artifact_id": linked_id.to_string(), "path": "tokens.css"}),
-		),
-		&ctx,
-	)?)?;
+	// the linked design system reads through /design_system
+	let out =
+		text(execute_tool(&call("read_file", json!({"path": "design_system/tokens.css"})), &ctx)?)?;
 	assert!(out.contains("--brand"), "{out}");
 
-	// traversal out of the linked folder is rejected at argument parse time
-	let err = execute_tool(
-		&call(
-			"read_linked_artifact",
-			json!({"artifact_id": linked_id.to_string(), "path": "../design/design.html"}),
-		),
+	// writes into the linked design system are refused
+	let message = tool_error(execute_tool(
+		&call("write_file", json!({"path": "design_system/tokens.css", "content": "overwritten"})),
 		&ctx,
-	);
+	))?;
+	assert!(message.contains("read-only"), "{message}");
+
+	// traversal out of the mount is rejected at argument parse time
+	let err = execute_tool(&call("read_file", json!({"path": "../artifact/index.html"})), &ctx);
 	assert!(matches!(err, Err(Error::Chat(_))));
 
-	// an unlinked artifact id reads as a tool error, so another artifact's
-	// folder cannot be probed
+	// a missing file errors clearly
 	let message = tool_error(execute_tool(
-		&call(
-			"read_linked_artifact",
-			json!({"artifact_id": ArtifactId::new().to_string(), "path": "tokens.css"}),
-		),
-		&ctx,
-	))?;
-	assert!(message.contains("not linked to this chat"), "{message}");
-
-	// a non-uuid id and a missing file error clearly too
-	let message = tool_error(execute_tool(
-		&call("read_linked_artifact", json!({"artifact_id": "nope", "path": "tokens.css"})),
-		&ctx,
-	))?;
-	assert!(message.contains("not a valid artifact id"), "{message}");
-	let message = tool_error(execute_tool(
-		&call(
-			"read_linked_artifact",
-			json!({"artifact_id": linked_id.to_string(), "path": "missing.css"}),
-		),
+		&call("read_file", json!({"path": "design_system/missing.css"})),
 		&ctx,
 	))?;
 	assert!(message.contains("does not exist"), "{message}");
 
-	ctx.linked_artifacts.clear();
-	assert!(registered_tools(&ctx).iter().all(|t| t.name != "read_linked_artifact"));
+	// a design-system chat owns its writable /design_system folder
+	let own_context = with_design_system(&context(&dir, false)?, &dir, Access::ReadWrite)?;
+	execute_tool(
+		&call(
+			"write_file",
+			json!({"path": "design_system/added.css", "content": "a { color: red; }"}),
+		),
+		&own_context,
+	)?;
+	assert!(exists(&dir, "user/artifacts/system/added.css")?);
 	Ok(())
 }

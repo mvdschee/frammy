@@ -148,7 +148,7 @@ fn capture_with(
 	let readonly = vec![(PathBuf::from(root.as_str()), PathBuf::from(root.as_str()))];
 	let spec = SandboxSpec {
 		roots: SandboxRoots::new(
-			vec![PathBuf::from(temp.base.as_str())],
+			vec![(PathBuf::from(temp.base.as_str()), PathBuf::from(temp.base.as_str()))],
 			[readonly, browser_roots(browser)].concat(),
 		)?,
 		// The namespace already unshares the network; the Chrome flags stay
