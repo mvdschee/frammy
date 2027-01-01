@@ -1218,7 +1218,7 @@ fn a_linked_readme_is_capped_and_a_missing_one_falls_back_to_names_only() -> Res
 
 #[test]
 fn the_design_system_prompt_carries_the_file_contract() {
-	let section = prompts::artifact_section(ArtifactKind::DesignSystem);
+	let section = prompts::design_contract(ArtifactKind::DesignSystem);
 	for name in [
 		"README.md",
 		"tokens.css",
@@ -1252,11 +1252,12 @@ fn the_design_system_prompt_carries_the_file_contract() {
 	let design = prompts::artifact_section(ArtifactKind::Design);
 	assert!(design.contains("/design_system/"), "{design}");
 	assert!(!design.contains("manifest.json"), "{design}");
+	assert!(!prompts::design_contract(ArtifactKind::Design).contains("manifest.json"));
 }
 
 #[test]
 fn the_design_prompt_carries_the_canvas_contract() {
-	let design = prompts::artifact_section(ArtifactKind::Design);
+	let design = prompts::design_contract(ArtifactKind::Design);
 	for name in [
 		"canvas.json",
 		"\"artboards\"",
@@ -1272,6 +1273,16 @@ fn the_design_prompt_carries_the_canvas_contract() {
 		assert!(design.contains(name), "missing {name}: {design}");
 	}
 	assert!(!design.contains("manifest.json"), "{design}");
+}
+
+#[test]
+fn artifact_prompts_point_at_the_studio_contract_tool() {
+	for kind in [ArtifactKind::Design, ArtifactKind::DesignSystem] {
+		let section = prompts::artifact_section(kind);
+		assert!(section.contains("studio_contract"), "{section}");
+		let contract = prompts::design_contract(kind);
+		assert!(!contract.contains("empty space"), "{contract}");
+	}
 }
 
 #[test]

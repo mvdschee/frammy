@@ -11,12 +11,13 @@ use crate::{
 			filesystem,
 		},
 		models::{
-			artifact::artifacts::ArtifactId,
+			artifact::artifacts::{ArtifactId, ArtifactKind},
 			auth::UserId,
 			chat::conversations::{ConversationId, MediaType, Private},
 			config::DataDir,
 			filesystem::{RelativePath, SafePath},
 		},
+		prompts,
 	},
 	repository::db::{Database, DbValue},
 	services::{
@@ -993,6 +994,7 @@ fn tool_registry_has_required_metadata() -> Result<()> {
 
 	let groups = vec![
 		super::workspace_tools(),
+		super::studio_tools(),
 		super::memory_tools(),
 		super::web_tools(),
 		super::cross_chat_tools(),
@@ -1013,7 +1015,36 @@ fn tool_registry_has_required_metadata() -> Result<()> {
 	}
 	assert!(registered_names.contains("write_file"));
 	assert!(registered_names.contains("save_memory"));
-	assert_eq!(registered.len(), super::workspace_tools().len() + super::memory_tools().len());
+	assert!(registered_names.contains("studio_contract"));
+	assert_eq!(
+		registered.len(),
+		super::workspace_tools().len() + super::studio_tools().len() + super::memory_tools().len()
+	);
+	Ok(())
+}
+
+#[test]
+fn studio_contract_serves_the_contract_for_the_chat_artifact() -> Result<()> {
+	let dir = TestDir::named("frammy-chat-tools-test-studio-contract")?;
+
+	// A design chat gets the design contract and the tool.
+	let design = context(&dir, true)?;
+	let names: Vec<String> = registered_tools(&design).into_iter().map(|t| t.name).collect();
+	assert!(names.iter().any(|name| name == "studio_contract"), "{names:?}");
+	let out = text(execute_tool(&call("studio_contract", json!({})), &design)?)?;
+	assert_eq!(out, prompts::design_contract(ArtifactKind::Design));
+
+	// A design-system chat gets the design-system contract.
+	let plain = context(&dir, false)?;
+	let system = with_design_system(&plain, &dir, Access::ReadOnly)?;
+	let out = text(execute_tool(&call("studio_contract", json!({})), &system)?)?;
+	assert_eq!(out, prompts::design_contract(ArtifactKind::DesignSystem));
+
+	// A chat without an artifact is not offered the tool.
+	let names: Vec<String> = registered_tools(&plain).into_iter().map(|t| t.name).collect();
+	assert!(!names.iter().any(|name| name == "studio_contract"), "{names:?}");
+	let message = tool_error(execute_tool(&call("studio_contract", json!({})), &plain))?;
+	assert!(message.contains("no artifact"), "{message}");
 	Ok(())
 }
 

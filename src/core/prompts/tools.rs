@@ -28,12 +28,11 @@ pub const EDIT_FILE_TOOL: &str = "Edits an existing file by replacing exact text
 /// Description of the `bash` tool: terse, but names the interpreters and
 /// versions installed in the sandbox image (so the model never guesses)
 /// and the running rules.
-pub const BASH_TOOL: &str = "Runs a shell command (`sh -c`) in the sandbox. Available: \
-	python3 3.13.5 (pip needs a venv), node 20.19.2, npm 11.21.3, and the usual shell utilities. \
-	The working directory is the chat root (its relative paths are the chat's `/` files); the \
-	mounted folders appear at their virtual paths — /attachments/ read-only, /project/, \
-	/artifact/ and /design_system/ as the Files section lists. Network is on. No CPU or memory \
-	limits: keep commands small.";
+pub const BASH_TOOL: &str = "Runs a shell command (`sh -c`) in the sandbox from the chat root \
+	(relative paths are the chat's `/`); mounted folders appear at their virtual paths as the \
+	Files section lists. Available: python3 3.13.5 (pip needs a venv), node 20.19.2, npm \
+	11.21.3, and the usual shell utilities. Network is on; no CPU or memory limits — keep \
+	commands small.";
 
 /// Description of the `view_image` tool.
 pub const VIEW_IMAGE_TOOL: &str = "Loads an image from the chat's filesystem (e.g. a user upload \
@@ -43,6 +42,12 @@ pub const VIEW_IMAGE_TOOL: &str = "Loads an image from the chat's filesystem (e.
 pub const RENDER_PREVIEW_TOOL: &str = "Renders a page in the chat's filesystem to a PNG \
 	screenshot; the default is `index.html` in the primary work folder. Check a design after \
 	editing.";
+
+/// Description of the `studio_contract` tool: the on-demand file contract for
+/// artifact chats.
+pub const STUDIO_CONTRACT_TOOL: &str = "Returns the studio file contract for this artifact: the \
+	files to write, their formats and the preview's sandbox rules. Call before creating or \
+	changing design files.";
 
 /// Description of the `share_file` tool.
 pub const SHARE_FILE_TOOL: &str = "Gives a file from the chat's filesystem to the user in the \
@@ -71,13 +76,13 @@ pub const READ_MEMORY_TOOL: &str = "Reads one of the user's memory files in full
 
 /// Description of the `save_memory` tool: states the file format and when
 /// the agent should reach for it.
-pub const SAVE_MEMORY_TOOL: &str = "Creates or updates one of the user's durable memory files, so \
+pub const SAVE_MEMORY_TOOL: &str = "Creates or updates one of the user's durable memory files so \
 	you remember them across chats. Use it when the user shares something worth keeping: a \
 	person, project, topic, preference or lasting fact. Sort memories by folder: profile.md, \
 	people/, projects/, topics/, areas/. Start each file with YAML frontmatter carrying name \
-	and description, mention other memories as [[name]] wiki links, and update or correct an \
-	existing memory file instead of duplicating it. Only what the user would want remembered — \
-	never secrets.";
+	and description, link other memories as [[name]] wiki links, and update or correct an \
+	existing file instead of duplicating it. Only what the user would want remembered — never \
+	secrets.";
 
 /// Description of the `delete_memory` tool.
 pub const DELETE_MEMORY_TOOL: &str = "Deletes one of the user's memory files, e.g. when the user \

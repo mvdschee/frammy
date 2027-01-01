@@ -8,7 +8,7 @@ use crate::{
 			storage::{Quota, UserStorage},
 		},
 		models::{
-			artifact::artifacts::ArtifactId,
+			artifact::artifacts::{ArtifactId, ArtifactKind},
 			auth::UserId,
 			chat::{
 				bash::{BashCommand, BashTimeout},
@@ -116,6 +116,10 @@ pub struct ToolContext {
 pub fn registered_tools(ctx: &ToolContext) -> Vec<ToolDef> {
 	let mut tools = workspace_tools();
 
+	if artifact_kind(ctx).is_some() {
+		tools.extend(studio_tools());
+	}
+
 	tools.extend(memory_tools());
 
 	if ctx.search.is_some() {
@@ -127,6 +131,34 @@ pub fn registered_tools(ctx: &ToolContext) -> Vec<ToolDef> {
 	}
 
 	tools
+}
+
+/// The kind of artifact this chat works in, read from its filesystem mounts:
+/// a design chat has the `/artifact/` mount, a design-system chat its own
+/// `/design_system/` mount. `None` for a chat without an artifact.
+fn artifact_kind(ctx: &ToolContext) -> Option<ArtifactKind> {
+	if ctx.fs.mount(virtual_fs::MountPoint::Artifact).is_some() {
+		Some(ArtifactKind::Design)
+	} else if ctx.fs.mount(virtual_fs::MountPoint::DesignSystem).is_some() {
+		Some(ArtifactKind::DesignSystem)
+	} else {
+		None
+	}
+}
+
+/// The studio contract tool: returns the file layout, format and preview
+/// rules for the chat's artifact on demand, so the system prompt stays about
+/// design instead of file mechanics.
+fn studio_tools() -> Vec<ToolDef> {
+	vec![ToolDef {
+		name: "studio_contract".to_string(),
+		description: prompts::tools::STUDIO_CONTRACT_TOOL.to_string(),
+		parameters: serde_json::json!({
+			"type": "object",
+			"properties": {},
+			"additionalProperties": false
+		}),
+	}]
 }
 
 /// The cross-chat tools: search the account's other conversations and read
@@ -466,6 +498,7 @@ pub fn execute_tool(call: &ToolCall, ctx: &ToolContext) -> Result<ToolOutput> {
 			arg_dimension(&args, "height", screenshot::DEFAULT_HEIGHT, ScreenshotHeight::try_new)?,
 		),
 		"share_file" => share_file(ctx, require_relative(&args, "path")?),
+		"studio_contract" => studio_contract(ctx).map(ToolOutput::Text),
 		"chat_search" => {
 			chat_search(ctx, &require_string_arg(&args, "query")?, arg_artifact_only(&args)?)
 		},
@@ -1154,6 +1187,13 @@ fn view_image(ctx: &ToolContext, path: RelativePath) -> Result<ToolOutput> {
 		bytes,
 		format!("image loaded: {path} ({})", media_type.as_str()),
 	)?))
+}
+
+/// Returns the studio file contract for the chat's artifact on demand.
+fn studio_contract(ctx: &ToolContext) -> Result<String> {
+	let kind =
+		artifact_kind(ctx).ok_or_else(|| Error::Chat("this chat has no artifact".to_string()))?;
+	Ok(prompts::design_contract(kind).to_string())
 }
 
 /// Renders a page in the chat's virtual filesystem to a PNG the model can
