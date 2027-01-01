@@ -1,6 +1,30 @@
 <template>
     <figure v-if="isImage" class="file-card image">
         <img :src="fileUrl" :alt="name" loading="lazy" />
+        <button
+            class="download"
+            type="button"
+            :aria-label="t('chat.download')"
+            :title="t('chat.download')"
+            @click="download"
+        >
+            <svg
+                xmlns="http://www.w3.org/2000/svg"
+                width="16"
+                height="16"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+            >
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                <path d="M7 10l5 5 5-5" />
+                <path d="M12 15V3" />
+            </svg>
+        </button>
     </figure>
     <button v-else-if="!isPreview" class="file-card" type="button" @click="download">
         <svg
@@ -129,6 +153,7 @@ async function download(): Promise<void> {
     text-align: left;
 
     &.image {
+        position: relative;
         display: block;
         padding: 0.4rem;
         max-width: 100%;
@@ -139,6 +164,19 @@ async function download(): Promise<void> {
             max-height: 20rem;
             border-radius: 0.4rem;
         }
+
+        .download {
+            position: absolute;
+            top: 0.7rem;
+            right: 0.7rem;
+            background: rgba(0, 0, 0, 0.55);
+            color: #efeeea;
+
+            &:hover {
+                background: rgba(0, 0, 0, 0.8);
+                color: #efeeea;
+            }
+        }
     }
 
     &:not(.image) {
@@ -146,6 +184,24 @@ async function download(): Promise<void> {
 
         &:hover {
             border-color: var(--accent, #7ab8ff);
+        }
+    }
+
+    .download {
+        display: grid;
+        place-items: center;
+        flex-shrink: 0;
+        width: 2rem;
+        height: 2rem;
+        border: none;
+        border-radius: 0.4rem;
+        background: none;
+        color: var(--muted, rgba(255, 255, 255, 0.65));
+        cursor: pointer;
+
+        &:hover {
+            background: var(--hover, rgba(255, 255, 255, 0.08));
+            color: var(--text, #efeeea);
         }
     }
 
@@ -176,24 +232,6 @@ async function download(): Promise<void> {
             svg {
                 flex-shrink: 0;
                 color: var(--accent, #7ab8ff);
-            }
-        }
-
-        .download {
-            display: grid;
-            place-items: center;
-            flex-shrink: 0;
-            width: 2rem;
-            height: 2rem;
-            border: none;
-            border-radius: 0.4rem;
-            background: none;
-            color: var(--muted, rgba(255, 255, 255, 0.65));
-            cursor: pointer;
-
-            &:hover {
-                background: var(--hover, rgba(255, 255, 255, 0.08));
-                color: var(--text, #efeeea);
             }
         }
     }
