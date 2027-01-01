@@ -9,6 +9,7 @@
     "chat": {
         "title": "Chat",
         "new": "Nieuw",
+        "newChat": "Nieuw gesprek",
         "chats": "Chats",
         "emptyConversation": "Nog geen berichten. Zeg iets.",
         "messagePlaceholder": "Schrijf een bericht…",

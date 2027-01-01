@@ -122,6 +122,16 @@
                                 </svg>
                                 <span class="section-name">{{ section.title }}</span>
                             </button>
+                            <button
+                                class="section-new"
+                                :aria-label="t('chat.newChat')"
+                                :title="t('chat.newChat')"
+                                @click="newChatIn(section)"
+                            >
+                                <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                                    <path d="M12 5v14M5 12h14" />
+                                </svg>
+                            </button>
                             <div class="menu-wrap">
                                 <button
                                     class="menu"
@@ -150,12 +160,6 @@
                                             />
                                         </svg>
                                         {{ t("projects.open") }}
-                                    </button>
-                                    <button @click="newChatIn(section)">
-                                        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
-                                            <path d="M12 5v14M5 12h14" />
-                                        </svg>
-                                        {{ t("chat.new") }}
                                     </button>
                                     <button @click="startSectionRename(section)">
                                         <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
@@ -1195,6 +1199,30 @@ onUnmounted(() => {
         overflow: hidden;
         text-overflow: ellipsis;
         white-space: nowrap;
+    }
+}
+
+// Quick "new chat in this group or project" next to the section's "…" menu.
+.section-new {
+    display: grid;
+    place-items: center;
+    flex-shrink: 0;
+    width: 2rem;
+    height: 2.25rem;
+    border: none;
+    border-radius: 0.4rem;
+    background: none;
+    color: var(--muted);
+    cursor: pointer;
+
+    &:hover {
+        background: var(--hover);
+        color: var(--text);
+    }
+
+    @media (pointer: coarse) {
+        width: 2.75rem;
+        height: 2.75rem;
     }
 }
 

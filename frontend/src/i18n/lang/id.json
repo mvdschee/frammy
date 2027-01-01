@@ -9,6 +9,7 @@
     "chat": {
         "title": "Obrolan",
         "new": "Baru",
+        "newChat": "Obrolan baru",
         "chats": "Obrolan",
         "emptyConversation": "Belum ada pesan. Mulai katakan sesuatu.",
         "messagePlaceholder": "Tulis pesan…",

@@ -9,6 +9,7 @@
     "chat": {
         "title": "Chat",
         "new": "New",
+        "newChat": "New chat",
         "chats": "Chats",
         "emptyConversation": "This conversation is empty. Write a message below to start.",
         "messagePlaceholder": "Write a message…",

@@ -55,13 +55,15 @@
             }"
         >
             <header class="topbar">
-                <span class="title">{{ activeConversation?.title || activeConversation?.model }}</span>
-                <router-link v-if="projectId" class="project-chip" :to="`/projects/${projectId}`">
-                    <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
-                        <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
-                    </svg>
-                    <span>{{ projectName }}</span>
-                </router-link>
+                <div class="crumbs">
+                    <template v-if="projectId">
+                        <router-link class="crumb-project" :to="`/projects/${projectId}`">
+                            {{ projectName }}
+                        </router-link>
+                        <span class="crumb-sep" aria-hidden="true">/</span>
+                    </template>
+                    <span class="title">{{ activeConversation?.title || activeConversation?.model }}</span>
+                </div>
                 <div v-if="studioOpen" class="studio-controls">
                     <button
                         type="button"
@@ -890,48 +892,42 @@ async function onModelChange(next: { provider: string; model: string; effort: st
     padding: 0.9rem 1.4rem;
     border-bottom: 1px solid var(--border);
 
+    // Project / chat breadcrumb: the project links to its page, the chat
+    // title follows the slash.
+    .crumbs {
+        display: flex;
+        align-items: center;
+        gap: 0.4rem;
+        flex: 1;
+        min-width: 0;
+
+        .crumb-project {
+            flex-shrink: 0;
+            max-width: 12rem;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+            color: var(--muted);
+            text-decoration: none;
+
+            &:hover {
+                color: var(--text);
+                text-decoration: underline;
+            }
+        }
+
+        .crumb-sep {
+            flex-shrink: 0;
+            color: var(--muted);
+        }
+    }
+
     .title {
         font-weight: 600;
         min-width: 0;
         overflow: hidden;
         text-overflow: ellipsis;
         white-space: nowrap;
-    }
-
-    .project-chip {
-        display: inline-flex;
-        align-items: center;
-        gap: 0.35rem;
-        flex-shrink: 0;
-        max-width: 12rem;
-        padding: 0.25rem 0.55rem;
-        border: 1px solid var(--border);
-        border-radius: 999px;
-        color: var(--muted);
-        font-size: 0.8rem;
-        text-decoration: none;
-
-        &:hover {
-            background: var(--hover);
-            color: var(--text);
-        }
-
-        .icon {
-            width: 0.9rem;
-            height: 0.9rem;
-            flex-shrink: 0;
-            fill: none;
-            stroke: currentColor;
-            stroke-width: 2;
-            stroke-linecap: round;
-            stroke-linejoin: round;
-        }
-
-        span {
-            overflow: hidden;
-            text-overflow: ellipsis;
-            white-space: nowrap;
-        }
     }
 
     .model {

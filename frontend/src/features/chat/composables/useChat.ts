@@ -351,6 +351,17 @@ function clearPending(): void {
     attachmentError.value = null;
 }
 
+// The hero composer's picks only apply to the next new chat. Leaving the
+// hero (opening an existing chat) drops them; pending attachments survive so
+// a dropped file can still start a fresh chat later.
+function clearPendingPicks(): void {
+    pendingArtifact.value = null;
+    pendingGroup.value = null;
+    pendingProject.value = null;
+    pendingModel.value = null;
+    pendingPrivate.value = false;
+}
+
 /**
  * Clears every shared chat ref. Called on logout: the next account must open
  * on an empty sidebar, not the previous account's conversations, messages
@@ -368,11 +379,7 @@ export function resetChatState(): void {
     error.value = null;
     errorDetail.value = null;
     compactionStatus.value = null;
-    pendingArtifact.value = null;
-    pendingGroup.value = null;
-    pendingProject.value = null;
-    pendingModel.value = null;
-    pendingPrivate.value = false;
+    clearPendingPicks();
     clearPending();
 
     // The typewriter's queue and scheduled frame belong to the discarded
@@ -528,6 +535,7 @@ export function useChat() {
 
     async function select(id: string): Promise<void> {
         activeId.value = id;
+        clearPendingPicks();
         // The previous conversation's stream loop stops quietly; its run
         // keeps going server-side and is followed again on the way back.
         stopController?.abort();
@@ -579,11 +587,7 @@ export function useChat() {
             conversations.value = [conversation, ...conversations.value];
             activeId.value = conversation.id;
             messages.value = [];
-            pendingArtifact.value = null;
-            pendingGroup.value = null;
-            pendingProject.value = null;
-            pendingModel.value = null;
-            pendingPrivate.value = false;
+            clearPendingPicks();
             return conversation;
         } catch {
             error.value = "chat.createFailed";
