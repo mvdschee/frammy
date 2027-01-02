@@ -41,82 +41,22 @@
                 </button>
             </li>
         </ul>
-        <ul v-if="pendingDesignRef" class="artifact-draft design-ref-draft">
-            <li>
-                <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
-                    <path d="M5 3l14 7-6 2-2 6z" />
-                </svg>
-                <span class="name">
-                    {{ t("chat.selectedElement").replace("{name}", designRefFileLabel(pendingDesignRef.file)) }}
-                </span>
-                <button type="button" class="remove" :aria-label="t('chat.attachRemove')" @click="clearDesignRef">
-                    ✕
-                </button>
-            </li>
-        </ul>
-        <ul v-if="pendingArtifact || pendingGroup || pendingProject" class="artifact-draft">
-            <li v-if="pendingArtifact">
-                <svg
-                    v-if="pendingArtifact.kind === 'design_system'"
-                    class="icon"
-                    viewBox="0 0 24 24"
-                    aria-hidden="true"
-                >
-                    <path
-                        d="M12 21a9 9 0 1 1 9-9c0 2-1.5 3.2-3 3.2h-1.6a1.9 1.9 0 0 0-1.4 3.1c.3.4.5.8.5 1.2 0 .8-.7 1.5-1.5 1.5z"
-                    />
-                    <circle cx="7.5" cy="10.5" r="0.55" style="fill: currentColor; stroke: none" />
-                    <circle cx="12" cy="7.5" r="0.55" style="fill: currentColor; stroke: none" />
-                    <circle cx="16.5" cy="10.5" r="0.55" style="fill: currentColor; stroke: none" />
-                </svg>
-                <svg v-else class="icon" viewBox="0 0 24 24" aria-hidden="true">
-                    <rect x="3" y="3" width="18" height="18" rx="3" />
-                    <path d="M3 9h18M9 21V9" />
-                </svg>
-                <span class="name">{{ pendingArtifact.title }}</span>
-                <span v-if="pendingArtifact.kind === 'design_system'" class="badge">
-                    {{ t("artifacts.kindDesignSystem") }}
-                </span>
-                <button type="button" class="remove" :aria-label="t('chat.attachRemove')" @click="clearArtifact">
-                    ✕
-                </button>
-            </li>
-            <li v-if="pendingGroup">
-                <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
-                    <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
-                </svg>
-                <span class="name">{{ pendingGroup.name }}</span>
-                <button type="button" class="remove" :aria-label="t('chat.attachRemove')" @click="pendingGroup = null">
-                    ✕
-                </button>
-            </li>
-            <li v-if="pendingProject">
-                <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
-                    <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
-                </svg>
-                <span class="name">{{ pendingProject.title }}</span>
-                <button
-                    type="button"
-                    class="remove"
-                    :aria-label="t('chat.attachRemove')"
-                    @click="pendingProject = null"
-                >
-                    ✕
-                </button>
-            </li>
-        </ul>
-        <!-- The chat artifact's linked design system: always visible while a
-             link exists, so the active system is obvious and one click opens
-             its latest chat (or the library when it has none). -->
-        <ul v-if="linkedSystem" class="linked-system">
-            <li>
-                <button
-                    type="button"
-                    class="chip"
-                    :title="t('chat.openLinkedSystem')"
-                    :aria-label="t('chat.openLinkedSystem')"
-                    @click="openLinkedSystem"
-                >
+        <!-- The draft chips share a single wrapping row. The linked design
+             system collapses to an icon that sits at its left, so it stays
+             visible and one click opens its latest chat (or the library when
+             it has none) without taking a full row. -->
+        <div
+            v-if="linkedSystem || pendingDesignRef || pendingArtifact || pendingGroup || pendingProject"
+            class="draft-row"
+        >
+            <button
+                v-if="linkedSystem"
+                type="button"
+                class="system-chip"
+                :aria-label="t('chat.openLinkedSystem')"
+                @click="openLinkedSystem"
+            >
+                <span class="pill">
                     <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
                         <path
                             d="M12 21a9 9 0 1 1 9-9c0 2-1.5 3.2-3 3.2h-1.6a1.9 1.9 0 0 0-1.4 3.1c.3.4.5.8.5 1.2 0 .8-.7 1.5-1.5 1.5z"
@@ -130,9 +70,78 @@
                     <svg class="go" viewBox="0 0 24 24" aria-hidden="true">
                         <path d="m9 6 6 6-6 6" />
                     </svg>
-                </button>
-            </li>
-        </ul>
+                </span>
+            </button>
+            <ul v-if="pendingDesignRef" class="artifact-draft design-ref-draft">
+                <li>
+                    <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                        <path d="M5 3l14 7-6 2-2 6z" />
+                    </svg>
+                    <span class="name">
+                        {{ t("chat.selectedElement").replace("{name}", designRefFileLabel(pendingDesignRef.file)) }}
+                    </span>
+                    <button type="button" class="remove" :aria-label="t('chat.attachRemove')" @click="clearDesignRef">
+                        ✕
+                    </button>
+                </li>
+            </ul>
+            <ul v-if="pendingArtifact || pendingGroup || pendingProject" class="artifact-draft">
+                <li v-if="pendingArtifact">
+                    <svg
+                        v-if="pendingArtifact.kind === 'design_system'"
+                        class="icon"
+                        viewBox="0 0 24 24"
+                        aria-hidden="true"
+                    >
+                        <path
+                            d="M12 21a9 9 0 1 1 9-9c0 2-1.5 3.2-3 3.2h-1.6a1.9 1.9 0 0 0-1.4 3.1c.3.4.5.8.5 1.2 0 .8-.7 1.5-1.5 1.5z"
+                        />
+                        <circle cx="7.5" cy="10.5" r="0.55" style="fill: currentColor; stroke: none" />
+                        <circle cx="12" cy="7.5" r="0.55" style="fill: currentColor; stroke: none" />
+                        <circle cx="16.5" cy="10.5" r="0.55" style="fill: currentColor; stroke: none" />
+                    </svg>
+                    <svg v-else class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                        <rect x="3" y="3" width="18" height="18" rx="3" />
+                        <path d="M3 9h18M9 21V9" />
+                    </svg>
+                    <span class="name">{{ pendingArtifact.title }}</span>
+                    <span v-if="pendingArtifact.kind === 'design_system'" class="badge">
+                        {{ t("artifacts.kindDesignSystem") }}
+                    </span>
+                    <button type="button" class="remove" :aria-label="t('chat.attachRemove')" @click="clearArtifact">
+                        ✕
+                    </button>
+                </li>
+                <li v-if="pendingGroup">
+                    <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                        <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
+                    </svg>
+                    <span class="name">{{ pendingGroup.name }}</span>
+                    <button
+                        type="button"
+                        class="remove"
+                        :aria-label="t('chat.attachRemove')"
+                        @click="pendingGroup = null"
+                    >
+                        ✕
+                    </button>
+                </li>
+                <li v-if="pendingProject">
+                    <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                        <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
+                    </svg>
+                    <span class="name">{{ pendingProject.title }}</span>
+                    <button
+                        type="button"
+                        class="remove"
+                        :aria-label="t('chat.attachRemove')"
+                        @click="pendingProject = null"
+                    >
+                        ✕
+                    </button>
+                </li>
+            </ul>
+        </div>
         <textarea
             ref="area"
             v-model="draft"
@@ -993,32 +1002,63 @@ function submit(): void {
         }
     }
 
-    .linked-system {
+    .draft-row {
         display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 0.4rem;
         margin: 0 0 0.5rem;
-        padding: 0;
-        list-style: none;
 
-        .chip {
-            display: inline-flex;
-            align-items: center;
+        .artifact-draft {
+            display: flex;
+            flex-wrap: wrap;
             gap: 0.4rem;
-            max-width: 100%;
-            padding: 0.25rem 0.55rem;
-            border: 1px solid var(--border);
-            border-radius: 999px;
-            background: var(--bg);
-            color: var(--text);
-            font: inherit;
-            font-size: 0.82rem;
-            cursor: pointer;
-            transition:
-                border-color 0.12s ease,
-                background 0.12s ease;
+            margin: 0;
+        }
 
-            &:hover {
+        .system-chip {
+            position: relative;
+            flex-shrink: 0;
+            width: 1.7rem;
+            height: 1.7rem;
+            padding: 0;
+            border: none;
+            background: none;
+            cursor: pointer;
+
+            // Collapsed to a circle around the icon; on hover or keyboard focus
+            // it expands into the full pill, overlaying the chips to its right
+            // instead of shifting them.
+            .pill {
+                position: absolute;
+                top: 0;
+                left: 0;
+                z-index: 6;
+                display: flex;
+                align-items: center;
+                gap: 0.4rem;
+                width: max-content;
+                max-width: 1.7rem;
+                height: 100%;
+                overflow: hidden;
+                padding: 0 0.32rem;
+                border: 1px solid var(--border);
+                border-radius: 999px;
+                background: var(--bg);
+                color: var(--text);
+                font-size: 0.82rem;
+                transition:
+                    max-width 0.18s ease,
+                    border-color 0.12s ease,
+                    background 0.12s ease;
+            }
+
+            &:hover .pill,
+            &:focus-visible .pill {
+                max-width: 22rem;
                 border-color: color-mix(in oklab, var(--accent) 45%, var(--border));
-                background: var(--hover);
+                background: var(--action, #383547);
+                box-shadow: 0 4px 14px rgb(0 0 0 / 0.35);
             }
 
             .icon,
