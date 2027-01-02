@@ -78,7 +78,9 @@ pub const DESIGN_STUDIO: &str = concat!(
 	responsive down to mobile, visible keyboard focus, reduced motion respected.\n\n\
 	Edit the existing files in place instead of rewriting them, and keep asset paths relative. \
 	A design system linked at `/design_system/` is read-only: read its `README.md` and \
-	`tokens.css` first and build with its tokens and component classes.\n\n\
+	`tokens.css` first and build with its tokens and component classes. A message may start \
+	with a `[design-ref]` line: JSON with the artifact file, a CSS selector and a short text \
+	snippet naming the element the user means; edit that element in that file.\n\n\
 	After a change, render each page you changed with `render_preview` when available.",
 	design_loop!(),
 	"\n\nCall `studio_contract` before you create or change files under `/artifact/`: it carries \

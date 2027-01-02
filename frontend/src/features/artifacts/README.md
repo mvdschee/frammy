@@ -65,7 +65,12 @@ artifact mark instead of the dot.
   a small bridge script into HTML files only when the query carries
   `canvas=1` (artboard frames: wheel/gesture relay, so trackpad zoom over an
   artboard zooms the canvas instead of the browser page) or `scroll=1` (the
-  single preview frame: scroll offset relay and restore after a reload).
+  single preview frame: scroll offset relay and restore after a reload). Both
+  flags also carry select-mode picking: `frammy:pick-mode` tells the page
+  whether picking is active; while active it swallows pointer/click/submit
+  events so links, buttons and forms do not activate; it posts
+  `frammy:pick-hover` with the hovered element's client rect (or null) and
+  `frammy:pick-select` with a CSS selector, a short text snippet and the rect.
 - Clicking a card opens the latest linked chat, or starts one when none is
   linked. The card menu has "New chat" (always a fresh linked chat), rename
   (inline PATCH), and delete (confirmed; unlinks chats, chats remain).

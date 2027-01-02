@@ -36,6 +36,7 @@ import {
     stopStream,
 } from "@/features/chat/api/stream";
 import { toastError, toastSuccess, toastUndo } from "@/shared/composables/useToast";
+import { composeDesignRef, type DesignReference } from "@/features/chat/lib/designRef";
 
 // Client-side limits, mirroring the server's.
 export const MAX_ATTACHMENTS = 4;
@@ -60,6 +61,9 @@ export interface StreamRound {
     text: string;
     // Calls as assembled by the round's `done` event.
     toolCalls: ToolCall[];
+    // Ids of this round's calls whose tool finished executing (`tool_done`);
+    // the studio preview reloads from these while the turn is still running.
+    finishedToolCalls: string[];
     // A tool call is streaming in or running. Stays set after `done` until
     // the next round opens, which is the first sign the tool finished.
     toolRunning: boolean;
@@ -84,6 +88,7 @@ function newRound(): StreamRound {
         thinking: false,
         text: "",
         toolCalls: [],
+        finishedToolCalls: [],
         toolRunning: false,
         runningToolName: null,
         done: false,
@@ -143,6 +148,10 @@ const pendingModel = ref<ModelSettings | null>(null);
 // lock toggle sets it, the first send bakes it into the conversation, then
 // it clears. Never changeable afterwards.
 const pendingPrivate = ref(false);
+// The element picked in the studio's select mode for the next send. One at a
+// time; it rides at the top of the message as a `[design-ref]` line and
+// clears on send, on switching or creating a chat, and on logout.
+const pendingDesignRef = ref<DesignReference | null>(null);
 // Compaction status of the active conversation: drives the "compact now"
 // button in the topbar. Refreshed on open and after every send; null when
 // the conversation is closed, not owned, or the fetch failed.
@@ -349,6 +358,7 @@ function clearPending(): void {
     }
     pendingAttachments.value = [];
     attachmentError.value = null;
+    pendingDesignRef.value = null;
 }
 
 // The hero composer's picks only apply to the next new chat. Leaving the
@@ -360,6 +370,7 @@ function clearPendingPicks(): void {
     pendingProject.value = null;
     pendingModel.value = null;
     pendingPrivate.value = false;
+    pendingDesignRef.value = null;
 }
 
 /**
@@ -437,6 +448,24 @@ function handleEvent(event: StreamEvent): void {
             if (round && !round.done) {
                 round.toolCalls = event.tool_calls;
                 round.done = true;
+            }
+            break;
+        }
+        case "tool_done": {
+            // The call's tool finished executing. Mark it finished so the
+            // preview can reload mid-turn and the trace stops pulsing.
+            const round = lastRound();
+            if (round) {
+                if (
+                    round.toolCalls.some((call) => call.id === event.id) &&
+                    !round.finishedToolCalls.includes(event.id)
+                ) {
+                    round.finishedToolCalls.push(event.id);
+                }
+                if (round.toolCalls.length > 0 && round.finishedToolCalls.length >= round.toolCalls.length) {
+                    round.toolRunning = false;
+                    round.runningToolName = null;
+                }
             }
             break;
         }
@@ -521,6 +550,14 @@ export function useChat() {
         const [removed] = pendingAttachments.value.splice(index, 1);
         if (removed?.url) URL.revokeObjectURL(removed.url);
         attachmentError.value = null;
+    }
+
+    function setDesignRef(reference: DesignReference): void {
+        pendingDesignRef.value = reference;
+    }
+
+    function clearDesignRef(): void {
+        pendingDesignRef.value = null;
     }
 
     async function loadConversations(): Promise<void> {
@@ -683,13 +720,18 @@ export function useChat() {
         streamConversation = conversationId;
         stopController = new AbortController();
         stream.value = { active: true, reconnecting: false, rounds: [newRound()] };
+        // The picked element rides at the top of the message as a marker line;
+        // the optimistic bubble renders it as the same chip, and the ref stays
+        // pending until the uploads succeed below.
+        const designRef = pendingDesignRef.value;
+        const wireContent = designRef ? composeDesignRef(designRef, content) : content;
         // The bubble shown while the uploads and stream run; its attachments
         // are filled in below so files never disappear from the chat.
         const optimistic: Message = {
             id: `local-${Date.now()}`,
             conversation_id: conversationId,
             role: "user",
-            content,
+            content: wireContent,
             reasoning: "",
             tool_call_id: null,
             tool_calls_json: null,
@@ -734,7 +776,7 @@ export function useChat() {
         try {
             // The response is the reply's SSE; streamLoop re-attaches to the
             // server-side run if the connection drops or stalls.
-            const res = await openStream(conversationId, content, attachmentInputs);
+            const res = await openStream(conversationId, wireContent, attachmentInputs);
             await streamLoop(conversationId, res, stopController.signal);
         } catch (e) {
             if (activeId.value === conversationId) {
@@ -800,6 +842,7 @@ export function useChat() {
         pendingProject,
         pendingModel,
         pendingPrivate,
+        pendingDesignRef,
         compactionStatus,
         loadConversations,
         select,
@@ -812,6 +855,8 @@ export function useChat() {
         compact,
         attach,
         removePending,
+        setDesignRef,
+        clearDesignRef,
         send,
         stop,
         newChat,

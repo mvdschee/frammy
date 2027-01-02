@@ -230,6 +230,12 @@ fn sse_event((seq, event): (u64, Arc<ReplyEvent>)) -> Result<Event, Infallible> 
 		ReplyEvent::Provider(ProviderEvent::Error(error)) => {
 			json!({ "type": "error", "code": error.code(), "message": error.client_message() })
 		},
+		ReplyEvent::ToolDone {
+			id,
+			name,
+		} => {
+			json!({ "type": "tool_done", "id": id, "name": name })
+		},
 		ReplyEvent::Failed(error) => {
 			json!({ "type": "error", "code": error.code(), "message": error.message() })
 		},
@@ -666,5 +672,22 @@ mod tests {
 		assert!(body.contains("\"type\":\"error\""), "{body}");
 		assert!(body.contains("\"code\":\"provider_authentication\""), "{body}");
 		assert!(body.contains("\"message\":\"provider authentication failed\""), "{body}");
+	}
+
+	#[tokio::test]
+	async fn sse_tool_done_event_carries_call_id_and_name() {
+		let events = stream::iter(vec![(
+			1u64,
+			Arc::new(ReplyEvent::ToolDone {
+				id: "call_1".to_string(),
+				name: "write_file".to_string(),
+			}),
+		)]);
+		let response = as_sse(events).into_response();
+		let bytes = axum::body::to_bytes(response.into_body(), 64 * 1024).await.expect("SSE body");
+		let body = String::from_utf8_lossy(&bytes);
+		assert!(body.contains("\"type\":\"tool_done\""), "{body}");
+		assert!(body.contains("\"id\":\"call_1\""), "{body}");
+		assert!(body.contains("\"name\":\"write_file\""), "{body}");
 	}
 }

@@ -78,6 +78,13 @@ use tokio::{spawn, task::spawn_blocking};
 #[derive(Debug, Clone, PartialEq)]
 pub enum ReplyEvent {
 	Provider(ProviderEvent),
+	/// A tool call finished executing: the chat UI settles the call and the
+	/// studio preview reloads when the tool can change files. Only the call id
+	/// and name travel; arguments can be large and are already persisted.
+	ToolDone {
+		id: String,
+		name: String,
+	},
 	Title(String),
 	/// The subscriber fell too far behind the run's buffer; the stream ends
 	/// and the client falls back to the persisted history.
@@ -1215,6 +1222,7 @@ fn spawn_reply_loop(
 			};
 
 			let mut round_tool_calls: Vec<ToolCall> = Vec::new();
+			let mut round_finish_reason: Option<FinishReason> = None;
 			let mut round_usage: Option<Usage> = None;
 			let mut cancelled = false;
 
@@ -1237,10 +1245,11 @@ fn spawn_reply_loop(
 					},
 					ProviderEvent::Done {
 						tool_calls,
+						finish_reason,
 						usage,
-						..
 					} => {
 						round_tool_calls = tool_calls;
+						round_finish_reason = finish_reason;
 						round_usage = usage;
 					},
 					ProviderEvent::Error(error) => {
@@ -1328,6 +1337,14 @@ fn spawn_reply_loop(
 				Some(&calls_json),
 				round_usage.as_ref(),
 			);
+			// The provider round is over; the tool calls run next. The client
+			// settles this round's calls as running and opens the next round
+			// when the model resumes.
+			hub.emit(ReplyEvent::Provider(ProviderEvent::Done {
+				tool_calls: round_tool_calls.clone(),
+				finish_reason: round_finish_reason.take(),
+				usage: round_usage.clone(),
+			}));
 
 			messages.push(ChatMessage {
 				role: providers::ChatRole::Assistant,
@@ -1357,6 +1374,13 @@ fn spawn_reply_loop(
 					// errors go back to the model, not to the client
 					Err(e) => chat_tools::ToolOutput::Text(format!("tool error: {e}")),
 				};
+				// The call finished (succeeded or failed): the client marks it
+				// done and reloads the studio preview when the tool can change
+				// files. Failure still emits it, since a partial write is possible.
+				hub.emit(ReplyEvent::ToolDone {
+					id: call.id.clone(),
+					name: call.name.clone(),
+				});
 				// The stored text: image results persist their note, not the
 				// bytes — the model re-views the file through the tool when
 				// it needs the image again. Live images obey the same

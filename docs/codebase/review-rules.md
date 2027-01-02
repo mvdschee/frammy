@@ -43,6 +43,7 @@ if reviewing here are some rules that are commonly mistaken by agents and they s
 
 ## rules frotend (/frontend)
 
+- studio canvas tools live in the canvas toolbar as the select/pan pair — select is the normal tool whenever the pan hand is off; no separate preview-bar toggle for picking elements.
 - helper and settings copy should read plain and direct, like 2002-era software: avoid stacked short sentences, rhetorical ellipses ("X does"), cute verbs ("flips to"), and starting with a negative then an exception ("No key is needed unless…") — state the requirement directly and explain the behavior in complete sentences.
 - privacy-affecting chat properties are chosen at creation time and cannot be changed afterwards; a toggle that can be accidentally unmarked would silently leak the chat again.
 

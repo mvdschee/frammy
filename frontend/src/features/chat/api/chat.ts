@@ -138,6 +138,15 @@ export interface DoneEvent {
     finish_reason: string | null;
 }
 
+// A tool call finished executing: the UI settles it and the studio preview
+// reloads when the call can change files. Only the id and name travel; the
+// arguments already arrived in the `done` event.
+export interface ToolDoneEvent {
+    type: "tool_done";
+    id: string;
+    name: string;
+}
+
 export interface ErrorEvent {
     type: "error";
     // Stable machine code (e.g. `provider_timeout`); the message is generic.
@@ -163,6 +172,7 @@ export type StreamEvent =
     | ReasoningEvent
     | ToolDeltaEvent
     | DoneEvent
+    | ToolDoneEvent
     | ErrorEvent
     | TitleEvent
     | ResetEvent;

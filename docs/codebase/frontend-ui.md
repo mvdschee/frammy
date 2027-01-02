@@ -94,8 +94,8 @@ directly, no `@use` needed.
   (auth + admin) lives in the router guard, not inside features.
 - **Streaming**: SSE is parsed manually in the api module (`openStream` in
   `features/chat/api/stream.ts`; POST + fetch because EventSource cannot
-  POST). Event unions (`delta`, `reasoning`, `tool_delta`, `done`, `error`,
-  `title`) live next to it. File attachments upload via the shared
+  POST). Event unions (`delta`, `reasoning`, `tool_delta`, `done`, `tool_done`,
+  `error`, `title`) live next to it. File attachments upload via the shared
   `uploadFile` helper (multipart); `lib/attachments.ts` handles the client
   side.
 - **Auth state**: `features/auth/composables/useAuth.ts` exposes shared

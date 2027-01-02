@@ -41,6 +41,19 @@
                 </button>
             </li>
         </ul>
+        <ul v-if="pendingDesignRef" class="artifact-draft design-ref-draft">
+            <li>
+                <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M5 3l14 7-6 2-2 6z" />
+                </svg>
+                <span class="name">
+                    {{ t("chat.selectedElement").replace("{name}", designRefFileLabel(pendingDesignRef.file)) }}
+                </span>
+                <button type="button" class="remove" :aria-label="t('chat.attachRemove')" @click="clearDesignRef">
+                    ✕
+                </button>
+            </li>
+        </ul>
         <ul v-if="pendingArtifact || pendingGroup || pendingProject" class="artifact-draft">
             <li v-if="pendingArtifact">
                 <svg
@@ -393,7 +406,7 @@
                     </svg>
                 </button>
                 <button
-                    v-else-if="draft.trim() !== '' || pendingAttachments.length"
+                    v-else-if="draft.trim() !== '' || pendingAttachments.length || pendingDesignRef"
                     type="submit"
                     class="send"
                     :disabled="locked"
@@ -412,6 +425,7 @@ import { t } from "@/i18n";
 import { formatBytes } from "@/shared/utils";
 import { toastError } from "@/shared/composables/useToast";
 import { useChat } from "@/features/chat/composables/useChat";
+import { designRefFileLabel } from "../lib/designRef";
 import {
     addArtifactLink,
     createArtifact,
@@ -445,6 +459,7 @@ const emit = defineEmits<{ send: [content: string] }>();
 
 const {
     pendingAttachments,
+    pendingDesignRef,
     pendingArtifact,
     pendingGroup,
     pendingProject,
@@ -452,6 +467,7 @@ const {
     attachmentError,
     attach,
     removePending,
+    clearDesignRef,
     stop,
 } = useChat();
 
@@ -700,6 +716,14 @@ function resize(): void {
 
 watch(draft, () => nextTick(resize));
 
+// A fresh pick brings the user straight to the composer to say what to change.
+watch(
+    () => pendingDesignRef.value,
+    (reference) => {
+        if (reference) nextTick(() => area.value?.focus());
+    },
+);
+
 function onPicked(): void {
     const files = Array.from(picker.value?.files ?? []);
     if (files.length) attach(files);
@@ -708,8 +732,9 @@ function onPicked(): void {
 
 function submit(): void {
     const content = draft.value.trim();
-    // An attachment-only message is valid: text may be empty while files wait.
-    if ((!content && !pendingAttachments.value.length) || props.busy || props.locked) return;
+    // An attachment-only or reference-only message is valid: text may be
+    // empty while files or a picked element wait.
+    if ((!content && !pendingAttachments.value.length && !pendingDesignRef.value) || props.busy || props.locked) return;
     emit("send", content);
     draft.value = "";
 }

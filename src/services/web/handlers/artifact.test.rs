@@ -366,6 +366,9 @@ async fn preview_pages_receive_the_bridge_only_when_requested() -> crate::Result
 	assert!(html.ends_with("</script></body></html>"));
 	assert!(html.contains("frammy:canvas-wheel"));
 	assert!(html.contains("frammy:preview-scroll"));
+	assert!(html.contains("frammy:pick-mode"));
+	assert!(html.contains("frammy:pick-hover"));
+	assert!(html.contains("frammy:pick-select"));
 
 	// the single preview frame opts into the scroll relay with its own flag
 	let (status, _, body) =
@@ -376,6 +379,9 @@ async fn preview_pages_receive_the_bridge_only_when_requested() -> crate::Result
 	assert!(html.ends_with("</script></body></html>"));
 	assert!(html.contains("frammy:preview-scroll"));
 	assert!(html.contains("frammy:preview-restore-scroll"));
+	assert!(html.contains("frammy:pick-mode"));
+	assert!(html.contains("frammy:pick-hover"));
+	assert!(html.contains("frammy:pick-select"));
 
 	// a page without a body tag gets the script appended after its content
 	fx.write("fragment.html", b"<h1>fragment</h1>")?;

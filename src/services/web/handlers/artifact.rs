@@ -44,71 +44,9 @@ const THUMBNAIL_CACHE_CONTROL: &str = "private, max-age=43200";
 /// scroll offset to the studio; it posts them to the parent instead and
 /// restores the scroll offset when asked. Messages are only relayed, never
 /// trusted: the receiving component checks the source window is one of its
-/// own frames.
-const PREVIEW_BRIDGE_SCRIPT: &str = r#"<script>(function () {
-  var host = window.parent;
-  if (!host || host === window) return;
-  function post(data) {
-    try { host.postMessage(data, "*"); } catch (error) {}
-  }
-  var lastX = -1;
-  var lastY = -1;
-  window.addEventListener("scroll", function () {
-    var x = window.scrollX;
-    var y = window.scrollY;
-    if (x === lastX && y === lastY) return;
-    lastX = x;
-    lastY = y;
-    post({ type: "frammy:preview-scroll", x: x, y: y });
-  }, { passive: true, capture: true });
-  window.addEventListener("message", function (event) {
-    var data = event.data;
-    if (!data || typeof data !== "object" || data.type !== "frammy:preview-restore-scroll") return;
-    if (typeof data.x !== "number" || typeof data.y !== "number") return;
-    var attempts = 0;
-    function apply() {
-      window.scrollTo(data.x, data.y);
-      attempts += 1;
-      if (attempts < 10 && (window.scrollX !== data.x || window.scrollY !== data.y)) {
-        setTimeout(apply, 100);
-      }
-    }
-    apply();
-  });
-  if (!new URLSearchParams(window.location.search).has("canvas")) return;
-  window.addEventListener("wheel", function (event) {
-    event.preventDefault();
-    post({
-      type: "frammy:canvas-wheel",
-      deltaY: event.deltaY,
-      deltaMode: event.deltaMode,
-      ctrlKey: event.ctrlKey,
-      clientX: event.clientX,
-      clientY: event.clientY
-    });
-  }, { passive: false, capture: true });
-  var lastScale = null;
-  window.addEventListener("gesturestart", function (event) {
-    event.preventDefault();
-    lastScale = 1;
-  });
-  window.addEventListener("gesturechange", function (event) {
-    event.preventDefault();
-    if (lastScale === null) lastScale = 1;
-    var factor = event.scale / lastScale;
-    lastScale = event.scale;
-    post({
-      type: "frammy:canvas-gesture",
-      factor: factor,
-      clientX: event.clientX,
-      clientY: event.clientY
-    });
-  });
-  window.addEventListener("gestureend", function (event) {
-    event.preventDefault();
-    lastScale = null;
-  });
-})();</script>"#;
+/// own frames. The source lives in `static/preview_bridge.js`;
+/// `inject_preview_bridge` wraps it in a `<script>` tag.
+const PREVIEW_BRIDGE_JS: &str = include_str!("../static/preview_bridge.js");
 
 pub async fn create_artifact_handler(
 	State(state): State<HttpServerState>,
@@ -415,19 +353,23 @@ fn inject_preview_bridge(bytes: Vec<u8>) -> Vec<u8> {
 	let Ok(html) = std::str::from_utf8(&bytes) else {
 		return bytes;
 	};
+
 	let lower = html.to_ascii_lowercase();
-	let mut out = String::with_capacity(html.len() + PREVIEW_BRIDGE_SCRIPT.len());
+	let script = format!("<script>{PREVIEW_BRIDGE_JS}</script>");
+	let mut out = String::with_capacity(html.len() + script.len());
+
 	match lower.rfind("</body") {
 		Some(index) => {
 			out.push_str(&html[..index]);
-			out.push_str(PREVIEW_BRIDGE_SCRIPT);
+			out.push_str(&script);
 			out.push_str(&html[index..]);
 		},
 		None => {
 			out.push_str(html);
-			out.push_str(PREVIEW_BRIDGE_SCRIPT);
+			out.push_str(&script);
 		},
 	}
+
 	out.into_bytes()
 }
 

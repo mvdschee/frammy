@@ -47,7 +47,7 @@
                 </button>
             </div>
         </header>
-        <div class="preview-body" :class="{ 'canvas-body': showCanvas }">
+        <div ref="bodyEl" class="preview-body" :class="{ 'canvas-body': showCanvas }" @pointerleave="clearHover">
             <DesignCanvas
                 v-if="showCanvas && canvas && baseUrl"
                 :artifact-id="artifactId"
@@ -55,6 +55,7 @@
                 :bust="bust"
                 :canvas="canvas"
                 @loaded="loading = false"
+                @pick="onPick"
             />
             <iframe
                 v-else-if="frameSrc"
@@ -65,6 +66,7 @@
                 sandbox="allow-scripts allow-forms allow-popups"
                 @load="onFrameLoad"
             ></iframe>
+            <div v-if="hoverStyle" class="pick-hover" :style="hoverStyle" aria-hidden="true"></div>
             <div v-if="loading" class="loading" role="status">
                 <span class="spinner" aria-hidden="true"></span>
                 <span>{{ t("artifacts.previewLoading") }}</span>
@@ -83,9 +85,17 @@ import {
     type CanvasDocument,
 } from "@/features/artifacts/api/artifacts";
 import type { Message } from "@/features/chat/api/chat";
-import type { StreamRound } from "@/features/chat/composables/useChat";
+import { useChat, type StreamRound } from "@/features/chat/composables/useChat";
 import DesignCanvas from "./DesignCanvas.vue";
 import { parseToolCalls } from "../lib/turn";
+import {
+    cleanDesignRef,
+    cleanPickRect,
+    mapFrameRect,
+    pickRectStyle,
+    type DesignReference,
+    type PickRect,
+} from "../lib/designRef";
 import { t } from "@/i18n";
 
 // The live preview half of the studio: serves the artifact's index.html in an
@@ -115,18 +125,29 @@ const props = withDefaults(
     { rounds: () => [], streaming: false, active: true, kind: null },
 );
 const emit = defineEmits<{ close: [] }>();
+const { setDesignRef } = useChat();
 
-const MUTATING_TOOLS = new Set(["write_file", "edit_file"]);
+const MUTATING_TOOLS = new Set(["write_file", "edit_file", "bash"]);
 const RELOAD_DEBOUNCE_MS = 300;
+// Finished tool calls each trigger a mid-turn reload, and a reload fetches the
+// page plus every asset against the preview route's shared asset-tier budget
+// (100 requests a minute). Mid-turn reloads wait at least this long after the
+// previous load so a burst of tool calls (bash included, which may not have
+// touched any file) cannot exhaust it; the end-of-turn reload ignores the
+// grace so the final state always loads.
+const MID_TURN_RELOAD_GRACE_MS = 20000;
 const SCROLL_STORAGE_PREFIX = "frammy.preview.scroll.";
 const SCROLL_SAVE_DEBOUNCE_MS = 150;
 
 const frameEl = ref<HTMLIFrameElement | null>(null);
+const bodyEl = ref<HTMLDivElement | null>(null);
 const baseUrl = ref<string | null>(null);
 const canvas = ref<CanvasDocument | null>(null);
 const loading = ref(true);
 const expanded = ref(false);
 const bust = ref(Date.now());
+const hoverRect = ref<PickRect | null>(null);
+const hoverStyle = computed(() => pickRectStyle(hoverRect.value));
 let timer: ReturnType<typeof setTimeout> | null = null;
 let mintedId: string | null = null;
 let operations: Promise<void> = Promise.resolve();
@@ -135,12 +156,16 @@ let mounted = false;
 // The mutating tool-call signature the currently loaded frames were built
 // from; a different signature means the files changed since.
 let loadedMutations = "";
+let lastLoadAt = 0;
 let pendingScroll: { id: string; x: number; y: number } | null = null;
 let scrollTimer: ReturnType<typeof setTimeout> | null = null;
 
 const showCanvas = computed(
     () => (props.kind ?? "design") === "design" && canvas.value !== null && baseUrl.value !== null,
 );
+// Design pages support element picking (the normal select mode); the stitched
+// design-system studio page does not map elements to a single source file.
+const selectable = computed(() => (props.kind ?? "design") === "design");
 
 const frameSrc = computed(() => {
     if (!baseUrl.value) return null;
@@ -204,16 +229,35 @@ function onFrameLoad(): void {
     loading.value = false;
     const frame = frameEl.value;
     if (!frame?.contentWindow) return;
+    hoverRect.value = null;
+    postPickMode();
     const position = readScroll(props.artifactId);
     if (position.x <= 0 && position.y <= 0) return;
     frame.contentWindow.postMessage({ type: "frammy:preview-restore-scroll", x: position.x, y: position.y }, "*");
 }
 
-// A stable key for every file-mutating tool call seen in the persisted history
-// or the active stream. Call ids stay the same when a live round settles into
-// the persisted message, so a call counts once instead of reloading again when
-// the stream commits. The running pseudo-key is gone: the call's id arrives
-// with the settled call and the turn-end check covers files written after it.
+function postPickMode(): void {
+    const frame = frameEl.value;
+    if (!frame?.contentWindow) return;
+    frame.contentWindow.postMessage({ type: "frammy:pick-mode", active: selectable.value && !showCanvas.value }, "*");
+}
+
+function clearHover(): void {
+    hoverRect.value = null;
+}
+
+function onPick(reference: DesignReference): void {
+    hoverRect.value = null;
+    setDesignRef(reference);
+}
+
+// A stable key for every completed file-mutating tool call. Persisted history
+// has only completed calls, so it counts directly — except for ids still on a
+// live round: the assistant's row is persisted before its tools run, so an
+// in-flight call must come from the live stream's finished list instead. The
+// same call id stays the same when a live round settles into persisted
+// history, so it counts once instead of reloading again when the stream
+// commits.
 function mutationIds(): string {
     const ids: string[] = [];
     const seen = new Set<string>();
@@ -222,14 +266,18 @@ function mutationIds(): string {
         seen.add(id);
         ids.push(id);
     };
+    const liveIds = new Set<string>();
+    for (const round of props.rounds) {
+        for (const call of round.toolCalls) liveIds.add(call.id);
+    }
     for (const message of props.messages) {
         for (const call of parseToolCalls(message.tool_calls_json)) {
-            if (MUTATING_TOOLS.has(call.name)) add(call.id);
+            if (MUTATING_TOOLS.has(call.name) && !liveIds.has(call.id)) add(call.id);
         }
     }
     for (const round of props.rounds) {
         for (const call of round.toolCalls) {
-            if (MUTATING_TOOLS.has(call.name)) add(call.id);
+            if (MUTATING_TOOLS.has(call.name) && round.finishedToolCalls.includes(call.id)) add(call.id);
         }
     }
     return ids.join("|");
@@ -302,6 +350,7 @@ async function syncToken(): Promise<void> {
     }
 
     loadedMutations = mutationIds();
+    lastLoadAt = Date.now();
     loading.value = true;
     let token = "";
     try {
@@ -346,6 +395,7 @@ function reloadNow(): void {
 
 function onVisibility(): void {
     if (document.visibilityState === "hidden") {
+        clearHover();
         cancelPending();
         scheduleSync();
     } else {
@@ -363,13 +413,15 @@ function onKey(event: KeyboardEvent): void {
 }
 
 watch(expanded, (open) => {
+    hoverRect.value = null;
     if (open) window.addEventListener("keydown", onKey);
     else window.removeEventListener("keydown", onKey);
 });
 
 watch(mutationIds, () => {
-    if (!hasPendingMutations()) return;
-    if (props.active) scheduleReload();
+    if (!hasPendingMutations() || !props.active) return;
+    if (Date.now() - lastLoadAt < MID_TURN_RELOAD_GRACE_MS) return;
+    scheduleReload();
 });
 
 // A finished turn settles persisted history and files; reload only when the
@@ -388,6 +440,7 @@ watch(
     () => props.artifactId,
     () => {
         cancelPending();
+        clearHover();
         baseUrl.value = null;
         canvas.value = null;
         loading.value = true;
@@ -403,8 +456,21 @@ watch(
     () => props.kind,
     (kind, was) => {
         if ((kind ?? "design") === (was ?? "design")) return;
+        clearHover();
         cancelPending();
         scheduleSync();
+    },
+);
+
+watch([selectable, showCanvas], () => {
+    clearHover();
+    postPickMode();
+});
+
+watch(
+    () => props.bust,
+    () => {
+        clearHover();
     },
 );
 
@@ -420,27 +486,44 @@ watch(
 // Message-capable shell for the Phase 5 studio bridge: only messages whose
 // source is our own iframe are accepted. The opaque origin reports
 // `event.origin` as "null", so the source is the check. The preview bridge's
-// scroll reports also arrive here.
+// scroll reports and select-mode hover/pick messages also arrive here.
 function onMessage(event: MessageEvent): void {
     if (event.source !== frameEl.value?.contentWindow) return;
-    const data = event.data as { type?: string; x?: number; y?: number } | null;
-    if (
-        data &&
-        typeof data === "object" &&
-        data.type === "frammy:preview-scroll" &&
-        typeof data.x === "number" &&
-        typeof data.y === "number"
-    ) {
+    const data = event.data as {
+        type?: string;
+        x?: unknown;
+        y?: unknown;
+        rect?: unknown;
+        selector?: unknown;
+        text?: unknown;
+    } | null;
+    if (!data || typeof data !== "object") return;
+    if (data.type === "frammy:preview-scroll" && typeof data.x === "number" && typeof data.y === "number") {
         queueScrollSave(props.artifactId, data.x, data.y);
         return;
     }
-    // Phase 5 handles preview booted / props metadata / render errors here;
-    // unknown messages are ignored for now.
+    if (!selectable.value) return;
+    if (data.type === "frammy:pick-hover") {
+        const rect = data.rect === null ? null : cleanPickRect(data.rect);
+        const frame = frameEl.value;
+        hoverRect.value = rect && frame ? mapFrameRect(frame, bodyEl.value, rect) : null;
+        return;
+    }
+    if (data.type === "frammy:pick-select") {
+        hoverRect.value = null;
+        const reference = cleanDesignRef({
+            file: "/artifact/index.html",
+            selector: data.selector,
+            text: data.text,
+        });
+        if (reference) setDesignRef(reference);
+    }
 }
 
 onMounted(() => {
     mounted = true;
     window.addEventListener("message", onMessage);
+    window.addEventListener("resize", clearHover);
     document.addEventListener("visibilitychange", onVisibility);
     scheduleSync();
 });
@@ -448,6 +531,7 @@ onMounted(() => {
 onUnmounted(() => {
     mounted = false;
     window.removeEventListener("message", onMessage);
+    window.removeEventListener("resize", clearHover);
     document.removeEventListener("visibilitychange", onVisibility);
     window.removeEventListener("keydown", onKey);
     cancelPending();
@@ -563,6 +647,14 @@ onUnmounted(() => {
     height: 100%;
     border: none;
     background: #fff;
+}
+
+.pick-hover {
+    position: absolute;
+    z-index: 1;
+    box-sizing: border-box;
+    border: 1px solid var(--accent);
+    pointer-events: none;
 }
 
 .loading {

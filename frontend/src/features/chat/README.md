@@ -19,8 +19,8 @@ instance — the `useSettings` pattern. ChatPage is view-only on top of it.
    and the send aborts. On success their ids go onto the optimistic bubble,
    so images render through the normal cached path while the reply streams.
 3. `sendMessageStream` POSTs and parses SSE by hand (EventSource cannot
-   POST). Events: `delta`, `reasoning`, `tool_delta`, `done`, `error`,
-   `title`.
+   POST). Events: `delta`, `reasoning`, `tool_delta`, `done`, `tool_done`,
+   `error`, `title`.
 4. After the stream, `drained()` waits for the typewriter to finish, then a
    refetch replaces the live bubbles with persisted history — the server
    persists as it goes, so GET is the source of truth. A refetch of the list
@@ -30,8 +30,10 @@ instance — the `useSettings` pattern. ChatPage is view-only on top of it.
 ## Rounds and the typewriter
 
 A reply is `StreamRound[]`: reasoning, tool calls, text, in the order they
-streamed. `done` closes a round; text/tool activity after it opens the next
-(a late `title` does not). Providers often deliver everything in one or two
+streamed. `done` closes a round — also for a tool round, before its tools run
+— and text/tool activity after it opens the next (a late `title` does not).
+`tool_done` marks a call's tool finished in that round, so live state and the
+studio preview update mid-turn. Providers often deliver everything in one or two
 deltas, so deltas queue into a typewriter budget (90–360 frames, ~1.5–6 s)
 and drain on rAF; `flushPending()` dumps the queue on error paths and
 navigation.
@@ -65,6 +67,19 @@ shared fullscreen viewer with download; filenames derive from the blob type.
 build, languages registered explicitly) → DOMPurify. Keep sanitization last;
 never render raw provider output.
 
+## Design references
+
+Picking an element in select mode stores one pending reference in `useChat`
+(`pendingDesignRef`: artifact file, CSS selector, short text snippet). The
+composer shows it as a chip ("Selected element in <page>", the page's file
+name without its extension) and focuses the textarea; sending with empty text
+is allowed. `lib/designRef.ts` owns the format: the reference rides at the top
+of the user message as one `[design-ref] <json>` line (`composeDesignRef`),
+which the model reads as the exact file and element, and the bubble renders as
+that chip (`splitDesignRef`, falling back to plain text on any invalid line).
+The pending reference clears on send, on switching or creating a chat, and on
+logout; the design prompt tells the model to edit that element in that file.
+
 ## Studio preview
 
 `ArtifactPreview.vue` is the live preview half of the studio: one sandboxed
@@ -77,14 +92,24 @@ its canvas document from the reserved `__canvas.json` path and renders
 pannable/zoomable stage, each a live page in its own sandboxed iframe at the
 same preview-token base URL, with annotations as text notes on the stage, the
 pages in a compact popout menu over the stage on every screen size, and a
-pan/zoom/fit toolbar. Canvas frames opt
-into the preview route's wheel bridge (`?canvas=1`), so trackpad zoom over an
+select/pan/zoom/fit toolbar. Select is the normal tool: panning is the hand
+toggle, and while the hand is off the canvas is in select mode, which tells
+every artboard frame to pick elements (hover draws a 1px accent outline in the
+app DOM from the frame's rect; clicking emits a reference instead of
+activating the element). The single-page design preview is in select mode too;
+design systems (the stitched studio page) do not support picking. Canvas frames
+opt into the preview route's bridge (`?canvas=1`), so trackpad zoom over an
 artboard zooms the canvas instead of the browser page. A design without
 `canvas.json` (404 from `__canvas.json`) keeps the single `index.html` frame;
 a failed metadata fetch keeps the current view. It reloads (cache-busted,
-300 ms debounce) only when a new file-mutating tool call (`write_file`,
-`edit_file`) changes the files, when a turn ends with changes since the last
-load, when the tab is returned to, or on the reload button; switching between
+300 ms debounce) when a finished file-mutating tool call (`write_file`,
+`edit_file`, `bash`) changes the files mid-turn, when a turn ends with changes
+since the last load, when the tab is returned to, or on the reload button;
+mid-turn reloads wait for a 20 s grace after the previous load so tool bursts
+stay under the preview asset rate limit, while the end-of-turn reload always
+fires; persisted calls count only when no live round still lists their id, so
+a mid-run refresh cannot count an in-flight call before its tool finishes.
+Switching between
 the chat and preview views keeps the loaded frames alive and a plain text
 reply leaves the preview alone. The canvas re-fetches the layout with the same
 token and keeps the camera when the artboard layout is unchanged. A reload or

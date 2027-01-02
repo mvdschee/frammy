@@ -346,6 +346,10 @@ fn event_bytes(event: &ReplyEvent) -> usize {
 		ReplyEvent::Provider(ProviderEvent::Error(error)) => error.code().len(),
 		ReplyEvent::Failed(ReplyError::Provider(error)) => error.code().len(),
 		ReplyEvent::Failed(error) => error.message().len(),
+		ReplyEvent::ToolDone {
+			id,
+			name,
+		} => id.len().saturating_add(name.len()),
 		ReplyEvent::Title(title) => title.len(),
 		ReplyEvent::Reset => 0,
 	}

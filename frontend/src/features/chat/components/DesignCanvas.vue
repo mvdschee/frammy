@@ -44,6 +44,7 @@
             @pointermove="onPointerMove"
             @pointerup="onPointerUp"
             @pointercancel="onPointerUp"
+            @pointerleave="clearHover"
         >
             <div class="canvas-stage" :style="stageStyle">
                 <div
@@ -55,7 +56,7 @@
                 >
                     <span class="artboard-title" :style="titleStyle">{{ artboard.title }}</span>
                     <iframe
-                        :ref="(el) => setFrame(`${artboard.file}:${index}`, el)"
+                        :ref="(el) => setFrame(index, artboard.file, el)"
                         class="artboard-frame"
                         :src="fileUrl(artboard.file)"
                         :title="artboard.title"
@@ -73,8 +74,22 @@
                     {{ note.text }}
                 </p>
             </div>
+            <div v-if="hoverRect" class="pick-hover" :style="hoverStyle" aria-hidden="true"></div>
             <div v-if="panMode" class="pan-overlay" aria-hidden="true"></div>
             <div class="canvas-controls" @pointerdown.stop @wheel.stop>
+                <button
+                    class="canvas-action"
+                    :class="{ active: !panMode }"
+                    type="button"
+                    :aria-pressed="!panMode"
+                    :aria-label="t('artifacts.canvasSelect')"
+                    :title="t('artifacts.canvasSelect')"
+                    @click="panMode = false"
+                >
+                    <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                        <path d="M5 3l14 7-6 2-2 6z" />
+                    </svg>
+                </button>
                 <button
                     class="canvas-action"
                     :class="{ active: panMode }"
@@ -139,6 +154,14 @@
 <script lang="ts" setup>
 import { computed, onBeforeUnmount, onMounted, onUnmounted, reactive, ref, watch } from "vue";
 import type { CanvasAnnotation, CanvasArtboard, CanvasDocument } from "@/features/artifacts/api/artifacts";
+import {
+    cleanDesignRef,
+    cleanPickRect,
+    mapFrameRect,
+    pickRectStyle,
+    type DesignReference,
+    type PickRect,
+} from "../lib/designRef";
 import { t } from "@/i18n";
 
 // The design canvas: lays out the artboards from canvas.json at their canvas
@@ -150,14 +173,16 @@ import { t } from "@/i18n";
 // origin instead of nesting them inside a preview document. Each page opts
 // into the preview route's wheel bridge (`?canvas=1`), which forwards
 // trackpad zoom over an artboard to this canvas instead of letting the app
-// zoom.
+// zoom. The same bridge carries element picking: the select tool (the normal
+// tool while the pan hand is off) tells each frame it is active, and hover and
+// pick messages from the frame draw the outline and emit a design reference.
 const props = defineProps<{
     artifactId: string;
     baseUrl: string;
     bust: number;
     canvas: CanvasDocument;
 }>();
-const emit = defineEmits<{ loaded: [] }>();
+const emit = defineEmits<{ loaded: []; pick: [reference: DesignReference] }>();
 
 const MIN_SCALE = 0.05;
 const MAX_SCALE = 4;
@@ -211,14 +236,21 @@ interface CanvasGestureMessage {
     clientY: number;
 }
 
-type CanvasMessage = Partial<CanvasWheelMessage & CanvasGestureMessage>;
+type FrameMessage = Partial<Omit<CanvasWheelMessage & CanvasGestureMessage, "type">> & {
+    type?: string;
+    rect?: unknown;
+    selector?: unknown;
+    text?: unknown;
+};
 
 const viewportEl = ref<HTMLDivElement | null>(null);
 const camera = reactive({ x: 0, y: 0, k: 1 });
 const panMode = ref(false);
 const active = ref<number | null>(null);
 const navOpen = ref(false);
-const frames = new Map<string, HTMLIFrameElement>();
+const frames = new Map<HTMLIFrameElement, { index: number; file: string }>();
+const hoverRect = ref<PickRect | null>(null);
+const hoverStyle = computed(() => pickRectStyle(hoverRect.value));
 
 // Re-fit on viewport resize until the user moves the camera (or presses fit).
 let followFit = true;
@@ -376,6 +408,10 @@ function focusArtboard(index: number): void {
     const artboard = props.canvas.artboards[index];
     if (!artboard) return;
     navOpen.value = false;
+    if (active.value === index) {
+        active.value = null;
+        return;
+    }
     active.value = index;
     followFit = false;
     applyFit({ x: artboard.x, y: artboard.y, w: artboard.w, h: artboard.h });
@@ -416,16 +452,28 @@ function onWheel(event: WheelEvent): void {
     zoomAt(event.clientX - rect.left, event.clientY - rect.top, wheelZoomFactor(delta, event.ctrlKey));
 }
 
-function setFrame(key: string, el: unknown): void {
-    if (el instanceof HTMLIFrameElement) frames.set(key, el);
-    else frames.delete(key);
+function setFrame(index: number, file: string, el: unknown): void {
+    if (el instanceof HTMLIFrameElement) {
+        frames.set(el, { index, file });
+        return;
+    }
+    for (const frame of Array.from(frames.keys())) {
+        if (!frame.isConnected) frames.delete(frame);
+    }
 }
 
-function frameForSource(source: MessageEventSource | null): HTMLIFrameElement | null {
-    for (const frame of frames.values()) {
-        if (frame.contentWindow === source) return frame;
+function frameForSource(
+    source: MessageEventSource | null,
+): { frame: HTMLIFrameElement; index: number; file: string } | null {
+    for (const [frame, meta] of frames) {
+        if (frame.contentWindow === source) return { frame, ...meta };
     }
     return null;
+}
+
+function frameScale(frame: HTMLIFrameElement): number {
+    const frameRect = frame.getBoundingClientRect();
+    return frame.clientWidth > 0 ? frameRect.width / frame.clientWidth : camera.k;
 }
 
 // An artboard's event coordinates are in its own unscaled layout pixels; map
@@ -435,23 +483,51 @@ function viewportPoint(frame: HTMLIFrameElement, clientX: number, clientY: numbe
     if (!viewport) return null;
     const frameRect = frame.getBoundingClientRect();
     const viewportRect = viewport.getBoundingClientRect();
-    const scale = frame.clientWidth > 0 ? frameRect.width / frame.clientWidth : camera.k;
+    const scale = frameScale(frame);
     return {
         x: frameRect.left - viewportRect.left + clientX * scale,
         y: frameRect.top - viewportRect.top + clientY * scale,
     };
 }
 
+function clearHover(): void {
+    hoverRect.value = null;
+}
+
+function postPickMode(frame: HTMLIFrameElement): void {
+    frame.contentWindow?.postMessage({ type: "frammy:pick-mode", active: !panMode.value }, "*");
+}
+
+function postPickModeAll(): void {
+    for (const frame of frames.keys()) postPickMode(frame);
+}
+
 // Zoom events relayed from an artboard's sandboxed iframe by the preview
-// route's canvas bridge. Only messages whose source is one of our artboard
-// frames are accepted.
+// route's canvas bridge, plus pick mode messages. Only messages whose source
+// is one of our artboard frames are accepted.
 function onMessage(event: MessageEvent): void {
-    const data = event.data as CanvasMessage | null;
+    const data = event.data as FrameMessage | null;
     if (!data || typeof data !== "object") return;
+    const match = frameForSource(event.source);
+    if (!match) return;
+    if (data.type === "frammy:pick-hover" || data.type === "frammy:pick-select") {
+        if (panMode.value) return;
+        if (data.type === "frammy:pick-hover") {
+            const rect = data.rect === null ? null : cleanPickRect(data.rect);
+            hoverRect.value = rect && viewportEl.value ? mapFrameRect(match.frame, viewportEl.value, rect) : null;
+            return;
+        }
+        clearHover();
+        const reference = cleanDesignRef({
+            file: `/artifact/${match.file.replace(/^\/+/, "")}`,
+            selector: data.selector,
+            text: data.text,
+        });
+        if (reference) emit("pick", reference);
+        return;
+    }
     if (data.type !== "frammy:canvas-wheel" && data.type !== "frammy:canvas-gesture") return;
-    const frame = frameForSource(event.source);
-    if (!frame) return;
-    const point = viewportPoint(frame, data.clientX ?? 0, data.clientY ?? 0);
+    const point = viewportPoint(match.frame, data.clientX ?? 0, data.clientY ?? 0);
     if (!point) return;
     if (data.type === "frammy:canvas-gesture") {
         if (typeof data.factor === "number" && Number.isFinite(data.factor)) {
@@ -513,6 +589,7 @@ function onPointerDown(event: PointerEvent): void {
 }
 
 function onPointerMove(event: PointerEvent): void {
+    clearHover();
     if (!pan || event.pointerId !== pan.pointerId) return;
     camera.x = pan.originX + (event.clientX - pan.startX);
     camera.y = pan.originY + (event.clientY - pan.startY);
@@ -530,7 +607,9 @@ function fileUrl(file: string): string {
     return `${props.baseUrl}${path}?t=${props.bust}&canvas=1`;
 }
 
-function onFrameLoad(): void {
+function onFrameLoad(event: Event): void {
+    const frame = event.target;
+    if (frame instanceof HTMLIFrameElement) postPickMode(frame);
     if (frameLoaded) return;
     frameLoaded = true;
     emit("loaded");
@@ -569,12 +648,20 @@ watch(layoutKey, () => {
     active.value = null;
     pendingView = null;
     followFit = true;
+    clearHover();
     applyFit(bounds.value);
     scheduleViewSave();
 });
 
-watch(camera, scheduleViewSave);
+watch(camera, () => {
+    clearHover();
+    scheduleViewSave();
+});
 watch(active, scheduleViewSave);
+watch(panMode, () => {
+    clearHover();
+    postPickModeAll();
+});
 
 // A reload (new bust) keeps the camera and waits for a frame to load again
 // before the studio clears its loading overlay.
@@ -582,6 +669,7 @@ watch(
     () => props.bust,
     () => {
         frameLoaded = false;
+        clearHover();
     },
 );
 
@@ -857,6 +945,14 @@ onUnmounted(() => {
     position: absolute;
     inset: 0;
     cursor: grab;
+}
+
+.pick-hover {
+    position: absolute;
+    z-index: 1;
+    box-sizing: border-box;
+    border: 1px solid var(--accent);
+    pointer-events: none;
 }
 
 .canvas-controls {
